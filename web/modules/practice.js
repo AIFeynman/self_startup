@@ -58,9 +58,9 @@ const CSS = `
 .pr-lab { border: 1px dashed var(--line-2); border-radius: 10px; padding: 8px 10px; margin: 12px 0 8px; background: var(--bg-2); }
 .pr-lab-hd { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 13px; }
 .pr-lab-hd .muted { font-size: 12px; }
-.pr-lab-ask { display: grid; gap: 6px; margin-top: 6px; }
-.pr-lab-ask textarea { width: 100%; box-sizing: border-box; font-size: 13.5px; }
-.pr-lab-ask .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pr-askbox { display: grid; gap: 6px; margin: 12px 0 6px; border: 1px solid var(--accent-ring, var(--line)); border-radius: 10px; padding: 8px 10px; background: var(--panel); }
+.pr-askbox textarea { width: 100%; box-sizing: border-box; font-size: 14px; border: 0; resize: vertical; background: transparent; }
+.pr-askbox .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .pr-lab-title { border: 0; border-bottom: 1px dashed var(--line-2); background: transparent; font-size: 12.5px; padding: 0 2px; min-width: 0; width: 14em; color: var(--text); }
 .pr-labfix { display: flex; gap: 6px; padding: 5px 8px; border-top: 1px solid var(--line); }
 .pr-labfix input { flex: 1; min-width: 0; font-size: 12.5px; }
@@ -452,10 +452,9 @@ async function lessonPage(el, ctx, cid, lid) {
       if (run) runCell(cl);
       return cl;
     };
-    const askIn = h('textarea', { rows: 2, placeholder: '想验证什么？例如：把 batch 从 8 改成 4，对比每步耗时和显存 —— Claude 会写好代码放进实验格' });
     const auto = h('input', { type: 'checkbox', checked: true });
     const busy = h('div.muted', { style: { display: 'none' } });
-    const write = async (ask, target = null, input = askIn) => {
+    const write = async (ask, target = null, input) => {
       ask = (ask || '').trim();
       if (!ask) { input.focus(); return toast('先写想做的实验', true); }
       input.disabled = true;
@@ -469,16 +468,30 @@ async function lessonPage(el, ctx, cid, lid) {
     };
     labAdders[i] = (code, title) => api.post('/api/practice/lab', { course: cid, lesson: lid, step: i, title, code }).then((x) => addLab(x, { focus: true }));
     (L.lab || []).filter((x) => x.step === i).forEach((x) => addLab(x));
-    askIn.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) write(askIn.value); };
+    labWriters[i] = (ask, input) => write(ask, null, input);
     return h('div.pr-lab', {}, [
-      h('div.pr-lab-hd', {}, [h('b', {}, '实验区'), h('span.muted', {}, '说想验证什么，Claude 写代码、直接运行；代码和结果都保存在这一步，可以继续改')]),
-      list,
-      h('div.pr-lab-ask', {}, [askIn, h('div.row', {}, [
-        h('button.sm.primary', { onclick: () => write(askIn.value) }, [ctx.ui.icon('spark'), 'Claude 写实验']),
-        h('label.muted', { style: { fontSize: '12.5px' } }, [auto, ' 写完直接运行']),
-        h('span.grow'),
-        h('button.sm.ghost', { onclick: () => labAdders[i]('# 在这里写实验代码，Shift+Enter 运行\n', '我的实验') }, '+ 空白实验格')]), busy]),
+      h('div.pr-lab-hd', {}, [h('b', {}, '实验区'), h('span.muted', {}, '想动手验证时，在上面提问框点「写成实验并运行」；代码和结果保存在这一步'),
+        h('span.grow'), h('label.muted', { style: { fontSize: '12px' } }, [auto, ' 写完直接运行']),
+        h('button.sm.ghost', { onclick: () => labAdders[i]('# 在这里写实验代码，Shift+Enter 运行\n', '我的实验') }, '+ 空白实验格')]),
+      list, busy,
     ]);
+  };
+  const labWriters = [];
+  // 每一步的提问框：默认问 Claude（回答进这一步的讨论，可追问）；想动手验证再点「写成实验并运行」
+  const askBox = (i, getWrap) => {
+    const ta = h('textarea', { rows: 2, placeholder: '问 Claude 这一步：哪里没看懂、为什么这样设计…（Enter 发送）' });
+    const send = () => {
+      const q = ta.value.trim();
+      if (!q) { ta.focus(); return toast('先写想问的', true); }
+      getWrap()._askNow(q);
+      ta.value = '';
+    };
+    ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
+    return h('div.pr-askbox', {}, [ta, h('div.row', {}, [
+      h('button.sm.primary', { onclick: send }, [ctx.ui.icon('spark'), '问 Claude']),
+      h('button.sm.ghost', { title: '让 Claude 把这个问题写成代码，放进下面的实验区直接运行', onclick: () => labWriters[i](ta.value, ta) }, '写成实验并运行'),
+      h('span.grow'),
+      h('span.pr-stepq', {}, [h('span', {}, '常用：'), ...STEP_ASKS.map(([label, q]) => h('button', { title: q, onclick: () => getWrap()._askNow(q) }, label))])])]);
   };
   const labAdders = [];
 
@@ -498,9 +511,7 @@ async function lessonPage(el, ctx, cid, lid) {
         cells[p.n] = cl;
       }
     }
-    body.append(labArea(i, () => wrap));
-    body.append(h('div.pr-stepq', {}, [h('span', {}, '这一步：'), ...STEP_ASKS.map(([label, q]) => h('button', { title: q, onclick: () => wrap._askNow(q) }, label)),
-      h('button.sm.ghost', { onclick: () => wrap._ask('') }, [ctx.ui.icon('spark'), '自己问'])]));
+    body.append(askBox(i, () => wrap), labArea(i, () => wrap));
     wrap = annotate(ctx, body, { doc: `practice:${cid}:${lid}:${i}`, title: `${c.title} · ${L.title} · ${s.title}`, link: `#practice/${cid}/${lid}`,
       source: () => stepText(i), compact: true, codeAction: { label: '放进实验区', onPick: (code) => labAdders[i](code, 'Claude 给的实验') } });
     main.append(wrap);

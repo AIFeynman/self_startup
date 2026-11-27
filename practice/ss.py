@@ -39,7 +39,8 @@ def kv(pairs: dict | list, title: str = "") -> View:
     return View("kv", {"title": title, "items": [[str(k), str(v)] for k, v in items]})
 
 
-def table(rows: list, cols: list | None = None, title: str = "") -> View:
+def table(rows: list, cols: list | None = None, title: str = "", headers: list | None = None) -> View:
+    cols = cols or headers          # 表头参数两个名字都认（cols / headers），Claude 写实验代码时常用后者
     if rows and isinstance(rows[0], dict):
         cols = cols or list(rows[0].keys())
         rows = [[r.get(c, "") for c in cols] for r in rows]
