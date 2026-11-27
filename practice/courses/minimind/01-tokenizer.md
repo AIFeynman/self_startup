@@ -72,10 +72,10 @@ mine = {v: train_bpe(v) for v in (300, 1000, 4000)}
 probe = "人工智能正在改变我们的生活方式，从医疗到教育都有深远影响。"
 for v, t in mine.items():
     enc = t.encode(probe)
-    ss.pieces([(t.decode([i]) or "·", i) for i in enc.ids], title=f"我训的 {v} 词表：{len(enc.ids)} 个 token")
+    ss.pieces([(ss.piece(t.decode([i]), t.id_to_token(i)), i) for i in enc.ids], title=f"我训的 {v} 词表：{len(enc.ids)} 个 token")
 ```
 
-词表小的时候，一个汉字常被拆成几个字节块（显示成 � 或「·」），这正是 BPE 从字节起步的痕迹。下面直接比数量：
+汉字在 UTF-8 里占 3 个字节。词表小的时候，BPE 还没学会把这 3 个字节合成一个字，于是一个汉字被拆成几块——上面用十六进制显示这些「半个字」的字节块，比如 `‹E6 94›`。词表越大合并得越彻底，到 4000 时「改变」「教育」都成了整词。下面直接比数量：
 
 ```python
 cnt = {f"自训 {v}": len(t.encode(probe).ids) for v, t in mine.items()}

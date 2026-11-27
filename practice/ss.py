@@ -53,9 +53,34 @@ def bars(items: dict | list, title: str = "", unit: str = "", stacked: bool = Fa
                          "items": [[str(x[0]), float(x[1]), str(x[2]) if len(x) > 2 else ""] for x in it]})
 
 
+def _byte_map() -> dict:
+    """ByteLevel BPE 把每个字节映射成一个可见字符（GPT-2 方案），这里反查回字节。"""
+    bs = list(range(ord("!"), ord("~") + 1)) + list(range(ord("¡"), ord("¬") + 1)) + list(range(ord("®"), ord("ÿ") + 1))
+    cs, n = bs[:], 0
+    for b in range(256):
+        if b not in bs:
+            bs.append(b)
+            cs.append(256 + n)
+            n += 1
+    return {chr(c): b for b, c in zip(bs, cs)}
+
+
+_BYTES = _byte_map()
+
+
+def piece(text: str, raw_token: str) -> str:
+    """单个 token 只解码出半个汉字（显示成 �）时，改成显示它的原始字节，如 ‹E6 94›。"""
+    if "\ufffd" not in text:
+        return text
+    try:
+        return "‹" + " ".join(f"{_BYTES[ch]:02X}" for ch in raw_token) + "›"
+    except KeyError:
+        return text
+
+
 def tokens(text: str, tokenizer, title: str = "") -> View:
     ids = tokenizer(text, add_special_tokens=False).input_ids
-    pieces = [tokenizer.decode([i]) for i in ids]
+    pieces = [piece(tokenizer.decode([i]), r) for i, r in zip(ids, tokenizer.convert_ids_to_tokens(ids))]
     return View("tokens", {"title": title or f"{len(text)} 个字符 → {len(ids)} 个 token",
                            "items": [[p, int(i)] for p, i in zip(pieces, ids)]})
 
