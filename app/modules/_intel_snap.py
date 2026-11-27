@@ -115,16 +115,24 @@ def fetch(url: str, client: httpx.Client | None = None) -> tuple[int, str, str]:
             c.close()
 
 
-def fetch_retry(url: str, tries: int = 3, sleep=time.sleep) -> tuple[int, str, str]:
+def _retry(get, url: str, tries: int, sleep) -> tuple[int, str, str]:
     """连接类错误（代理抖动的 SSL EOF、超时）重试几次；HTTP 错误码不重试，照实返回。"""
     for i in range(tries):
         try:
-            return fetch(url)
+            return get(url)
         except httpx.TransportError:
             if i == tries - 1:
                 raise
             sleep(2 ** i)
     raise AssertionError("unreachable")
+
+
+def fetch_retry(url: str, tries: int = 3, sleep=time.sleep) -> tuple[int, str, str]:
+    return _retry(fetch, url, tries, sleep)
+
+
+def jina_retry(url: str, tries: int = 3, sleep=time.sleep) -> tuple[int, str, str]:
+    return _retry(jina_fetch, url, tries, sleep)
 
 
 def jina_fetch(url: str, client: httpx.Client | None = None) -> tuple[int, str, str]:

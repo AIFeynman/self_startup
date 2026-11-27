@@ -423,7 +423,7 @@ def process_page(src: dict, status: int, ctype: str, body: str, rebase: bool = F
 
 def _fetch_error(src: dict, e: Exception) -> dict:
     db.update("intel_source", src["id"], {"last_fetch": db.now(), "last_err": f"{type(e).__name__}: {str(e)[:160]}"})
-    return {"ok": False, "error": type(e).__name__}
+    return {"ok": False, "error": type(e).__name__, "transient": isinstance(e, snap.httpx.TransportError)}
 
 
 def _jina_usable(src: dict, status: int, ctype: str, body: str) -> bool:
@@ -437,7 +437,7 @@ def _jina_usable(src: dict, status: int, ctype: str, body: str) -> bool:
 def _switch_to_jina(src: dict) -> dict | None:
     """直连不行时改走 Jina，以后这个源固定走 Jina：两种抓法的正文写法不同，来回切会把整页当新增。None = Jina 也不行。"""
     try:
-        status, ctype, body = snap.jina_fetch(src["url"])
+        status, ctype, body = snap.jina_retry(src["url"])
     except Exception:  # noqa: BLE001 —— 记直连的错误，下轮再试
         return None
     if not _jina_usable(src, status, ctype, body):
@@ -451,7 +451,7 @@ def _switch_to_jina(src: dict) -> dict | None:
 def fetch_source(src: dict) -> dict:
     if src.get("fetch_via") == "jina":
         try:
-            return process_page(src, *snap.jina_fetch(src["url"]))
+            return process_page(src, *snap.jina_retry(src["url"]))
         except Exception as e:  # noqa: BLE001
             return _fetch_error(src, e)
     can_switch = src["kind"] != "rss"  # Jina 返回的是 markdown，解析不了 feed
@@ -466,6 +466,22 @@ def fetch_source(src: dict) -> dict:
         if r:
             return r
     return process_page(src, status, ctype, body)
+
+
+REFETCH_PAUSE = 60
+
+
+def fetch_all(srcs: list[dict], sleep=time.sleep) -> list[dict]:
+    """连不上（代理掉线、SSL EOF）的源歇一会再补抓一次，补抓还不行才算失败；一次网络抖动不该让整批源报警。"""
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        out = list(ex.map(fetch_source, srcs))
+    redo = [i for i, f in enumerate(out) if f.get("transient")]
+    if redo:
+        sleep(REFETCH_PAUSE)
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            for i, f in zip(redo, ex.map(fetch_source, [srcs[i] for i in redo])):
+                out[i] = f
+    return out
 
 
 def due_sources(force: bool = False) -> list[dict]:
@@ -1359,8 +1375,7 @@ def run_cycle(force_fetch: bool = False, cards: bool = True) -> dict:
     try:
         seed()
         srcs = due_sources(force_fetch)
-        with ThreadPoolExecutor(max_workers=6) as ex:
-            fetched = list(ex.map(fetch_source, srcs))
+        fetched = fetch_all(srcs)
         alert_fetch([s["id"] for s in srcs])
         res = {"fetched": len(srcs), "fetch_errors": sum(1 for f in fetched if not f.get("ok")),
                "snapshot_candidates": sum(f.get("candidates", 0) for f in fetched), "feed_candidates": scan_feed()}

@@ -822,3 +822,36 @@ def test_background_jobs_get_fetch_rule(client, monkeypatch):
     jid = jobs.submit("intel", "写卡")
     assert "r.jina.ai" in db.row("SELECT prompt FROM jobs WHERE id=?", [jid])["prompt"]
     assert "r.jina.ai" in jobs.agent.PLATFORM_GUIDE
+
+
+def test_jina_retry_retries_transport_errors(monkeypatch):
+    n = []
+    def flaky(url):
+        n.append(1)
+        if len(n) < 3:
+            raise snap.httpx.ConnectError("SSL EOF")
+        return 200, "text/markdown", "ok"
+    monkeypatch.setattr(snap, "jina_fetch", flaky)
+    assert snap.jina_retry("u", sleep=lambda s: None)[0] == 200 and len(n) == 3
+
+
+def test_fetch_all_refetches_network_failures_after_pause(fresh, monkeypatch):
+    calls, waits = [], []
+    def fake(src):
+        calls.append(src["id"])
+        if src["id"] == 1 and calls.count(1) == 1:
+            return {"ok": False, "error": "ConnectError", "transient": True}
+        if src["id"] == 2:
+            return {"ok": False, "error": "HTTP 404"}
+        return {"ok": True, "candidates": 0}
+    monkeypatch.setattr(intel, "fetch_source", fake)
+    out = intel.fetch_all([{"id": 1}, {"id": 2}, {"id": 3}], sleep=waits.append)
+    assert [f["ok"] for f in out] == [True, False, True]
+    assert sorted(calls) == [1, 1, 2, 3] and waits == [intel.REFETCH_PAUSE]
+
+
+def test_fetch_all_no_pause_when_nothing_transient(fresh, monkeypatch):
+    monkeypatch.setattr(intel, "fetch_source", lambda src: {"ok": True})
+    waits = []
+    intel.fetch_all([{"id": 1}], sleep=waits.append)
+    assert waits == []
