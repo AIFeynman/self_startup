@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS people_runs (
     new INTEGER DEFAULT 0,
     errors TEXT DEFAULT '[]'
 );
+CREATE TABLE IF NOT EXISTS people_seen (          -- 点开看过的提醒批次（people_items.notified）
+    batch INTEGER PRIMARY KEY,
+    at TEXT
+);
 """
 
 # 渠道：名称、多少小时跑一次（YouTube 搜索 100 配额 / 次，一轮约 2000 配额，8 小时一轮；iTunes 每人一次请求，半天一轮）
@@ -898,6 +902,26 @@ def with_learn(items: list[dict]) -> list[dict]:
     return items
 
 
+UNSEEN_DAYS = 3
+
+
+def unseen(idx: dict, days: int = UNSEEN_DAYS) -> list[dict]:
+    """近几天提醒过、还没点开那次提醒的发声：不受「今天」24 小时发布窗口限制，错过的提醒进来还能看到。新的批次在前，批次内 Tier1 在前。"""
+    since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
+    rs = [it for it in map(_row, db.rows("SELECT * FROM people_items WHERE notified>0 AND first_seen>=? AND json_extract(extra, '$.low') IS NULL "
+                                          "AND notified NOT IN (SELECT batch FROM people_seen) "
+                                          "ORDER BY notified DESC, COALESCE(NULLIF(date,''), first_seen) DESC", [since]))
+          if not is_translation(it)]
+    rs.sort(key=lambda it: (-it["notified"], min((idx.get(p, {}).get("tier", 3) for p in it["people"]), default=3)))
+    return [{**it, "batch": it["notified"]} for it in rs]
+
+
+def mark_seen(batches: list[int]) -> None:
+    _init()
+    for b in batches:
+        db.execute("INSERT OR IGNORE INTO people_seen(batch, at) VALUES(?, ?)", [b, db.now()])
+
+
 def view(days: int = 1, person: str = "", batch: int = 0, limit: int = 300) -> dict:
     """days 天内新发现的发声，按人归组；person 给定时返回这个人的全部时间线；batch 给定时返回那一条提醒里的发声。"""
     _init()
@@ -930,5 +954,7 @@ def view(days: int = 1, person: str = "", batch: int = 0, limit: int = 300) -> d
         return (idx.get(pid, {}).get("tier", 3), -long_form, -len(groups[pid]))
     order = sorted(groups, key=rank)
     with_learn(pins + rs)
-    return {"pinned": pins, "groups": [{"person": idx.get(pid) or {"id": pid, "name": pid}, "items": groups[pid]} for pid in order],
+    missed = unseen(idx)
+    with_learn(missed)
+    return {"unseen": missed, "pinned": pins, "groups": [{"person": idx.get(pid) or {"id": pid, "name": pid}, "items": groups[pid]} for pid in order],
             "people": [{**p, "total": counts.get(p["id"], 0)} for p in people()], **status()}

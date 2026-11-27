@@ -32,6 +32,7 @@ def _wipe():
     db.execute("DELETE FROM people_rejected")
     db.execute("DELETE FROM people_items")
     db.execute("DELETE FROM people_runs")
+    db.execute("DELETE FROM people_seen")
 
 
 def test_people_file_is_complete():
@@ -464,6 +465,24 @@ def test_notification_opens_its_own_batch(client, monkeypatch):
     r = client.get(f"/api/feed/people?batch={first}").json()
     assert [it["id"] for it in r["batch"]] == ["twitter:a", "news:a"]
     assert [it["id"] for it in client.get(f"/api/feed/people?batch={second}").json()["batch"]] == ["twitter:b"]
+
+
+def test_missed_notifications_stay_until_opened(client, monkeypatch):
+    _wipe()
+    monkeypatch.setattr(P.notify, "notify", lambda *a, **k: 1)
+    old = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+    P.upsert([P._item("twitter:k", "x", ["karpathy"], "@karpathy：game map", "u", old)])
+    P.summarize_and_notify()
+    P.upsert([P._item("news:h", "news", ["hinton"], "Hinton warns", "u", db.now())])
+    P.summarize_and_notify()
+    r = client.get("/api/feed/people?days=1").json()
+    assert "twitter:k" not in {it["id"] for g in r["groups"] for it in g["items"]}
+    assert [it["id"] for it in r["unseen"]] == ["news:h", "twitter:k"]
+    first = r["unseen"][1]["batch"]
+    assert client.post("/api/feed/people/seen", json={"batches": [first]}).status_code == 200
+    assert [it["id"] for it in client.get("/api/feed/people?days=1").json()["unseen"]] == ["news:h"]
+    db.execute("UPDATE people_items SET first_seen=? WHERE id='news:h'", [(datetime.now() - timedelta(days=4)).isoformat(timespec="seconds")])
+    assert client.get("/api/feed/people?days=1").json()["unseen"] == []
 
 
 def test_view_marks_items_already_deep_read():

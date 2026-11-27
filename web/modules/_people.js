@@ -1,4 +1,5 @@
 // 信息推荐 ·「名人」：名单里的人最近在 X / YouTube / 播客 / 论文 / 新闻 / B站 的发声，按人归组（后端见 app/modules/_people.py）。
+// 「今天」顶部「没看过的提醒」：近 3 天提醒过、还没点开的提醒按次折叠，不受 24 小时窗口限制；展开某次、打开单次提醒页或点「都看过了」记为已看。
 // 路由：#feed/people、#feed/people/methods（高人方法）、#feed/people/<人物 id>、#feed/people/batch/<提醒批次>（点提醒进来，只看那一次提醒里的发声）
 const CSS = `
 .pp-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 12px; }
@@ -20,6 +21,16 @@ const CSS = `
 .pp-it .s { color: var(--muted); font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .pp-ch { font-size: 11.5px; border-radius: 6px; padding: 1px 7px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
 .pp-pin { border-color: var(--accent); }
+.pp-miss { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.pp-miss-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; }
+.pp-miss-head small { color: var(--muted); font-size: 12px; }
+.pp-miss-head button { margin-left: auto; }
+.pp-miss-b { border-top: 1px dashed var(--line); padding: 6px 0; }
+.pp-miss-b summary { cursor: pointer; color: var(--text); display: flex; gap: 4px 10px; align-items: baseline; font-size: 13.5px; }
+.pp-miss-b summary small, .pp-miss-t { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.pp-miss-n { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-miss-b.seen summary { color: var(--muted); }
+.pp-miss-b[open] .pp-miss-n { white-space: normal; }
 .pp-pin > b, .pp-batch > b { display: block; margin-bottom: 4px; }
 .pp-batch { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .pp-it.pp-focus { background: var(--accent-soft); border-radius: 8px; box-shadow: 0 0 0 6px var(--accent-soft); }
@@ -262,6 +273,39 @@ export function peopleTab(box, ctx, sub = []) {
     } finally { mpolling = false; }
   }
 
+  const MISS_SHOW = 10;
+  function missed(items, idx) {
+    if (!items.length) return '';
+    const batches = [...new Set(items.map((it) => it.batch))];
+    const card = h('div.card.pp-grp.pp-miss');
+    const done = h('button.ghost.sm', { onclick: async () => {
+      done.disabled = true;
+      try { await api.post('/api/feed/people/seen', { batches }); card.remove(); }
+      catch (e) { done.disabled = false; toast('没标上：' + e.message, true); }
+    } }, '都看过了');
+    const one = (b) => {
+      const its = items.filter((it) => it.batch === b);
+      const names = [...new Set(its.flatMap((it) => it.people))].map((p) => idx[p] ? (idx[p].zh || idx[p].name) : p);
+      const d = h('details.pp-miss-b', {}, [h('summary', {}, [h('span.pp-miss-t', {}, when(its[0].first_seen || '')),
+        h('span.pp-miss-n', {}, names.slice(0, 6).join('、') + (names.length > 6 ? ` 等 ${names.length} 人` : '')), h('small', {}, `${its.length} 条`)]),
+      ...its.map((it) => row(it, true, idx))]);
+      d.addEventListener('toggle', () => {
+        if (!d.open || d.dataset.seen) return;
+        d.dataset.seen = '1'; d.classList.add('seen');
+        api.post('/api/feed/people/seen', { batches: [b] }).catch(() => {});
+      });
+      return d;
+    };
+    const draw = (all) => {
+      const shown = all ? batches : batches.slice(0, MISS_SHOW);
+      card.replaceChildren(h('div.pp-miss-head', {}, [h('b', {}, '没看过的提醒'),
+        h('small', {}, `近 3 天 ${batches.length} 次提醒 · ${items.length} 条 · 点开即记为已看`), done]), ...shown.map(one),
+      batches.length > shown.length ? h('a.pp-more', { href: '#', onclick: (e) => { e.preventDefault(); draw(true); } }, `展开更早的 ${batches.length - shown.length} 次提醒`) : null);
+    };
+    draw(false);
+    return card;
+  }
+
   async function load() {
     if (state.view === 'methods') return methods();
     if (state.view === 'person' && state.person) {
@@ -276,6 +320,7 @@ export function peopleTab(box, ctx, sub = []) {
     }
     if (state.view === 'batch') {
       const r = await api.get('/api/feed/people?batch=' + encodeURIComponent(state.batch));
+      api.post('/api/feed/people/seen', { batches: [+state.batch] }).catch(() => {});
       const idx = Object.fromEntries(r.people.map((p) => [p.id, p]));
       box.replaceChildren(bar(r), h('div.card.pp-grp.pp-batch', {}, [
         h('b', {}, ['这次提醒的发声', h('small', {}, `${r.batch.length} 条 · Tier1 在前`)]),
@@ -302,7 +347,7 @@ export function peopleTab(box, ctx, sub = []) {
       const n = r.groups.reduce((s, g) => s + g.items.length, 0);
       const pin = r.pinned.length ? h('div.card.pp-grp.pp-pin', {}, [h('b', {}, ['置顶 · 核心长文与视频', h('small', {}, `${days === 1 ? '最近 24 小时发布' : '近 7 天发布'} ${r.pinned.length} 条 · 博客长文、X 长文、论文、本人出镜的访谈 / 演讲 / 播客`)]),
         ...r.pinned.map((it) => row(it, true, idx))]) : null;
-      box.replaceChildren(bar(r), pin || '', r.groups.length ? h('div.muted', { style: { fontSize: '12.5px', margin: '0 0 8px' } },
+      box.replaceChildren(bar(r), missed(r.unseen, idx), pin || '', r.groups.length ? h('div.muted', { style: { fontSize: '12.5px', margin: '0 0 8px' } },
         `${days === 1 ? '最近 24 小时' : '最近 7 天'}其他新发现 ${r.groups.length} 人 · ${n} 条 · Tier1 在前`) : pin ? '' : ui.empty('这段时间还没发现新发声', '点「立即搜一轮」，或等自动搜索（X 每 3 小时，其他渠道 6–12 小时）'),
       ...r.groups.map((g) => {
         const items = g.items.slice(0, 6);

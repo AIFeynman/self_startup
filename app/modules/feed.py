@@ -1002,6 +1002,16 @@ def people_view(days: int = 1, person: str = "", batch: int = 0):
     return people_mod.view(days=days, person=person, batch=batch)
 
 
+class PeopleSeenIn(BaseModel):
+    batches: list[int]
+
+
+@router.post("/people/seen")
+def people_seen(body: PeopleSeenIn):
+    people_mod.mark_seen(body.batches)
+    return {"ok": True}
+
+
 @router.get("/people/status")
 def people_status():
     return people_mod.status()
