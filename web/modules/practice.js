@@ -456,26 +456,48 @@ async function lessonPage(el, ctx, cid, lid) {
     const auto = h('input', { type: 'checkbox', checked: true });
     const busy = h('div.muted', { style: { display: 'none' } });
     // 改已有格子时 Claude 只给改动的几行；勾了「写完直接运行」就先在内核里跑，出错由 Claude 在原代码上修好再交回来
-    const write = async (ask, target = null, input = null, code = '') => {
+    const report = (x) => {
+      if (x.miss) toast('Claude 的改动没对上原代码，代码没改：' + x.miss.slice(0, 80), true);
+      else if (x.status === 'error') toast(`修了 ${x.fixes} 次还在报错，看格子下面的输出，可以接着让 Claude 改`, true);
+      else if (x.fixes) toast(`第一次运行出错，Claude 已在原代码上修好（${x.fixes} 次）`);
+    };
+    const write = async (ask, target = null, input = null) => {
       ask = (ask || '').trim();
-      if (!ask && !code) { input?.focus(); return toast('先写想做的实验', true); }
+      if (!ask) { input?.focus(); return toast('先写想做的实验', true); }
       const run = auto.checked;
       if (run) { try { await rts.local.ready(); } catch (e) { return toast(e.message, true); } }
       if (input) input.disabled = true;
       busy.style.display = '';
-      busy.textContent = (code ? '把讨论里的代码放进实验区' : target ? `Claude 正在改「${target.title.value}」（只改需要改的几行）` : 'Claude 正在写实验代码')
+      busy.textContent = (target ? `Claude 正在改「${target.title.value}」（只改需要改的几行）` : 'Claude 正在写实验代码')
         + (run ? '，先跑一遍，出错会自己修好再放上来…' : '…');
       try {
-        const x = await api.post('/api/practice/lab/write', { course: cid, lesson: lid, step: i, ask, code, title: 'Claude 给的实验', context: stepText(i), lab_id: target ? target.n : '', run });
+        const x = await api.post('/api/practice/lab/write', { course: cid, lesson: lid, step: i, ask, title: 'Claude 给的实验', context: stepText(i), lab_id: target ? target.n : '', run });
         if (input) input.value = '';
         const cl = target || addLab(x, { focus: true });
         if (target) { cl.ta.value = x.code; cl.ed.refresh(); cl.title.value = x.title; cl.el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
         if (x.exec) follow(cl, x.exec);
-        if (x.miss) toast('Claude 的改动没对上原代码，代码没改：' + x.miss.slice(0, 80), true);
-        else if (x.status === 'error') toast(`修了 ${x.fixes} 次还在报错，看格子下面的输出，可以接着让 Claude 改`, true);
-        else if (x.fixes) toast(`第一次运行出错，Claude 已在原代码上修好（${x.fixes} 次）`);
+        report(x);
         return cl;
       } catch (e) { toast(e.message, true); } finally { if (input) input.disabled = false; busy.style.display = 'none'; }
+    };
+    // 已放好的格子交给服务端跑、出错由 Claude 修；跑的过程中按格子盯住内核里的执行，输出实时显示
+    const runAndFix = async (cl) => {
+      try { await rts.local.ready(); } catch (e) { return toast(e.message, true); }
+      setSt(cl, 'queued');
+      let pending = true, seen = '';
+      (async () => {
+        while (pending && cl.ta.isConnected) {
+          try { const eid = (await api.get(`/api/practice/courses/${enc(cid)}/lessons/${enc(lid)}`)).live[cl.n]; if (eid && eid !== seen) { seen = eid; follow(cl, eid); } } catch { /* 下一轮再看 */ }
+          await new Promise((res) => setTimeout(res, 1500));
+        }
+      })();
+      try {
+        const x = await api.post('/api/practice/lab/write', { course: cid, lesson: lid, step: i, code: cl.ta.value, lab_id: cl.n, run: true });
+        if (x.code !== cl.ta.value) { cl.ta.value = x.code; cl.ed.refresh(); }
+        cl.title.value = x.title;
+        if (x.exec && x.exec !== seen) follow(cl, x.exec);
+        report(x);
+      } catch (e) { setSt(cl, 'failed'); toast(e.message, true); } finally { pending = false; }
     };
     labAdders[i] = (code, title) => api.post('/api/practice/lab', { course: cid, lesson: lid, step: i, title, code }).then((x) => addLab(x, { focus: true }));
     (L.lab || []).filter((x) => x.step === i).forEach((x) => addLab(x));
@@ -484,9 +506,17 @@ async function lessonPage(el, ctx, cid, lid) {
     labPickers[i] = async (code) => {
       const same = labs[i].find((x) => x.ta.value.trim() === code.trim());
       if (same) return same.el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (picking[i]) return;
+      picking[i] = true;
       const prev = picked[i] || [...labs[i]].reverse().find((x) => x.title.value === 'Claude 给的实验');
-      const cl = await write('', prev?.ta.isConnected ? prev : null, null, code);
-      if (cl) picked[i] = cl;
+      try {
+        const target = prev?.ta.isConnected ? prev : null;
+        const x = await api.post('/api/practice/lab/write', { course: cid, lesson: lid, step: i, code, title: 'Claude 给的实验', lab_id: target ? target.n : '' });
+        const cl = target || addLab(x, { focus: true });
+        if (target) { cl.ta.value = x.code; cl.ed.refresh(); cl.el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+        picked[i] = cl;
+        if (auto.checked) await runAndFix(cl);
+      } catch (e) { toast(e.message, true); } finally { picking[i] = false; }
     };
     return h('div.pr-lab', {}, [
       h('div.pr-lab-hd', {}, [h('b', {}, '实验区'), h('span.muted', {}, '想动手验证时，在上面提问框点「写成新实验」或「改实验格」；Claude 先跑通再放上来，代码和结果保存在这一步'),
@@ -495,7 +525,7 @@ async function lessonPage(el, ctx, cid, lid) {
       list, busy,
     ]);
   };
-  const labWriters = [], labPickers = [], picked = [], editBtns = [];
+  const labWriters = [], labPickers = [], picked = [], picking = [], editBtns = [];
   const syncEdit = (i) => {
     const last = labs[i].at(-1);
     if (!editBtns[i]) return;
