@@ -388,16 +388,19 @@ class LabWriteIn(BaseModel):
     course: str
     lesson: str
     step: int = 0
-    ask: str
+    ask: str = ""
     context: str = ""
     lab_id: str = ""
+    code: str = ""
+    title: str = ""
+    run: bool = False
 
 
 LAB_PROMPT = """你在给实践课页面的「实验区」写一个代码格，学员会直接在页面里运行它。
 
 ## 课程上下文（这一步的讲解、课程代码格和最近的输出）
 {context}
-{current}
+
 ## 学员想做的实验
 {ask}
 
@@ -408,32 +411,147 @@ LAB_PROMPT = """你在给实践课页面的「实验区」写一个代码格，�
 - 控制在 1 分钟内跑完；要调大模型用 ss.llm(prompt, system)；不访问外网、不读写课程目录以外的文件。
 - 不要使用任何工具，直接给代码。"""
 
+EDIT_RULES = """## 怎么改
+在现在的代码上改，只输出改动，不要重写整段。每处改动写成：
+<<<<<<< 原
+（现在代码里要换掉的连续几行，逐字照抄，能唯一定位）
+=======
+（换成的新代码）
+>>>>>>> 新
+可以有多处。只有几乎整段都要重写时，才直接给一个完整的 ```python 代码块。
+要改标题就在第一行写「标题：…」，不改不写。别的解释都不要，不要使用任何工具。"""
+
+LAB_EDIT_PROMPT = """你在改实践课页面「实验区」里的一个代码格，学员会直接在页面里运行它。
+
+## 课程上下文（这一步的讲解、课程代码格和最近的输出）
+{context}
+
+## 现在的代码
+```python
+{code}
+```
+上次运行输出：{last}
+
+## 学员要的改动
+{ask}
+
+""" + EDIT_RULES
+
+LAB_FIX_PROMPT = """这个实验格有问题，在现在的代码上修好它，保持原来的意图。
+
+## 现在的代码
+```python
+{code}
+```
+
+## 问题
+{err}
+
+""" + EDIT_RULES
+
+EDIT_RE = re.compile(r"<<<<<<< ?原\n(.*?)\n?=======\n(.*?)\n?>>>>>>> ?新", re.S)
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+LAB_MAX_FIX = 2
+LAB_WAIT = 240
+
+
+class EditMiss(Exception):
+    pass
+
 
 def _split_lab_reply(text: str) -> tuple[str, str]:
     m = re.search(r"```(?:python|py)?\n(.*?)```", text, re.S)
     if not m:
         raise HTTPException(502, "Claude 没给出代码块：" + text[:200])
+    return _reply_title(text), m[1].rstrip() + "\n"
+
+
+def _reply_title(text: str) -> str:
     t = re.search(r"标题[:：]\s*(.+)", text)
-    return (t[1].strip().strip("「」*")[:40] if t else ""), m[1].rstrip() + "\n"
+    return t[1].strip().strip("「」*")[:40] if t else ""
+
+
+def _apply_reply(code: str, text: str) -> tuple[str, str]:
+    edits = EDIT_RE.findall(text)
+    if not edits:
+        return _split_lab_reply(text)
+    for old, new in edits:
+        if code.count(old) != 1:
+            raise EditMiss(f"这段「原」代码在现在的代码里{'找不到' if old not in code else '出现了不止一次'}，没法替换：\n{old[:600]}")
+        code = code.replace(old, new, 1)
+    return _reply_title(text), code
+
+
+def _err_text(outputs: list[dict]) -> str:
+    errs = [o for o in outputs if o.get("type") == "error"]
+    tail = "\n".join(ANSI_RE.sub("", "\n".join(e.get("traceback") or [f"{e.get('ename')}: {e.get('evalue', '')}"])) for e in errs)
+    return "运行报错：\n" + tail[-3000:]
+
+
+def _run_lab(c: dict, course: str, lesson: str, lab_id: str, code: str):
+    RT.touch("local")
+    s, kid = kernel_for(c, "local")
+    ex = K.execute(f"{course}:{lesson}:{lab_id}", code, lambda: K.ws_transport(s, kid), on_activity=lambda: RT.touch("local"))
+    for _ in range(LAB_WAIT * 10):
+        if ex.status not in ("queued", "running"):
+            break
+        threading.Event().wait(0.1)
+    return ex
 
 
 @router.post("/lab/write")
 def lab_write(body: LabWriteIn):
-    """让本机 Claude 按学员的想法写（或改写）一个实验格，写好存进实验区。"""
+    """实验格：Claude 新写一格，或在原代码上只改改动的几行；讨论里 Claude 给的代码原样放进来（带 lab_id 就替换那一格）。
+    run=True 时先在内核里跑，报错把报错交回 Claude 在原代码上修，最多修两轮，跑通再交给页面。"""
+    c = load_course(body.course)
+    lesson_path(c, body.lesson)
     cur = db.row("SELECT * FROM practice_lab WHERE id=? AND course=? AND lesson=?", [body.lab_id, body.course, body.lesson]) if body.lab_id else None
     if body.lab_id and not cur:
         raise HTTPException(404, "没有这个实验格")
-    current = ""
-    if cur:
-        out = db.row("SELECT outputs FROM practice_cells WHERE k=?", [f"{body.course}:{body.lesson}:{body.lab_id}"])
-        last = out["outputs"][:3000] if out else "（还没运行）"
-        current = f"\n## 要改的实验格（现在的代码）\n```python\n{cur['code']}\n```\n上次运行输出：{last}\n"
-    r = agent.run_once(LAB_PROMPT.format(context=body.context[-12000:], current=current, ask=body.ask), module="practice", readonly=True)
-    title, code = _split_lab_reply(r.get("text") or "")
-    if cur:
-        db.execute("UPDATE practice_lab SET code=?, title=? WHERE id=?", [code, title or cur["title"], cur["id"]])
-        return {**{k: cur[k] for k in ("id", "step", "at")}, "title": title or cur["title"], "code": code}
-    return lab_add(LabIn(course=body.course, lesson=body.lesson, step=body.step, title=title or body.ask[:30], code=code))
+    if not body.code and not body.ask.strip():
+        raise HTTPException(400, "先写想做的实验")
+    session, err = "", ""
+    if body.code:
+        title, code = (cur["title"] if cur else body.title.strip()[:80] or "我的实验"), body.code
+    elif cur:
+        out = db.row("SELECT outputs FROM practice_cells WHERE k=?", [f"{body.course}:{body.lesson}:{cur['id']}"])
+        r = agent.run_once(LAB_EDIT_PROMPT.format(context=body.context[-12000:], code=cur["code"], last=out["outputs"][:3000] if out else "（还没运行）",
+                                                  ask=body.ask), module="practice", readonly=True)
+        session = r.get("session") or ""
+        try:
+            title, code = _apply_reply(cur["code"], r.get("text") or "")
+        except EditMiss as e:
+            title, code, err = "", cur["code"], str(e)
+        title = title or cur["title"]
+    else:
+        r = agent.run_once(LAB_PROMPT.format(context=body.context[-12000:], ask=body.ask), module="practice", readonly=True)
+        session = r.get("session") or ""
+        title, code = _split_lab_reply(r.get("text") or "")
+        title = title or body.ask[:30]
+    row = dict(cur) if cur else lab_add(LabIn(course=body.course, lesson=body.lesson, step=body.step, title=title, code=code))
+    ex, fixes = None, 0
+    while body.run or err:
+        if not err:
+            try:
+                ex = _run_lab(c, body.course, body.lesson, row["id"], code)
+            except HTTPException:
+                break
+            if ex.status != "error":
+                break
+            err = _err_text(ex.outputs)
+        if fixes == LAB_MAX_FIX:
+            break
+        fixes += 1
+        r = agent.run_once(LAB_FIX_PROMPT.format(code=code, err=err), module="practice", readonly=True, session=session)
+        session = r.get("session") or session
+        try:
+            t, code = _apply_reply(code, r.get("text") or "")
+            title, err = t or title, ""
+        except (EditMiss, HTTPException) as e:
+            err = str(getattr(e, "detail", e))
+    db.execute("UPDATE practice_lab SET code=?, title=? WHERE id=?", [code, title, row["id"]])
+    return {**{k: row[k] for k in ("id", "step", "at")}, "title": title, "code": code,
+            "exec": ex.id if ex else "", "status": ex.status if ex else "", "fixes": fixes, "miss": err}
 
 
 # ---------- 课程里 ss.llm() 用的本机 Claude ----------

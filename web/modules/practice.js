@@ -440,7 +440,7 @@ async function lessonPage(el, ctx, cid, lid) {
       const { el, cl } = makeCell({ n: x.id, code: x.code, tag: `实验格「${x.title}」`, getWrap, head: [h('span.tag', {}, '实验'), title],
         extra: [h('button.sm.ghost', { title: '删除这个实验格（代码和输出一起删）', onclick: async () => {
           if (!confirm(`删除实验格「${title.value}」？代码和输出都会删掉。`)) return;
-          await api.del(`/api/practice/lab/${x.id}`); el.remove(); labs[i] = labs[i].filter((y) => y !== cl);
+          await api.del(`/api/practice/lab/${x.id}`); el.remove(); labs[i] = labs[i].filter((y) => y !== cl); syncEdit(i);
         } }, '删除')],
         below: h('div.pr-labfix', {}, [fixIn, h('button.sm.ghost', { onclick: () => write(fixIn.value, cl, fixIn) }, '让 Claude 改')]) });
       cl.title = title;
@@ -448,35 +448,60 @@ async function lessonPage(el, ctx, cid, lid) {
       fixIn.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) write(fixIn.value, cl, fixIn); };
       labs[i].push(cl);
       list.append(el);
+      syncEdit(i);
       if (focus) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       if (run) runCell(cl);
       return cl;
     };
     const auto = h('input', { type: 'checkbox', checked: true });
     const busy = h('div.muted', { style: { display: 'none' } });
-    const write = async (ask, target = null, input) => {
+    // 改已有格子时 Claude 只给改动的几行；勾了「写完直接运行」就先在内核里跑，出错由 Claude 在原代码上修好再交回来
+    const write = async (ask, target = null, input = null, code = '') => {
       ask = (ask || '').trim();
-      if (!ask) { input.focus(); return toast('先写想做的实验', true); }
-      input.disabled = true;
-      busy.style.display = ''; busy.textContent = target ? `Claude 正在改「${target.title.value}」…` : 'Claude 正在写实验代码…（本机 Claude，通常半分钟到一分钟）';
+      if (!ask && !code) { input?.focus(); return toast('先写想做的实验', true); }
+      const run = auto.checked;
+      if (run) { try { await rts.local.ready(); } catch (e) { return toast(e.message, true); } }
+      if (input) input.disabled = true;
+      busy.style.display = '';
+      busy.textContent = (code ? '把讨论里的代码放进实验区' : target ? `Claude 正在改「${target.title.value}」（只改需要改的几行）` : 'Claude 正在写实验代码')
+        + (run ? '，先跑一遍，出错会自己修好再放上来…' : '…');
       try {
-        const x = await api.post('/api/practice/lab/write', { course: cid, lesson: lid, step: i, ask, context: stepText(i), lab_id: target ? target.n : '' });
-        input.value = '';
-        if (target) { target.ta.value = x.code; target.ed.refresh(); target.title.value = x.title; target.el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (auto.checked) runCell(target); }
-        else addLab(x, { run: auto.checked, focus: true });
-      } catch (e) { toast(e.message, true); } finally { input.disabled = false; busy.style.display = 'none'; }
+        const x = await api.post('/api/practice/lab/write', { course: cid, lesson: lid, step: i, ask, code, title: 'Claude 给的实验', context: stepText(i), lab_id: target ? target.n : '', run });
+        if (input) input.value = '';
+        const cl = target || addLab(x, { focus: true });
+        if (target) { cl.ta.value = x.code; cl.ed.refresh(); cl.title.value = x.title; cl.el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+        if (x.exec) follow(cl, x.exec);
+        if (x.miss) toast('Claude 的改动没对上原代码，代码没改：' + x.miss.slice(0, 80), true);
+        else if (x.status === 'error') toast(`修了 ${x.fixes} 次还在报错，看格子下面的输出，可以接着让 Claude 改`, true);
+        else if (x.fixes) toast(`第一次运行出错，Claude 已在原代码上修好（${x.fixes} 次）`);
+        return cl;
+      } catch (e) { toast(e.message, true); } finally { if (input) input.disabled = false; busy.style.display = 'none'; }
     };
     labAdders[i] = (code, title) => api.post('/api/practice/lab', { course: cid, lesson: lid, step: i, title, code }).then((x) => addLab(x, { focus: true }));
     (L.lab || []).filter((x) => x.step === i).forEach((x) => addLab(x));
-    labWriters[i] = (ask, input) => write(ask, null, input);
+    labWriters[i] = (ask, input, target = null) => write(ask, target, input);
+    // 讨论里 Claude 给的代码：同一步第二次再放，替换上次放进来的那一格，不再一格格叠上去
+    labPickers[i] = async (code) => {
+      const same = labs[i].find((x) => x.ta.value.trim() === code.trim());
+      if (same) return same.el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const prev = picked[i] || [...labs[i]].reverse().find((x) => x.title.value === 'Claude 给的实验');
+      const cl = await write('', prev?.ta.isConnected ? prev : null, null, code);
+      if (cl) picked[i] = cl;
+    };
     return h('div.pr-lab', {}, [
-      h('div.pr-lab-hd', {}, [h('b', {}, '实验区'), h('span.muted', {}, '想动手验证时，在上面提问框点「写成实验并运行」；代码和结果保存在这一步'),
+      h('div.pr-lab-hd', {}, [h('b', {}, '实验区'), h('span.muted', {}, '想动手验证时，在上面提问框点「写成新实验」或「改实验格」；Claude 先跑通再放上来，代码和结果保存在这一步'),
         h('span.grow'), h('label.muted', { style: { fontSize: '12px' } }, [auto, ' 写完直接运行']),
         h('button.sm.ghost', { onclick: () => labAdders[i]('# 在这里写实验代码，Shift+Enter 运行\n', '我的实验') }, '+ 空白实验格')]),
       list, busy,
     ]);
   };
-  const labWriters = [];
+  const labWriters = [], labPickers = [], picked = [], editBtns = [];
+  const syncEdit = (i) => {
+    const last = labs[i].at(-1);
+    if (!editBtns[i]) return;
+    editBtns[i].style.display = last ? '' : 'none';
+    if (last) editBtns[i].textContent = `改实验格「${last.title.value}」`;
+  };
   // 每一步的提问框：默认问 Claude（回答进这一步的讨论，可追问）；想动手验证再点「写成实验并运行」
   const askBox = (i, getWrap) => {
     const ta = h('textarea', { rows: 2, placeholder: '问 Claude 这一步：哪里没看懂、为什么这样设计…（Enter 发送）' });
@@ -489,7 +514,9 @@ async function lessonPage(el, ctx, cid, lid) {
     ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
     return h('div.pr-askbox', {}, [ta, h('div.row', {}, [
       h('button.sm.primary', { onclick: send }, [ctx.ui.icon('spark'), '问 Claude']),
-      h('button.sm.ghost', { title: '让 Claude 把这个问题写成代码，放进下面的实验区直接运行', onclick: () => labWriters[i](ta.value, ta) }, '写成实验并运行'),
+      editBtns[i] = h('button.sm.ghost', { style: { display: 'none' }, title: '在这一步最新的实验格上改：Claude 只改需要改的几行，跑通再放回来',
+        onclick: () => labWriters[i](ta.value, ta, labs[i].at(-1)) }, '改实验格'),
+      h('button.sm.ghost', { title: '让 Claude 把这个问题写成新的代码格，先跑通再放进下面的实验区', onclick: () => labWriters[i](ta.value, ta) }, '写成新实验'),
       h('span.grow'),
       h('span.pr-stepq', {}, [h('span', {}, '常用：'), ...STEP_ASKS.map(([label, q]) => h('button', { title: q, onclick: () => getWrap()._askNow(q) }, label))])])]);
   };
@@ -513,7 +540,7 @@ async function lessonPage(el, ctx, cid, lid) {
     }
     body.append(askBox(i, () => wrap), labArea(i, () => wrap));
     wrap = annotate(ctx, body, { doc: `practice:${cid}:${lid}:${i}`, title: `${c.title} · ${L.title} · ${s.title}`, link: `#practice/${cid}/${lid}`,
-      source: () => stepText(i), compact: true, codeAction: { label: '放进实验区', onPick: (code) => labAdders[i](code, 'Claude 给的实验') } });
+      source: () => stepText(i), compact: true, codeAction: { label: '放进实验区', onPick: (code) => labPickers[i](code) } });
     main.append(wrap);
   });
 

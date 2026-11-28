@@ -332,6 +332,72 @@ def test_claude_writes_lab_cell_then_rewrites_it_and_lab_runs_dont_count_for_don
     assert not db.row("SELECT 1 FROM practice_lab") and not db.row("SELECT 1 FROM practice_cells")
 
 
+def _fake_runs(monkeypatch, statuses):
+    ran = []
+
+    def run_lab(c, course, lesson, lab_id, code):
+        st = statuses.pop(0)
+        ran.append(code)
+        return SimpleNamespace(id=f"e{len(ran)}", status=st,
+                               outputs=[{"type": "error", "ename": "NameError", "evalue": "name 'B' is not defined",
+                                         "traceback": ["\x1b[31mNameError\x1b[0m: name 'B' is not defined"]}] if st == "error" else [])
+    monkeypatch.setattr(P, "_run_lab", run_lab)
+    return ran
+
+
+def test_edit_applies_only_the_changed_lines_then_runs(client, monkeypatch):
+    big = "".join(f"line{i} = {i}\n" for i in range(200))
+    db.execute("INSERT INTO practice_lab (id, course, lesson, step, title, code, at) VALUES ('xa', 'agent-harness', '00-profiles', 1, '表格', ?, '')", [big])
+    asks = []
+    monkeypatch.setattr(P.agent, "run_once", lambda prompt, **kw: asks.append(prompt) or {"text": "<<<<<<< 原\nline7 = 7\n=======\nline7 = 70\nextra = 1\n>>>>>>> 新\n", "session": "s1"})
+    ran = _fake_runs(monkeypatch, ["done"])
+    y = client.post("/api/practice/lab/write", json={"course": "agent-harness", "lesson": "00-profiles", "ask": "line7 改 70", "lab_id": "xa", "run": True}).json()
+    assert y["code"] == big.replace("line7 = 7\n", "line7 = 70\nextra = 1\n") and y["title"] == "表格"
+    assert (y["status"], y["exec"], y["fixes"]) == ("done", "e1", 0) and ran == [y["code"]]
+    assert "<<<<<<< 原" in asks[0]                                          # 要求只给改动
+    assert db.row("SELECT code FROM practice_lab WHERE id='xa'")["code"] == y["code"]
+
+
+def test_new_lab_that_errors_is_fixed_by_claude_before_it_is_shown(client, monkeypatch):
+    calls = []
+    replies = iter([{"text": "标题：对比\n```python\nprint(B)\n```", "session": "s1"},
+                    {"text": "<<<<<<< 原\nprint(B)\n=======\nB = 4\nprint(B)\n>>>>>>> 新", "session": "s1"}])
+    monkeypatch.setattr(P.agent, "run_once", lambda prompt, **kw: calls.append((prompt, kw.get("session", ""))) or next(replies))
+    ran = _fake_runs(monkeypatch, ["error", "done"])
+    x = client.post("/api/practice/lab/write", json={"course": "agent-harness", "lesson": "00-profiles", "step": 2, "ask": "打印 B", "run": True}).json()
+    assert ran == ["print(B)\n", "B = 4\nprint(B)\n"]
+    assert (x["code"], x["status"], x["fixes"], x["title"]) == ("B = 4\nprint(B)\n", "done", 1, "对比")
+    assert "name 'B' is not defined" in calls[1][0] and "\x1b" not in calls[1][0] and calls[1][1] == "s1"
+    assert [r["code"] for r in db.rows("SELECT code FROM practice_lab")] == ["B = 4\nprint(B)\n"]
+
+
+def test_fixing_gives_up_after_two_rounds_and_keeps_last_code(client, monkeypatch):
+    monkeypatch.setattr(P.agent, "run_once", lambda prompt, **kw: {"text": "```python\nprint(B)\n```"})
+    ran = _fake_runs(monkeypatch, ["error"] * 3)
+    x = client.post("/api/practice/lab/write", json={"course": "agent-harness", "lesson": "00-profiles", "ask": "打印 B", "run": True}).json()
+    assert (len(ran), x["status"], x["fixes"]) == (3, "error", 2)
+
+
+def test_edit_that_misses_the_code_is_retried(client, monkeypatch):
+    db.execute("INSERT INTO practice_lab (id, course, lesson, step, title, code, at) VALUES ('xa', 'agent-harness', '00-profiles', 1, 't', 'a = 1\n', '')")
+    asks = []
+    replies = iter(["<<<<<<< 原\na = 2\n=======\na = 3\n>>>>>>> 新", "<<<<<<< 原\na = 1\n=======\na = 3\n>>>>>>> 新"])
+    monkeypatch.setattr(P.agent, "run_once", lambda prompt, **kw: asks.append(prompt) or {"text": next(replies)})
+    ran = _fake_runs(monkeypatch, ["done"])
+    y = client.post("/api/practice/lab/write", json={"course": "agent-harness", "lesson": "00-profiles", "ask": "改 3", "lab_id": "xa", "run": True}).json()
+    assert ran == ["a = 3\n"] and y["fixes"] == 1 and "a = 2" in asks[1]
+
+
+def test_code_from_discussion_replaces_that_lab_cell_and_is_verified(client, monkeypatch):
+    monkeypatch.setattr(P.agent, "run_once", lambda prompt, **kw: pytest.fail("原样放进来不该再问 Claude"))
+    ran = _fake_runs(monkeypatch, ["done", "done"])
+    base = {"course": "agent-harness", "lesson": "00-profiles", "step": 3, "run": True}
+    x = client.post("/api/practice/lab/write", json={**base, "code": "a = 1\n", "title": "Claude 给的实验"}).json()
+    y = client.post("/api/practice/lab/write", json={**base, "code": "a = 2\n", "lab_id": x["id"]}).json()
+    assert y["id"] == x["id"] and ran == ["a = 1\n", "a = 2\n"]
+    assert [(r["title"], r["code"]) for r in db.rows("SELECT * FROM practice_lab")] == [("Claude 给的实验", "a = 2\n")]
+
+
 def test_lab_write_without_code_block_is_an_error(client, monkeypatch):
     monkeypatch.setattr(P.agent, "run_once", lambda prompt, **kw: {"text": "我觉得不用做实验"})
     r = client.post("/api/practice/lab/write", json={"course": "agent-harness", "lesson": "00-profiles", "ask": "x"})
