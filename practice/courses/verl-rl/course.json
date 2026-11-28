@@ -1,0 +1,12 @@
+{
+  "title": "强化学习后训练：拆开 verl",
+  "topic": "LLM 训练",
+  "summary": "以字节 Seed 的 RL 后训练框架 verl 为主线，用真实 GSM8K 和 Qwen2.5-0.5B-Instruct 逐个拆开：任务与奖励 → 采样 → 优势估计（GAE / GRPO / RLOO / REINFORCE++ / ReMax）→ 策略损失（PPO-clip / 双裁剪 / GSPO / CISPO）→ KL 与熵 → 手写 GRPO 循环 → verl 工程（DataProto、RayPPOTrainer）→ 完整训练与真实日志 → DAPO → Agentic RL → 诊断清单。每个算法先手写、再调 verl 的真实函数对照，所有中间量都上屏。",
+  "level": "进阶",
+  "repo": "https://github.com/verl-project/verl",
+  "ref": "v0.9.1",
+  "runtime": "local",
+  "torch": "2.8.0",
+  "pip": ["verl==0.9.1", "pandas", "pyarrow", "cachetools", "uvicorn", "fastapi"],
+  "know": ["RLHF", "HybridFlow", "GRPO", "PPO", "GAE 广义优势估计", "RLOO", "REINFORCE++", "ReMax", "重要性采样比率", "PPO-clip", "双裁剪 dual-clip", "GSPO", "CISPO", "KL 估计 k1 k2 k3", "熵塌缩", "DAPO", "动态采样", "Agentic RL", "response_mask", "DataProto"]
+}
