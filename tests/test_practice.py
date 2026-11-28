@@ -1,4 +1,5 @@
 """实践 TAB：课程解析、执行输出合并、阿里云按需开关机（假 aliyun / ssh）、看门狗、接口。不联网、不开机。"""
+import ast
 import json
 import time
 from pathlib import Path
@@ -62,7 +63,7 @@ def test_builtin_courses_parse_and_have_cells():
             L = P.parse_lesson(P.lesson_path(c, x["id"]).read_text(encoding="utf-8"))
             codes = [p["code"] for s in L["steps"] for p in s["parts"] if p["type"] == "code"]
             for code in codes:
-                compile(code, f"{cid}/{x['id']}", "exec")   # 课程里的代码至少语法正确
+                compile(code, f"{cid}/{x['id']}", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)   # 课程里的代码至少语法正确（Jupyter 允许顶层 await）
 
 
 def test_apply_merges_streams_updates_displays_and_finishes():
