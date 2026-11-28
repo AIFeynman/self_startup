@@ -109,6 +109,23 @@ def line(series: dict, title: str = "", x: str = "step", y: str = "loss") -> Vie
     return View("line", {"title": title, "x": x, "y": y, "series": [[k, v] for k, v in series.items()]})
 
 
+def sweep(fn, values: list, param: str = "参数", title: str = "", x: str = "x", y: str = "y", start=None) -> View:
+    """拖滑块看一个参数怎么改变曲线（代替 ipywidgets）。对 values 里每个值调一次 fn(值)，返回 {曲线名: [(x, y), ...]}
+    或只一条 [(x, y), ...]；想在图下写一句读数就返回 (曲线, "说明")。全部先算好送到页面，拖动时不再跑内核，所有取值共用一套坐标。"""
+    frames, notes = [], []
+    for v in values:
+        r = fn(v)
+        r, note = r if isinstance(r, tuple) else (r, "")
+        r = r if isinstance(r, dict) else {y: r}
+        frames.append([[k, [[float(a), float(b)] for a, b in pts]] for k, pts in r.items()])
+        notes.append(str(note))
+    pts = [p for f in frames for _, s in f for p in s]
+    rng = [min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts)] if pts else None
+    i = values.index(start) if start in values else len(values) // 2
+    return View("sweep", {"title": title, "param": param, "values": list(values), "frames": frames, "notes": notes,
+                          "x": x, "y": y, "range": rng, "start": i})
+
+
 def trace(steps: list, title: str = "Agent 运行轨迹") -> View:
     """steps: [{role: user|assistant|tool|thought, name?, text}]"""
     return View("trace", {"title": title, "steps": steps})

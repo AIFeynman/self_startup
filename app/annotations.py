@@ -79,6 +79,11 @@ ASK_PROMPT = """材料：《{title}》{link}
 
 用户的问题：{question}"""
 FOLLOW_PROMPT = """（继续讨论同一份材料{quote_ref}）用户追问：{question}"""
+PRACTICE_RULE = """
+这是实践课页面。你给的代码会被放进实验格、在平台的 Jupyter 内核里直接运行，必须能跑通：
+- 展示一律用 ss 库（ss.kv / table / bars / line / heat / compare / code / note），内核里没有 matplotlib、ipywidgets，页面也显示不了 ipywidgets 控件。
+- 想要「拖动参数、看曲线跟着变」用 ss.sweep(fn, values, param="β", x="Δ", y="损失")：fn(值) 返回 {曲线名: [(x, y), ...]}，可以返回 (曲线, "读数说明")。
+- 前面课程格子里的变量可能还在，但别依赖；需要的 import 和数据自己准备，1 分钟内跑完。"""
 DEFAULT_QUESTION = "解释这段：在说什么、为什么重要、有什么容易误解或需要注意的地方。"
 MAX_SOURCE = 60000
 
@@ -269,7 +274,7 @@ def _prompt(a: dict, question: str, source: str) -> str:
     return ASK_PROMPT.format(title=a["title"] or a["doc"], link=f"（平台链接 {a['link']}）" if a["link"] else "",
                              quote_part=quote_part, cut="，太长已截断" if cut else "",
                              source=(source[:MAX_SOURCE] if source else "（没有提供全文，只根据划线和你能查到的资料回答）"),
-                             question=question)
+                             question=question) + (PRACTICE_RULE if a["doc"].startswith("practice:") else "")
 
 
 def _enter(mid: int) -> None:

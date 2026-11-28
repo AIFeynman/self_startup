@@ -436,3 +436,25 @@ def test_course_with_own_torch_gets_its_own_env_and_kernel(monkeypatch, tmp_path
     spec = json.loads((tmp_path / "venv" / "share" / "jupyter" / "kernels" / "ss-verl-rl" / "kernel.json").read_text())
     assert spec["argv"][0] == env_py and "ipykernel_launcher" in spec["argv"]
     assert (RT.kernel_name(own), RT.kernel_name(shared)) == ("ss-verl-rl", "python3")
+
+
+def _ss(monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ss_under_test", P.RT.ASSETS / "ss.py")
+    ss = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ss)
+    shown = []
+    monkeypatch.setattr(ss, "View", lambda kind, data, plain="": shown.append((kind, data)) or SimpleNamespace(kind=kind, data=data))
+    return ss, shown
+
+
+def test_sweep_precomputes_every_value_on_one_shared_scale(monkeypatch):
+    ss, shown = _ss(monkeypatch)
+    ss.sweep(lambda b: ({"loss": [(d, b * d) for d in (0, 1, 2)], "base": [(0, 0), (2, 1)]}, f"斜率 {b}"), [0.5, 1, 4], param="β", x="Δ", y="损失")
+    kind, d = shown[-1]
+    assert kind == "sweep" and d["param"] == "β" and d["values"] == [0.5, 1, 4] and d["start"] == 1
+    assert d["frames"][2] == [["loss", [[0.0, 0.0], [1.0, 4.0], [2.0, 8.0]]], ["base", [[0.0, 0.0], [2.0, 1.0]]]]
+    assert d["range"] == [0.0, 2.0, 0.0, 8.0] and d["notes"] == ["斜率 0.5", "斜率 1", "斜率 4"]   # 所有取值同一套坐标，拖动时看得出变化
+    ss.sweep(lambda b: [(0, b), (1, b)], [1, 2], start=2, y="y")
+    kind, d = shown[-1]
+    assert d["frames"][0] == [["y", [[0.0, 1.0], [1.0, 1.0]]]] and d["start"] == 1 and d["notes"] == ["", ""]

@@ -88,6 +88,10 @@ const CSS = `
 .vz-cmp b { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; } .vz-cmp pre { margin: 0; white-space: pre-wrap; font: 12.5px/1.55 var(--mono); }
 .vz-heat { display: grid; gap: 1px; font-size: 10px; overflow-x: auto; } .vz-heat i { display: block; min-width: 14px; height: 14px; }
 .vz-line svg { width: 100%; height: auto; max-height: 260px; } .vz-line svg text { fill: var(--muted); font-size: 10px; }
+.vz-sweep svg { width: 100%; height: auto; max-height: 260px; } .vz-sweep svg text { fill: var(--muted); font-size: 10px; }
+.vz-sweep-ctl { display: flex; align-items: center; gap: 10px; margin: 2px 0 4px; } .vz-sweep-ctl b { font: 600 13px var(--mono); min-width: 7.5em; }
+.vz-sweep-ctl input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.vz-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; } .vz-sweep .muted { font-size: 12.5px; margin-top: 2px; }
 .vz-line pre { font: 11.5px/1.45 var(--mono); color: var(--muted); max-height: 9em; overflow: auto; margin: 4px 0 0; white-space: pre-wrap; }
 .vz-trace > div { border-left: 3px solid var(--line-2); padding: 3px 10px; margin: 4px 0; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
 .vz-trace .user { border-color: var(--muted); } .vz-trace .thought { border-color: var(--warn); } .vz-trace .tool { border-color: var(--accent); font-family: var(--mono); font-size: 12px; }
@@ -157,6 +161,22 @@ function viz(ctx, d) {
     case 'line':
       return box('vz-line', [lineSvg(ctx, d), d.samples?.length ? h('div.vz-trace', {}, d.samples.map(([s, t]) => h('div.assistant', {}, [h('small', {}, `step ${s}`), t]))) : null,
         d.tail?.length ? h('pre', {}, d.tail.map(ansi).join('\n')) : null]);
+    case 'sweep': {
+      // 参数的每个取值都在内核里先算好，拖滑块只是换一组曲线；坐标范围全程固定，才看得出曲线怎么变
+      const num = (v) => (typeof v === 'number' ? String(+v.toPrecision(4)) : String(v));
+      const val = h('b'), chart = h('div'), legend = h('div.vz-legend'), note = h('div.muted');
+      const slider = h('input', { type: 'range', min: 0, max: d.values.length - 1, step: 1, value: d.start ?? 0, 'aria-label': d.param });
+      const draw = () => {
+        const i = +slider.value, f = d.frames[i];
+        val.textContent = `${d.param} = ${num(d.values[i])}`;
+        chart.replaceChildren(lineSvg(ctx, { x: d.x, y: d.y, series: f, range: d.range }));
+        legend.replaceChildren(...(f.length > 1 ? f.map(([n], k) => h('span', { style: { color: PALETTE[k % 8] } }, '● ' + n)) : []));
+        note.textContent = d.notes?.[i] || '';
+      };
+      slider.oninput = draw;
+      draw();
+      return box('vz-sweep', [h('div.vz-sweep-ctl', {}, [val, slider]), chart, legend, note]);
+    }
     case 'trace':
       return box('vz-trace', d.steps.map((s) => h('div.' + (s.role || 'user'), {}, [h('small', {}, { user: '任务', thought: '决定调用', tool: '工具返回', assistant: '最终答案' }[s.role] || s.role),
         s.name ? h('small', {}, s.name) : null, s.text])));
@@ -174,7 +194,8 @@ function lineSvg(ctx, d) {
   const pts = d.series.flatMap((s) => s[1]);
   if (!pts.length) return ctx.h('div.muted', {}, '等第一批日志…');
   const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-  const x0 = Math.min(...xs), x1 = Math.max(...xs, x0 + 1), y0 = Math.min(...ys), y1 = Math.max(...ys, y0 + 1e-6);
+  const [x0, x1, y0, y1] = d.range ? [d.range[0], Math.max(d.range[1], d.range[0] + 1e-9), d.range[2], Math.max(d.range[3], d.range[2] + 1e-6)]
+    : [Math.min(...xs), Math.max(...xs, Math.min(...xs) + 1), Math.min(...ys), Math.max(...ys, Math.min(...ys) + 1e-6)];
   const X = (x) => L + ((x - x0) / (x1 - x0)) * (W - L - 8), Y = (y) => 8 + (1 - (y - y0) / (y1 - y0)) * (H - B - 8);
   const ticks = [y0, (y0 + y1) / 2, y1];
   const svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${d.y} 曲线">

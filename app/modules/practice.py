@@ -408,6 +408,7 @@ LAB_PROMPT = """你在给实践课页面的「实验区」写一个代码格，�
 - 只输出两部分：第一行「标题：<不超过 20 字>」，然后一个 ```python 代码块，别的都不要。
 - 代码在这门课的同一个 Jupyter 内核里执行：前面格子定义的变量可能还在，但别依赖，需要的 import 和数据自己准备。
 - 结果用 ss 库展示：ss.kv / table / bars / line / compare / code / note，也可以 print。读结果的要点用 ss.note 写一两句。
+- 内核里没有 matplotlib、ipywidgets，页面也显示不了 ipywidgets 控件；想「拖动参数看曲线变化」用 ss.sweep(fn, values, param=..., x=..., y=...)，fn(值) 返回 {{曲线名: [(x, y), ...]}}。
 - 控制在 1 分钟内跑完；要调大模型用 ss.llm(prompt, system)；不访问外网、不读写课程目录以外的文件。
 - 不要使用任何工具，直接给代码。"""
 

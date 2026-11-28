@@ -140,3 +140,10 @@ def test_at_most_three_asks_run_at_once_rest_queue(client, monkeypatch):
     for i in ids:
         assert _wait_answer(client, i)["msgs"][-1]["content"] == "好了"
     assert peak[0] == 3 and annotations.active == 0
+
+
+def test_practice_discussion_knows_the_kernel_and_sliders():
+    a = {"engine_session": "", "quote": "", "prefix": "", "suffix": "", "title": "DPO", "doc": "practice:minimind:10-dpo:1", "link": ""}
+    p = annotations._prompt(a, "写一段能拖动参数看曲线的代码", "讲解")
+    assert "ss.sweep" in p and "matplotlib" in p and "ipywidgets" in p
+    assert "ss.sweep" not in annotations._prompt({**a, "doc": "research:9:synth"}, "问", "材料")
