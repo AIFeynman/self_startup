@@ -202,24 +202,40 @@ def kernel_for(c: dict, kind: str) -> tuple[K.Server, str]:
         return _kernel_for(c, kind)
 
 
+def _sync_local(c: dict) -> list[str]:
+    work = RT.Local().work
+    changed = []
+    for f in [RT.ASSETS / "ss.py", *sorted((c["dir"] / "lib").glob("*.py"))]:
+        dst = work / f.name
+        if not dst.exists() or dst.read_bytes() != f.read_bytes():
+            shutil.copy(f, dst)
+            changed.append(f.stem)
+    return changed
+
+
+def _exec_wait(s: K.Server, kid: str, key: str, code: str):
+    ex = K.execute(key, code, lambda: K.ws_transport(s, kid))
+    for _ in range(600):
+        if ex.status not in ("queued", "running"):
+            break
+        threading.Event().wait(0.1)
+    return ex
+
+
 def _kernel_for(c: dict, kind: str) -> tuple[K.Server, str]:
     s = RT.server(kind)
     if not s:
         raise HTTPException(409, "运行环境没开")
     RT.ensure_course(kind, c)
+    changed = _sync_local(c) if kind == "local" else []
     r = db.row("SELECT kernel FROM practice_kernels WHERE course=? AND kind=?", [c["id"], kind])
     if r and s.kernel_alive(r["kernel"]):
+        if changed:
+            _exec_wait(s, r["kernel"], f"{c['id']}:_reload:0", "import importlib, sys\n" + "".join(
+                f"{m!r} in sys.modules and importlib.reload(sys.modules[{m!r}])\n" for m in changed))
         return s, r["kernel"]
-    if kind == "local":
-        work = RT.Local().work
-        for f in [RT.ASSETS / "ss.py", *sorted((c["dir"] / "lib").glob("*.py"))]:   # 工具库和课程自带模块更新后，新内核拿到最新版
-            shutil.copy(f, work / f.name)
     kid = s.new_kernel()
-    boot = K.execute(f"{c['id']}:_boot:0", BOOT.format(cid=c["id"]), lambda: K.ws_transport(s, kid))
-    for _ in range(600):
-        if boot.status not in ("queued", "running"):
-            break
-        threading.Event().wait(0.1)
+    boot = _exec_wait(s, kid, f"{c['id']}:_boot:0", BOOT.format(cid=c["id"]))
     if boot.status != "done":
         s.shutdown(kid)
         raise HTTPException(500, "内核初始化失败：" + json.dumps(boot.outputs, ensure_ascii=False)[:300])
