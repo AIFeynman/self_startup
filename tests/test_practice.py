@@ -1,6 +1,7 @@
 """实践 TAB：课程解析、执行输出合并、阿里云按需开关机（假 aliyun / ssh）、看门狗、接口。不联网、不开机。"""
 import json
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -409,3 +410,28 @@ def test_run_lab_cell_needs_existing_lab(client, monkeypatch):
     monkeypatch.setattr(P.RT, "touch", lambda kind: None)
     r = client.post("/api/practice/run", json={"course": "agent-harness", "lesson": "00-profiles", "cell": "xdeadbeef", "code": "1"})
     assert r.status_code == 404
+
+
+def test_course_with_own_torch_gets_its_own_env_and_kernel(monkeypatch, tmp_path):
+    monkeypatch.setattr(RT, "ROOT", tmp_path)
+    cmds = []
+
+    def run(cmd, timeout=600, env=None, cwd=None):
+        cmds.append(cmd)
+        if cmd[1] == "venv":
+            (Path(cmd[-1]) / "bin").mkdir(parents=True)
+            (Path(cmd[-1]) / "bin" / "python").write_text("")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(RT, "_run", run)
+    own = {"id": "verl-rl", "torch": "2.8.0", "pip": ["verl==0.9.1"], "dir": tmp_path}
+    shared = {"id": "minimind", "pip": ["transformers==4.57.6"], "dir": tmp_path}
+    loc = RT.Local()
+    loc.install(own, lambda s: None)
+    loc.install(shared, lambda s: None)
+    env_py = str(tmp_path / "envs" / "verl-rl" / "bin" / "python")
+    installs = [c for c in cmds if c[1:3] == ["pip", "install"]]
+    assert installs[0][3:5] == ["--python", env_py] and "torch==2.8.0" in installs[0] and "verl==0.9.1" in installs[0] and "ipykernel" in installs[0]
+    assert installs[1][3:5] == ["--python", loc.py()] and "transformers==4.57.6" in installs[1] and not any(x.startswith("torch") for x in installs[1])
+    spec = json.loads((tmp_path / "venv" / "share" / "jupyter" / "kernels" / "ss-verl-rl" / "kernel.json").read_text())
+    assert spec["argv"][0] == env_py and "ipykernel_launcher" in spec["argv"]
+    assert (RT.kernel_name(own), RT.kernel_name(shared)) == ("ss-verl-rl", "python3")

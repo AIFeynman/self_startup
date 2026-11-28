@@ -124,6 +124,10 @@ def _env_noproxy() -> dict:
 PKG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-\[\],<>=!~ ]*$")
 
 
+def kernel_name(course: dict) -> str:
+    return f"ss-{course['id']}" if course.get("torch") else "python3"
+
+
 def pip_pkgs(course: dict, skip_torch: bool = False) -> list[str]:
     pkgs = [x for x in course.get("pip", []) if not (skip_torch and x.startswith("torch"))]
     bad = [x for x in pkgs if not PKG_RE.match(x)]
@@ -215,13 +219,33 @@ class Local:
         src = course_src(course)
         if src and not (self.work / course["id"]).exists():
             (self.work / course["id"]).symlink_to(src)
+        uv = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
         pkgs = pip_pkgs(course, skip_torch=True)
-        if pkgs:
+        if course.get("torch"):
+            self._own_env(course, pkgs, uv, say)
+        elif pkgs:
             say(f"安装课程依赖：{' '.join(pkgs)}")
-            uv = shutil.which("uv") or str(Path.home() / ".local/bin/uv")
             r = _run([uv, "pip", "install", "--python", self.py(), *pkgs], timeout=1800)
             if r.returncode:
                 raise RuntimeError("装课程依赖失败：" + r.stderr[-400:])
+
+    def _own_env(self, course: dict, pkgs: list[str], uv: str, say) -> None:
+        """依赖和共享环境冲突的课程（如要新版 torch / transformers）用自己的虚拟环境，注册成单独的 Jupyter 内核。"""
+        env = ROOT / "envs" / course["id"]
+        py = env / "bin" / "python"
+        if not py.exists():
+            say(f"创建课程独立环境（torch {course['torch']}，首次几分钟）")
+            r = _run([uv, "venv", "--python", "3.12", str(env)], timeout=600)
+            if r.returncode:
+                raise RuntimeError(r.stderr[-400:])
+        say(f"安装课程依赖：torch=={course['torch']} {' '.join(pkgs)}")
+        r = _run([uv, "pip", "install", "--python", str(py), *BASE_PKGS, f"torch=={course['torch']}", *pkgs], timeout=3600)
+        if r.returncode:
+            raise RuntimeError("装课程依赖失败：" + r.stderr[-400:])
+        spec = self.venv / "share" / "jupyter" / "kernels" / kernel_name(course)
+        spec.mkdir(parents=True, exist_ok=True)
+        (spec / "kernel.json").write_text(json.dumps({"argv": [str(py), "-m", "ipykernel_launcher", "-f", "{connection_file}"],
+                                                      "display_name": course["id"], "language": "python"}, ensure_ascii=False))
 
     def shutdown(self, r: dict, say) -> None:
         pid = r["info"].get("pid")

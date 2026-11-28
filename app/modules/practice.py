@@ -234,7 +234,7 @@ def _kernel_for(c: dict, kind: str) -> tuple[K.Server, str]:
             _exec_wait(s, r["kernel"], f"{c['id']}:_reload:0", "import importlib, sys\n" + "".join(
                 f"{m!r} in sys.modules and importlib.reload(sys.modules[{m!r}])\n" for m in changed))
         return s, r["kernel"]
-    kid = s.new_kernel()
+    kid = s.new_kernel(RT.kernel_name(c) if kind == "local" else "python3")
     boot = _exec_wait(s, kid, f"{c['id']}:_boot:0", BOOT.format(cid=c["id"]))
     if boot.status != "done":
         s.shutdown(kid)

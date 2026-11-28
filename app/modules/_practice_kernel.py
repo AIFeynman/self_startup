@@ -41,8 +41,8 @@ class Server:
         except httpx.HTTPError:
             return False
 
-    def new_kernel(self) -> str:
-        r = httpx.post(self.base + "/api/kernels", headers=self._h(), json={"name": "python3"}, timeout=30, trust_env=False)
+    def new_kernel(self, name: str = "python3") -> str:
+        r = httpx.post(self.base + "/api/kernels", headers=self._h(), json={"name": name}, timeout=30, trust_env=False)
         r.raise_for_status()
         return r.json()["id"]
 
