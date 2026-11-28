@@ -31,11 +31,12 @@ DEFAULTS: dict = {
     # 起后台任务前看机器：1 分钟负载 / CPU 核数超过它、或可用内存低于它（GB）就继续排队
     "job_guard": {"max_load_per_cpu": 0.9, "min_free_mem_gb": 4},
     "engines": {
-        "default": "claude",            # claude / codex
+        # 本机大模型用哪个引擎：codex / claude，另一个做备选。代码里只写档位，models 把档位对应到各自的模型；default = 没写档位时用哪档
+        "default": "codex",
         "claude": {
             # reclaude = 绑定了本机账号的 Claude Code 启动器（参数与 claude 一致），没有就用 claude
             "bin": "reclaude" if shutil.which("reclaude") else "claude",
-            "model": "",
+            "models": {"light": "claude-haiku-5-5", "standard": "claude-sonnet-5-5", "strong": "claude-opus-5-5", "default": "strong"},
             "permission_mode": "acceptEdits",
             "allowed_tools": [
                 "Read", "Glob", "Grep", "Write", "Edit", "WebSearch", "WebFetch",
@@ -43,7 +44,8 @@ DEFAULTS: dict = {
             ],
         },
         # proxy：只给 Codex 用的代理，如 "http://127.0.0.1:12001"；空 = 直连；代理端口没开时自动直连
-        "codex": {"bin": "codex", "model": "", "sandbox": "workspace-write", "proxy": ""},
+        "codex": {"bin": "codex", "sandbox": "workspace-write", "proxy": "",
+                  "models": {"light": "gpt-6-luna", "standard": "gpt-6.1-terra", "strong": "gpt-6.2-sol", "default": "strong"}},
         # 调研引擎：GrokBot 走 codex skill 里的 webhook 脚本；Muse 无 CLI，走「复制 brief → 打开网页版（mode=app 时开桌面 App）→ 粘贴结果」
         # app_data：Grok Bot 桌面版聊天记录目录，回传没到本机时从这里按 request_id 取回答（留空用默认位置）
         "grokbot": {"script": str(Path.home() / ".codex/skills/grokbot-webhook/scripts/grokbot.py"), "app_data": ""},
@@ -51,26 +53,24 @@ DEFAULTS: dict = {
         # selectors（可选）：页面改版时覆盖 input / send / stop / answer 选择器
         "muse": {"mode": "auto", "url": "https://muse.ai", "app": "Muse"},
     },
-    # 按板块指定 Claude 模型（后台任务和对话都生效；空 / 不写 = 用 engines.claude.model）
-    "module_models": {"learn": "claude-sonnet-5-5", "talk": "claude-sonnet-5-5"},
+    # 板块默认档位（后台任务和对话都生效；不写 = 引擎默认档）。light = 抽取、翻译、整理、初判；standard = 精讲、出题、分析；strong = 讨论、综合
+    "module_tiers": {"learn": "standard", "talk": "standard", "vision": "standard"},
     # 语音通话：model / voice 空 = 用 voice_rt 的默认；speech_rate 语速；turn_detection 断句方式
     "voice_rt": {"model": "", "voice": "", "speech_rate": 1.2, "turn_detection": {"type": "smart_turn"},
                  # 工具权限见 voice_tools；单价是百炼帮助中心北京区的 qwen-audio-3.1-realtime-flash，元/百万 token（2026-11-04 查，控制台文本输入显示 3，以账单为准）
                  "permissions": {"claude_code": True, "web_search": True},
                  "price": {"input_text": 1.5, "input_audio": 6, "output_text": 4.5, "output_audio": 12}},
-    # 按任务难度分档（比板块设置优先）：light = 抽取、翻译、整理、初判；standard = 精讲、出题、调整计划。哪类任务用哪档见 learn.task_tiers
-    "model_tiers": {"light": "claude-haiku-5-5", "standard": "claude-sonnet-5-5"},
-    # 开源雷达批量标注引擎：deepseek（默认，DeepSeek v4 flash API，全库约 1 小时 / $6）或 haiku（订阅 CLI，不另付费，约 6-9 小时）
+    # 开源雷达批量标注引擎：deepseek（默认，DeepSeek v4 flash API，全库约 1 小时 / $6）或 local（本机引擎的 light 档，订阅不另付费，约 6-9 小时）
     "oss": {"label_engine": "deepseek"},
-    # 论文脉络的标注 / 脉络生成用哪个模型：haiku = 本机 Claude Code 登录（model_tiers.light）；deepseek = 官方 API
-    # X 长文库每日定时抓取开关；判相关和打分走 paper.llm_engine（默认本机 haiku），大批量回捞时用环境变量 PAPER_LLM_ENGINE=deepseek
+    # 论文脉络的标注 / 脉络生成用哪个模型：local = 本机引擎的 light 档（engines.default）；deepseek = 官方 API
+    # X 长文库每日定时抓取开关；判相关和打分走 paper.llm_engine（默认 local），大批量回捞时用环境变量 PAPER_LLM_ENGINE=deepseek
     "xart": {"daily": True},
-    # 吸收：向量用本机 Embedding 模型，embed_python 是装了 torch / transformers 的解释器；strong_model 用来定选题范围、定问题、复核矛盾、写现状
+    # 吸收：向量用本机 Embedding 模型，embed_python 是装了 torch / transformers 的解释器；strong_model 是定选题范围、定问题、复核矛盾、写现状用的档位
     "absorb": {"embed_python": "/Users/libiao/project/test_feynman/learn_evolve-work-agent-design/.venv/bin/python",
-               "embed_model": "Qwen/Qwen3-Embedding-0.6B", "strong_model": "claude-opus-5-5",
+               "embed_model": "Qwen/Qwen3-Embedding-0.6B", "strong_model": "strong",
                # HN 吸收：每天定时跑一次最近 hn_days 天（到昨天为止，UTC），只留最近 hn_keep 次的结果目录
                "hn_daily": True, "hn_days": 7, "hn_keep": 40},
-    "paper": {"llm_engine": "haiku", "feed_ingest": True, "maintain_days": 7},
+    "paper": {"llm_engine": "local", "feed_ingest": True, "maintain_days": 7},
     # 理财：信号变化 / 每日汇总提醒（行情只在页面上手动刷新，刷新后才检查）；target = 一年收益目标；
     # proxy = 实时报价 WebSocket 走的代理（如 "http://127.0.0.1:12000"），空 = 按进程环境变量
     "wealth": {"alerts": True, "target": 0.10, "summary_time": "16:30", "proxy": ""},
@@ -221,7 +221,7 @@ DEFAULTS: dict = {
         "paper_skill": str(Path.home() / ".codex/skills/paper-library/SKILL.md"),
         "github_skill": str(Path.home() / ".codex/skills/github-code-walkthrough/SKILL.md"),
         "output_dir": str(DATA_DIR / "learn"),
-        # 学习板块各类后台任务用哪一档模型（见 model_tiers）；没写的任务用 module_models.learn
+        # 学习板块各类后台任务用哪一档模型；没写的任务用 module_tiers.learn
         # course 解析课表 / material 课件与字幕整理成素材包 / grade 批改简答题；chapter 章节精讲、adapt 调整计划等走默认
         "task_tiers": {"course": "light", "material": "light", "grade": "light", "book": "light"},
     },

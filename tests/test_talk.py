@@ -363,6 +363,7 @@ def test_warm_process_only_serves_the_same_command(monkeypatch):
         def close(self): self.sent = self.getvalue()
 
     monkeypatch.setattr(agent, "available", lambda e: True)
+    monkeypatch.setattr(agent, "default_engine", lambda: "claude")      # 预热只给 Claude（Codex 没有 stdin 流式输入）
     monkeypatch.setattr(agent.subprocess, "Popen", lambda *a, **k: Fake())
     monkeypatch.setattr(agent, "_warm", {})
     agent.warm_up(system="s", session="a", model="m")

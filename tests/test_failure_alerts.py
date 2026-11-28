@@ -104,7 +104,7 @@ def test_people_channel_with_nothing_fetched_alerts(monkeypatch):
     monkeypatch.setattr(_people, "people", lambda: [])
     monkeypatch.setattr(_people, "backfill", lambda runner, model: [])
     monkeypatch.setattr(_people, "summarize_and_notify", lambda: None)
-    monkeypatch.setattr(_people, "_haiku_runner", lambda: (None, ""))
+    monkeypatch.setattr(_people, "_local_runner", lambda: (None, ""))
     _people.run(["blog", "news"])
     row = _alerts("people")[-1]
     assert row["title"].startswith("名人发声抓取失败：博客") and "新闻" not in row["title"]

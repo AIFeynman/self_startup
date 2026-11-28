@@ -145,7 +145,7 @@ CFG_DEFAULTS = {
     "gist_per_type": 10,          # 每个分类前多少条
     "gist_max": 150,              # 每次最多生成几条（排序前列优先，其余往后补）
     "gist_model": "deepseek-v4-flash",
-    "local_model": "claude-haiku-5-5",   # 本机 Claude Code 的小模型：中文一句话、X 事件聚合这类低强度活
+    "local_model": "light",   # 本机引擎的档位：中文一句话、X 事件聚合这类低强度活
     "hn_digest_enabled": True,    # 刷新 HN 后读评论区提炼（链接 / 技术产品 / 观点 / 经验），进「HN 精读」
     "hn_digest_top": 30,          # 每次最多提炼几帖（按分数从高到低，已提炼且评论没明显变多的跳过）
     "hn_digest_min_comments": 30, # 评论少于这个数的帖子不提炼
@@ -745,10 +745,10 @@ def _patch_extra(item_id: str, patch: dict) -> None:
     db.execute("UPDATE feed_items SET extra=? WHERE id=?", [json.dumps(ex, ensure_ascii=False), item_id])
 
 
-def _haiku(prompt: str, system: str = "", model: str = "") -> dict:
-    r = agent.run_once(prompt, module="feed", engine="claude", system=system, model=model, readonly=True, fallback=False)
+def _local(prompt: str, system: str = "", model: str = "") -> dict:
+    r = agent.run_once(prompt, module="feed", system=system, model=model, readonly=True, fallback=False)
     if not (r.get("text") or "").strip():
-        raise RuntimeError((r.get("log") or "本机 Claude 没有返回内容")[-200:])
+        raise RuntimeError((r.get("log") or "本机模型没有返回内容")[-200:])
     return r
 
 
@@ -765,7 +765,7 @@ def run_gists() -> dict:
         todo = [x for x in todo if (x["extra"].get("repo") or "") not in radar]
         if not todo:
             return {"count": 0, "errors": []}
-        got, errors = gist.generate(todo, run=_haiku, model=str(cfg("local_model")))
+        got, errors = gist.generate(todo, run=_local, model=str(cfg("local_model")))
         for it in todo:
             if it["id"] in got:
                 row = db.row("SELECT extra FROM feed_items WHERE id=?", [it["id"]])
@@ -778,10 +778,10 @@ def run_gists() -> dict:
 
 
 def run_events() -> dict:
-    """把 X 上说同一件事的推文归成事件（haiku），写回 extra.event / event_title；列表里每个事件只出一条，见 _feed_cluster.collapse。"""
+    """把 X 上说同一件事的推文归成事件（本机 light 档），写回 extra.event / event_title；列表里每个事件只出一条，见 _feed_cluster.collapse。"""
     try:
         xs = [x for x in ranked(type_="discussion", stale_ok=True, events=False) if x["source"] == "twitter"][:cluster.BATCH_MAX]
-        groups = cluster.group(xs, run=_haiku, model=str(cfg("local_model")))
+        groups = cluster.group(xs, run=_local, model=str(cfg("local_model")))
         member = {i: g for g in groups for i in g["ids"]}
         for x in xs:
             g = member.get(x["id"])
@@ -1468,7 +1468,7 @@ def _vote_log() -> list[dict]:
 
 
 def run_profile() -> dict:
-    """调本地 Claude（Sonnet，model_tiers.standard）提炼一版偏好并存下来。不回退 Codex，模型不对宁可这周不更新。"""
+    """调本机引擎的 standard 档提炼一版偏好并存下来。不回退备选引擎，模型不对宁可这周不更新。"""
     from . import plan
     if not _profile_lock.acquire(blocking=False):
         raise RuntimeError("正在提炼，稍等一下")
@@ -1479,13 +1479,12 @@ def run_profile() -> dict:
             raise ValueError(f"样本不够：至少要 {prof.MIN_LIKED} 条喜欢、{prof.MIN_DISLIKED} 条不喜欢，"
                              f"现在 {len(sample['liked'])} / {len(sample['disliked'])}")
         interests = list(cfg("interests") or [])
-        model = agent.tier_model("standard")
-        r = agent.run_once(prof.prompt(sample, interests), module="feed", engine="claude", fallback=False, readonly=True, model=model)
+        r = agent.run_once(prof.prompt(sample, interests), module="feed", fallback=False, readonly=True, model="standard")
         raw = plan.extract_json(r["text"])
         data = prof.normalize(raw, sample, interests) if isinstance(raw, dict) else {}
         if not data.get("summary"):
             raise RuntimeError("模型没有返回可用的结果：" + (r["text"] or r["log"] or "")[:200])
-        db.insert("feed_profiles", {"created_at": db.now(), "model": model, "n_liked": len(sample["liked"]),
+        db.insert("feed_profiles", {"created_at": db.now(), "model": agent.model_for("standard", r.get("engine") or ""), "n_liked": len(sample["liked"]),
                                     "n_disliked": len(sample["disliked"]), "data": json.dumps(data, ensure_ascii=False)})
         _profile_state["error"] = ""
         return _latest_profile()

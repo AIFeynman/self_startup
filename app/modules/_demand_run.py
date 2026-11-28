@@ -11,14 +11,13 @@ import json
 import os
 import re
 import sqlite3
-import subprocess
 import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
-from .. import agent, settings, usage
+from .. import agent, settings
 from ..db import DATA_DIR, DB_PATH
 
 BASE = DATA_DIR / "demand"
@@ -138,7 +137,7 @@ def collect() -> dict[str, dict]:
 
 
 def models() -> tuple[str, str]:
-    return agent.tier_model("light") or "claude-haiku-5-5", settings.get("absorb.strong_model") or "claude-opus-5-5"
+    return "light", settings.get("absorb.strong_model") or "strong"
 
 
 class Ctx:
@@ -150,16 +149,12 @@ class Ctx:
         self.lock = threading.Lock()
 
     def call(self, model: str, system: str, user: str, web: bool = False):
-        cmd = [settings.get("engines.claude.bin", "claude"), "-p", "--model", model, "--output-format", "json", "--tools", "WebSearch" if web else "",
-               *(["--allowedTools", "WebSearch"] if web else []), "--system-prompt", system, "--settings", json.dumps({"disableAllHooks": True})]
         for _ in range(3):
             try:
-                p = subprocess.run(cmd, input=user, capture_output=True, text=True, timeout=900, env=agent.clean_env(), cwd=str(BASE))
-                j = json.loads(p.stdout)
-                usage.record("demand", usage.from_claude(j), engine="claude")
+                text, cost = agent.complete(system, user, model=model, module="demand", web=web, cwd=str(BASE))
                 with self.lock:
-                    self.cost += float(j.get("total_cost_usd") or 0)
-                return json.loads(re.search(r"\{.*\}", (j.get("result") or "").strip(), re.S).group(0))
+                    self.cost += cost
+                return json.loads(re.search(r"\{.*\}", text.strip(), re.S).group(0))
             except Exception:  # noqa: BLE001
                 continue
         with self.lock:

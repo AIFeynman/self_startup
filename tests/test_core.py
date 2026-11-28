@@ -253,10 +253,10 @@ def test_runs_inside_platform_dir_do_not_see_platform_repo(tmp_path):
     assert "GIT_CEILING_DIRECTORIES" not in agent._child_env("claude", str(db.ROOT))
 
 
-def test_chat_on_default_engine_uses_module_model(client, monkeypatch):
+def test_chat_on_default_engine_uses_module_tier(client, monkeypatch):
     from app import agent, settings
     real = settings.get
-    monkeypatch.setattr(settings, "get", lambda k, d=None: {"vision": "claude-sonnet-5-5"} if k == "module_models" else real(k, d))
+    monkeypatch.setattr(settings, "get", lambda k, d=None: {"vision": "standard"} if k == "module_tiers" else real(k, d))
     seen = []
 
     def fake_stream(prompt, **kw):
@@ -265,7 +265,7 @@ def test_chat_on_default_engine_uses_module_model(client, monkeypatch):
 
     monkeypatch.setattr(agent, "run_stream", fake_stream)
     client.post("/api/chat/vision", json={"message": "你是哪个模型", "ref": "vision:overview"}).text
-    assert seen[-1]["model"] == "claude-sonnet-5-5"
+    assert seen[-1]["model"] == "standard"
 
 
 def test_readonly_claude_runs_skip_user_hooks():

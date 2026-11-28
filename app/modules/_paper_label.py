@@ -1,7 +1,7 @@
 """论文脉络库的标注（设计稿 §4）：模型一次标 25 篇，Jev 只判近 6 个月论文是不是水文。
 
-- 模型看 settings 的 paper.llm_engine：默认 haiku = 本机 Claude Code 登录（engines.claude.bin + model_tiers.light），
-  去掉 ANTHROPIC_BASE_URL 等网关变量，返回的 modelUsage 不是 firstParty 就报错，不退回别的网关；deepseek = 官方 API。
+- 模型看 settings 的 paper.llm_engine：默认 local = 本机引擎（engines.default：Codex 或 Claude Code 登录）的 light 档，
+  Claude 只认本机登录（不是 firstParty 就报错）；deepseek = 官方 API。
 
 - 输入：标题、年份、发表处、摘要（没有摘要用 S2 的 TLDR），加上它的库内参考文献（按被引取前 15 篇，编号 r0..）。
 - 输出（JSON Lines）：类型 k、主方向 d、副方向 d2、problem / method / bench / base 标签、中文一句话 s、
@@ -15,7 +15,6 @@ import json
 import logging
 import os
 import re
-import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
@@ -24,8 +23,7 @@ from pathlib import Path
 
 import httpx
 
-from .. import db, settings, usage
-from ..agent import GATEWAY_ENV
+from .. import agent, db, settings, usage
 from . import _paper_collect as col
 from ._feed_judge import API as JEV_API, MODEL as JEV_MODEL
 from ._oss_label import DEEPSEEK_MODEL
@@ -34,7 +32,7 @@ log = logging.getLogger(__name__)
 
 TAXONOMY_PATH = Path(__file__).with_name("paper_taxonomy.json")
 BATCH, REFS_SHOWN = 25, 15
-PARALLEL = {"deepseek": 8, "haiku": 4}
+PARALLEL = {"deepseek": 8, "local": 4}
 JEV_BATCH = 20
 TIMEOUT = 600
 
@@ -88,39 +86,27 @@ def tax_text() -> str:
 
 def engine() -> str:
     """PAPER_LLM_ENGINE 环境变量优先（全量脚本另开一个进程用别的模型从队尾并行标）。"""
-    return os.environ.get("PAPER_LLM_ENGINE") or str(settings.get("paper.llm_engine", "haiku") or "haiku")
+    return os.environ.get("PAPER_LLM_ENGINE") or str(settings.get("paper.llm_engine", "local") or "local")
 
 
 def chat(system: str, user: str, max_tokens: int = 16000, json_mode: bool = False, module: str = "paper") -> tuple[str, float]:
-    """→ (内容, 美元)。按 paper.llm_engine 走本机 Claude Code（默认）或 DeepSeek；用量按 module 记进 llm_usage。"""
-    return (_deepseek if engine() == "deepseek" else _claude)(system, user, max_tokens, json_mode, module=module)
+    """→ (内容, 美元)。按 paper.llm_engine 走本机引擎（默认）或 DeepSeek；用量按 module 记进 llm_usage。"""
+    return (_deepseek if engine() == "deepseek" else _local)(system, user, max_tokens, json_mode, module=module)
 
 
-def _claude(system: str, user: str, max_tokens: int, json_mode: bool, module: str = "paper") -> tuple[str, float]:
-    """本机 Claude Code 登录跑 light 档模型（Haiku）；美元是 CLI 报的等价价，订阅不按次付费。"""
-    model = str((settings.get("model_tiers", {}) or {}).get("light") or "claude-haiku-5-5")
-    cmd = [(settings.get("engines.claude", {}) or {}).get("bin", "claude"), "-p", "--model", model,
-           "--output-format", "json", "--tools", "", "--system-prompt", system, "--settings", json.dumps({"disableAllHooks": True})]
-    env = {k: v for k, v in os.environ.items() if k not in GATEWAY_ENV}
-    for i in range(2):                                   # 偶发的空输出 / 非零退出重试一次，仍失败就报错
-        p = subprocess.run(cmd, input=user, capture_output=True, text=True, timeout=TIMEOUT, env=env)
+def _local(system: str, user: str, max_tokens: int, json_mode: bool, module: str = "paper") -> tuple[str, float]:
+    """本机引擎（engines.default）的 light 档；偶发的空输出 / 失败重试一次，仍失败就报错。"""
+    for i in range(2):
         try:
-            j = json.loads(p.stdout)
+            text, cost = agent.complete(system, user, model="light", module=module, timeout=TIMEOUT)
             break
-        except ValueError:
+        except RuntimeError:
             if i == 1:
-                raise RuntimeError(f"Claude Code 调用失败：{(p.stdout + p.stderr)[-300:] or '空输出'}") from None
+                raise
             time.sleep(5)
-    bad = {m: u.get("provider") for m, u in (j.get("modelUsage") or {}).items() if u.get("provider") != "firstParty"}
-    if bad or not j.get("modelUsage"):
-        raise RuntimeError(f"Claude 调用没有走本机登录（provider={bad or '缺失'}），已停止")
-    usage.record(module, usage.from_claude(j), engine="claude")
-    if j.get("is_error"):
-        raise RuntimeError(f"Claude Code 返回错误：{str(j.get('result'))[:300]}")
-    text = j.get("result") or ""
     if json_mode:                                        # CLI 没有 JSON 模式，去掉可能的代码块
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
-    return text, float(j.get("total_cost_usd") or 0)
+    return text, cost
 
 
 def _deepseek(system: str, user: str, max_tokens: int, json_mode: bool, module: str = "paper") -> tuple[str, float]:

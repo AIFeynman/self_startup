@@ -670,7 +670,7 @@ def test_gist_pick_and_generate(monkeypatch):
     calls = []
     many = [_it(f"i{n}", f"T{n}") for n in range(60)]
     got, errs = g.generate(many, run=_gist_runner(calls))
-    assert calls == [(25, "claude-haiku-5-5"), (25, "claude-haiku-5-5"), (10, "claude-haiku-5-5")] and len(got) == 60 and got["i3"] == "中文概括i3" and "bogus" not in got and not errs
+    assert calls == [(25, "light"), (25, "light"), (10, "light")] and len(got) == 60 and got["i3"] == "中文概括i3" and "bogus" not in got and not errs
     assert g.fit("短句") == "短句"
     long = "有文章称 Anthropic 官方 Claude Code 的 VS Code 扩展在 Cursor 上含恶意代码，会创建后门并上传本地文件，影响大量开发者的机器安全与凭据，社区正在讨论如何排查与清理受影响的安装"
     assert g.fit(long).endswith("…") and len(g.fit(long)) <= g.MAX_CHARS + 1 and "，会创建" not in g.fit(long)[-6:]
@@ -953,8 +953,8 @@ def test_profile_api_runs_applies_and_stays_append_only(client, monkeypatch):
     assert not calls
     _seed_votes(client)
     v = client.post("/api/feed/profile/run").json()
-    assert calls[0][1]["fallback"] is False and calls[0][1]["engine"] == "claude" and calls[0][1]["readonly"] is True
-    assert calls[0][1]["model"] == "claude-sonnet-5-5"
+    assert calls[0][1]["fallback"] is False and "engine" not in calls[0][1] and calls[0][1]["readonly"] is True   # 引擎跟开关
+    assert calls[0][1]["model"] == "standard"
     assert "benchmark post 0" in calls[0][0]
     assert v["profile"]["boost"] == ["benchmark"] and v["version_count"] == 1
     assert v["weeks"][-1]["likes"] == 5 and v["weeks"][-1]["dislikes"] == 3 and v["weeks"][-1]["versions"]

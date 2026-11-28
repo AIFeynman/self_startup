@@ -70,7 +70,7 @@ def _parse_rows(text: str) -> list:
     return (json.loads(m.group(0)).get("items") or []) if m else []
 
 
-def generate(items: list[dict], *, run, model: str = "claude-haiku-5-5") -> tuple[dict[str, str], list[str]]:
+def generate(items: list[dict], *, run, model: str = "light") -> tuple[dict[str, str], list[str]]:
     """items → ({id: gist}, errors)。run(prompt, system=, model=) → {"text": ...}（本机 Claude Code，见 agent.run_once）；
     按 BATCH 分批，一批失败不影响其它批。"""
     out, errors = {}, []

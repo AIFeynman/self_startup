@@ -48,7 +48,8 @@ def slow_mcp() -> dict:
     if not enabled("web_search"):
         return {}
     root = str(Path(__file__).resolve().parent.parent)
-    return {"voice_search": {"command": sys.executable, "args": ["-m", "app.voice_search_mcp"], "env": {"PYTHONPATH": root}}}
+    return {"voice_search": {"command": sys.executable, "args": ["-m", "app.voice_search_mcp"], "env": {"PYTHONPATH": root},
+                             "env_vars": ["DEEPSEEK_API_KEY", "DEEPSEEK_API_BASE"]}}   # Codex 默认不把环境变量给 MCP 服务，按名字透传
 
 
 def listing() -> list[dict]:

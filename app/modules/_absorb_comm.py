@@ -43,7 +43,7 @@ class CRun(ar.Run):
         self.source, self.topic, self.stage, self.jev_min = source, NAMES[source], "digest", jev_min
         self.dir = BASE / (source + (f"_jev{jev_min}_v2" if jev_min else ""))
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.light = agent.tier_model("light") or "claude-haiku-5-5"
+        self.light = "light"
         self.cost, self.secs, self.fails = {}, {}, {}
         import threading
         self.lock = threading.Lock()

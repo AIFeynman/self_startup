@@ -446,7 +446,7 @@ class Call:
         engine_session = self._pick_up()
         ctx, dirs = chat._context("talk", "")
         self.thinker = Thinker(self.loop, self._on_slow, system=agent.build_system("talk", ctx), dirs=dirs,
-                               model=agent.module_model("talk"), mcp=voice_tools.slow_mcp(), session=engine_session, history=lambda: "\n".join(self.recent),
+                               model=agent.module_tier("talk"), mcp=voice_tools.slow_mcp(), session=engine_session, history=lambda: "\n".join(self.recent),
                                on_session=self._on_slow_session)
         chat.active += 1  # 自动重启要等通话结束
         tasks = []

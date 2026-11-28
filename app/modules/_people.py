@@ -503,7 +503,7 @@ def _rows_for_model(items: list[dict]) -> list[dict]:
             for it in items]
 
 
-def voice_filter(items: list[dict], run, model: str = "claude-haiku-5-5", retry_wait: float = 5) -> tuple[list[dict], list[str], list[str]]:
+def voice_filter(items: list[dict], run, model: str = "light", retry_wait: float = 5) -> tuple[list[dict], list[str], list[str]]:
     """返回 (本人发声的条目, 判为不是的 id, 错误)。一批仍失败的这轮不收（还在回看窗口里，下一轮会重新抓、重新判断）。"""
     keep, rejected, errs = [], [], []
     for i in range(0, len(items), VOICE_BATCH):
@@ -538,7 +538,7 @@ def _recent_news() -> list[dict]:
     return [{"id": r["id"], "title": r["title"], "gist": json.loads(r["extra"] or "{}").get("gist", "")} for r in reversed(rows)]
 
 
-def news_triage(items: list[dict], run, model: str = "claude-haiku-5-5", retry_wait: float = 5) -> tuple[list[dict], list[str], list[str]]:
+def news_triage(items: list[dict], run, model: str = "light", retry_wait: float = 5) -> tuple[list[dict], list[str], list[str]]:
     """返回 (留下的新闻, 不收的 id, 错误)。一批失败的这轮不收也不记拒绝，下一轮重判。"""
     items = sorted(items, key=lambda it: it["date"] or "")
     recent = _recent_news()
@@ -574,7 +574,7 @@ VALUE_MIN = 0.35
 X_PER_PERSON_DAY = 3
 
 
-def annotate(items: list[dict], run, model: str = "claude-haiku-5-5", retry_wait: float = 5) -> tuple[dict[str, str], list[str]]:
+def annotate(items: list[dict], run, model: str = "light", retry_wait: float = 5) -> tuple[dict[str, str], list[str]]:
     """返回 ({id: 中文一句话}, 错误)。失败的批次这轮不写，之后补写。"""
     gists, errs = {}, []
     for i in range(0, len(items), VOICE_BATCH):
@@ -670,9 +670,9 @@ def backfill(run, model: str) -> list[str]:
     return errs
 
 
-def _haiku_runner():
-    from .feed import _haiku, cfg
-    return _haiku, str(cfg("local_model"))
+def _local_runner():
+    from .feed import _local, cfg
+    return _local, str(cfg("local_model"))
 
 
 FETCHERS = {"x": fetch_x, "blog": fetch_blog, "youtube": fetch_youtube, "podcast": fetch_podcast, "paper": fetch_paper,
@@ -742,7 +742,7 @@ def run(channels: list[str] | None = None, judge=None) -> dict:
             seen = {r["id"] for r in db.rows(f"SELECT id FROM people_items WHERE id IN ({marks})", ids)}
             rejected = {r["id"] for r in db.rows(f"SELECT id FROM people_rejected WHERE id IN ({marks})", ids)}
             fresh = [it for it in items if it["id"] not in seen | rejected]
-            runner, model = judge or _haiku_runner()
+            runner, model = judge or _local_runner()
             kept, rejected_now, verrs = voice_filter(fresh, runner, model)
             if ch == "news" and kept:
                 kept, dropped, nerrs = news_triage(kept, runner, model)
@@ -756,7 +756,7 @@ def run(channels: list[str] | None = None, judge=None) -> dict:
             stored = {r["id"] for r in db.rows(f"SELECT id FROM people_items WHERE id IN ({','.join('?' * len(items))})",
                                                [it["id"] for it in items])}
             fresh = [it for it in items if it["id"] not in stored]
-            runner, model = judge or _haiku_runner()
+            runner, model = judge or _local_runner()
             gists, gerrs = annotate(fresh, runner, model)
             scores, jerrs = screen(fresh)
             low = low_ids(fresh, scores, _x_taken_today() if ch == "x" else None)
@@ -777,7 +777,7 @@ def run(channels: list[str] | None = None, judge=None) -> dict:
     notify.failures("people", "名人发声抓取", {ch: "；".join(r["errors"]) if not r["count"] and r["errors"] else "" for ch, r in results.items()},
                     link="#feed/people", names={ch: n for ch, (n, _) in CHANNELS.items()})
     db.execute("DELETE FROM people_rejected WHERE at < ?", [(datetime.now() - timedelta(days=14)).isoformat(timespec="seconds")])
-    runner, model = judge or _haiku_runner()
+    runner, model = judge or _local_runner()
     for e in backfill(runner, model):
         log.warning("people backfill: %s", e)
     summarize_and_notify()

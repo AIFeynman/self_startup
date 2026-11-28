@@ -76,13 +76,13 @@ def submit(module: str, prompt: str, *, ref: str = "", engine: str = "", system:
            session: str = "", tier: str = "") -> int:
     """提交后台 Agent 任务，返回 job id。完成后调用 modules.<module>.on_job_done(job)，
     有 chat_session_id 时再把结果回帖到那个对话（对话里让 Agent 提交的任务，见 chat.link_jobs）。
-    tier：任务难度档（light / standard，见设置 model_tiers），定下这个任务用哪个 Claude 模型；空 = 板块默认。"""
-    engine = engine or settings.get("engines.default", "claude")
+    tier：任务档位（light / standard / strong），按实际用的引擎换成模型（engines.<引擎>.models）；空 = 板块默认档。"""
+    engine = engine or agent.default_engine()
     prompt = prompt.rstrip() + "\n\n" + RESOURCE_RULE + "\n\n" + agent.FETCH_RULE
     jid = db.insert("jobs", {"module": module, "ref": ref, "engine": engine, "prompt": prompt,
                              "status": "queued", "created_at": db.now(), "chat_session_id": chat_session_id, "cwd": cwd or "",
                              "system": system, "add_dirs": json.dumps([*(add_dirs or []), str(kb.KB_DIR)]), "session_in": session,
-                             "model": agent.tier_model(tier, engine)})
+                             "model": tier})
     kick()
     return jid
 
@@ -177,7 +177,7 @@ def _run(jid: int, module: str, prompt: str, engine: str, system: str, cwd, add_
     try:
         for ev in agent.run_stream(prompt, engine=engine, system=system, session=session_in, cwd=cwd, add_dirs=add_dirs,
                                    fallback=not session_in, on_proc=_on_proc(jid),
-                                   model=model or agent.module_model(module, engine)):
+                                   model=model or agent.module_tier(module)):
             if jid in _paused:
                 break
             if ev["type"] == "session":

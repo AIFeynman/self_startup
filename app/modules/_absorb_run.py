@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import collections
-import glob
 import json
 import os
 import random
@@ -26,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import agent, settings, usage
+from .. import agent, settings
 from ..db import DATA_DIR, DB_PATH, ROOT
 
 BASE = DATA_DIR / "absorb"
@@ -128,7 +127,7 @@ def slug(topic: str, start: str, end: str) -> str:
 
 
 def _models() -> tuple[str, str]:
-    return agent.tier_model("light") or "claude-haiku-5-5", settings.get("absorb.strong_model") or "claude-opus-5-5"
+    return "light", settings.get("absorb.strong_model") or "strong"
 
 
 def _ro() -> sqlite3.Connection:
@@ -176,16 +175,12 @@ class Run:
                                   "cost": cost, "secs": secs, "fails": fails, "updated": time.time(), **kw})
 
     def call(self, model: str, system: str, user: str):
-        cmd = [settings.get("engines.claude.bin", "claude"), "-p", "--model", model, "--output-format", "json", "--tools", "",
-               "--system-prompt", system, "--settings", json.dumps({"disableAllHooks": True})]
         for _ in range(3):
             try:
-                p = subprocess.run(cmd, input=user, capture_output=True, text=True, timeout=900, env=agent.clean_env(), cwd=str(self.dir))
-                j = json.loads(p.stdout)
-                usage.record("absorb", usage.from_claude(j), engine="claude")
+                text, cost = agent.complete(system, user, model=model, module="absorb", cwd=str(self.dir))
                 with self.lock:
-                    self.cost[self.stage] = self.cost.get(self.stage, 0.0) + float(j.get("total_cost_usd") or 0)
-                return json.loads(re.search(r"\{.*\}", (j.get("result") or "").strip(), re.S).group(0))
+                    self.cost[self.stage] = self.cost.get(self.stage, 0.0) + cost
+                return json.loads(re.search(r"\{.*\}", text.strip(), re.S).group(0))
             except Exception:  # noqa: BLE001
                 continue
         with self.lock:

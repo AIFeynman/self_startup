@@ -80,7 +80,7 @@ class HRun(ar.Run):
         self.start, self.end, self.topic = start, end, "HN"
         self.dir = BASE / f"{start}_{end}"
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.light, self.strong = agent.tier_model("light") or "claude-haiku-5-5", agent.tier_model("standard") or "claude-sonnet-5-5"
+        self.light, self.strong = "light", "standard"
         self.cost, self.secs, self.fails = {}, {}, {}
         import threading
         self.lock = threading.Lock()

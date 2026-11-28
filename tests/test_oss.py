@@ -57,8 +57,8 @@ def fake_cli(drop=(), bad=()):
 
 def test_engine_default_deepseek_and_switch(monkeypatch):
     assert lab.engine() == "deepseek"
-    monkeypatch.setattr(lab.settings, "get", lambda k, d=None: "haiku" if k == "oss.label_engine" else d)
-    assert lab.engine() == "haiku"
+    monkeypatch.setattr(lab.settings, "get", lambda k, d=None: "local" if k == "oss.label_engine" else d)
+    assert lab.engine() == "local"
     monkeypatch.setattr(lab.settings, "get", lambda k, d=None: "gpt" if k == "oss.label_engine" else d)
     assert lab.engine() == "deepseek"   # 不认识的引擎回落到默认
 

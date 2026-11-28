@@ -2,7 +2,7 @@
 
 - 引擎看 settings 的 oss.label_engine：默认 deepseek（DeepSeek v4 flash 官方 API，.env 的 DEEPSEEK_API_KEY，关思考；
   400 个仓库盲评标签 287:43、分类 123:74 胜订阅 Haiku，快约 7 倍，全库约 $6，见设计稿 §6.1 第二轮）；
-  haiku = 订阅 CLI（engines.claude.bin + model_tiers.light，默认 effort），不按次付费但全库要 6-9 小时。
+  local = 本机引擎（engines.default）的 light 档，订阅不按次付费但全库要 6-9 小时。
 - 校验每一行：kind / 领域 / AI 关系必须是分类体系里的 code，标签和一句话不能空；不合格的、漏掉的再单独打包问一次。
 - 「内容不变不重复问」：label_src = 描述 + topics 的哈希（同信息推荐 _feed_judge 的输入哈希去重）。
 - 重标规则（§2.1）：新仓库；描述 / topics 变了；README 换了且标注超过 90 天；star 翻倍；分类体系版本变了。
@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from functools import lru_cache
@@ -21,14 +20,14 @@ from pathlib import Path
 
 import httpx
 
-from .. import db, settings, usage
+from .. import agent, db, settings, usage
 from ._feed_sources import clean
 
 log = logging.getLogger(__name__)
 
 TAXONOMY_PATH = Path(__file__).with_name("oss_taxonomy.json")
 BATCH = 50
-PARALLEL = {"deepseek": 8, "haiku": 4}
+PARALLEL = {"deepseek": 8, "local": 4}
 DEEPSEEK_MODEL = "deepseek-v4-flash"
 TIMEOUT = 600
 README_RELABEL_DAYS = 90
@@ -113,18 +112,9 @@ def validate(x: dict, lenient: bool = False) -> dict | None:
     return {"k": k, "d": d, "d2": d2, "ai": ai, "t": t, "s": s}
 
 
-def _cli(prompt: str) -> dict:
-    cfg = settings.get("engines.claude", {}) or {}
-    model = str((settings.get("model_tiers", {}) or {}).get("light") or "claude-haiku-5-5")
-    cmd = [cfg.get("bin", "claude"), "-p", prompt, "--model", model, "--output-format", "json", "--tools", "",
-           "--system-prompt", SYSTEM.format(tax=tax_text()), "--settings", json.dumps({"disableAllHooks": True})]
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
-    try:
-        j = json.loads(p.stdout)
-    except Exception as e:  # noqa: BLE001
-        raise RuntimeError((p.stdout + p.stderr)[-300:] or "空输出") from e
-    usage.record("oss", usage.from_claude(j), engine="claude")
-    return j
+def _local(prompt: str) -> dict:
+    text, cost = agent.complete(SYSTEM.format(tax=tax_text()), prompt, model="light", module="oss", timeout=TIMEOUT)
+    return {"result": text, "total_cost_usd": cost}
 
 
 def _deepseek(prompt: str) -> dict:
@@ -142,7 +132,7 @@ def _deepseek(prompt: str) -> dict:
     return {"result": j["choices"][0]["message"]["content"], "total_cost_usd": u["cost_usd"]}
 
 
-ENGINES = {"deepseek": _deepseek, "haiku": _cli}
+ENGINES = {"deepseek": _deepseek, "local": _local}
 
 
 def engine() -> str:

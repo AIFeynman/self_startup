@@ -23,7 +23,7 @@ def _payload(items: list[dict]) -> str:
     return json.dumps([{"id": it["id"], "text": (it.get("title") or "")[:160]} for it in items], ensure_ascii=False)
 
 
-def group(items: list[dict], *, run, model: str = "claude-haiku-5-5") -> list[dict]:
+def group(items: list[dict], *, run, model: str = "light") -> list[dict]:
     """items → [{key, title, ids}]；只留 ids 都在输入里、不少于 MIN_GROUP 条的组。"""
     items = items[:BATCH_MAX]
     if len(items) < MIN_GROUP:

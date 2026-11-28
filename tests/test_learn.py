@@ -332,16 +332,15 @@ def test_chapter_failed_and_grade_failed(client, fake_submit):
     client.delete(f"/api/learn/plans/{p['id']}")
 
 
-def test_module_model_only_for_learn(monkeypatch):
+def test_module_tier_only_for_learn(monkeypatch):
     from app import agent, settings
-    monkeypatch.setattr(settings, "get", lambda k, d=None: {"module_models": {"learn": "claude-sonnet-5-5"},
-                                                             "engines.claude": {"bin": "claude", "model": "opus"}}.get(k, d))
-    assert agent.module_model("learn") == "claude-sonnet-5-5"
-    assert agent.module_model("plan") == "" and agent.module_model("learn", "codex") == ""
-    cmd = agent._claude_cmd("p", "", "", [], agent.module_model("learn"))
+    real = settings.get
+    monkeypatch.setattr(settings, "get", lambda k, d=None: {"module_tiers": {"learn": "standard"}}.get(k, real(k, d)))
+    assert agent.module_tier("learn") == "standard" and agent.module_tier("plan") == ""
+    cmd = agent._claude_cmd("p", "", "", [], agent.module_tier("learn"))
     assert cmd[cmd.index("--model") + 1] == "claude-sonnet-5-5"
-    cmd = agent._claude_cmd("p", "", "", [], agent.module_model("review"))
-    assert cmd[cmd.index("--model") + 1] == "opus"
+    cmd = agent._claude_cmd("p", "", "", [], agent.module_tier("review"))      # 没配档位 = 引擎默认档（强）
+    assert cmd[cmd.index("--model") + 1] == "claude-opus-5-5"
 
 
 def test_check_answer_and_review(client, fake_submit):
@@ -684,22 +683,15 @@ COURSE_JSON = """```json
 ```"""
 
 
-def test_tier_model_mapping(monkeypatch):
-    from app import agent, settings
-    tiers = {"light": "claude-haiku-5-5", "standard": "claude-sonnet-5-5"}
-    monkeypatch.setattr(settings, "get", lambda k, d=None: {"model_tiers": tiers,
-                                                           "learn.task_tiers": {"course": "light", "grade": "light"}}.get(k, d))
-    assert agent.tier_model("light") == "claude-haiku-5-5"
-    assert agent.tier_model("light", "codex") == ""  # 只对 Claude 生效
-    assert agent.tier_model("") == ""
+def test_learn_task_tiers(monkeypatch):
+    from app import settings
+    monkeypatch.setattr(settings, "get", lambda k, d=None: {"learn.task_tiers": {"course": "light", "grade": "light"}}.get(k, d))
     assert learn._tier("course") == "light" and learn._tier("chapter") == ""
 
 
-def test_submit_records_tier_model(monkeypatch):
-    from app import agent
-    monkeypatch.setattr(agent, "tier_model", lambda tier, engine="claude": "claude-haiku-5-5" if tier == "light" else "")
+def test_submit_records_tier(monkeypatch):
     jid = jobs.submit("learn", "x", ref="learn:test:tier", tier="light")
-    assert db.row("SELECT model FROM jobs WHERE id=?", [jid])["model"] == "claude-haiku-5-5"
+    assert db.row("SELECT model FROM jobs WHERE id=?", [jid])["model"] == "light"       # 存档位，跑的时候按引擎换模型
     jid2 = jobs.submit("learn", "x", ref="learn:test:tier2")
     assert db.row("SELECT model FROM jobs WHERE id=?", [jid2])["model"] == ""
 

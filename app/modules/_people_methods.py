@@ -210,7 +210,7 @@ class MRun(ar.Run):
         self.dir = BASE
         self.dir.mkdir(parents=True, exist_ok=True)
         (self.dir / EXTRACT_DIR).mkdir(exist_ok=True)
-        self.light, self.strong = agent.tier_model("standard") or "claude-sonnet-5-5", agent.tier_model("standard") or "claude-sonnet-5-5"
+        self.light, self.strong = "standard", "standard"
         self.cost, self.secs, self.fails = {}, {}, {}
         self.lock = threading.Lock()
         self.stage = ""

@@ -116,7 +116,7 @@ def _with_interruption(sid: int, message: str) -> str:
 
 def _prepare_next(module: str, ref: str, session: str) -> None:
     ctx, dirs = _context(module, ref)
-    agent.warm_up(system=agent.build_system(module, ctx), session=session, add_dirs=dirs, model=agent.module_model(module))
+    agent.warm_up(system=agent.build_system(module, ctx), session=session, add_dirs=dirs, model=agent.module_tier(module))
 
 
 @router.post("/warm/{module}")
@@ -208,7 +208,7 @@ def chat(module: str, body: ChatIn):
 
         run = agent.run_stream(prompt, engine=engine, system=system,
                                session=engine_session, add_dirs=dirs,
-                               model=agent.module_model(module, engine),
+                               model=agent.module_tier(module),
                                readonly=getattr(mod, "CHAT_READONLY", False), on_proc=on_proc)
         for ev in run:
             if sid in _stopping:  # 不往下读：进程被杀后的报错不是真错，也不该回退到备选引擎

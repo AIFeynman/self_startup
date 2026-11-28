@@ -23,9 +23,10 @@ def rows(module):
 def test_light_calls_disable_user_hooks_and_record_usage(client, monkeypatch):
     from app.modules import _oss_label, _paper_label
     seen = []
+    monkeypatch.setattr(agent, "default_engine", lambda: "claude")
     monkeypatch.setattr(subprocess, "run", fake_run(seen))
-    _paper_label._claude("sys", "user", 100, False, module="xart")
-    _oss_label._cli("prompt")
+    _paper_label._local("sys", "user", 100, False, module="xart")
+    _oss_label._local("prompt")
     for cmd in seen:
         assert json.loads(cmd[cmd.index("--settings") + 1]) == {"disableAllHooks": True}
     [r] = rows("xart")

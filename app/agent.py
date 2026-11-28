@@ -1,4 +1,5 @@
-"""调用本地 Agent CLI：Claude Code（默认）/ Codex（备选）。
+"""调用本地 Agent CLI：Claude Code / Codex，由设置 engines.default 切换，另一个做备选。
+模型按档位写（light / standard / strong），每个引擎在 engines.<引擎>.models 里把档位对应到自己的模型。
 
 run_stream() 产出统一事件：
     {"type": "session", "id": "..."}      引擎侧会话 id（用于续聊）
@@ -68,22 +69,23 @@ def available(engine: str) -> bool:
     return bool(shutil.which(cfg.get("bin", engine)))
 
 
-def _is_claude(engine: str) -> bool:
-    return (engine or settings.get("engines.default", "claude")) == "claude"
+TIERS = ("light", "standard", "strong")
 
 
-def module_model(module: str, engine: str = "") -> str:
-    """板块单独指定的模型（设置 module_models.<板块>，只对 Claude 生效）；空 = 用引擎默认模型。"""
-    if not _is_claude(engine):
-        return ""
-    return str((settings.get("module_models", {}) or {}).get(module) or "")
+def default_engine() -> str:
+    return settings.get("engines.default", "claude")
 
 
-def tier_model(tier: str, engine: str = "") -> str:
-    """按任务难度取模型（设置 model_tiers.<档>，只对 Claude 生效）；空 = 走板块 / 引擎默认。"""
-    if not _is_claude(engine) or not tier:
-        return ""
-    return str((settings.get("model_tiers", {}) or {}).get(tier) or "")
+def model_for(tier: str, engine: str = "") -> str:
+    """档位 → 这个引擎的模型；空 = 引擎的默认档（engines.<引擎>.models.default）。传的不是档位名就当具体模型原样用。"""
+    models = settings.get(f"engines.{engine or default_engine()}.models", {}) or {}
+    tier = tier or models.get("default") or "strong"
+    return str(models.get(tier) or ("" if tier in TIERS else tier))
+
+
+def module_tier(module: str) -> str:
+    """板块的默认档位（设置 module_tiers.<板块>）；空 = 引擎默认档。"""
+    return str((settings.get("module_tiers", {}) or {}).get(module) or "")
 
 
 def _claude_cmd(prompt: str, system: str, session: str, add_dirs: list[str], model: str = "", readonly: bool = False, mcp: dict | None = None) -> list[str]:
@@ -93,15 +95,15 @@ def _claude_cmd(prompt: str, system: str, session: str, add_dirs: list[str], mod
         cmd += ["--resume", session]
     if system:
         cmd += ["--append-system-prompt", system]
-    if model or cfg.get("model"):
-        cmd += ["--model", model or cfg["model"]]
+    cmd += ["--model", model_for(model, "claude")]
     if readonly:  # 只读板块工具只留这几个（子 Agent、Bash 都不给，curl 能调写接口）；回复要快，边生成边出字，也不加载用不上的 MCP
         cmd += ["--tools", ",".join(READONLY_TOOLS), "--allowedTools", *READONLY_TOOLS, *[f"mcp__{name}" for name in mcp or {}],
                 "--include-partial-messages", "--strict-mcp-config"]
         # 只读会话不改仓库：用户级 Stop hook（finish_check）会因仓库里别人留下的未推送提交拦下回复
         cmd += ["--settings", json.dumps({"disableAllHooks": True})]
         if mcp:
-            cmd += ["--mcp-config", json.dumps({"mcpServers": mcp}, ensure_ascii=False)]
+            servers = {k: {f: v for f, v in srv.items() if f != "env_vars"} for k, srv in mcp.items()}   # Claude 继承环境变量，不认 env_vars
+            cmd += ["--mcp-config", json.dumps({"mcpServers": servers}, ensure_ascii=False)]
     else:
         # 用户级配置开了沙箱时，Bash 连不上本机端口，任务里 curl 平台接口全失败；放行本机连接
         cmd += ["--settings", json.dumps({"sandbox": {"network": {"allowLocalBinding": True}}})]
@@ -114,12 +116,32 @@ def _claude_cmd(prompt: str, system: str, session: str, add_dirs: list[str], mod
     return cmd
 
 
-def _codex_cmd(prompt: str, system: str, session: str, add_dirs: list[str], cwd: str, readonly: bool = False) -> list[str]:
+def _toml(v) -> str:
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{k}={_toml(x)}" for k, x in v.items()) + "}"
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml(x) for x in v) + "]"
+    return json.dumps(str(v), ensure_ascii=False)
+
+
+def _codex_common(model: str, web: bool = True, mcp: dict | None = None) -> list[str]:
+    """不加载用户的 ~/.codex/config.toml（那里是全放开沙箱、操控电脑的插件和 MCP），沙箱、审批、联网都由平台指定。"""
+    out = ["--json", "--skip-git-repo-check", "--ignore-user-config", "-m", model_for(model, "codex"),
+           "-c", 'approval_policy="never"', "-c", "sandbox_workspace_write.network_access=true",
+           "-c", f'web_search="{"live" if web else "disabled"}"']
+    for name, srv in (mcp or {}).items():
+        # Codex 不把环境变量给 MCP 服务：声明的变量和代理按名字透传；只传当前有的，缺一个它就起不来这个服务
+        names = [v for v in dict.fromkeys([*srv.get("env_vars", []), *_PROXY_KEYS, "NO_PROXY", "no_proxy"]) if os.environ.get(v)]
+        # 平台只传自己的 MCP 服务：工具调用默认要人批准，而 approval_policy=never 会直接拒掉，所以这些服务的工具自动批准
+        srv = {k: v for k, v in srv.items() if k != "env_vars"} | ({"env_vars": names} if names else {}) | {"default_tools_approval_mode": "approve"}
+        out += [x for k, v in srv.items() for x in ("-c", f"mcp_servers.{name}.{k}={_toml(v)}")]
+    return out
+
+
+def _codex_cmd(prompt: str, system: str, session: str, add_dirs: list[str], cwd: str, readonly: bool = False,
+               model: str = "", mcp: dict | None = None) -> list[str]:
     cfg = settings.get("engines.codex", {})
-    common = ["--json", "--skip-git-repo-check",
-              "-c", "sandbox_workspace_write.network_access=true"]
-    if cfg.get("model"):
-        common += ["-m", cfg["model"]]
+    common = _codex_common(model, mcp=mcp)
     if readonly:
         common += ["-c", 'sandbox_mode="read-only"']
     if session:
@@ -182,6 +204,8 @@ def _parse_codex(obj: dict) -> list[dict]:
         return [{"type": "usage", "usage": usage.from_codex(obj)}]
     if t in ("turn.failed", "error"):
         msg = obj.get("error", {}).get("message") if isinstance(obj.get("error"), dict) else obj.get("message")
+        if t == "error" and str(msg).startswith("Reconnecting"):      # CLI 自己在重连，连上就接着答，不算出错
+            return [{"type": "tool", "text": f"Codex 重连：{str(msg)[:160]}"}]
         return [{"type": "error", "text": str(msg)[:1000]}]
     return []
 
@@ -274,7 +298,7 @@ def _drop_warm() -> None:
 
 def warm_up(*, system: str = "", session: str = "", add_dirs: list[str] | None = None, model: str = "", mcp: dict | None = None) -> None:
     """只读会话用：提前起好下一轮的 CLI。没用上的 WARM_IDLE_S 后停掉；平台退出时 stdin 断开，它也自己退出。"""
-    if not available("claude"):
+    if default_engine() != "claude" or not available("claude"):
         return
     add_dirs = [d for d in (add_dirs or []) if d and Path(d).expanduser().exists()]
     cmd = _waiting_cmd(_claude_cmd("", system, session, add_dirs, model, True, mcp))
@@ -404,10 +428,10 @@ def run_stream(prompt: str, *, engine: str = "", system: str = "", session: str 
                cwd: str | None = None, add_dirs: list[str] | None = None,
                fallback: bool = True, on_proc=None, model: str = "", readonly: bool = False, mcp: dict | None = None) -> Iterator[dict]:
     """on_proc(proc)：每启动一个 CLI 子进程回调一次（后台任务用它来暂停）。
-    model：只覆盖 Claude 的模型（板块级设置，见 module_model）；回退到 Codex 时用 Codex 自己的模型。
+    model：档位（light / standard / strong），按实际用的引擎换成对应模型；空 = 引擎默认档。
     readonly：Agent 只能读，不能改文件、不能跑命令（语音讨论用，听错一句不会动到数据）。
     mcp：只读时额外给的 MCP 服务（语音通话的搜索），格式同 mcpServers。"""
-    engine = engine or settings.get("engines.default", "claude")
+    engine = engine or default_engine()
     # 默认不在项目目录里跑（acceptEdits 下可写文件），放到 data/workspace
     default_cwd = not cwd
     cwd = cwd or _workspace()
@@ -420,7 +444,7 @@ def run_stream(prompt: str, *, engine: str = "", system: str = "", session: str 
             yield {"type": "error", "text": f"{eng} 不可用，尝试备选" if i + 1 < len(order) else f"{eng} 不可用"}
             continue
         cmd = _claude_cmd(prompt, system, session, add_dirs, model, readonly, mcp) if eng == "claude" \
-            else _codex_cmd(prompt, system, session, add_dirs, cwd, readonly)
+            else _codex_cmd(prompt, system, session, add_dirs, cwd, readonly, model, mcp)
         for attempt in range(TRANSIENT_RETRIES + 1):
             failed = retry = False
             ready = _take_warm(cmd, prompt) if readonly and eng == "claude" and default_cwd and not attempt else None
@@ -430,6 +454,8 @@ def run_stream(prompt: str, *, engine: str = "", system: str = "", session: str 
                     retry = True
                     yield {"type": "error", "text": ev["text"] + f"；{RETRY_DELAY_S} 秒后重试 {eng}（第 {attempt + 1} 次）"}
                     break
+                if ev["type"] == "done" and not (ev.get("usage") or {}).get("model"):
+                    ev["usage"] = {**(ev.get("usage") or usage.empty()), "model": model_for(model, eng)}
                 if ev["type"] == "done" and ev.get("errored") and i + 1 < len(order):
                     failed = True
                     break
@@ -458,3 +484,44 @@ def run_once(prompt: str, *, module: str, **kw) -> dict:
         elif ev["type"] in ("tool", "error", "engine"):
             log.append(f"[{ev['type']}] {ev['text']}")
     return {"text": text, "session": session, "engine": eng, "log": "\n".join(log)}
+
+
+def complete(system: str, user: str, *, model: str, module: str, web: bool = False, timeout: int = 900, cwd: str = "") -> tuple[str, float]:
+    """一次性问答，不给工具（web=True 时只开联网搜索）→ (最终回答, 美元)。批量标注、抽取用；引擎跟 engines.default。
+    美元是 Claude CLI 报的等价价（订阅不按次扣费）；Codex 记 0，token 数照记。"""
+    engine = default_engine()
+    cwd = cwd or _workspace()
+    env = _child_env(engine, cwd)
+    if engine == "codex":
+        cmd = [settings.get("engines.codex.bin", "codex"), "exec", *_codex_common(model, web), "--ephemeral", "-s", "read-only", "-C", cwd, "-"]
+        p = subprocess.run(cmd, input=f"{system}\n\n---\n\n{user}", capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd)
+        texts, used = [], usage.empty()
+        for line in p.stdout.splitlines():
+            if not line.startswith("{"):
+                continue
+            for ev in _parse_codex(json.loads(line)):
+                if ev["type"] == "text":
+                    texts.append(ev["text"])
+                elif ev["type"] == "usage":
+                    used = usage.add(used, ev["usage"])
+                elif ev["type"] == "error":
+                    raise RuntimeError(f"Codex 返回错误：{ev['text'][:300]}")
+        if not texts:
+            raise RuntimeError(f"Codex 调用失败：{(p.stdout + p.stderr)[-300:] or '空输出'}")
+        usage.record(module, {**used, "model": model_for(model, "codex")}, engine="codex")
+        return texts[-1], 0.0
+    cmd = [settings.get("engines.claude.bin", "claude"), "-p", "--model", model_for(model, "claude"), "--output-format", "json",
+           "--tools", "WebSearch" if web else "", *(["--allowedTools", "WebSearch"] if web else []),
+           "--system-prompt", system, "--settings", json.dumps({"disableAllHooks": True})]
+    p = subprocess.run(cmd, input=user, capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd)
+    try:
+        j = json.loads(p.stdout)
+    except ValueError:
+        raise RuntimeError(f"Claude Code 调用失败：{(p.stdout + p.stderr)[-300:] or '空输出'}") from None
+    bad = {m: u.get("provider") for m, u in (j.get("modelUsage") or {}).items() if u.get("provider") != "firstParty"}
+    if bad or not j.get("modelUsage"):
+        raise RuntimeError(f"Claude 调用没有走本机登录（provider={bad or '缺失'}），已停止")
+    usage.record(module, usage.from_claude(j), engine="claude")
+    if j.get("is_error"):
+        raise RuntimeError(f"Claude Code 返回错误：{str(j.get('result'))[:300]}")
+    return j.get("result") or "", float(j.get("total_cost_usd") or 0)
