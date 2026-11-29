@@ -23,11 +23,25 @@ const ST_NAME = { stopped: '未开机', starting: '开机中', ready: '已就绪
 
 const CSS = `
 .pr-wrap { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 18px; align-items: start; }
-.pr-toc { position: sticky; top: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 6px 0; }
+.pr-wrap.pr-toc-col { grid-template-columns: 36px minmax(0, 1fr); gap: 12px; }
+.pr-toc { position: sticky; top: 12px; max-height: calc(100vh - 48px); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
+.pr-toc .hd { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--muted); padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--line); flex: none; }
+.pr-toc .hd-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.pr-toc-btn { flex: none; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 2px 6px; border-radius: 6px; font-size: 14px; line-height: 1.2; }
+.pr-toc-btn:hover { background: var(--bg-2); color: var(--text); }
+.pr-toc-list { overflow-y: auto; flex: 1; min-height: 0; padding: 6px 0; overscroll-behavior: contain; scrollbar-width: thin; }
 .pr-toc a { display: block; padding: 6px 12px; font-size: 13.5px; color: var(--text); text-decoration: none; border-left: 3px solid transparent; }
 .pr-toc a.on { background: var(--accent-soft); border-left-color: var(--accent); color: var(--accent); }
 .pr-toc a.done::before { content: '✓ '; color: var(--ok); }
-.pr-toc .hd { font-size: 12px; color: var(--muted); padding: 4px 12px 6px; }
+.pr-toc a.pr-toc-sum { font-weight: 600; border-bottom: 1px solid var(--line); margin-bottom: 4px; padding-bottom: 8px; }
+.pr-sum .pr-sum-hd { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.pr-sum .pr-sum-hd h2 { margin: 0; font-size: 18px; }
+.pr-sum .md { font-size: 14.5px; line-height: 1.75; }
+.pr-sum .md table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 13.5px; }
+.pr-sum .md th, .pr-sum .md td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+.pr-sum .md th { color: var(--muted); font-weight: 600; }
+.pr-wrap.pr-toc-col .pr-toc .hd { justify-content: center; padding: 6px 0; border-bottom: 0; }
+.pr-wrap.pr-toc-col .pr-toc .hd-t, .pr-wrap.pr-toc-col .pr-toc-list { display: none; }
 .pr-rts { position: sticky; top: 0; z-index: 5; margin: 0 0 14px; display: grid; gap: 6px; }
 .pr-rt { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
   padding: 7px 12px; font-size: 13px; }
@@ -106,8 +120,9 @@ const CSS = `
 .pr-modal dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 14px; } .pr-modal dt { color: var(--muted); } .pr-modal dd { margin: 0; }
 .pr-nav { display: flex; justify-content: space-between; gap: 10px; margin: 20px 0 40px; }
 @media (max-width: 760px) {
-  .pr-wrap { grid-template-columns: 1fr; }
-  .pr-toc { position: static; display: flex; overflow-x: auto; padding: 0; } .pr-toc .hd { display: none; }
+  .pr-wrap, .pr-wrap.pr-toc-col { grid-template-columns: 1fr; }
+  .pr-toc { position: static; max-height: none; display: block; } .pr-toc .hd { display: none; }
+  .pr-toc-list { display: flex !important; overflow-x: auto; overflow-y: hidden; padding: 0; }
   .pr-toc a { white-space: nowrap; border-left: 0; border-bottom: 3px solid transparent; } .pr-toc a.on { border-bottom-color: var(--accent); }
   .vz-cmp { grid-template-columns: 1fr; }
 }
@@ -122,6 +137,7 @@ export default {
     const { h } = ctx;
     el.append(h('style', {}, CSS + CODE_CSS));
     const [cid, lid] = ctx.sub || [];
+    if (cid && lid === 'summary') return summaryPage(el, ctx, cid);
     if (cid && lid) return lessonPage(el, ctx, cid, lid);
     if (cid) return coursePage(el, ctx, cid);
     return homePage(el, ctx);
@@ -319,22 +335,129 @@ async function homePage(el, ctx) {
   );
 }
 
+// ---------- 课程总结与左侧目录共用 ----------
+
+function buildToc(ctx, c, cid, activeId) {
+  const { h } = ctx;
+  let tocCol = localStorage.getItem('practice.toc.collapsed') === '1';
+  const tocBtn = h('button.pr-toc-btn', { type: 'button' });
+  const sumLink = c.summary_doc
+    ? h('a.pr-toc-sum' + (activeId === 'summary' ? '.on' : ''), { href: `#practice/${cid}/summary` }, '★ 课程总结与复盘')
+    : null;
+  const tocList = h('div.pr-toc-list', {}, [
+    sumLink,
+    ...c.lessons.map((x) => h('a' + (x.id === activeId ? '.on' : '') + (c.done[x.id] ? '.done' : ''), { href: `#practice/${cid}/${x.id}` }, x.title)),
+  ]);
+  const toc = h('nav.pr-toc', { 'aria-label': '课程目录' }, [
+    h('div.hd', {}, [h('span.hd-t', { title: c.title }, c.title), tocBtn]),
+    tocList,
+  ]);
+  const main = h('div');
+  const wrapEl = h('div.pr-wrap', {}, [toc, main]);
+  const syncToc = () => {
+    wrapEl.classList.toggle('pr-toc-col', tocCol);
+    tocBtn.textContent = tocCol ? '»' : '«';
+    tocBtn.title = tocCol ? '展开目录' : '收起目录';
+    tocBtn.setAttribute('aria-label', tocCol ? '展开目录' : '收起目录');
+    tocBtn.setAttribute('aria-expanded', String(!tocCol));
+  };
+  tocBtn.onclick = () => {
+    tocCol = !tocCol;
+    localStorage.setItem('practice.toc.collapsed', tocCol ? '1' : '0');
+    syncToc();
+  };
+  syncToc();
+  requestAnimationFrame(() => tocList.querySelector('a.on')?.scrollIntoView({ block: 'nearest' }));
+  return { wrapEl, toc, main };
+}
+
+function summaryCard(ctx, cid, initialDoc, { collapsible = true } = {}) {
+  const { h, api, md, toast } = ctx;
+  const box = h('div.card.pr-sum');
+  let doc = initialDoc;
+  let open = true;
+  let busy = false;
+  const gen = async () => {
+    if (busy) return;
+    busy = true;
+    paint();
+    try {
+      const r = await api.post(`/api/practice/courses/${enc(cid)}/summary`, {});
+      doc = r.summary_doc;
+      open = true;
+      toast('课程总结已更新');
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      busy = false;
+      paint();
+    }
+  };
+  const paint = () => {
+    if (!doc) {
+      box.replaceChildren(
+        h('div.pr-sum-hd', {}, [
+          h('h2', {}, '★ 课程总结与复盘'),
+          h('span.muted', {}, '整理全链路核心知识、前沿演进，并结合你的问答诊断薄弱点'),
+          h('span.grow'),
+          h('button.sm.primary', { disabled: busy, onclick: gen }, busy ? '生成中…' : '生成课程总结'),
+        ]),
+      );
+      return;
+    }
+    const meta = [doc.at ? `更新于 ${doc.at.slice(0, 16).replace('T', ' ')}` : '', doc.qa_count ? `结合 ${doc.qa_count} 组问答` : ''].filter(Boolean).join(' · ');
+    const hd = h('div.pr-sum-hd', { style: open ? {} : { marginBottom: '0' } }, [
+      h('h2', {}, '★ 课程总结与复盘'),
+      meta ? h('span.muted', { style: { fontSize: '12.5px' } }, meta) : null,
+      h('span.grow'),
+      h('button.sm.ghost', { disabled: busy, onclick: gen }, busy ? '生成中…' : '刷新总结'),
+      collapsible ? h('button.sm.ghost', { onclick: () => { open = !open; paint(); } }, open ? '收起' : '展开') : null,
+    ]);
+    box.replaceChildren(...(open ? [hd, h('div.md', {}, enhanceMd(md(doc.content)))] : [hd]));
+  };
+  paint();
+  return { el: box, gen };
+}
+
 // ---------- 课程页 ----------
 
 async function coursePage(el, ctx, cid) {
   const { h, api, ui, md } = ctx;
   const c = await api.get('/api/practice/courses/' + enc(cid));
   const first = c.lessons.find((x) => !c.done[x.id]) || c.lessons[0];
+  const sum = summaryCard(ctx, cid, c.summary_doc, { collapsible: true });
   el.append(
-    ui.pageHead(c.title, c.summary, [h('button.primary', { onclick: () => { location.hash = `#practice/${cid}/${first.id}`; } }, c.done[first.id] ? '从头复习' : Object.keys(c.done).length ? '继续' : '开始')]),
+    ui.pageHead(c.title, c.summary, [
+      c.summary_doc ? h('button.ghost', { onclick: () => { location.hash = `#practice/${cid}/summary`; } }, '★ 复习总结') : null,
+      h('button.primary', { onclick: () => { location.hash = `#practice/${cid}/${first.id}`; } }, c.done[first.id] ? '从头复习' : Object.keys(c.done).length ? '继续' : '开始'),
+    ]),
     h('div.row', { style: { gap: '6px', flexWrap: 'wrap', margin: '0 0 12px' } }, [h('span.tag', {}, c.topic), h('span.tag.line', {}, RT_NAME[c.runtime]),
       c.repo ? h('a', { href: c.repo, target: '_blank', rel: 'noopener' }, c.repo.replace('https://github.com/', '')) : null,
       ...(c.know || []).map((k) => h('span.tag.gray', {}, k))]),
+    c.summary_doc || Object.keys(c.done).length ? sum.el : null,
     c.lessons.some((x) => x.cloud) ? h('div.card.flat', { style: { marginBottom: '12px' } }, md('代码默认都在**本机 Mac** 上跑（用 Apple GPU）。少数标了「云端 GPU · 可选」的格子是全量训练，本机要跑好几个小时，点运行时会先报价、确认后才开一台**阿里云 A10**（抢占式约 3–4 元/小时），空闲 30 分钟自动释放，训出的权重自动拉回本机。')) : null,
     h('div.card', {}, h('div.list', {}, c.lessons.map((x) => h('a.item', { href: `#practice/${cid}/${x.id}`, style: { display: 'block', textDecoration: 'none', color: 'inherit' } }, [
       h('div.row', {}, [h('span.item-title.grow', {}, (c.done[x.id] ? '✓ ' : '') + x.title), x.cloud ? h('span.tag.line', { title: '有可选的云端全量训练格子' }, '含云端可选') : null,
         h('span.muted', {}, `${x.cells} 格 · ${x.minutes} 分钟`)]),
       x.know.length ? h('div.muted', {}, x.know.join(' · ')) : null])))),
+  );
+}
+
+// ---------- 课程总结页（左侧带目录，方便跳回章节复习） ----------
+
+async function summaryPage(el, ctx, cid) {
+  const { h, api } = ctx;
+  const c = await api.get('/api/practice/courses/' + enc(cid));
+  const { wrapEl, main } = buildToc(ctx, c, cid, 'summary');
+  el.append(wrapEl);
+  const first = c.lessons[0];
+  main.append(
+    h('h1', { style: { margin: '0 0 10px', fontSize: '24px' } }, `${c.title} · 课程总结与复盘`),
+    summaryCard(ctx, cid, c.summary_doc, { collapsible: false }).el,
+    h('div.pr-nav', {}, [
+      h('button.ghost', { onclick: () => { location.hash = `#practice/${cid}`; } }, '← 课程首页'),
+      first ? h('button.primary', { onclick: () => { location.hash = `#practice/${cid}/${first.id}`; } }, `进入第 1 课：${first.title} →`) : h('span'),
+    ]),
   );
 }
 
@@ -346,9 +469,8 @@ async function lessonPage(el, ctx, cid, lid) {
   const hasCloud = L.steps.some((s) => s.parts.some((p) => p.cloud));
   const rts = { local: runtimeBar(ctx, 'local', cid), cloud: hasCloud ? runtimeBar(ctx, 'cloud', cid) : null };
   const idx = c.lessons.findIndex((x) => x.id === lid);
-  const toc = h('nav.pr-toc', {}, [h('div.hd', {}, c.title), ...c.lessons.map((x) => h('a' + (x.id === lid ? '.on' : '') + (c.done[x.id] ? '.done' : ''), { href: `#practice/${cid}/${x.id}` }, x.title))]);
-  const main = h('div');
-  el.append(h('div.pr-wrap', {}, [toc, main]));
+  const { wrapEl, toc, main } = buildToc(ctx, c, cid, lid);
+  el.append(wrapEl);
   const cells = [];   // {n, ta, out, st, outputs}
 
   // 相关概念：查知识库 / 让 Claude 讲

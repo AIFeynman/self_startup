@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS practice_cells (k TEXT PRIMARY KEY, course TEXT, less
 CREATE TABLE IF NOT EXISTS practice_kernels (course TEXT, kind TEXT, kernel TEXT, PRIMARY KEY (course, kind));
 CREATE TABLE IF NOT EXISTS practice_done (course TEXT, lesson TEXT, at TEXT, PRIMARY KEY (course, lesson));
 CREATE TABLE IF NOT EXISTS practice_lab (id TEXT PRIMARY KEY, course TEXT, lesson TEXT, step INTEGER, title TEXT, code TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS practice_summary (course TEXT PRIMARY KEY, content TEXT, qa_count INTEGER DEFAULT 0, at TEXT);
 """
 router = APIRouter()
 
@@ -136,7 +137,8 @@ def courses():
 def course(cid: str):
     c = load_course(cid)
     done = {r["lesson"]: r["at"] for r in db.rows("SELECT lesson, at FROM practice_done WHERE course=?", [cid])}
-    return {k: v for k, v in c.items() if k != "dir"} | {"done": done}
+    srow = db.row("SELECT content, qa_count, at FROM practice_summary WHERE course=?", [cid])
+    return {k: v for k, v in c.items() if k != "dir"} | {"done": done, "summary_doc": dict(srow) if srow else None}
 
 
 @router.get("/courses/{cid}/lessons/{lid}")
@@ -336,6 +338,112 @@ def _maybe_done(key: str) -> None:
         db.execute("INSERT OR IGNORE INTO practice_done (course, lesson, at) VALUES (?,?,?)", [cid, lid, db.now()])
         from . import _read_log
         _read_log.log("practice", f"{cid}/{lid}", f"{c['title']} · {meta['title']}", f"#practice/{cid}/{lid}", "实践")
+        done_n = db.row("SELECT count(*) AS n FROM practice_done WHERE course=?", [cid])["n"]
+        if done_n >= len(c["lessons"]) and not db.row("SELECT 1 FROM practice_summary WHERE course=?", [cid]):
+            threading.Thread(target=_generate_summary_safe, args=(cid,), daemon=True).start()
+
+
+# ---------- 课程总结与薄弱点复盘（完课自动生成，也可随时手动生成 / 刷新） ----------
+
+SUMMARY_PROMPT = """你正在为本地学习平台的「实践」课程生成一份「课程总结与复盘」文档，放到课程最前面便于学员复习。
+
+课程：{title}
+简介：{summary}
+已完成：{done_n}/{total_n} 课
+课程大纲：
+{outline}
+
+学员在学习过程中的提问、思考题回答与讨论记录（共 {qa_count} 组）：
+{qa_text}
+
+请输出结构清晰、可直接用于复习的 Markdown（不要写最外层 `# ` 一级标题），包含以下四部分：
+1. `## 一、全链路核心总结（融合前沿进展）`：按工程链路分阶段总结这门课的核心机制，并用表格或要点自然融入当前工业界/学术界的前沿演进。
+2. `## 二、已掌握较好的方向`：根据问答和思考题表现，简明列出学员已经懂了的知识点（一句带过即可，**不要展开详细讲解**）。
+3. `## 三、需要重点加强的方向`：聚焦学员反复追问、容易混淆或思考题答偏的地方，归纳 3–6 个薄弱方向；每条写清「卡点表现」「强化要点」和建议回看的章节。若暂无问答记录，则列出本课最容易踩坑的 3–5 个核心难点供自测。
+4. `## 四、复习与下一步建议`：给出简洁可执行的复习顺序或衔接方向。
+"""
+
+_summary_busy: set[str] = set()
+_summary_lock = threading.Lock()
+
+
+def _collect_course_qa(cid: str) -> tuple[str, int]:
+    rows = db.rows(
+        "SELECT a.id, a.doc, a.title, m.role, m.content FROM annotations a "
+        "JOIN annotation_msgs m ON m.annotation_id = a.id "
+        "WHERE a.doc LIKE ? ORDER BY a.doc, a.id, m.id",
+        [f"practice:{cid}:%"],
+    )
+    by_ann: dict[int, dict] = {}
+    for r in rows:
+        item = by_ann.setdefault(r["id"], {"doc": r["doc"], "title": r["title"], "msgs": []})
+        item["msgs"].append((r["role"], r["content"] or ""))
+    chunks = []
+    for item in by_ann.values():
+        lines = [f"### {item['title']} ({item['doc']})"]
+        for role, content in item["msgs"]:
+            lim = 400 if role == "user" else 260
+            lines.append(f"{'学员' if role == 'user' else '助教'}：{content.replace(chr(10), ' ')[:lim]}")
+        chunks.append("\n".join(lines))
+    text = "\n\n".join(chunks)
+    if len(text) > 16000:
+        text = text[:16000] + "\n…（其余记录已截断）"
+    return text or "（暂无问答记录）", len(by_ann)
+
+
+def _course_outline(c: dict) -> str:
+    lines = []
+    for x in c["lessons"]:
+        p = c["dir"] / f"{x['id']}.md"
+        steps = re.findall(r"^##\s+(.+)", p.read_text(encoding="utf-8"), re.M) if p.exists() else []
+        lines.append(f"- {x['id']} {x['title']}：{' / '.join(steps)}")
+    return "\n".join(lines)
+
+
+def _generate_summary(cid: str) -> dict:
+    c = load_course(cid)
+    done_n = db.row("SELECT count(*) AS n FROM practice_done WHERE course=?", [cid])["n"]
+    qa_text, qa_count = _collect_course_qa(cid)
+    prompt = SUMMARY_PROMPT.format(
+        title=c["title"], summary=c.get("summary") or "", done_n=done_n, total_n=len(c["lessons"]),
+        outline=_course_outline(c), qa_count=qa_count, qa_text=qa_text,
+    )
+    r = agent.run_once(prompt, module="practice", readonly=True)
+    content = (r.get("text") or "").strip()
+    if not content:
+        raise HTTPException(502, "生成课程总结失败：返回为空")
+    now = db.now()
+    db.execute("INSERT OR REPLACE INTO practice_summary (course, content, qa_count, at) VALUES (?,?,?,?)",
+               [cid, content, qa_count, now])
+    return {"content": content, "qa_count": qa_count, "at": now}
+
+
+def _generate_summary_safe(cid: str) -> None:
+    with _summary_lock:
+        if cid in _summary_busy:
+            return
+        _summary_busy.add(cid)
+    try:
+        _generate_summary(cid)
+    except Exception:  # noqa: BLE001
+        pass
+    finally:
+        with _summary_lock:
+            _summary_busy.discard(cid)
+
+
+@router.post("/courses/{cid}/summary")
+def course_summary_generate(cid: str):
+    load_course(cid)
+    with _summary_lock:
+        if cid in _summary_busy:
+            raise HTTPException(409, "这门课的总结正在生成中，请稍候")
+        _summary_busy.add(cid)
+    try:
+        return {"summary_doc": _generate_summary(cid)}
+    finally:
+        with _summary_lock:
+            _summary_busy.discard(cid)
 
 
 # ---------- 实验格：学员（或 Claude 给的代码）在某一步下自己加的格子，代码和输出都存着 ----------
