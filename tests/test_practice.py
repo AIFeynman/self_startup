@@ -458,3 +458,8 @@ def test_sweep_precomputes_every_value_on_one_shared_scale(monkeypatch):
     ss.sweep(lambda b: [(0, b), (1, b)], [1, 2], start=2, y="y")
     kind, d = shown[-1]
     assert d["frames"][0] == [["y", [[0.0, 1.0], [1.0, 1.0]]]] and d["start"] == 1 and d["notes"] == ["", ""]
+
+
+def test_skip_torch_keeps_torchvision_and_torchaudio():
+    c = {"pip": ["torch==2.8.0", "torchvision==0.23.0", "torchaudio==2.8.0", "Torch>=2", "transformers==4.57.6"]}
+    assert RT.pip_pkgs(c, skip_torch=True) == ["torchvision==0.23.0", "torchaudio==2.8.0", "transformers==4.57.6"]

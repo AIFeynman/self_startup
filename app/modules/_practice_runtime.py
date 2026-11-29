@@ -129,7 +129,7 @@ def kernel_name(course: dict) -> str:
 
 
 def pip_pkgs(course: dict, skip_torch: bool = False) -> list[str]:
-    pkgs = [x for x in course.get("pip", []) if not (skip_torch and x.startswith("torch"))]
+    pkgs = [x for x in course.get("pip", []) if not (skip_torch and re.split(r"[\s=<>!~\[;]", x, maxsplit=1)[0].lower() == "torch")]
     bad = [x for x in pkgs if not PKG_RE.match(x)]
     if bad:
         raise RuntimeError(f"course.json 的 pip 里有不合法的包名：{bad}")
