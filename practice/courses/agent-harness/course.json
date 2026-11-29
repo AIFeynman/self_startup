@@ -7,5 +7,5 @@
   "ref": "dsh-v0.2.2-rc.2",
   "runtime": "local",
   "pip": ["deepseek-harness-sdk==0.2.2rc2", "zstandard"],
-  "know": ["Agent Harness", "Agent 循环", "工具调用", "Prompt 缓存", "上下文压缩", "MCP", "Hooks", "沙箱与审批", "子 Agent", "Agent 评测", "Harness 进化"]
+  "know": ["Agent Harness", "Agent 循环", "工具调用", "Tool Search 延迟加载", "Prompt 缓存", "上下文压缩", "MCP", "Hooks", "沙箱与审批", "子 Agent", "worktree 隔离", "Agent 评测", "Harness 进化", "数据飞轮"]
 }

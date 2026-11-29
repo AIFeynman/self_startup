@@ -139,6 +139,34 @@ ss.table(rows, cols=["λ", "第 1 个 token", "中间 token", "最后 token", "�
 
 λ=1 时每个位置的优势就是 `R − V(s_t)`：开头 Critic 估得低（0.2），优势大；越往后 Critic 越接近 R，优势越小。λ=0 时只有最后一个 token 有大的 TD 误差，前面每步只剩 `V(s_{t+1}) − V(s_t)` 这点小差值——信用几乎全分给了最后一步。
 
+下面把整条链路压成 **4 个 token 的手算贯通表**（明确区分两个容易混的符号：**即时奖励 `r_t`** vs 下一课策略项里的 **概率比 `ratio_t = π_θ / π_old`**），再拖滑块看 λ 从 0 变到 1 时优势怎么从「集中在末尾」铺向「整条回答」：
+
+```python
+# 4-token 迷你贯通：即时奖励 r_t → Critic 估值 V_t → TD 误差 δ_t → GAE 优势 A_t → 策略项 ratio_t × A_t
+r4 = [0.0, 0.0, 0.0, 1.0]         # 只在末尾发结果分 1.0（即时奖励 r_t）
+v4 = [0.2, 0.4, 0.6, 0.8]         # Critic 预测「从这里往后还能拿多少分」
+ratio4 = [1.0, 1.05, 0.95, 1.15]  # 下一课的主角：新旧策略概率比 π_θ / π_old（不是即时奖励！）
+lam4, adv4, delta4 = 0.95, [0.0] * 4, [0.0] * 4
+last = 0.0
+for t in reversed(range(4)):
+    nxt = v4[t + 1] if t + 1 < 4 else 0.0
+    delta4[t] = r4[t] + nxt - v4[t]
+    last = delta4[t] + lam4 * last
+    adv4[t] = last
+ss.table([[f"t={t}", f"{r4[t]:.1f}", f"{v4[t]:.2f}", f"{delta4[t]:+.2f}", f"{adv4[t]:+.3f}", f"{ratio4[t]:.2f}", f"{ratio4[t] * adv4[t]:+.3f}"] for t in range(4)],
+         cols=["位置", "即时奖励 r_t", "Critic 估值 V_t", "TD 误差 δ_t", "GAE 优势 A_t", "概率比 ratio_t", "策略项 ratio×A"],
+         title="一张表串通：r_t → V_t → δ_t → A_t → ratio_t × A_t（注意区分即时奖励 r_t 与概率比 ratio_t）")
+
+def gae_curve(lam):
+    a = gae(tlr[i, :Ti], V[0, :Ti], 1.0, lam)
+    pts = [(t, round(float(a[t]), 4)) for t in range(0, Ti, max(1, Ti // 50))]
+    if pts[-1][0] != Ti - 1:
+        pts.append((Ti - 1, round(float(a[-1]), 4)))
+    return ({"GAE 优势": pts}, f"第 1 个 token={a[0]:+.3f}，最后 token={a[-1]:+.3f}；λ 越小信用越集中在末尾")
+
+ss.sweep(gae_curve, [0.0, 0.3, 0.6, 0.8, 0.9, 0.95, 1.0], param="λ", title="拖滑块看 λ 如何把信用从末尾分到整条回答", x="token 位置", y="优势 A_t", start=0.95)
+```
+
 > 思考：Critic 刚初始化时估值是噪声。λ 越小，优势越依赖 Critic。所以 PPO 训练早期该用大 λ 还是小 λ？verl 的 GSM8K PPO 示例用的是 λ=1（第 8 课的日志里能看到）。
 
 ## 读图要点

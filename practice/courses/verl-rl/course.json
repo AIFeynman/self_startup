@@ -8,5 +8,5 @@
   "runtime": "local",
   "torch": "2.8.0",
   "pip": ["verl==0.9.1", "pandas", "pyarrow", "cachetools", "uvicorn", "fastapi"],
-  "know": ["RLHF", "HybridFlow", "GRPO", "PPO", "GAE 广义优势估计", "RLOO", "REINFORCE++", "ReMax", "重要性采样比率", "PPO-clip", "双裁剪 dual-clip", "GSPO", "CISPO", "KL 估计 k1 k2 k3", "熵塌缩", "DAPO", "动态采样", "Agentic RL", "response_mask", "DataProto"]
+  "know": ["RLHF", "HybridFlow", "GRPO", "PPO", "GAE 广义优势估计", "RLOO", "REINFORCE++", "ReMax", "重要性采样比率", "PPO-clip", "双裁剪 dual-clip", "GSPO", "CISPO", "KL 估计 k1 k2 k3", "熵塌缩", "On-Policy Distillation (OPD)", "DAPO", "动态采样", "训推精度失配 TIS", "Agentic RL", "response_mask", "过程奖励与信用分配", "DataProto"]
 }

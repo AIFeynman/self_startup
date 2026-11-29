@@ -163,3 +163,30 @@ L.free()
 ```
 
 > 思考：3D-HybridEngine 让训练和推理共用同一批卡，每步都要在两种权重切法之间重排。如果改成训练和推理各用一半卡（verl 也支持，叫 separate / 异步模式），会省掉什么、多出什么？
+
+## 前沿：训推精度失配（Train-Inference Mismatch）与异步陈旧度
+在同步、同引擎小实验里，`old_log_prob` 是训练引擎直接重算的，不会和采样引擎打架。但大规模生产里用 **vLLM / SGLang（BF16/FP8）做异步 rollout、FSDP / Megatron 做训练** 时，会出现两个经典工程问题：
+1. **精度失配**：同一套权重、同一段文本，推理引擎算出的 $\log \pi_{\text{rollout}}$ 和训练引擎重算的 $\log \pi_{\text{train}}$ 往往并不相等（量化误差、RoPE/Attention kernel 差异、MoE 路由边界抖动）。如果直接忽略采样时的真实分布，相当于用错的重要性权重在更新。
+2. **异步陈旧度（Staleness）**：推理侧还在用 2–4 步前的旧权重吐数据，训练侧已经往前走了好几步，真实分布漂移更大。
+
+工业界（verl / AReal / Kimi）常用的修正是 **TIS（Truncated Importance Sampling，截断重要性采样）**：把推理侧顺手返回的 `rollout_log_prob` 带进 DataProto，给策略梯度乘上截断修正因子 $\min\!\left(\frac{\pi_{\text{train}}}{\pi_{\text{rollout}}},\, C\right)$（通常 $C \in [2, 5]$），既纠正偏差，又防止单个数值毛刺炸掉梯度。下面用滑块看精度失配（标准差 `σ`）变大时，直接训练 vs TIS 修正的权重爆炸比例：
+
+```python
+import math, random
+
+def mismatch_curve(sigma):
+    rng = random.Random(42)
+    raw_ratios = [math.exp(rng.gauss(0.0, sigma)) for _ in range(400)]
+    raw_ratios.sort()
+    # 展示 400 个 token 按分位排布的比率：原始 π_train/π_rollout vs TIS 截断（C=2.0）
+    raw_pts = [(k, round(min(raw_ratios[k], 6.0), 3)) for k in range(0, 400, 8)]
+    tis_pts = [(k, round(min(raw_ratios[k], 2.0), 3)) for k in range(0, 400, 8)]
+    over2 = sum(r > 2.0 for r in raw_ratios) / len(raw_ratios)
+    return ({"原始比率 (capped@6 显示)": raw_pts, "TIS 截断权重 (C=2.0)": tis_pts},
+            f"log_prob 失配 σ={sigma:.2f}：超过 2 倍的极端 token 占 {over2:.1%}（无 TIS 时这些点会主导梯度）")
+
+ss.sweep(mismatch_curve, [0.05, 0.15, 0.30, 0.50, 0.80], param="失配 σ",
+         title="训推 log_prob 失配越大，原始重要性比率尾部越陡，TIS 截断防止梯度爆炸", x="token 排序分位", y="修正权重", start=0.30)
+```
+
+> 思考：既然 MoE 模型在推理和训练间更容易出现路由不一致（失配 `σ` 更大），把 TIS 截断和第 4 课的 GSPO 序列级比率结合起来，各解决什么问题？

@@ -157,6 +157,25 @@ ss.table(rows, cols=["clip_ratio_low", "clip_ratio_high", "pg_loss", "pg_clipfra
 
 ε 越小，被裁的 token 越多、总梯度越小——更新更保守。clip-higher（0.2 / 0.28）只减少了 A>0 那一侧被丢掉的梯度：让「好回答里概率还低的 token」有更多上涨空间，DAPO 用它对抗熵塌缩（第 9 课）。
 
+下面用滑块直接看 **单个好 token（A = +1）的梯度大小 `|∂L/∂logπ|`** 随 `ratio` 的变化：拖动 `ε` 观察 PPO-clip 在 `ratio > 1+ε` 后梯度如何瞬间归零，而 CISPO（用 `detach()` 截断权重）如何把梯度封顶在 `1+ε` 而不归零：
+
+```python
+ratios = [round(0.4 + 0.05 * k, 2) for k in range(33)]  # 0.40 ~ 2.00
+
+def grad_curve(eps):
+    ppo_g, cispo_g = [], []
+    for rv in ratios:
+        # A = +1：PPO-clip 在 ratio > 1 + eps 时梯度为 0；CISPO 权重 clip 到 [1-eps, 1+eps] 后 detach，梯度为 min(max(r, 1-eps), 1+eps)
+        g_ppo = 0.0 if rv > 1.0 + eps else rv
+        g_cispo = min(max(rv, 1.0 - eps), 1.0 + eps)
+        ppo_g.append((rv, round(g_ppo, 3)))
+        cispo_g.append((rv, round(g_cispo, 3)))
+    return ({"PPO-clip |∂L/∂logπ|": ppo_g, "CISPO |∂L/∂logπ| (detach 权重)": cispo_g},
+            f"ε={eps:.2f}：ratio > {1+eps:.2f} 时 PPO-clip 梯度归零，CISPO 保持封顶斜率 {1+eps:.2f}")
+
+ss.sweep(grad_curve, [0.05, 0.1, 0.2, 0.28, 0.4], param="ε", title="A=+1 时，PPO-clip vs CISPO 的策略梯度随 ratio 变化", x="概率比 ratio", y="|∂L/∂logπ|", start=0.2)
+```
+
 > 思考：ε 越大更新越激进，那为什么不干脆不裁剪？在什么样的设置下（ppo_epochs、mini-batch 数）不裁剪也没问题？
 
 ## loss_agg_mode：每条回答在损失里占多少分量

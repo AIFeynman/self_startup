@@ -67,3 +67,30 @@ ss.kv({"判分": r["why"], "出错的工具结果": len(errs), "用到的工具"
 - 对照：learn-claude-code s02（工具注册表 + 分发）；dsh-handbook 第 8 章；Anthropic 的 Programmatic Tool Calling 与 Cloudflare 的 Code Mode 是同一个思路。
 - 坑：在纯 PTC 下，模型直接调程序专用的工具会得到 `UNKNOWN_TOOL`——「通告给模型的」和「能调的」保持一致，这是故意的。
 - 坑：`disabled: true` 关掉的是整个插件；只想对模型隐藏某个工具、但保留给别的插件用，要看该插件自己的配置项。
+
+## 前沿：工具爆炸与渐进式披露（Tool Search / Deferred Tools）
+上面演示的只有几个内置工具。但生产级 Harness 一旦接上 3–5 个 MCP 服务，工具数很容易飙到 50–100 个，会立刻引发三个问题：
+1. **Context 膨胀**：每个工具的 JSON Schema 平均 150–300 token，80 个工具还没开始对话就吃掉 1.5–2 万 token，且每轮都要重复计费；
+2. **选择准确率下降**：相似工具一多（如 6 个不同平台的 `search_*`），模型更容易选错或填错参数；
+3. **动态增删破坏 Prompt Cache**：如果每轮按需动态修改 tools 数组前缀，前缀缓存会频繁失效。
+
+2025–2026 主流 Harness（如 Claude Code 的 Tool Search、Skill 渐进披露）的做法是**延迟加载（Deferred Loading）**：固定前缀里只放常用核心工具 + 一个轻量的 `tool_search` 元工具（以及各 Skill 的一句话目录），需要冷门工具时再按需搜索并加载其完整 Schema。下面拖滑块看工具总数从 10 涨到 120 时，全量注入 vs 延迟加载在 10 轮对话里的累计 Schema token 开销：
+
+```python
+def schema_cost(n_tools):
+    tokens_per_tool = 220
+    turns = list(range(1, 11))
+    # 全量注入：每轮都把全部 n_tools 的 schema 喂给模型
+    full_pts = [(t, t * n_tools * tokens_per_tool) for t in turns]
+    # 延迟加载：固定 6 个核心工具 + 1 个 tool_search + 每次任务平均按需展开 3 个冷门工具
+    active = min(n_tools, 6 + 1 + 3)
+    defer_pts = [(t, t * active * tokens_per_tool + n_tools * 18) for t in turns]  # 18 tok/tool 的极简索引目录
+    saved = 1.0 - defer_pts[-1][1] / max(1, full_pts[-1][1])
+    return ({"全量注入 Schema（累计 token）": full_pts, "延迟加载 Tool Search（累计 token）": defer_pts},
+            f"共 {n_tools} 个工具、10 轮累计：全量 {full_pts[-1][1]:,} tok vs 延迟加载 {defer_pts[-1][1]:,} tok（省 {saved:.0%}）")
+
+ss.sweep(schema_cost, [10, 20, 40, 80, 120], param="工具总数",
+         title="工具数越多，全量注入 Schema 越吃上下文；延迟加载把开销压成常数级", x="对话轮数", y="累计 Schema token", start=80)
+```
+
+> 思考：如果把 `tool_search` 查到的新工具 Schema 直接插到系统提示词最前面，会有什么副作用？（提示：结合下一课的 Prompt 缓存前缀命中来想，应该插在对话尾部还是系统前缀里？）

@@ -232,3 +232,30 @@ L.free()
 ```
 
 > 思考：DAPO 去掉了 KL 项（不怕跑远），但长时间 RL 的工作（如 ProRL）又把 KL 加了回来，并定期把参考模型重置为当前策略。KL 在长训练里到底在防什么？
+
+## 前沿：On-Policy Distillation（OPD，在线蒸馏）
+RLVR 只有整条回答末尾的一个 0/1 标量分（稀疏信号），整条回答 200 个 token 只能共用同一个优势；而传统白盒蒸馏（MiniMind 第 9 课）是在固定数据集上学老师（off-policy），推理时一旦自己写偏就容易滚雪球。
+
+2025–2026 年后训练非常主流的融合方案是 **On-Policy Distillation（OPD）**：
+1. 像 RL 一样，让**学生自己 rollout** 生成回答 $y \sim \pi_{\text{student}}(\cdot \mid x)$；
+2. 拿一个更强的老师模型对学生自己写出的每个 token $y_t$ 算一次前向，得到逐 token 的对数概率差作为**稠密优势**：
+   $$A_t^{\text{OPD}} = \log \pi_{\text{teacher}}(y_t \mid x, y_{<t}) - \log \pi_{\text{student}}(y_t \mid x, y_{<t})$$
+3. 本质上等价于「在学生自己的采样分布上最小化反向 KL」——既避免了 off-policy 暴露偏差，又把信息密度从「整句 1 bit」提升到了「每个 token 都有方向和幅度」。
+
+下面用一个 6-token 微型对照看稀疏 RLVR（整句同一标量优势）和 OPD（逐 token 指出哪一步写错）给梯度的差异：
+
+```python
+import math
+tokens = ["设", "苹果", "=", "12", "+", "8"]
+# 假设学生写错了第 4 个 token（把 12 写成了误算值），其余都对；老师只在出错位置给出极低概率
+lp_student = [-0.2, -0.3, -0.1, -0.4, -0.2, -0.3]
+lp_teacher = [-0.15, -0.25, -0.1, -3.5, -0.2, -0.25]
+adv_rlvr = [-1.0] * len(tokens)                                      # 稀疏结果分：整句答错，6 个 token 全受同等惩罚
+adv_opd = [round(t - s, 2) for t, s in zip(lp_teacher, lp_student)]  # OPD 稠密优势：精准定位到出错 token
+ss.table([[tok, f"{s:.2f}", f"{t:.2f}", f"{ar:+.2f}", f"{ao:+.2f}"]
+          for tok, s, t, ar, ao in zip(tokens, lp_student, lp_teacher, adv_rlvr, adv_opd)],
+         cols=["token", "log π_student", "log π_teacher", "稀疏 RLVR 优势", "OPD 逐 token 优势"],
+         title="稀疏 RLVR vs 在线蒸馏 OPD：同样答错一句，梯度精准度差一个量级")
+```
+
+> 思考：OPD 信息密度这么高，为什么不能完全取代 RLVR？（提示：OPD 的上限受限于老师模型的能力，当你想让模型超越老师、学会新推理路径时谁来给信号？）

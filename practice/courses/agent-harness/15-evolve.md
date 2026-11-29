@@ -109,6 +109,22 @@ spent_evo = {k: round(sum(x[-1] for x in s["log"]), 3) for k, s in (("Claude 提
 ss.table([[k, final[k].size(), lab.score(base_rows if k == "基线" else ([r for s in (S_claude, S_self, S_rand) if s["cfg"] is final[k] for r in s["rows"]] or base_rows))["通过率"],
            lab.score(v)["通过率"], spent_evo.get(k, 0)] for k, v in hold.items()],
          ["配置", "改动数", "训练集通过率", "留出集通过率", "进化花费（元）"], "训练集 vs 留出集")
+
+# 画出三条路线在训练集上按轮次的通过率轨迹（接受才更新），对照留出集基线看有没有过拟合
+base_tr = lab.score(first)["通过率"]
+curves = {}
+for name, s in (("Claude 提议（训练）", S_claude), ("dsh 自提议（训练）", S_self), ("随机（训练）", S_rand)):
+    cur, pts = base_tr, [(0, base_tr)]
+    for k, row in enumerate(s["log"], 1):
+        if row[6] == "接受":
+            cur = row[5]
+        pts.append((k, cur))
+    curves[name] = pts
+if "基线" in hold:
+    max_r = max((len(s["log"]) for s in (S_claude, S_self, S_rand)), default=1)
+    hb = lab.score(hold["基线"])["通过率"]
+    curves["留出集基线"] = [(0, hb), (max_r, hb)]
+ss.line(curves, title="外循环进化轨迹：训练集按轮次变化（对照留出集基线）", x="进化轮次", y="通过率")
 ss.spent()
 ```
 
