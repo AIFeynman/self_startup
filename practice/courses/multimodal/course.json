@@ -1,0 +1,11 @@
+{
+  "title": "多模态大模型：训练、推理与应用",
+  "topic": "多模态",
+  "summary": "以 minimind-v 为训练主线、Qwen3-VL 为工业推理主线：图像怎么变成 token → CLIP/SigLIP 对比学习 → VLM 架构拆解 → 对齐预训练 → 指令微调 → Qwen3-VL 描述/OCR/图表/定位 → 推理优化与 vLLM → 视频与多图 → 多模态 RAG → 幻觉评估 → 多模态 Agent，每一步都在本机真实跑。",
+  "level": "进阶",
+  "repo": "https://github.com/jingyaogong/minimind-v",
+  "runtime": "local",
+  "torch": "2.8.0",
+  "pip": ["torchvision==0.23.0", "transformers==4.57.6", "datasets==3.6.0", "pyarrow==21.0.0", "pillow==11.3.0", "accelerate==1.10.1", "openai==1.109.1", "numpy==2.2.6"],
+  "know": ["多模态大模型 VLM", "ViT patch", "SigLIP2", "CLIP 对比学习", "InfoNCE", "sigmoid loss", "视觉投影层 projector", "图像占位 token", "模态对齐预训练", "视觉指令微调", "动态分辨率", "M-RoPE", "DeepStack", "视觉 grounding", "视觉 token 压缩", "KV cache", "vLLM 多模态服务", "视频帧采样", "多模态 RAG", "ColPali 晚交互", "物体幻觉 POPE", "多模态 Agent"]
+}
