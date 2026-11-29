@@ -426,11 +426,11 @@ async function coursePage(el, ctx, cid) {
   const c = await api.get('/api/practice/courses/' + enc(cid));
   const first = c.lessons.find((x) => !c.done[x.id]) || c.lessons[0];
   const sum = summaryCard(ctx, cid, c.summary_doc, { collapsible: true });
-  el.append(
+  el.append(...[
     ui.pageHead(c.title, c.summary, [
       c.summary_doc ? h('button.ghost', { onclick: () => { location.hash = `#practice/${cid}/summary`; } }, '★ 复习总结') : null,
       h('button.primary', { onclick: () => { location.hash = `#practice/${cid}/${first.id}`; } }, c.done[first.id] ? '从头复习' : Object.keys(c.done).length ? '继续' : '开始'),
-    ]),
+    ].filter(Boolean)),
     h('div.row', { style: { gap: '6px', flexWrap: 'wrap', margin: '0 0 12px' } }, [h('span.tag', {}, c.topic), h('span.tag.line', {}, RT_NAME[c.runtime]),
       c.repo ? h('a', { href: c.repo, target: '_blank', rel: 'noopener' }, c.repo.replace('https://github.com/', '')) : null,
       ...(c.know || []).map((k) => h('span.tag.gray', {}, k))]),
@@ -440,7 +440,7 @@ async function coursePage(el, ctx, cid) {
       h('div.row', {}, [h('span.item-title.grow', {}, (c.done[x.id] ? '✓ ' : '') + x.title), x.cloud ? h('span.tag.line', { title: '有可选的云端全量训练格子' }, '含云端可选') : null,
         h('span.muted', {}, `${x.cells} 格 · ${x.minutes} 分钟`)]),
       x.know.length ? h('div.muted', {}, x.know.join(' · ')) : null])))),
-  );
+  ].filter(Boolean));
 }
 
 // ---------- 课程总结页（左侧带目录，方便跳回章节复习） ----------

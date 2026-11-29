@@ -1,0 +1,30 @@
+{
+  "title": "大模型、Agent 与 Harness 的自迭代与自进化",
+  "topic": "自进化",
+  "summary": "以 GEPA 为主线，串联 AutoResearch、OpenEvolve（AlphaEvolve）、Meta-Harness / ACE、Absolute Zero（AZR）、SEAL 与前沿二阶 RSI（Darwin Gödel Machine / HyperAgents），用贴近产业的小数据真实实验逐个动手：ASI 文本梯度 → GEPA 帕累托与 Merge → MIPRO/ACE → 可执行 Harness 进化 → PyTorch train.py AutoResearch → MAP-Elites 算法演化 → AZR/SEAL 与防作弊 → 二阶递归自改进与模型塌缩相变。",
+  "level": "进阶",
+  "repo": "https://github.com/gepa-ai/gepa",
+  "runtime": "local",
+  "pip": ["gepa==0.1.4"],
+  "know": [
+    "自进化三层架构",
+    "Actionable Side Information (ASI)",
+    "GEPA 反思式进化",
+    "帕累托前沿 Pareto Frontier",
+    "System-Aware Merge",
+    "Reflexion",
+    "ACE Playbook",
+    "Harness 自进化",
+    "AutoResearch Keep/Discard",
+    "results.tsv 与 val_bpb",
+    "MAP-Elites",
+    "OpenEvolve / AlphaEvolve",
+    "Absolute Zero (AZR)",
+    "SEAL 自适应微调",
+    "二阶递归自改进 RSI",
+    "Darwin Gödel Machine (DGM)",
+    "模型塌缩 Model Collapse",
+    "Reward Hacking 防作弊",
+    "RSI Tax 进化成本账"
+  ]
+}
