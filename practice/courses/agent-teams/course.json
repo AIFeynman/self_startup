@@ -1,0 +1,12 @@
+{
+  "title": "Agent Teams：多 Agent 协作与管理的工业级实践",
+  "topic": "Agents",
+  "summary": "以 LangGraph 为主线、OpenAI Agents SDK 为对照、MCP / A2A 为跨团队协议，全部真实调用 DeepSeek：单 Agent 基线 → Supervisor 拆解汇总 → Send 并行扇出与协调开销实测 → Handoff / Swarm 交接 → 工单板与调度（依赖 DAG、并发、重试、checkpointer 续办）→ interrupt 人在回路与 Policy → 生成者 / 评审者分离与测试门禁 → 共享记忆与上下文隔离 → MCP 工具与 A2A 远程 Agent → tracing、每 Agent 成本账与 MAST 失败诊断 → 综合项目：一支 lead + builder + reviewer + 人批准的 AI 软件团队真改代码让 pytest 通过。",
+  "level": "进阶",
+  "repo": "https://github.com/langchain-ai/langgraph",
+  "ref": "1.2.24",
+  "runtime": "local",
+  "torch": "2.8.0",
+  "pip": ["langgraph==1.2.24", "langchain==1.5.2", "langchain-core==1.8.5", "langchain-openai==1.8.5", "langgraph-checkpoint-sqlite==3.1.3", "langgraph-swarm==0.1.0", "langgraph-supervisor==0.0.31", "openai==3.60.0", "openai-agents==0.26.0", "mcp==2.3.0", "a2a-sdk[http-server]==1.3.1", "uvicorn==0.55.0", "pytest==8.4.2"],
+  "know": ["Agent Teams 参考架构", "Orchestrator-Worker", "Supervisor 模式", "Send 并行扇出 / Map-Reduce", "协调开销 Coordination Overhead", "Handoff 交接", "Swarm 去中心化", "工单板与依赖 DAG", "Checkpointer 恢复续办", "interrupt 人在回路", "Policy / Mandate 授权", "Generator / Evaluator 分离", "谁干活谁不裁决", "自评偏宽", "验收流水线", "共享记忆 Store", "上下文隔离与污染", "MCP 协议", "A2A Agent Card", "Tracing 与成本账", "MAST 多 Agent 失败分类"]
+}
