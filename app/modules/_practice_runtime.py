@@ -544,6 +544,42 @@ class Colab:
             raise RuntimeError("Colab Jupyter 接口连不上（请检查网络代理是否可访问 googleusercontent.com）")
         return {"port": 0, "token": token, "info": {**state("colab")["info"], "url": url, "gpu": gpu, "session": sess}}
 
+    def _exec_via_server(self, code: str, timeout: int = 1800) -> tuple[int, str]:
+        """用带 WebSocket 心跳的 K.Server 在 Colab 上跑一段脚本，避免 colab exec 静默超时断连。"""
+        srv = server("colab")
+        if not srv:
+            r = self._cli("exec", "-s", self.c["session"], "--timeout", str(timeout), timeout=timeout + 60, input=code)
+            return r.returncode, (r.stdout or "") + (r.stderr or "")
+        kid = srv.new_kernel("python3")
+        try:
+            send, recv, close = K.ws_transport(srv, kid)
+            try:
+                m = K._msg(code, "ss-setup")
+                mid = m["header"]["msg_id"]
+                send(m)
+                out, err = [], False
+                deadline = time.time() + timeout
+                while time.time() < deadline:
+                    msg = recv(20)
+                    if msg is None:
+                        continue
+                    if (msg.get("parent_header") or {}).get("msg_id") != mid:
+                        continue
+                    mt = msg.get("msg_type") or (msg.get("header") or {}).get("msg_type")
+                    ct = msg.get("content") or {}
+                    if mt == "stream":
+                        out.append(ct.get("text", ""))
+                    elif mt == "error":
+                        err = True
+                        out.append(f"{ct.get('ename', '')}: {ct.get('evalue', '')}\n")
+                    elif mt == "status" and ct.get("execution_state") == "idle":
+                        break
+                return (1 if err else 0), "".join(out)
+            finally:
+                close()
+        finally:
+            srv.shutdown(kid)
+
     def install(self, course: dict, say) -> None:
         sess = self.c["session"]
         cid = course["id"]
@@ -564,12 +600,16 @@ class Colab:
             f"subprocess.run('mkdir -p /content/work && tar xzf /content/bundle-{cid}.tar.gz -C /content/work', shell=True, check=True)\n"
             f"pkgs = {json.dumps(pkgs)}\n"
             f"if pkgs:\n"
-            f"    subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', *pkgs], check=True)\n"
+            f"    p = subprocess.Popen([sys.executable, '-m', 'pip', 'install', '--progress-bar', 'off', *pkgs], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n"
+            f"    for ln in p.stdout:\n"
+            f"        print(ln, end='', flush=True)\n"
+            f"    if p.wait() != 0:\n"
+            f"        raise RuntimeError('pip install failed')\n"
             f"print('COLAB_INSTALL_OK')\n"
         )
-        r = self._cli("exec", "-s", sess, "--timeout", "1800", timeout=1860, input=setup_py)
-        if r.returncode:
-            raise RuntimeError("Colab 安装依赖失败：" + ((r.stdout or "") + (r.stderr or ""))[-400:])
+        code, out = self._exec_via_server(setup_py, timeout=1800)
+        if code:
+            raise RuntimeError("Colab 安装依赖失败：" + out[-400:])
 
     def get(self, remote: str, local: Path) -> None:
         local.parent.mkdir(parents=True, exist_ok=True)

@@ -47,7 +47,7 @@ class Server:
             return False
 
     def new_kernel(self, name: str = "python3") -> str:
-        r = httpx.post(self.base + "/api/kernels", headers=self._h(), json={"name": name}, timeout=30, trust_env=self._te())
+        r = httpx.post(self.base + "/api/kernels", headers=self._h(), json={"name": name}, timeout=90, trust_env=self._te())
         r.raise_for_status()
         return r.json()["id"]
 
@@ -63,8 +63,10 @@ class Server:
     def restart(self, kid: str) -> None:
         httpx.post(f"{self.base}/api/kernels/{kid}/restart", headers=self._h(), timeout=60, trust_env=self._te())
 
-    def ws_url(self, kid: str) -> str:
+    def ws_url(self, kid: str, session_id: str = "") -> str:
         q = f"colab-runtime-proxy-token={self.token}" if self.colab else f"token={self.token}"
+        if session_id:
+            q = f"session_id={session_id}&{q}"
         return self.base.replace("http", "ws", 1) + f"/api/kernels/{kid}/channels?{q}"
 
 
@@ -79,10 +81,12 @@ def _msg(code: str, session: str) -> dict:
 def ws_transport(server: Server, kid: str):
     """真实传输：返回 (send, recv)。recv 超时返回 None。"""
     from websockets.sync.client import connect
+    sid = uuid.uuid4().hex
     kw = {"additional_headers": server._h()} if server.colab else {"proxy": None}
-    ws = connect(server.ws_url(kid), open_timeout=20, max_size=None, ping_interval=20, ping_timeout=60, **kw)
+    ws = connect(server.ws_url(kid, sid), open_timeout=45, max_size=None, ping_interval=20, ping_timeout=60, **kw)
 
     def send(m):
+        m.setdefault("header", {})["session"] = sid
         ws.send(json.dumps(m))
 
     def recv(timeout):
