@@ -306,6 +306,64 @@ class Points(list):
 STEP_RE = re.compile(r"\((\d+)/(\d+)\)")
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _streaming_run(args, *p, **kw):
+    """在 Jupyter 内核里拦截未重定向的 subprocess.run，把 pip / modelscope download 等中间日志实时推到平台前端。"""
+    if kw.get("capture_output") or kw.get("stdout") is not None or kw.get("stderr") is not None:
+        return _ORIG_SUBPROCESS_RUN(args, *p, **kw)
+    import sys
+    check = kw.pop("check", False)
+    timeout = kw.pop("timeout", None)
+    kw.pop("text", None)
+    kw.pop("universal_newlines", None)
+    env = {**(kw.pop("env", None) or os.environ), "PYTHONUNBUFFERED": "1"}
+    proc = subprocess.Popen(args, *p, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env, **kw)
+    buf, tail, last_flush = [], [], 0.0
+    v = View("note", {"text": "执行中…", "level": "info"})
+    try:
+        assert proc.stdout is not None
+        while True:
+            ch = proc.stdout.read(1)
+            if not ch:
+                break
+            if ch in ("\n", "\r"):
+                line = "".join(buf).strip()
+                buf.clear()
+                if line:
+                    if ch == "\r" and tail and ("%" in line or "MB" in line or "it/s" in line):
+                        tail[-1] = line
+                    else:
+                        tail = (tail + [line])[-16:]
+                    now = time.time()
+                    if now - last_flush > 0.5:
+                        v.update(text="\n".join(tail), level="info")
+                        last_flush = now
+            else:
+                buf.append(ch)
+        if buf:
+            tail = (tail + ["".join(buf).strip()])[-16:]
+        rc = proc.wait(timeout=timeout)
+    except Exception:
+        proc.kill()
+        raise
+    if tail:
+        v.update(text="\n".join(tail), level="warn" if rc else "info")
+    if check and rc:
+        raise subprocess.CalledProcessError(rc, args)
+    return subprocess.CompletedProcess(args, rc)
+
+
+if "ipykernel" in os.environ.get("MPLBACKEND", "") or "IPYKERNEL_CELL_NAME" in os.environ or RUNTIME in ("local", "colab", "cloud"):
+    try:
+        from IPython import get_ipython as _get_ip
+        if _get_ip() is not None and subprocess.run is _ORIG_SUBPROCESS_RUN:
+            subprocess.run = _streaming_run
+    except Exception:
+        pass
+
+
 def train_live(cmd: str, cwd: str = ".", title: str = "训练中", metrics=("loss",), sample=None, every: int = 0) -> list:
     """跑训练命令，从日志里解析 (step/total) 和 metrics 里每个指标（如 loss / ce / distill / reward）画实时曲线。
     返回第一个指标的 [[step, 值], ...]；sample() 返回字符串时每 every 步插一条生成样例。"""
@@ -316,30 +374,35 @@ def train_live(cmd: str, cwd: str = ".", title: str = "训练中", metrics=("los
     res = {m: re.compile(rf"(?<![\w_]){re.escape(m)}:\s*(-?[\d.]+(?:e-?\d+)?)") for m in metrics}
     series = {m: [] for m in metrics}
     tail, samples = [], []
-    v = View("line", {"title": title, "x": "step", "y": metrics[0], "series": [[m, []] for m in metrics], "tail": [], "samples": []})
-    t0, last, prog = time.time(), 0.0, ""
+    v = View("line", {"title": title, "x": "step", "y": metrics[0], "series": [[m, []] for m in metrics], "tail": [], "samples": [], "progress": None})
+    t0, last, prog, progress = time.time(), 0.0, "", None
     p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
     for ln in p.stdout:
-        tail = (tail + [ln.rstrip()])[-8:]
+        tail = (tail + [ln.rstrip()])[-30:]
         sm = STEP_RE.search(ln)
         got = False
         if sm:
-            step = int(sm[1])
+            step, total = int(sm[1]), max(1, int(sm[2]))
+            elapsed = time.time() - t0
+            pct = min(100.0, round(step / total * 100, 1))
+            eta = int(elapsed * (total - step) / max(1, step)) if step > 0 else 0
+            progress = {"step": step, "total": total, "pct": pct, "elapsed": int(elapsed), "eta": eta}
             for m, rx in res.items():
                 mm = rx.search(ln)
                 if mm:
                     series[m].append([step, float(mm[1])])
                     got = True
             if got:
-                prog = f"{step}/{sm[2]} · {time.time() - t0:.0f}s"
+                prog = f"{step}/{total} ({pct}%) · {elapsed:.0f}s"
                 if sample and every and step // every > len(samples):
                     samples.append([step, sample()])
         if time.time() - last > 0.8 or got:
-            v.update(title=title + (f" · {prog}" if prog else ""), x="step", y=metrics[0], series=[[m, series[m]] for m in metrics], tail=tail, samples=samples)
+            v.update(title=title + (f" · {prog}" if prog else f" · {time.time() - t0:.0f}s"), x="step", y=metrics[0],
+                     series=[[m, series[m]] for m in metrics], tail=tail, samples=samples, progress=progress)
             last = time.time()
     p.wait()
     v.update(title=title + (" · 完成" if p.returncode == 0 else f" · 退出码 {p.returncode}"), x="step", y=metrics[0],
-             series=[[m, series[m]] for m in metrics], tail=tail, samples=samples)
+             series=[[m, series[m]] for m in metrics], tail=tail, samples=samples, progress=progress)
     if p.returncode:
         raise RuntimeError("训练命令失败，见上面日志最后几行")
     return Points(series[metrics[0]])

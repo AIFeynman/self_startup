@@ -115,11 +115,14 @@ const CSS = `
 .vz-sweep-ctl { display: flex; align-items: center; gap: 10px; margin: 2px 0 4px; } .vz-sweep-ctl b { font: 600 13px var(--mono); min-width: 7.5em; }
 .vz-sweep-ctl input { flex: 1; min-width: 0; accent-color: var(--accent); }
 .vz-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; } .vz-sweep .muted { font-size: 12.5px; margin-top: 2px; }
-.vz-line pre { font: 11.5px/1.45 var(--mono); color: var(--muted); max-height: 9em; overflow: auto; margin: 4px 0 0; white-space: pre-wrap; }
+.vz-line pre { font: 11.5px/1.45 var(--mono); color: var(--muted); max-height: 18em; overflow: auto; margin: 6px 0 0; white-space: pre-wrap; background: var(--bg-2); padding: 6px 8px; border-radius: 6px; }
+.vz-prog { display: flex; align-items: center; gap: 10px; margin: 4px 0 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.vz-prog-bar { flex: 1; height: 8px; background: var(--bg-2); border-radius: 999px; overflow: hidden; }
+.vz-prog-bar > i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
 .vz-trace > div { border-left: 3px solid var(--line-2); padding: 3px 10px; margin: 4px 0; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
 .vz-trace .user { border-color: var(--muted); } .vz-trace .thought { border-color: var(--warn); } .vz-trace .tool { border-color: var(--accent); font-family: var(--mono); font-size: 12px; }
 .vz-trace .assistant { border-color: var(--ok); font-weight: 600; } .vz-trace small { color: var(--muted); margin-right: 6px; font-weight: 400; }
-.vz-note { border-radius: 6px; padding: 5px 10px; background: var(--bg-2); font-size: 13px; } .vz-note.warn { background: var(--warn-soft); }
+.vz-note { border-radius: 6px; padding: 6px 10px; background: var(--bg-2); font-size: 12.5px; white-space: pre-wrap; font-family: var(--mono); max-height: 16em; overflow: auto; } .vz-note.warn { background: var(--warn-soft); }
 .pr-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
 .pr-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 12px 14px; cursor: pointer; }
 .pr-card:hover { border-color: var(--accent); } .pr-card h3 { margin: 0 0 4px; font-size: 16px; }
@@ -187,9 +190,16 @@ function viz(ctx, d) {
       return box('vz-imgb', [h('div.vz-img' + (d.items.length === 1 ? '.one' : ''), {}, d.items.map((it) => h('figure', {}, [
         h('div.fr', { style: { maxWidth: `${it.w}px` } }, [h('img', { src: it.src, alt: it.caption || d.title || '图片', width: it.w, height: it.h }), it.boxes?.length ? boxSvg(ctx, it) : null]),
         it.caption ? h('figcaption', {}, it.caption) : null]))), d.caption ? h('div.cap', {}, d.caption) : null]);
-    case 'line':
-      return box('vz-line', [lineSvg(ctx, d), d.samples?.length ? h('div.vz-trace', {}, d.samples.map(([s, t]) => h('div.assistant', {}, [h('small', {}, `step ${s}`), t]))) : null,
-        d.tail?.length ? h('pre', {}, d.tail.map(ansi).join('\n')) : null]);
+    case 'line': {
+      const fmtDur = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}h${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m${s % 60}s` : `${s}s`);
+      const pr = d.progress ? h('div.vz-prog', {}, [
+        h('div.vz-prog-bar', {}, h('i', { style: { width: `${d.progress.pct}%` } })),
+        h('span', {}, `${d.progress.step}/${d.progress.total} (${d.progress.pct}%) · 已用 ${fmtDur(d.progress.elapsed)}${d.progress.eta ? ` · 预计剩 ${fmtDur(d.progress.eta)}` : ''}`),
+      ]) : null;
+      const pre = d.tail?.length ? h('pre', {}, d.tail.map(ansi).join('\n')) : null;
+      if (pre) requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
+      return box('vz-line', [pr, lineSvg(ctx, d), d.samples?.length ? h('div.vz-trace', {}, d.samples.map(([s, t]) => h('div.assistant', {}, [h('small', {}, `step ${s}`), t]))) : null, pre]);
+    }
     case 'sweep': {
       // 参数的每个取值都在内核里先算好，拖滑块只是换一组曲线；坐标范围全程固定，才看得出曲线怎么变
       const num = (v) => (typeof v === 'number' ? String(+v.toPrecision(4)) : String(v));
