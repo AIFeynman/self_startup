@@ -16,17 +16,73 @@ PLATFORM = os.environ.get("SS_PLATFORM", "http://127.0.0.1:8780")
 RUNTIME = os.environ.get("SS_RUNTIME", "local")
 
 
+def _colab_html(kind: str, data: dict) -> str:
+    """Colab 没有平台的 ssviz 渲染器：把常用可视化（尤其是 train_live 实时曲线）渲染成原生 HTML/SVG。"""
+    import html as _h
+    esc = lambda x: _h.escape(str(x))
+    title = f"<div style='font-weight:600;margin:4px 0'>{esc(data['title'])}</div>" if data.get("title") else ""
+    if kind == "note":
+        bg = "#fff4e5" if data.get("level") == "warn" else "#f4f6f8"
+        return f"<div style='padding:6px 10px;border-radius:6px;background:{bg};font-size:13px'>{esc(data.get('text', ''))}</div>"
+    if kind == "kv":
+        rows = "".join(f"<tr><td style='color:#666;padding:2px 12px 2px 0'>{esc(k)}</td><td style='padding:2px 0'>{esc(v)}</td></tr>"
+                       for k, v in data.get("items", []))
+        return f"{title}<table style='border-collapse:collapse;font-size:13px'>{rows}</table>"
+    if kind == "table":
+        th = "".join(f"<th style='border-bottom:1px solid #ddd;padding:4px 8px;text-align:left'>{esc(c)}</th>" for c in data.get("cols", []))
+        tb = "".join("<tr>" + "".join(f"<td style='border-bottom:1px solid #eee;padding:4px 8px'>{esc(x)}</td>" for x in r) + "</tr>"
+                     for r in data.get("rows", []))
+        return f"{title}<table style='border-collapse:collapse;font-size:12.5px'><tr>{th}</tr>{tb}</table>"
+    if kind == "line":
+        series = data.get("series", [])
+        pts = [p for _, ps in series for p in ps]
+        colors = ("#b8432f", "#2f7a4a", "#4a6fa5", "#8a5aa8", "#c9a96e", "#3a9a9a")
+        svg = "<div style='color:#888;font-size:12px'>等待首批训练日志…</div>"
+        if pts:
+            w, h, l, b = 600, 200, 48, 22
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            x0, x1 = min(xs), max(max(xs), min(xs) + 1)
+            y0, y1 = min(ys), max(max(ys), min(ys) + 1e-6)
+            X = lambda x: l + (x - x0) / (x1 - x0) * (w - l - 8)
+            Y = lambda y: 8 + (1 - (y - y0) / (y1 - y0)) * (h - b - 8)
+            lines = []
+            for i, (name, ps) in enumerate(series):
+                if not ps:
+                    continue
+                poly = " ".join(f"{X(p[0]):.1f},{Y(p[1]):.1f}" for p in ps)
+                lines.append(f"<polyline fill='none' stroke='{colors[i % len(colors)]}' stroke-width='2' points='{poly}'/>")
+            leg = " ".join(f"<span style='color:{colors[i % len(colors)]};margin-right:10px'>● {esc(n)}</span>" for i, (n, _) in enumerate(series))
+            svg = (f"<svg viewBox='0 0 {w} {h}' style='max-width:640px;width:100%;height:auto;background:#fafafa;border:1px solid #eee;border-radius:6px'>"
+                   f"<text x='{l-4}' y='{Y(y1)+4}' font-size='10' text-anchor='end' fill='#666'>{y1:.3g}</text>"
+                   f"<text x='{l-4}' y='{Y(y0)+4}' font-size='10' text-anchor='end' fill='#666'>{y0:.3g}</text>"
+                   f"<text x='{l}' y='{h-4}' font-size='10' fill='#666'>{esc(data.get('x','step'))} {x0}</text>"
+                   f"<text x='{w-8}' y='{h-4}' font-size='10' text-anchor='end' fill='#666'>{x1}</text>"
+                   f"{''.join(lines)}</svg><div style='font-size:12px;margin-top:2px'>{leg}</div>")
+        tail = "\n".join(data.get("tail", []))
+        pre = f"<pre style='font-size:11.5px;color:#555;background:#f7f7f7;padding:6px 8px;border-radius:4px;max-height:11em;overflow:auto;margin:6px 0 0'>{esc(tail)}</pre>" if tail else ""
+        return f"{title}{svg}{pre}"
+    return f"{title}<pre style='font-size:12px'>{esc(json.dumps(data, ensure_ascii=False)[:1500])}</pre>"
+
+
+def _is_colab() -> bool:
+    if os.environ.get("SS_VIZ") == "platform":
+        return False
+    return RUNTIME == "colab" or "COLAB_RELEASE_TAG" in os.environ or "COLAB_GPU" in os.environ
+
+
 class View:
     def __init__(self, kind: str, data: dict, plain: str = ""):
         from IPython.display import display
         self.kind = kind
-        self.h = display({MIME: {"kind": kind, **data}, "text/plain": plain or kind}, raw=True, display_id=True)
+        payload = {"text/html": _colab_html(kind, data), "text/plain": plain or kind} if _is_colab() else {MIME: {"kind": kind, **data}, "text/plain": plain or kind}
+        self.h = display(payload, raw=True, display_id=True)
 
     def _ipython_display_(self):   # 作为格子最后一行的返回值时不再重复显示
         pass
 
     def update(self, **data):
-        self.h.update({MIME: {"kind": self.kind, **data}, "text/plain": self.kind}, raw=True)
+        payload = {"text/html": _colab_html(self.kind, data), "text/plain": self.kind} if _is_colab() else {MIME: {"kind": self.kind, **data}, "text/plain": self.kind}
+        self.h.update(payload, raw=True)
 
 
 def show(kind: str, **data) -> View:

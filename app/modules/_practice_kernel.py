@@ -21,45 +21,51 @@ MAX_TEXT = 200_000
 
 
 class Server:
-    """一个 Jupyter Server 的地址 + token。"""
+    """一个 Jupyter Server 的地址 + token（本机/SSH 隧道用标准 Authorization，Colab 用 Runtime-Proxy-Token）。"""
 
-    def __init__(self, base: str, token: str):
-        self.base, self.token = base.rstrip("/"), token
+    def __init__(self, base: str, token: str, colab: bool = False):
+        self.base, self.token, self.colab = base.rstrip("/"), token, colab
 
     def _h(self):
+        if self.colab:
+            return {"X-Colab-Client-Agent": "colab-cli", "X-Colab-Runtime-Proxy-Token": self.token}
         return {"Authorization": f"token {self.token}"}
+
+    def _te(self) -> bool:
+        return self.colab
 
     def ok(self) -> bool:
         try:
-            return httpx.get(self.base + "/api/status", headers=self._h(), timeout=5, trust_env=False).status_code == 200
+            return httpx.get(self.base + "/api/status", headers=self._h(), timeout=10, trust_env=self._te()).status_code == 200
         except httpx.HTTPError:
             return False
 
     def kernel_alive(self, kid: str) -> bool:
         try:
-            return httpx.get(f"{self.base}/api/kernels/{kid}", headers=self._h(), timeout=5, trust_env=False).status_code == 200
+            return httpx.get(f"{self.base}/api/kernels/{kid}", headers=self._h(), timeout=10, trust_env=self._te()).status_code == 200
         except httpx.HTTPError:
             return False
 
     def new_kernel(self, name: str = "python3") -> str:
-        r = httpx.post(self.base + "/api/kernels", headers=self._h(), json={"name": name}, timeout=30, trust_env=False)
+        r = httpx.post(self.base + "/api/kernels", headers=self._h(), json={"name": name}, timeout=30, trust_env=self._te())
         r.raise_for_status()
         return r.json()["id"]
 
     def interrupt(self, kid: str) -> None:
-        httpx.post(f"{self.base}/api/kernels/{kid}/interrupt", headers=self._h(), timeout=10, trust_env=False)
+        httpx.post(f"{self.base}/api/kernels/{kid}/interrupt", headers=self._h(), timeout=10, trust_env=self._te())
 
     def shutdown(self, kid: str) -> None:
         try:
-            httpx.delete(f"{self.base}/api/kernels/{kid}", headers=self._h(), timeout=10, trust_env=False)
+            httpx.delete(f"{self.base}/api/kernels/{kid}", headers=self._h(), timeout=10, trust_env=self._te())
         except httpx.HTTPError:
             pass
 
     def restart(self, kid: str) -> None:
-        httpx.post(f"{self.base}/api/kernels/{kid}/restart", headers=self._h(), timeout=60, trust_env=False)
+        httpx.post(f"{self.base}/api/kernels/{kid}/restart", headers=self._h(), timeout=60, trust_env=self._te())
 
     def ws_url(self, kid: str) -> str:
-        return self.base.replace("http", "ws", 1) + f"/api/kernels/{kid}/channels?token={self.token}"
+        q = f"colab-runtime-proxy-token={self.token}" if self.colab else f"token={self.token}"
+        return self.base.replace("http", "ws", 1) + f"/api/kernels/{kid}/channels?{q}"
 
 
 def _msg(code: str, session: str) -> dict:
@@ -73,7 +79,8 @@ def _msg(code: str, session: str) -> dict:
 def ws_transport(server: Server, kid: str):
     """真实传输：返回 (send, recv)。recv 超时返回 None。"""
     from websockets.sync.client import connect
-    ws = connect(server.ws_url(kid), open_timeout=20, max_size=None, ping_interval=20, ping_timeout=60)
+    kw = {"additional_headers": server._h()} if server.colab else {"proxy": None}
+    ws = connect(server.ws_url(kid), open_timeout=20, max_size=None, ping_interval=20, ping_timeout=60, **kw)
 
     def send(m):
         ws.send(json.dumps(m))
@@ -121,14 +128,15 @@ def apply(outputs: list[dict], m: dict) -> bool:
 
 
 class Exec:
-    def __init__(self, key: str, code: str):
-        self.id, self.key, self.code = uuid.uuid4().hex[:12], key, code
+    def __init__(self, key: str, code: str, kind: str = "local", parallel: bool = False):
+        self.id, self.key, self.code, self.kind, self.parallel = uuid.uuid4().hex[:12], key, code, kind, parallel
         self.outputs: list[dict] = []
         self.status, self.started, self.ended, self.ver = "queued", time.time(), 0.0, 0
+        self.interrupt_fn = None
 
     def view(self) -> dict:
         return {"id": self.id, "key": self.key, "status": self.status, "outputs": self.outputs, "ver": self.ver,
-                "secs": round((self.ended or time.time()) - self.started, 1)}
+                "parallel": self.parallel, "secs": round((self.ended or time.time()) - self.started, 1)}
 
 
 EXECS: dict[str, Exec] = {}
@@ -149,9 +157,9 @@ def save(e: Exec) -> None:
                 e.view()["secs"], db.now()])
 
 
-def execute(key: str, code: str, transport, on_activity=lambda: None) -> Exec:
+def execute(key: str, code: str, transport, on_activity=lambda: None, kind: str = "local", parallel: bool = False) -> Exec:
     """开线程执行一格。transport() -> (send, recv, close)。"""
-    e = Exec(key, code)
+    e = Exec(key, code, kind=kind, parallel=parallel)
     with LOCK:
         done = [k for k, x in EXECS.items() if x.status not in ("queued", "running")]
         for k in [k for k in done if EXECS[k].key == key] + sorted(done, key=lambda k: EXECS[k].ended)[:max(0, len(done) - KEEP_FINISHED)]:

@@ -11,7 +11,12 @@ import { annotate } from './_annotate.js';
 import { renderQuiz } from './_review_quiz.js';
 
 const CSS = `
-.rv-top { display: flex; justify-content: flex-end; margin-bottom: -8px; }
+.rv-top { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: -8px; }
+.rv-colab { display: inline-flex; align-items: center; gap: 5px; padding: 4px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); font-size: 12.5px; color: var(--muted); cursor: pointer; font-variant-numeric: tabular-nums; }
+.rv-colab:hover { border-color: var(--accent); color: var(--text); }
+.rv-colab.hot { border-color: var(--warn); color: var(--warn); }
+.rv-colab b { color: var(--text); font-weight: 600; }
+.rv-colab.hot b { color: var(--warn); }
 .rv-date { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); }
 .rv-date button { border: none; background: none; padding: 3px 9px; color: var(--muted); }
 .rv-date button:hover { color: var(--accent); background: var(--accent-soft); }
@@ -264,8 +269,34 @@ export default {
     const views = state.tab === 'day' ? [h('div.tabs.rv-views', {}, Object.entries(DAY_VIEWS).map(([k, v]) =>
       h('button' + (k === state.view ? '.active' : ''), { onclick: () => go(null, 'day', k) }, v)))] : [];
     if (state.tab === 'day' && state.view === 'agent') el.classList.add('ag-wide');
+    const colabPill = h('button.rv-colab', { type: 'button', title: 'Google Colab Pro 剩余计算单元（点击刷新）' }, 'Colab …');
+    const loadColab = async (refresh = false) => {
+      try {
+        const d = await api.get(`/api/practice/colab/usage${refresh ? '?refresh=1' : ''}`);
+        if (!colabPill.isConnected) return;
+        if (d.ok) {
+          const hot = d.assignments > 0 || d.rate > 0;
+          colabPill.classList.toggle('hot', hot);
+          colabPill.replaceChildren('Colab 余 ', h('b', {}, `${d.balance.toFixed(1)} CU`),
+            hot ? ` · 活跃 ${d.assignments} 台 (${d.rate.toFixed(1)}/h)` : '');
+          colabPill.title = `剩余 ${d.balance.toFixed(2)} Compute Units · 当前消耗 ${d.rate.toFixed(2)}/hr · 活跃实例 ${d.assignments} 台（点击刷新）`;
+          colabPill.onclick = () => loadColab(true);
+        } else if (d.auth_needed) {
+          colabPill.classList.remove('hot');
+          colabPill.textContent = 'Colab 未登录';
+          colabPill.title = '在「实践」中首次点 Colab 运行完成 Google 登录后，这里会自动显示剩余计算单元';
+          colabPill.onclick = () => { location.hash = '#practice'; };
+        } else {
+          colabPill.classList.remove('hot');
+          colabPill.textContent = 'Colab 用量读取失败';
+          colabPill.title = d.error || '点击重试';
+          colabPill.onclick = () => loadColab(true);
+        }
+      } catch { colabPill.style.display = 'none'; }
+    };
+    loadColab(false);
     const body = h('div');
-    el.append(h('div.rv-top', {}, dateBox), h('div.hero.rv-hero', {}, [h('h1', {}, heroTitle), statusLine]), comp, chipRow, tabs, ...views, body);
+    el.append(h('div.rv-top', {}, [colabPill, dateBox]), h('div.hero.rv-hero', {}, [h('h1', {}, heroTitle), statusLine]), comp, chipRow, tabs, ...views, body);
 
     // ---------- 后台任务 ----------
     const watching = new Set();

@@ -42,10 +42,16 @@ NO_PROXY = ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY
 CLOUD_DEFAULTS = {"profile": "default", "region": "cn-hangzhou", "zones": ["cn-hangzhou-k", "cn-hangzhou-j"],
                   "instance_type": "ecs.gn7i-c8g1.2xlarge", "image_like": "ubuntu_22_04_x64_100G_with_gpu_driver_and_cuda",
                   "cap_yuan": 20, "idle_min": 30, "disk_yuan_h": 0.15, "vsw_cidr": "172.16.9.0/24"}
+COLAB_DEFAULTS = {"gpu": "L4", "session": "ss-practice", "idle_min": 15, "max_min": 120, "auth": "oauth2"}
+COLAB_GPUS = ("L4", "A100", "T4", "H100", "G4", "CPU")
 
 
 def cfg() -> dict:
     return {**CLOUD_DEFAULTS, **(settings.get("practice.cloud", {}) or {})}
+
+
+def colab_cfg() -> dict:
+    return {**COLAB_DEFAULTS, **(settings.get("practice.colab", {}) or {})}
 
 
 def platform_port() -> int:
@@ -90,9 +96,10 @@ def cost(r: dict) -> float:
 def view(kind: str) -> dict:
     r = state(kind)
     out = {k: r.get(k) for k in ("kind", "status", "price", "cap", "started_at", "ready_at", "last_active", "error")}
+    idle = cfg()["idle_min"] if kind == "cloud" else (colab_cfg()["idle_min"] if kind == "colab" else 0)
     out.update(cost=cost(r), log=(r.get("log") or "")[-3000:], courses=[x.split("@")[0] for x in r["info"].get("courses", [])],
-               ip=r["info"].get("ip", ""), zone=r["info"].get("zone", ""), busy=len(K.running()),
-               idle_min=cfg()["idle_min"] if kind == "cloud" else 0)
+               ip=r["info"].get("ip", ""), zone=r["info"].get("zone", ""), gpu=r["info"].get("gpu", ""),
+               busy=len(K.running()), idle_min=idle)
     return out
 
 
@@ -100,6 +107,9 @@ def server(kind: str) -> K.Server | None:
     r = state(kind)
     if r["status"] != "ready":
         return None
+    if kind == "colab":
+        url = r["info"].get("url")
+        return K.Server(url, r["token"], colab=True) if url and r.get("token") else None
     return K.Server(f"http://127.0.0.1:{r['port']}", r["token"])
 
 
@@ -473,7 +483,220 @@ class Cloud:
         return [x["InstanceId"] for x in ins if x["InstanceId"] != keep]
 
 
-RUNNERS = {"local": Local, "cloud": Cloud}
+class Colab:
+    """Google Colab Pro 运行环境：直接调官方 google-colab-cli 开 GPU VM，通过 Colab Jupyter WebSocket 在页面内无缝运行。"""
+
+    kind = "colab"
+
+    def __init__(self, runner=None):
+        self.c = colab_cfg()
+        self.cfg_path = ROOT / "colab-sessions.json"
+        self.bin = shutil.which("colab") or str(Path.home() / ".local/bin/colab")
+        self.runner = runner or (lambda cmd, timeout=600, input=None: subprocess.run(
+            cmd, input=input, capture_output=True, text=True, timeout=timeout))
+
+    def _cli(self, *args, timeout: int = 300, input: str | None = None) -> subprocess.CompletedProcess:
+        if not shutil.which(self.bin) and not Path(self.bin).exists():
+            raise RuntimeError("未找到 google-colab-cli，请先执行：uv tool install google-colab-cli")
+        cmd = [self.bin, "--auth", self.c["auth"], "--config", str(self.cfg_path), *args]
+        return self.runner(cmd, timeout=timeout, input=input)
+
+    def _session_data(self) -> dict:
+        if not self.cfg_path.exists():
+            return {}
+        try:
+            raw = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        sessions = raw.get("sessions", raw) if isinstance(raw, dict) else {}
+        return sessions.get(self.c["session"], {}) if isinstance(sessions, dict) else {}
+
+    def boot(self, say) -> dict:
+        r0 = state("colab")
+        gpu = (r0["info"].get("gpu") or self.c["gpu"]).upper()
+        if gpu not in COLAB_GPUS:
+            gpu = "L4"
+        sess = self.c["session"]
+        self.cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        # 若上次留了旧会话，先清掉
+        if self._session_data():
+            self._cli("stop", "-s", sess, timeout=60)
+        say(f"正在申请 Google Colab Pro（{gpu}）…首次使用会自动弹出浏览器登录 Google 账号")
+        _check_cancel("colab")
+        args = ["new", "-s", sess] + ([] if gpu == "CPU" else ["--gpu", gpu])
+        r = self._cli(*args, timeout=300)
+        if r.returncode:
+            err = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()[-500:]
+            raise RuntimeError(f"Colab 开机失败：{err}")
+        _check_cancel("colab")
+        s = self._session_data()
+        url, token = s.get("url", ""), s.get("token", "")
+        if not url or not token:
+            raise RuntimeError("Colab 会话已创建但未读到 Jupyter URL/token，请检查 data/practice/colab-sessions.json")
+        say(f"Colab {gpu} 已分配，校验 Jupyter 连接…")
+        srv = K.Server(url, token, colab=True)
+        for _ in range(15):
+            if srv.ok():
+                break
+            time.sleep(2)
+            _check_cancel("colab")
+        else:
+            raise RuntimeError("Colab Jupyter 接口连不上（请检查网络代理是否可访问 googleusercontent.com）")
+        return {"port": 0, "token": token, "info": {**state("colab")["info"], "url": url, "gpu": gpu, "session": sess}}
+
+    def install(self, course: dict, say) -> None:
+        sess = self.c["session"]
+        cid = course["id"]
+        say(f"上传课程「{course['title']}」代码到 Colab…")
+        b = bundle(course)
+        r = self._cli("upload", "-s", sess, str(b), f"/content/bundle-{cid}.tar.gz", timeout=600)
+        if r.returncode:
+            raise RuntimeError("上传课程代码失败：" + ((r.stdout or "") + (r.stderr or ""))[-400:])
+        pkgs = [p for p in pip_pkgs(course, skip_torch=True)
+                if not re.split(r"[\s=<>!~\[;]", p, maxsplit=1)[0].lower().startswith(("torch", "torchvision"))]
+        if "httpx" not in pkgs:
+            pkgs.append("httpx")
+        if cid == "verl-rl" and "uv" not in pkgs:
+            pkgs.append("uv")
+        say(f"解压课程并安装依赖：{' '.join(pkgs) if pkgs else '无额外依赖'}")
+        setup_py = (
+            f"import subprocess, sys\n"
+            f"subprocess.run('mkdir -p /content/work && tar xzf /content/bundle-{cid}.tar.gz -C /content/work', shell=True, check=True)\n"
+            f"pkgs = {json.dumps(pkgs)}\n"
+            f"if pkgs:\n"
+            f"    subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', *pkgs], check=True)\n"
+            f"print('COLAB_INSTALL_OK')\n"
+        )
+        r = self._cli("exec", "-s", sess, "--timeout", "1800", timeout=1860, input=setup_py)
+        if r.returncode:
+            raise RuntimeError("Colab 安装依赖失败：" + ((r.stdout or "") + (r.stderr or ""))[-400:])
+
+    def get(self, remote: str, local: Path) -> None:
+        local.parent.mkdir(parents=True, exist_ok=True)
+        r = self._cli("download", "-s", self.c["session"], remote, str(local), timeout=1800)
+        if r.returncode:
+            raise RuntimeError("从 Colab 下载文件失败：" + ((r.stdout or "") + (r.stderr or ""))[-300:])
+
+    def pull_weights(self, info: dict, say) -> None:
+        sess = self.c["session"]
+        for c in [x.split("@")[0] for x in info.get("courses", [])]:
+            ls_py = (
+                f"from pathlib import Path\n"
+                f"d = Path('/content/work/{c}/out')\n"
+                f"for p in sorted(d.glob('*.pth')) if d.exists() else []:\n"
+                f"    print('PTH:' + p.name)\n"
+            )
+            r = self._cli("exec", "-s", sess, "--timeout", "60", timeout=90, input=ls_py)
+            if r.returncode:
+                continue
+            files = [ln[4:].strip() for ln in (r.stdout or "").splitlines() if ln.startswith("PTH:")]
+            if files:
+                say(f"拉回 {c} 在 Colab 训出的权重 {len(files)} 个（存为 out/cloud_*.pth）")
+                for fname in files:
+                    self.get(f"/content/work/{c}/out/{fname}", Local().work / c / "out" / ("cloud_" + fname))
+
+    def shutdown(self, r: dict, say) -> None:
+        info = r["info"]
+        try:
+            if info.get("url") and info.get("courses"):
+                self.pull_weights(info, say)
+        except Exception as e:  # noqa: BLE001
+            say("拉回权重失败（照常释放 Colab）：" + str(e)[:300])
+        finally:
+            say(f"释放 Colab 会话 {self.c['session']}")
+            self._cli("stop", "-s", self.c["session"], timeout=120)
+
+
+_colab_usage_cache: dict = {"at": 0.0, "data": None}
+_CU_BAL = re.compile(r"Current balance:\s*([\d.]+)")
+_CU_RATE = re.compile(r"Usage rate:\s*([\d.]+)")
+_CU_CNT = re.compile(r"Active assignments:\s*(\d+)")
+
+
+def _colab_has_token() -> bool:
+    """检查本机是否已有 Colab OAuth 凭据（避免在首页查询用量时意外弹出浏览器登录框）。"""
+    if (Path.home() / ".config" / "colab-cli" / "token.json").exists():
+        return True
+    if os.uname().sysname == "Darwin":
+        r = subprocess.run(["security", "find-generic-password", "-s", "google-colab-cli", "-a", "oauth_token"],
+                           capture_output=True, timeout=5)
+        return r.returncode == 0
+    return True
+
+
+def colab_usage(refresh: bool = False, runner=None) -> dict:
+    """查询 Google Colab Pro 剩余 Compute Units、当前消耗速率和活跃实例数（默认缓存 60s）。"""
+    now = time.time()
+    if not refresh and _colab_usage_cache["data"] and now - _colab_usage_cache["at"] < 60:
+        return _colab_usage_cache["data"]
+    rt = view("colab")
+    if runner is None and not _colab_has_token():
+        return {"ok": False, "auth_needed": True, "runtime": rt["status"], "gpu": rt.get("gpu", ""), "error": "尚未登录 Colab"}
+    c = Colab(runner=runner)
+    try:
+        r = c._cli("usage", timeout=20)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "runtime": rt["status"], "gpu": rt.get("gpu", ""), "error": str(e)[:200]}
+    out = (r.stdout or "") + "\n" + (r.stderr or "")
+    bm, rm, cm = _CU_BAL.search(out), _CU_RATE.search(out), _CU_CNT.search(out)
+    if r.returncode or not bm:
+        return {"ok": False, "runtime": rt["status"], "gpu": rt.get("gpu", ""), "error": out.strip()[-200:] or "读取失败"}
+    data = {
+        "ok": True,
+        "balance": float(bm.group(1)),
+        "rate": float(rm.group(1)) if rm else 0.0,
+        "assignments": int(cm.group(1)) if cm else 0,
+        "runtime": rt["status"],
+        "gpu": rt.get("gpu", ""),
+        "fetched_at": int(now),
+    }
+    _colab_usage_cache.update(at=now, data=data)
+    return data
+
+
+def gpu_headroom(kind: str, min_free_mb: int = 10240, max_util: int = 60) -> bool:
+    """探测 Colab / 云端 GPU 当前显存余量与利用率：显存空闲 ≥ 10GB 且 GPU 利用率 < 60% 才允许并行。"""
+    probe = "import subprocess; print(subprocess.check_output(['nvidia-smi','--query-gpu=memory.free,utilization.gpu','--format=csv,noheader,nounits'],text=True).strip())"
+    try:
+        if kind == "colab":
+            r = Colab()._cli("exec", "-s", colab_cfg()["session"], "--timeout", "10", timeout=15, input=probe)
+            out = r.stdout or ""
+            if r.returncode:
+                return False
+        elif kind == "cloud":
+            code, out = Cloud().sh("nvidia-smi --query-gpu=memory.free,utilization.gpu --format=csv,noheader,nounits", timeout=10)
+            if code:
+                return False
+        else:
+            return False
+        for ln in reversed(out.strip().splitlines()):
+            m = re.match(r"^\s*(\d+)\s*,\s*(\d+)\s*$", ln)
+            if m:
+                free_mb, util = int(m.group(1)), int(m.group(2))
+                return free_mb >= min_free_mb and util < max_util
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
+def has_headroom(kind: str, code: str = "") -> bool:
+    """判断机器当前是否有足够余量并行跑一个独立格子（最多同时 2 个并行副内核）。"""
+    active_parallel = sum(1 for e in K.running() if e.kind == kind and e.parallel)
+    if active_parallel >= 2:
+        return False
+    if kind == "local":
+        if "ss.train_live(" in code:
+            return False
+        try:
+            load1 = os.getloadavg()[0]
+            cpus = os.cpu_count() or 4
+            return load1 < cpus * 0.75
+        except OSError:
+            return True
+    return gpu_headroom(kind)
+
+
+RUNNERS = {"local": Local, "cloud": Cloud, "colab": Colab}
 _locks = {k: threading.Lock() for k in RUNNERS}
 _state_lock = threading.Lock()
 
@@ -528,8 +751,8 @@ def runner(kind: str):
     return RUNNERS[kind]()
 
 
-def start(kind: str, quote: bool = False) -> dict:
-    """开运行环境（后台线程）。云端先查价格返回给前端确认，quote=True 只报价不开机。"""
+def start(kind: str, quote: bool = False, gpu: str = "") -> dict:
+    """开运行环境（后台线程）。云端先查价格返回给前端确认，quote=True 只报价不开机；Colab 直接用官方 CLI 申请 GPU。"""
     if kind == "cloud":
         c = Cloud()
         zone, price = c.price()
@@ -542,10 +765,10 @@ def start(kind: str, quote: bool = False) -> dict:
         r = state(kind)
         if r["status"] in ("starting", "ready", "stopping"):
             return view(kind)
-        _set(kind, status="starting", error="", log="", started_at=time.time() if kind == "cloud" else None, stopped_at=None,
-             ready_at=None, last_active=time.time(),
-             **({"price": price, "cap": c.c["cap_yuan"], "info": {"zone": zone, "client_token": secrets.token_hex(16)}}
-                if kind == "cloud" else {"info": {}}))
+        extra = ({"price": price, "cap": c.c["cap_yuan"], "info": {"zone": zone, "client_token": secrets.token_hex(16)}}
+                 if kind == "cloud" else ({"info": {"gpu": (gpu or colab_cfg()["gpu"]).upper()}} if kind == "colab" else {"info": {}}))
+        _set(kind, status="starting", error="", log="", started_at=time.time() if kind in ("cloud", "colab") else None,
+             stopped_at=None, ready_at=None, last_active=time.time(), **extra)
 
     def go():
         with _locks[kind]:
@@ -637,27 +860,36 @@ def _kernel_busy(kind: str) -> bool:
     if not s:
         return False
     try:
-        ks = httpx.get(s.base + "/api/kernels", headers=s._h(), timeout=10, trust_env=False).json()
+        ks = httpx.get(s.base + "/api/kernels", headers=s._h(), timeout=10, trust_env=s._te()).json()
     except (httpx.HTTPError, ValueError):
         return False
     return any(k.get("execution_state") == "busy" for k in ks)
 
 
 def guard() -> str:
-    """看门狗：云端空闲超时或花费到上限就停。返回停止原因（测试用）。"""
-    r = state("cloud")
-    if r["status"] != "ready":
-        return ""
-    c = cfg()
-    if cost(r) >= (r.get("cap") or c["cap_yuan"]):
-        stop("cloud", f"到花费上限 {r.get('cap') or c['cap_yuan']} 元")
-        return "cap"
-    if not K.running() and time.time() - (r.get("last_active") or 0) > c["idle_min"] * 60:
-        if _kernel_busy("cloud"):
-            touch("cloud")
-            return ""
-        stop("cloud", f"空闲超过 {c['idle_min']} 分钟")
-        return "idle"
+    """看门狗：云端 / Colab 空闲超时或花费到上限就停。返回停止原因（测试用）。"""
+    for kind in ("cloud", "colab"):
+        r = state(kind)
+        if r["status"] != "ready":
+            continue
+        if kind == "cloud":
+            c = cfg()
+            if cost(r) >= (r.get("cap") or c["cap_yuan"]):
+                stop("cloud", f"到花费上限 {r.get('cap') or c['cap_yuan']} 元")
+                return "cap"
+            idle_min = c["idle_min"]
+        else:
+            cc = colab_cfg()
+            if r.get("started_at") and time.time() - r["started_at"] > cc["max_min"] * 60:
+                stop("colab", f"达到最长运行时长 {cc['max_min']} 分钟，自动释放防烧光计算单元")
+                return "cap"
+            idle_min = cc["idle_min"]
+        if not K.running() and time.time() - (r.get("last_active") or 0) > idle_min * 60:
+            if _kernel_busy(kind):
+                touch(kind)
+                continue
+            stop(kind, f"空闲超过 {idle_min} 分钟")
+            return "idle"
     return ""
 
 

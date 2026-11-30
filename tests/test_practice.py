@@ -496,3 +496,167 @@ def test_image_accepts_numpy_path_and_grid_of_several(monkeypatch, tmp_path):
     assert (a["w"], a["h"]) == (10, 20) and _png(a["src"]).convert("RGB").getpixel((3, 3)) == (255, 255, 255)   # 0–1 浮点灰度当亮度，小图不放大
     assert b["boxes"] == [[1.0, 1.0, 4.0, 4.0, "x"]] and c["boxes"] == [] and _png(c["src"]).getpixel((0, 0))[:3] == (0, 0, 255)
     assert [x["caption"] for x in d["items"]] == ["白", "黑", "蓝", ""] and (e["w"], e["h"]) == (40, 30)
+
+
+def test_colab_export_generates_valid_notebooks_for_all_cloud_cells(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(RT, "ROOT", tmp_path)
+    cases = [
+        ("minimind", "05-pretrain", 6, "L4"),
+        ("multimodal", "07-infer-opt", 4, "L4"),
+        ("verl-rl", "08-verl-train", 0, "A100"),
+    ]
+    for cid, lid, cell_n, gpu in cases:
+        r = client.post("/api/practice/colab/export", json={"course": cid, "lesson": lid, "cell": cell_n})
+        assert r.status_code == 200
+        assert r.headers["x-colab-filename"] == f"{cid}-{lid}-cell{cell_n + 1}.ipynb"
+        nb = json.loads(r.content)
+        assert nb["nbformat"] == 4 and nb["metadata"]["colab"]["gpuType"] == gpu
+        code_cells = ["".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code"]
+        assert len(code_cells) == 3
+        for src in code_cells:
+            compile(src, f"{cid}/{lid}#{cell_n}", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+        assert "mirrors.aliyun.com" not in code_cells[1]
+        if cid == "multimodal":
+            assert "import mm_lab as L" in code_cells[1]
+            assert "mm_lab.py" in code_cells[0]
+        if cid == "verl-rl":
+            assert '"uv"' in code_cells[0]
+            assert "rl_lab.py" in code_cells[0]
+        assert (tmp_path / "colab" / f"{cid}-{lid}-cell{cell_n + 1}.ipynb").exists()
+
+
+def test_colab_upload_and_pull_fallback(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(RT, "ROOT", tmp_path)
+    r = client.post("/api/practice/colab/upload", params={"course": "minimind", "filename": "pretrain_768.pth"},
+                    content=b"fake-weights-bytes")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["path"] == "out/cloud_pretrain_768.pth" and d["size"] == 18
+    assert (tmp_path / "work" / "minimind" / "out" / "cloud_pretrain_768.pth").read_bytes() == b"fake-weights-bytes"
+    # 本机未开阿里云时，ss.from_cloud("out/pretrain_768.pth") 自动命中上传回来的 cloud_pretrain_768.pth
+    p = client.post("/api/practice/pull", json={"course": "minimind", "path": "out/pretrain_768.pth"})
+    assert p.status_code == 200 and p.json()["path"].endswith("out/cloud_pretrain_768.pth")
+    # 非法后缀被拒
+    bad = client.post("/api/practice/colab/upload", params={"course": "minimind", "filename": "evil.sh"}, content=b"rm -rf /")
+    assert bad.status_code == 400
+
+
+def test_ss_colab_html_renderer():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ss_colab_test", RT.ASSETS / "ss.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    html_line = mod._colab_html("line", {"title": "训练曲线", "x": "step", "y": "loss", "series": [["loss", [[1, 2.5], [2, 1.8]]]], "tail": ["step 2 loss: 1.8"]})
+    assert "<svg" in html_line and "<polyline" in html_line and "step 2 loss: 1.8" in html_line
+    html_kv = mod._colab_html("kv", {"title": "指标", "items": [["吞吐", "12 req/s"]]})
+    assert "<table" in html_kv and "12 req/s" in html_kv
+
+
+def test_colab_cli_runner_boot_install_guard_and_stop(client, tmp_path, monkeypatch):
+    calls = []
+    fake_bin = tmp_path / "colab"
+    fake_bin.write_text("#!/bin/sh\n")
+
+    def fake_runner(cmd, timeout=600, input=None):
+        calls.append((cmd, input))
+        sub = cmd[cmd.index("--config") + 2]
+        cfg_file = Path(cmd[cmd.index("--config") + 1])
+        if sub == "new":
+            cfg_file.write_text(json.dumps({"sessions": {"ss-practice": {"url": "https://colab.test", "token": "tok-123"}}}), encoding="utf-8")
+        elif sub == "stop" and cfg_file.exists():
+            cfg_file.unlink()
+        elif sub == "exec" and input and "PTH:" in input:
+            return SimpleNamespace(returncode=0, stdout="PTH:pretrain_768.pth\n", stderr="")
+        elif sub == "download":
+            Path(cmd[-1]).write_bytes(b"weights")
+        return SimpleNamespace(returncode=0, stdout="OK\n", stderr="")
+
+    monkeypatch.setattr(RT, "ROOT", tmp_path)
+    monkeypatch.setattr(RT, "Colab", lambda runner=None, _C=RT.Colab: _C(runner or fake_runner))
+    orig_init = RT.Colab
+
+    def make_colab(runner=None):
+        c = orig_init(runner or fake_runner)
+        c.bin = str(fake_bin)
+        return c
+
+    monkeypatch.setattr(RT, "Colab", make_colab)
+    monkeypatch.setitem(RT.RUNNERS, "colab", make_colab)
+    monkeypatch.setattr(K.Server, "ok", lambda self: True)
+    monkeypatch.setattr(RT, "threading", SimpleNamespace(Thread=lambda target, **k: SimpleNamespace(start=target), Lock=RT.threading.Lock))
+
+    v = client.post("/api/practice/runtime/start", json={"kind": "colab", "gpu": "L4"}).json()
+    assert v["status"] == "ready" and v["gpu"] == "L4"
+    srv = RT.server("colab")
+    assert srv and srv.colab and srv._h()["X-Colab-Runtime-Proxy-Token"] == "tok-123"
+    assert "colab-runtime-proxy-token=tok-123" in srv.ws_url("k1")
+
+    # 空闲超过 15 分钟自动释放
+    db.execute("UPDATE practice_runtime SET last_active=? WHERE kind='colab'", [time.time() - 16 * 60])
+    assert RT.guard() == "idle"
+    assert RT.state("colab")["status"] == "stopped"
+    assert any("stop" in c[0] for c in calls)
+
+
+def test_colab_usage_parses_cli_output(client, tmp_path, monkeypatch):
+    fake_bin = tmp_path / "colab"
+    fake_bin.write_text("#!/bin/sh\n")
+    RT._colab_usage_cache.update(at=0.0, data=None)
+
+    def fake_runner(cmd, timeout=600, input=None):
+        return SimpleNamespace(returncode=0, stdout="Current balance: 87.25 compute units\nUsage rate: 4.50/hr\nActive assignments: 1\n", stderr="")
+
+    orig_init = RT.Colab
+
+    def make_colab(runner=None):
+        c = orig_init(runner or fake_runner)
+        c.bin = str(fake_bin)
+        return c
+
+    monkeypatch.setattr(RT, "Colab", make_colab)
+    monkeypatch.setattr(RT, "_colab_has_token", lambda: True)
+    r = client.get("/api/practice/colab/usage?refresh=1")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["ok"] and d["balance"] == 87.25 and d["rate"] == 4.5 and d["assignments"] == 1
+
+
+def test_smart_parallel_ast_and_headroom_dispatch(client, monkeypatch):
+    # 1. AST 独立性检查：上游有依赖或下游依赖本格变量都不能并行
+    assert P._can_parallel("import math\nx = math.sqrt(4)\nprint(x)", ["import os\nprint(os.getcwd())"])
+    assert not P._can_parallel("print(prev_var)", [])                       # 读了前格变量
+    assert not P._can_parallel("shared = 42", ["print(shared + 1)"])        # 后续格依赖 shared
+    assert P._can_parallel("shared = 42", ["shared = 1\nprint(shared)"])    # 后续格自己重新定义了 shared
+
+    # 2. GPU headroom 探针解析
+    fake_out = SimpleNamespace(returncode=0, stdout="18000, 25\n", stderr="")
+    monkeypatch.setattr(RT.Colab, "_cli", lambda self, *a, **k: fake_out)
+    assert RT.gpu_headroom("colab") is True
+    monkeypatch.setattr(RT.Colab, "_cli", lambda self, *a, **k: SimpleNamespace(returncode=0, stdout="4096, 85\n", stderr=""))
+    assert RT.gpu_headroom("colab") is False
+
+    # 3. 端到端并行调度：主内核正忙 + 格子自包含 + 有余量 → 自动起临时副内核并行跑，跑完自动销毁副内核
+    busy_exec = K.Exec("minimind:05-pretrain:0", "sleep()", kind="local", parallel=False)
+    busy_exec.status = "running"
+    K.EXECS[busy_exec.id] = busy_exec
+
+    shutdowns, interrupted = [], []
+    fake_srv = SimpleNamespace(
+        interrupt=lambda kid: interrupted.append(kid),
+        shutdown=lambda kid: shutdowns.append(kid),
+    )
+    monkeypatch.setattr(RT, "server", lambda kind: fake_srv)
+    monkeypatch.setattr(RT, "has_headroom", lambda kind, code="": True)
+    monkeypatch.setattr(P, "_temp_kernel", lambda c, kind: (fake_srv, "tmp-k1"))
+    monkeypatch.setattr(K, "ws_transport", lambda s, kid: fake_transport([
+        {"msg_type": "status", "content": {"execution_state": "busy"}},
+        {"msg_type": "stream", "content": {"name": "stdout", "text": "par-ok\n"}},
+        {"msg_type": "status", "content": {"execution_state": "idle"}},
+    ])())
+
+    r = client.post("/api/practice/run", json={"course": "minimind", "lesson": "05-pretrain", "cell": 6, "code": "print('par-ok')", "kind": "local"})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["parallel"] is True
+    wait(K.EXECS[d["id"]])
+    assert K.EXECS[d["id"]].status == "done" and shutdowns == ["tmp-k1"]

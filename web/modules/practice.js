@@ -18,7 +18,8 @@ const STEP_ASKS = [
   ['模拟执行过程', '把这一步的代码按时间顺序模拟一遍执行过程（不真跑）：画出调用链和每一步的数据，预测输出。'],
   ['出道小测', '针对这一步出 3 道小测（选择或简答），先只给题目，我答完再给答案和解析。'],
 ];
-const RT_NAME = { cloud: '阿里云 GPU', local: '本机 Mac' };
+const RT_NAME = { cloud: 'Google Colab Pro', colab: 'Google Colab Pro', local: '本机 Mac' };
+const GPU_COURSES = new Set(['minimind', 'multimodal', 'verl-rl', 'llm-eval']);
 const ST_NAME = { stopped: '未开机', starting: '开机中', ready: '已就绪', stopping: '释放中', failed: '出错' };
 
 const CSS = `
@@ -265,18 +266,25 @@ function runtimeBar(ctx, kind, cid) {
   const { h, api, toast } = ctx;
   const bar = h('div.pr-rt');
   let v = null, timer = null, showLog = false, waiters = [], starting = null, first = null;
+  let colabGpu = cid === 'verl-rl' ? 'A100' : 'L4';
   const fmtMin = (s) => `${Math.max(0, Math.round((Date.now() / 1000 - s) / 60))} 分钟`;
   const paint = () => {
     const st = v?.status || 'stopped';
     const parts = [h('span.dot.' + st), h('b', {}, RT_NAME[kind]), h('span', {}, ST_NAME[st] || st)];
     if (kind === 'cloud' && v?.started_at && ['starting', 'ready'].includes(st)) parts.push(h('span.muted', {}, `已开 ${fmtMin(v.started_at)} · 约 ${v.cost} 元 · ${v.price} 元/小时`));
     if (kind === 'cloud' && st === 'ready') parts.push(h('span.muted', {}, `空闲 ${v.idle_min} 分钟或满 ${v.cap} 元自动释放`));
+    if (kind === 'colab' && ['starting', 'ready'].includes(st)) parts.push(h('span.muted', {}, `${v?.gpu || colabGpu} GPU${v?.started_at ? ` · 已开 ${fmtMin(v.started_at)}` : ''} · 空闲 ${v?.idle_min || 30} 分钟自动释放`));
     if (st === 'starting' || st === 'failed') parts.push(h('span.muted', {}, (v?.error || (v?.log || '').trim().split('\n').pop() || '').slice(0, 120)));
     parts.push(h('span.grow'));
+    if (kind === 'colab' && ['stopped', 'failed'].includes(st)) {
+      const sel = h('select', { style: { fontSize: '12px', padding: '1px 6px' }, onchange: (e) => { colabGpu = e.target.value; } },
+        [['L4', 'L4 (24GB)'], ['A100', 'A100 (40GB)'], ['T4', 'T4 (16GB)']].map(([val, lab]) => h('option', { value: val, selected: val === colabGpu }, lab)));
+      parts.push(sel);
+    }
     if (v?.log) parts.push(h('button.sm.ghost', { onclick: () => { showLog = !showLog; paint(); } }, showLog ? '收起日志' : '日志'));
     if (st === 'ready' && cid) parts.push(h('button.sm.ghost', { title: '清空这门课的变量，从头再跑', onclick: async () => { await api.post('/api/practice/restart', { course: cid, kind }); toast('内核已重启，变量已清空'); } }, '重启内核'));
-    if (['stopped', 'failed'].includes(st)) parts.push(h('button.sm.primary', { onclick: () => start() }, kind === 'cloud' ? '开机' : '启动'));
-    if (['ready', 'starting'].includes(st)) parts.push(h('button.sm.ghost', { onclick: async () => { if (kind === 'cloud' && !confirm('释放云端机器？权重会先拉回本机。')) return; v = await api.post('/api/practice/runtime/stop', { kind }); paint(); poll(); } }, kind === 'cloud' ? '释放' : '停止'));
+    if (['stopped', 'failed'].includes(st)) parts.push(h('button.sm.primary', { onclick: () => start() }, kind === 'local' ? '启动' : '开机'));
+    if (['ready', 'starting'].includes(st)) parts.push(h('button.sm.ghost', { onclick: async () => { if (kind !== 'local' && !confirm(`释放 ${RT_NAME[kind]}？训出的权重会先自动拉回本机。`)) return; v = await api.post('/api/practice/runtime/stop', { kind }); paint(); poll(); } }, kind === 'local' ? '停止' : '释放'));
     if (showLog && v?.log) parts.push(h('pre.log', {}, v.log));
     bar.replaceChildren(...parts);
   };
@@ -311,6 +319,8 @@ function runtimeBar(ctx, kind, cid) {
         const r = await api.post('/api/practice/runtime/start', { kind });
         if (r.quote && !(await quoteBox(r.quote))) return false;
         v = await api.post('/api/practice/runtime/start', { kind, confirm: true });
+      } else if (kind === 'colab') {
+        v = await api.post('/api/practice/runtime/start', { kind, gpu: colabGpu });
       } else v = await api.post('/api/practice/runtime/start', { kind });
       paint();
       poll();
@@ -342,7 +352,7 @@ async function homePage(el, ctx) {
   ]);
   const topic = h('input', { placeholder: '想实践的主题，比如：RAG 检索增强、LoRA 微调、多 Agent 协作' });
   const repo = h('input', { placeholder: '围绕的 GitHub 仓库（可选）' });
-  const rt = h('select', {}, [h('option', { value: 'local' }, '本机运行（不需要 GPU）'), h('option', { value: 'cloud' }, '阿里云 GPU（训练类）')]);
+  const rt = h('select', {}, [h('option', { value: 'local' }, '本机运行（不需要 GPU）'), h('option', { value: 'cloud' }, 'Google Colab Pro（GPU 训练类）')]);
   el.append(
     ui.pageHead('实践', '讲解和代码交替，在页面里逐格运行、当场看到结果；每一步都能问 Claude。'),
     h('div.pr-cards', {}, d.courses.map(card)),
@@ -455,9 +465,9 @@ async function coursePage(el, ctx, cid) {
       c.repo ? h('a', { href: c.repo, target: '_blank', rel: 'noopener' }, c.repo.replace('https://github.com/', '')) : null,
       ...(c.know || []).map((k) => h('span.tag.gray', {}, k))]),
     c.summary_doc || Object.keys(c.done).length ? sum.el : null,
-    c.lessons.some((x) => x.cloud) ? h('div.card.flat', { style: { marginBottom: '12px' } }, md('代码默认都在**本机 Mac** 上跑（用 Apple GPU）。少数标了「云端 GPU · 可选」的格子是全量训练，本机要跑好几个小时，点运行时会先报价、确认后才开一台**阿里云 A10**（抢占式约 3–4 元/小时），空闲 30 分钟自动释放，训出的权重自动拉回本机。')) : null,
+    c.lessons.some((x) => x.cloud) ? h('div.card.flat', { style: { marginBottom: '12px' } }, md('代码默认都在**本机 Mac** 上跑（用 Apple GPU）。标了「Colab Pro GPU · 可选」的格子（以及较重的本机格）点击「▶ 运行」或「▶ Colab 跑」会直接通过官方 `google-colab-cli` 自动申请 **Google Colab Pro（L4 / A100）**在页面内无缝运行并实时画曲线，空闲 30 分钟自动释放，训出的权重自动拉回本机。')) : null,
     h('div.card', {}, h('div.list', {}, c.lessons.map((x) => h('a.item', { href: `#practice/${cid}/${x.id}`, style: { display: 'block', textDecoration: 'none', color: 'inherit' } }, [
-      h('div.row', {}, [h('span.item-title.grow', {}, (c.done[x.id] ? '✓ ' : '') + x.title), x.cloud ? h('span.tag.line', { title: '有可选的云端全量训练格子' }, '含云端可选') : null,
+      h('div.row', {}, [h('span.item-title.grow', {}, (c.done[x.id] ? '✓ ' : '') + x.title), x.cloud ? h('span.tag.line', { title: '含可导出到 Google Colab Pro 运行的重型 GPU 格' }, '含 Colab 可选') : null,
         h('span.muted', {}, `${x.cells} 格 · ${x.minutes} 分钟`)]),
       x.know.length ? h('div.muted', {}, x.know.join(' · ')) : null])))),
   ].filter(Boolean));
@@ -487,7 +497,8 @@ async function lessonPage(el, ctx, cid, lid) {
   const { h, api, md, toast } = ctx;
   const [c, L] = await Promise.all([api.get('/api/practice/courses/' + enc(cid)), api.get(`/api/practice/courses/${enc(cid)}/lessons/${enc(lid)}`)]);
   const hasCloud = L.steps.some((s) => s.parts.some((p) => p.cloud));
-  const rts = { local: runtimeBar(ctx, 'local', cid), cloud: hasCloud ? runtimeBar(ctx, 'cloud', cid) : null };
+  const hasColabBar = hasCloud || (GPU_COURSES.has(cid) && L.steps.some((s) => s.parts.some((p) => p.long)));
+  const rts = { local: runtimeBar(ctx, 'local', cid), colab: hasColabBar ? runtimeBar(ctx, 'colab', cid) : null };
   const idx = c.lessons.findIndex((x) => x.id === lid);
   const { wrapEl, toc, main } = buildToc(ctx, c, cid, lid);
   el.append(wrapEl);
@@ -513,7 +524,7 @@ async function lessonPage(el, ctx, cid, lid) {
     know.length ? h('div.pr-know', {}, [h('span.muted', {}, '相关知识：'), ...know.map((k) => { const b = h('button', { onclick: () => openKnow(k, b) }, k); return b; })]) : null, kpop]);
   introWrap = annotate(ctx, introBody, { doc: `practice:${cid}:${lid}:intro`, title: `${c.title} · ${L.title}`, link: `#practice/${cid}/${lid}`,
     source: () => `课程：${c.title}\n本课：${L.title}\n${L.intro}`, compact: true });
-  main.append(h('div.pr-rts', {}, [rts.local.el, rts.cloud?.el]), introWrap);
+  main.append(h('div.pr-rts', {}, [rts.local.el, rts.colab?.el]), introWrap);
 
   const stepText = (i) => {
     const s = L.steps[i];
@@ -526,8 +537,8 @@ async function lessonPage(el, ctx, cid, lid) {
     '（页面说明：每一步下面有「实验区」，回答里给出的 ```python 代码块，学员能一键放进实验格、在课程内核里直接运行并保存结果。需要动手验证时直接给完整可运行的代码块，不要让学员去改课程文件。）'].join('\n\n');
   };
 
-  const setSt = (cl, st, secs) => {
-    const map = { queued: ['准备中…', 'run'], running: ['运行中', 'run'], done: ['✓ 完成', 'ok'], error: ['✗ 出错', 'err'], failed: ['✗ 失败', 'err'] };
+  const setSt = (cl, st, secs, parallel = false) => {
+    const map = { queued: ['准备中…', 'run'], running: [parallel ? '⚡ 并行中' : '运行中', 'run'], done: [parallel ? '✓ 完成（并行）' : '✓ 完成', 'ok'], error: ['✗ 出错', 'err'], failed: ['✗ 失败', 'err'] };
     const [t, k] = map[st] || ['', ''];
     cl.st.className = 'st ' + k;
     cl.st.textContent = t + (secs ? ` · ${secs}s` : '');
@@ -535,6 +546,7 @@ async function lessonPage(el, ctx, cid, lid) {
     cl.fix.style.display = ['error', 'failed'].includes(st) ? '' : 'none';
   };
   const follow = async (cl, eid) => {
+    cl.eid = eid;
     let ver = -1, fails = 0;
     for (;;) {
       if (!cl.ta.isConnected) return;
@@ -544,7 +556,7 @@ async function lessonPage(el, ctx, cid, lid) {
         setSt(cl, 'failed'); return toast(e.message, true);
       }
       if (!r.same) { cl.outputs = r.outputs; renderOutputs(ctx, cl.out, r.outputs); ver = r.ver; }
-      setSt(cl, r.status, r.secs);
+      setSt(cl, r.status, r.secs, !!r.parallel);
       if (!['queued', 'running'].includes(r.status)) {
         cl.ok = r.status === 'done';
         if (cl.ok && !c.done[lid] && cells.every((x) => x.ok)) refreshDone();
@@ -553,11 +565,13 @@ async function lessonPage(el, ctx, cid, lid) {
       await new Promise((res) => setTimeout(res, r.status === 'running' ? 500 : 1200));
     }
   };
-  const runCell = async (cl) => {
+  const runCell = async (cl, kindOverride = '') => {
+    const kind = kindOverride || cl.kind;
+    cl.activeKind = kind;
     setSt(cl, 'queued');
-    try { await rts[cl.kind].ready(); } catch (e) { setSt(cl, 'failed'); cl.out.replaceChildren(h('pre.err', {}, e.message)); return; }
+    try { await rts[kind].ready(); } catch (e) { setSt(cl, 'failed'); cl.out.replaceChildren(h('pre.err', {}, e.message)); return; }
     try {
-      const r = await api.post('/api/practice/run', { course: cid, lesson: lid, cell: cl.n, code: cl.ta.value, kind: cl.kind });
+      const r = await api.post('/api/practice/run', { course: cid, lesson: lid, cell: cl.n, code: cl.ta.value, kind });
       follow(cl, r.id);
     } catch (e) { setSt(cl, 'failed'); toast(e.message, true); }
   };
@@ -574,7 +588,7 @@ async function lessonPage(el, ctx, cid, lid) {
     const out = h('div.pr-out');
     const st = h('span.st');
     const cl = { n, ta, ed, out, st, kind, tag, outputs: saved?.outputs || [], ok: saved?.status === 'done' || optional };
-    cl.stop = h('button.sm.ghost', { style: { display: 'none' }, onclick: () => api.post('/api/practice/interrupt', { course: cid, kind: cl.kind }) }, '■ 中断');
+    cl.stop = h('button.sm.ghost', { style: { display: 'none' }, onclick: () => api.post('/api/practice/interrupt', { course: cid, kind: cl.activeKind || cl.kind, exec_id: cl.eid || '' }) }, '■ 中断');
     cl.fix = h('button.sm.ghost', { style: { display: 'none' }, onclick: () => getWrap()._ask(`${cl.tag}运行出错了，帮我看看原因，并给出改好的代码。`) }, '让 Claude 看报错');
     ta.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && e.shiftKey) { e.preventDefault(); runCell(cl); }
@@ -582,7 +596,7 @@ async function lessonPage(el, ctx, cid, lid) {
     });
     const quick = h('div.pr-quick', {}, [h('span', {}, '问 Claude：'), ...CELL_ASKS.map(([label, q]) => h('button', { title: q, onclick: () => getWrap()._askNow(`关于${cl.tag}：${q}`, cl.tag) }, label))]);
     const el = h('div.pr-cell', {}, [
-      h('div.bar', {}, [h('button.sm.primary', { title: 'Shift+Enter', onclick: () => runCell(cl) }, '▶ 运行'), cl.stop, ...head, st, h('span.grow'), cl.fix,
+      h('div.bar', {}, [h('button.sm.primary', { title: 'Shift+Enter', onclick: () => runCell(cl) }, kind === 'colab' ? '▶ Colab 运行' : '▶ 运行'), cl.stop, ...head, st, h('span.grow'), cl.fix,
         h('span.muted.hint', {}, '可直接改代码 · Shift+Enter 运行'),
         orig != null ? h('button.sm.ghost', { title: '恢复成课程里的原始代码', onclick: () => { ta.value = orig; ed.refresh(); } }, '还原') : null, ...extra]),
       ed.el, below, quick, out]);
@@ -723,10 +737,16 @@ async function lessonPage(el, ctx, cid, lid) {
       else if (p.type === 'ask') body.append(h('div.pr-ask', {}, [h('b', {}, '思考'), h('span', {}, p.text),
         h('button.sm.ghost', { onclick: () => wrap._ask(`思考题：${p.text}\n我的想法：`) }, '和 Claude 对答案')]));
       else {
-        const { el: cellEl, cl } = makeCell({ n: p.n, code: p.code, orig: p.code, tag: `代码格 [${p.n + 1}]`, kind: p.cloud ? 'cloud' : 'local', optional: p.optional,
+        const extraBtns = [];
+        let cellRef = null;
+        if (!p.cloud && p.long && rts.colab) {
+          extraBtns.push(h('button.sm.ghost', { title: '直接调用 Colab Pro GPU 加速运行这一格', onclick: () => runCell(cellRef, 'colab') }, '▶ Colab 跑'));
+        }
+        const { el: cellEl, cl } = makeCell({ n: p.n, code: p.code, orig: p.code, tag: `代码格 [${p.n + 1}]`, kind: p.cloud ? 'colab' : 'local', optional: p.optional,
           getWrap: () => wrap, head: [h('span', {}, `[${p.n + 1}]`),
-            p.cloud ? h('span.tag', { title: '本机跑太慢的全量训练，放到阿里云 GPU 上跑（会先弹窗报价）' }, '云端 GPU · 可选') : h('span.muted', {}, p.optional ? '本机 · 可选' : '本机'),
-            p.long ? h('span.tag.line', {}, '要跑几分钟') : null] });
+            p.cloud ? h('span.tag', { title: '点击直接调用 google-colab-cli 在 Colab Pro GPU 上运行' }, 'Colab Pro GPU · 可选') : h('span.muted', {}, p.optional ? '本机 · 可选' : '本机'),
+            p.long ? h('span.tag.line', {}, '要跑几分钟') : null], extra: extraBtns });
+        cellRef = cl;
         body.append(cellEl);
         cells[p.n] = cl;
       }

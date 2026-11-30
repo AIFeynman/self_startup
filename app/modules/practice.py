@@ -9,17 +9,19 @@
 """
 from __future__ import annotations
 
+import ast
+import builtins
 import json
 import re
 import shutil
 import threading
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from .. import agent, db, jobs
-from . import _practice_kernel as K, _practice_runtime as RT
+from . import _practice_colab as COLAB, _practice_kernel as K, _practice_runtime as RT
 
 TITLE = "实践"
 ORDER = 52
@@ -156,13 +158,19 @@ def lesson(cid: str, lid: str):
 # ---------- 运行环境 ----------
 
 class StartIn(BaseModel):
-    kind: str = "cloud"
+    kind: str = "colab"
     confirm: bool = False
+    gpu: str = ""
 
 
 @router.get("/runtime")
 def runtime_all():
     return {k: RT.view(k) for k in RT.RUNNERS}
+
+
+@router.get("/colab/usage")
+def colab_usage(refresh: bool = False):
+    return RT.colab_usage(refresh=refresh)
 
 
 @router.post("/runtime/start")
@@ -174,7 +182,7 @@ def runtime_start(body: StartIn):
             return {"quote": RT.start("cloud", quote=True)}
         except Exception as e:  # noqa: BLE001
             raise HTTPException(502, f"查价格失败：{e}") from e
-    return RT.start(body.kind)
+    return RT.start(body.kind, gpu=body.gpu)
 
 
 @router.post("/runtime/stop")
@@ -194,6 +202,7 @@ class RunIn(BaseModel):
 
 BOOT = ("import os, sys, warnings\nwarnings.filterwarnings('ignore', message='IProgress not found')\nwarnings.filterwarnings('ignore', category=FutureWarning)\n"
         "os.environ['HF_DATASETS_DISABLE_PROGRESS_BARS'] = '1'\nos.environ['TRANSFORMERS_VERBOSITY'] = 'error'\nos.environ['DATASETS_VERBOSITY'] = 'error'\n"
+        "{env_extra}"
         "W = os.environ.get('SS_WORK') or os.getcwd()\nos.chdir(W)\nsys.path.insert(0, W)\n"
         "os.path.isdir({cid!r}) and os.chdir({cid!r})\nsys.path.insert(0, os.getcwd())\nimport ss\n")
 _klocks: dict[tuple, threading.Lock] = {}
@@ -237,7 +246,9 @@ def _kernel_for(c: dict, kind: str) -> tuple[K.Server, str]:
                 f"{m!r} in sys.modules and importlib.reload(sys.modules[{m!r}])\n" for m in changed))
         return s, r["kernel"]
     kid = s.new_kernel(RT.kernel_name(c) if kind == "local" else "python3")
-    boot = _exec_wait(s, kid, f"{c['id']}:_boot:0", BOOT.format(cid=c["id"]))
+    env_extra = ("os.environ['SS_WORK'] = '/content/work'\nos.environ['SS_RUNTIME'] = 'colab'\nos.environ['SS_VIZ'] = 'platform'\n"
+                 if kind == "colab" else "")
+    boot = _exec_wait(s, kid, f"{c['id']}:_boot:0", BOOT.format(cid=c["id"], env_extra=env_extra))
     if boot.status != "done":
         s.shutdown(kid)
         raise HTTPException(500, "内核初始化失败：" + json.dumps(boot.outputs, ensure_ascii=False)[:300])
@@ -245,22 +256,122 @@ def _kernel_for(c: dict, kind: str) -> tuple[K.Server, str]:
     return s, kid
 
 
+_BUILTINS = frozenset(dir(builtins)) | {"ss", "__name__", "__file__"}
+
+
+def _cell_symbols(code: str) -> tuple[set[str], set[str]] | None:
+    """AST 提取代码格的 (顶层定义名, 依赖的外部变量名)；语法错误返回 None。"""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+    defined_all, used = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for a in node.names:
+                defined_all.add(a.asname or a.name.split(".")[0])
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined_all.add(node.name)
+        elif isinstance(node, ast.arg):
+            defined_all.add(node.arg)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            defined_all.add(node.name)
+        elif isinstance(node, ast.Name):
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                defined_all.add(node.id)
+            elif isinstance(node.ctx, ast.Load):
+                used.add(node.id)
+    top_def = set()
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            top_def.add(stmt.name)
+        elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            for a in stmt.names:
+                top_def.add(a.asname or a.name.split(".")[0])
+        elif isinstance(stmt, ast.Assign):
+            for t in stmt.targets:
+                for n in ast.walk(t):
+                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+                        top_def.add(n.id)
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            top_def.add(stmt.target.id)
+    return top_def, used - defined_all - _BUILTINS
+
+
+def _can_parallel(code: str, later_codes: list[str]) -> bool:
+    """只有完全自包含（不读前格变量）且后续格不依赖本格顶层变量时，才允许在临时副内核里并行跑。"""
+    sym = _cell_symbols(code)
+    if sym is None:
+        return False
+    top_def, ext_reads = sym
+    if ext_reads:
+        return False
+    for later in later_codes:
+        lsym = _cell_symbols(later)
+        if lsym and (lsym[1] & top_def):
+            return False
+    return True
+
+
+def _temp_kernel(c: dict, kind: str) -> tuple[K.Server, str]:
+    s = RT.server(kind)
+    if not s:
+        raise HTTPException(409, "运行环境没开")
+    RT.ensure_course(kind, c)
+    if kind == "local":
+        _sync_local(c)
+    kid = s.new_kernel(RT.kernel_name(c) if kind == "local" else "python3")
+    env_extra = ("os.environ['SS_WORK'] = '/content/work'\nos.environ['SS_RUNTIME'] = 'colab'\nos.environ['SS_VIZ'] = 'platform'\n"
+                 if kind == "colab" else "")
+    boot = _exec_wait(s, kid, f"{c['id']}:_boot_tmp:0", BOOT.format(cid=c["id"], env_extra=env_extra))
+    if boot.status != "done":
+        s.shutdown(kid)
+        raise HTTPException(500, "临时并行内核初始化失败：" + json.dumps(boot.outputs, ensure_ascii=False)[:300])
+    return s, kid
+
+
 @router.post("/run")
 def run(body: RunIn):
     c = load_course(body.course)
-    lesson_path(c, body.lesson)
+    lp = lesson_path(c, body.lesson)
     kind = body.kind or "local"
     if not RT.server(kind):
         raise HTTPException(409, "运行环境没开")
     RT.touch(kind)
-
-    def transport():
-        s, kid = kernel_for(c, kind)   # 首次要装课程依赖，可能几分钟：放在执行线程里，接口立即返回
-        return K.ws_transport(s, kid)
     if isinstance(body.cell, str):
         if not db.execute("UPDATE practice_lab SET code=? WHERE id=? AND course=? AND lesson=?", [body.code, body.cell, body.course, body.lesson]):
             raise HTTPException(404, "没有这个实验格")
-    e = K.execute(f"{body.course}:{body.lesson}:{body.cell}", body.code, transport, on_activity=lambda: RT.touch(kind))
+    code = COLAB.adapt_code_for_colab(body.code, c) if kind == "colab" else body.code
+
+    # 智能并行：主内核正忙 + 格子 AST 自包含且后续格不依赖本格变量 + 机器资源有余量 → 自动起临时副内核并行跑
+    main_busy = any(e.kind == kind and not e.parallel and e.key.startswith(f"{body.course}:") for e in K.running())
+    later_codes = []
+    if main_busy and isinstance(body.cell, int):
+        L = parse_lesson(lp.read_text(encoding="utf-8"))
+        later_codes = [p["code"] for s in L["steps"] for p in s["parts"] if p["type"] == "code" and p["n"] > body.cell]
+    use_parallel = main_busy and _can_parallel(code, later_codes) and RT.has_headroom(kind, code)
+
+    exec_ref: list[K.Exec] = []
+
+    def transport():
+        if use_parallel:
+            s, kid = _temp_kernel(c, kind)
+            if exec_ref:
+                exec_ref[0].interrupt_fn = lambda: s.interrupt(kid)
+            send, recv, close = K.ws_transport(s, kid)
+
+            def close_and_cleanup():
+                try:
+                    close()
+                finally:
+                    s.shutdown(kid)
+            return send, recv, close_and_cleanup
+        s, kid = kernel_for(c, kind)   # 首次要装课程依赖，可能几分钟：放在执行线程里，接口立即返回
+        return K.ws_transport(s, kid)
+
+    e = K.execute(f"{body.course}:{body.lesson}:{body.cell}", code, transport, on_activity=lambda: RT.touch(kind),
+                  kind=kind, parallel=use_parallel)
+    exec_ref.append(e)
     return e.view()
 
 
@@ -271,7 +382,7 @@ def exec_view(eid: str, ver: int = -1):
         raise HTTPException(404, "没有这次执行")
     v = e.view()
     if v["ver"] == ver:
-        return {"id": eid, "ver": ver, "status": v["status"], "secs": v["secs"], "same": True}
+        return {"id": eid, "ver": ver, "status": v["status"], "secs": v["secs"], "parallel": v["parallel"], "same": True}
     if v["status"] in ("done", "error") and e.key.count(":") == 2:
         _maybe_done(e.key)
     return v
@@ -284,24 +395,89 @@ class PullIn(BaseModel):
 
 @router.post("/pull")
 def pull(body: PullIn):
-    """课程里 ss.from_cloud(path)：把云端课程目录下的文件拉到本机同一位置（云上训的权重拿回来接着用）。"""
+    """课程里 ss.from_cloud(path)：把云端（Colab / 阿里云）课程目录下的文件拉到本机同一位置。"""
     c = load_course(body.course)
     if ".." in body.path or body.path.startswith("/"):
         raise HTTPException(400, "只接受课程目录内的相对路径")
-    if not RT.server("cloud"):
-        raise HTTPException(409, "云端没开机；如果已经释放，权重已自动拉回本机课程目录")
     dst = RT.Local().work / c["id"] / body.path
-    RT.Cloud().get(f"/root/work/{c['id']}/{body.path}", dst)
-    return {"path": str(dst), "size": dst.stat().st_size}
+    cloud_dst = dst.parent / ("cloud_" + dst.name)
+    if RT.server("colab"):
+        RT.Colab().get(f"/content/work/{c['id']}/{body.path}", dst)
+        return {"path": str(dst), "size": dst.stat().st_size}
+    if RT.server("cloud"):
+        RT.Cloud().get(f"/root/work/{c['id']}/{body.path}", dst)
+        return {"path": str(dst), "size": dst.stat().st_size}
+    for cand in (dst, cloud_dst):
+        if cand.exists():
+            return {"path": str(cand), "size": cand.stat().st_size}
+    raise HTTPException(409, "Colab / 云端未开机，且本机未找到该权重")
+
+
+class ColabExportIn(BaseModel):
+    course: str
+    lesson: str
+    cell: int
+    code: str = ""
+
+
+@router.post("/colab/export")
+def colab_export(body: ColabExportIn):
+    """把指定代码格打包成可在 Google Colab Pro（L4 / A100）一键运行的 .ipynb。"""
+    c = load_course(body.course)
+    L = parse_lesson(lesson_path(c, body.lesson).read_text(encoding="utf-8"))
+    L["id"] = body.lesson
+    step_title, orig_code = "", ""
+    for s in L["steps"]:
+        for p in s["parts"]:
+            if p["type"] == "code" and p["n"] == body.cell:
+                step_title, orig_code = s["title"], p["code"]
+                break
+    code = body.code if body.code.strip() else orig_code
+    if not code:
+        raise HTTPException(404, "没有这个代码格")
+    nb = COLAB.build_notebook(c, L, body.cell, code, step_title=step_title)
+    filename = nb["metadata"]["colab"]["name"]
+    raw = json.dumps(nb, ensure_ascii=False, indent=1).encode("utf-8")
+    out_dir = RT.ROOT / "colab"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / filename).write_bytes(raw)
+    return Response(content=raw, media_type="application/x-ipynb+json",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                             "X-Colab-Filename": filename})
+
+
+ALLOWED_UPLOAD_EXT = {".pth", ".pt", ".safetensors", ".jsonl", ".json", ".parquet"}
+
+
+@router.post("/colab/upload")
+async def colab_upload(course: str, filename: str, request: Request):
+    """把 Colab 训完下载回来的权重/日志导入本机课程的 out/ 目录，后续本机格可直接 ss.load / ss.from_cloud 使用。"""
+    c = load_course(course)
+    name = Path(filename or "").name
+    if not name or Path(name).suffix.lower() not in ALLOWED_UPLOAD_EXT:
+        raise HTTPException(400, f"仅支持上传 {', '.join(sorted(ALLOWED_UPLOAD_EXT))} 文件")
+    out_dir = RT.Local().work / c["id"] / "out"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    save_name = name if (not name.endswith(".pth") or name.startswith("cloud_")) else f"cloud_{name}"
+    dst = out_dir / save_name
+    data = await request.body()
+    dst.write_bytes(data)
+    return {"path": f"out/{save_name}", "full_path": str(dst), "size": len(data)}
 
 
 class KindIn(BaseModel):
     course: str
     kind: str = ""
+    exec_id: str = ""
 
 
 @router.post("/interrupt")
 def interrupt(body: KindIn):
+    if body.exec_id:
+        e = K.EXECS.get(body.exec_id)
+        if e and e.interrupt_fn:
+            e.interrupt_fn()
+            return {"ok": True}
     c = load_course(body.course)
     kind = body.kind or "local"
     s = RT.server(kind)
