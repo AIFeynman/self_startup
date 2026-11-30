@@ -625,10 +625,13 @@ async function lessonPage(el, ctx, cid, lid) {
       title.onchange = () => api.patch(`/api/practice/lab/${x.id}`, { title: title.value });
       const fixIn = h('input', { placeholder: '让 Claude 改这一格：例如「把 B 改成 4 再比一次」' });
       const { el, cl } = makeCell({ n: x.id, code: x.code, tag: `实验格「${x.title}」`, getWrap, head: [h('span.tag', {}, '实验'), title],
-        extra: [h('button.sm.ghost', { title: '删除这个实验格（代码和输出一起删）', onclick: async () => {
-          if (!confirm(`删除实验格「${title.value}」？代码和输出都会删掉。`)) return;
-          await api.del(`/api/practice/lab/${x.id}`); el.remove(); labs[i] = labs[i].filter((y) => y !== cl); syncEdit(i);
-        } }, '删除')],
+        extra: [
+          rts.colab ? h('button.sm.ghost', { title: '在 Colab Pro GPU 上运行这个实验格（共享当前课程目录和环境）', onclick: () => runCell(cl, 'colab') }, '▶ Colab 跑') : null,
+          h('button.sm.ghost', { title: '删除这个实验格（代码和输出一起删）', onclick: async () => {
+            if (!confirm(`删除实验格「${title.value}」？代码和输出都会删掉。`)) return;
+            await api.del(`/api/practice/lab/${x.id}`); el.remove(); labs[i] = labs[i].filter((y) => y !== cl); syncEdit(i);
+          } }, '删除'),
+        ].filter(Boolean),
         below: h('div.pr-labfix', {}, [fixIn, h('button.sm.ghost', { onclick: () => write(fixIn.value, cl, fixIn) }, '让 Claude 改')]) });
       cl.title = title;
       cl.ta.addEventListener('change', () => api.patch(`/api/practice/lab/${x.id}`, { code: cl.ta.value }));
@@ -705,10 +708,16 @@ async function lessonPage(el, ctx, cid, lid) {
         if (auto.checked) await runAndFix(cl);
       } catch (e) { toast(e.message, true); } finally { picking[i] = false; }
     };
+    const colabQuick = (title, code) => async () => {
+      const cl = await api.post('/api/practice/lab', { course: cid, lesson: lid, step: i, title, code }).then((x) => addLab(x, { focus: true }));
+      runCell(cl, 'colab');
+    };
     return h('div.pr-lab', {}, [
-      h('div.pr-lab-hd', {}, [h('b', {}, '实验区'), h('span.muted', {}, '想动手验证时，在上面提问框点「写成新实验」或「改实验格」；Claude 先跑通再放上来，代码和结果保存在这一步'),
+      h('div.pr-lab-hd', {}, [h('b', {}, '实验区'), h('span.muted', {}, '想改参数验证或查数据时，可让 Claude 写实验格或直接新建，支持本机 / Colab GPU 运行'),
         h('span.grow'), h('label.muted', { style: { fontSize: '12px' } }, [auto, ' 写完直接运行']),
-        h('button.sm.ghost', { onclick: () => labAdders[i]('# 在这里写实验代码，Shift+Enter 运行\n', '我的实验') }, '+ 空白实验格')]),
+        rts.colab ? h('button.sm.ghost', { title: '在 Colab 上查看 GPU 显存与利用率', onclick: colabQuick('Colab GPU 状态', 'import subprocess\nprint(subprocess.check_output(["nvidia-smi"], text=True))\n') }, 'Colab GPU') : null,
+        rts.colab ? h('button.sm.ghost', { title: '列出 Colab 当前课程目录、dataset/ 和 out/ 里的文件', onclick: colabQuick('Colab 文件与权重', 'from pathlib import Path\nrows = []\nfor d in (".", "dataset", "out"):\n    p = Path(d)\n    if p.exists():\n        for f in sorted(p.iterdir()):\n            if f.is_file(): rows.append([f"{d}/{f.name}", f"{f.stat().st_size/1e6:.2f} MB"])\nss.table(rows, cols=["路径", "大小"], title="Colab 当前课程文件")\n') }, 'Colab 文件') : null,
+        h('button.sm.ghost', { onclick: () => labAdders[i]('# 在这里写实验代码（点「▶ 运行」走本机，点「▶ Colab 跑」走 Colab GPU）\n', '我的实验') }, '+ 空白实验格')]),
       list, busy,
     ]);
   };
