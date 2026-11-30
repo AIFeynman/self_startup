@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>系统后训练可行性分析</title>
+<style>
+:root{--bg:#f6f3ee;--fg:#22201c;--mute:#6b665d;--line:#ddd6ca;--acc:#b8432f;--card:#fffdf9}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1b19;--fg:#ece8e1;--mute:#a39d92;--line:#3a3732;--acc:#e07a63;--card:#252320}}
+body{background:var(--bg);color:var(--fg);font:15px/1.7 -apple-system,"PingFang SC",sans-serif;margin:0;padding:24px max(16px,env(safe-area-inset-left))}
+main{max-width:900px;margin:0 auto}h1{font-size:24px;margin:0 0 8px}h2{font-size:19px;margin:32px 0 8px;border-top:1px solid var(--line);padding-top:16px}
+h3{font-size:16px;margin:22px 0 6px}h4{font-size:15px;margin:16px 0 4px}a{color:var(--acc)}
+table{border-collapse:collapse;width:100%;font-size:14px;background:var(--card)}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}th{color:var(--mute);white-space:nowrap}
+.wrap{overflow-x:auto;margin:8px 0}code{font-size:13px;background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 4px;overflow-wrap:anywhere}
+blockquote{margin:8px 0;padding:4px 12px;border-left:3px solid var(--line);color:var(--mute)}
+pre.mermaid{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px;font-size:13px}
+li{margin:4px 0}.src{color:var(--mute);font-size:13px}
+</style></head><body><main>
+<h1>UnfoldX / feynman_claw 系统后训练可行性分析与落地方案</h1>
+<blockquote>
+<p>调研日期：2026-11-30<br />
+事实依据：<code>feynman_claw</code> 代码与配置、OSS <code>unfoldx-videos-bj</code>（<code>content/opus-reference/2026-11-15/dataset.json</code>，共 138 部 Opus 5.5 作品）、本机完整源码库 <code>/Users/libiao/project/test_feynman/feynman_claw-opus-ref/evalbench/opus_reference/</code>（135 个工程源码、<code>notes.md</code> 手法卡与 <code>log.md</code> 审片修改日志）。</p>
+</blockquote>
+<hr />
+<h2>一、核心结论</h2>
+<p>判断系统内某个模块是否适合做后训练（SFT / LoRA / RLVR），看四条硬标准：<strong>成本与延迟杠杆</strong>、<strong>私有领域/规范壁垒</strong>、<strong>确定性可验证性（RLVR 闭环）</strong>、<strong>抗通用大模型迭代贬值能力</strong>。</p>
+<p>基于现状与 138 部 Opus 5.5 实证数据的核心结论：</p>
+<ol>
+<li><strong>最值得做后训练的不是“端到端替代 Opus 5.5”，而是把生成链拆成“强 API 导演 + 后训练分段代码模型 + 专职视觉修图 VLM”</strong>。</li>
+<li><strong>H3（MiniMax-H3）端到端讲解视频模型不建议做整模型后训练</strong>：YuxiBox 768P API 单价已低至 ¥0.06/秒，自训与推理部署经济账倒挂，且像素模型“画不好精确文字/公式”是范式短板；仅在要做固定 IP / 固定画风系列时考虑轻量 Character/Style LoRA。</li>
+<li><strong>不建重型自家引擎，改走“极薄标准宿主壳（&lt;200 行）+ 开源 Web 动画栈（Canvas 2D + HTML/CSS/SVG + GSAP + Three.js + D3 + KaTeX）”</strong>：既保留 Opus 5.5 的多元风格与电影级丝滑感，又能接通“外部爆款 → 5.5 复刻 → 学进模型”的持续飞轮。</li>
+<li><strong>被严重低估的高 ROI 金矿有两个</strong>：一是用 135 份 <code>log.md</code> 审片修改记录训练 <strong>7B–14B 专职视觉修图 VLM</strong>（吃掉原本 50%+ 的耗时）；二是用白板过闸图训练<strong>轻量生图 Style LoRA</strong>（几小时算力解决绿幕串色、排线爆炸和乱出文字）。</li>
+</ol>
+<hr />
+<h2>二、全系统模块后训练优先级全景</h2>
+<div class="wrap"><table>
+<thead>
+<tr>
+<th style="text-align: left;">优先级</th>
+<th style="text-align: left;">系统模块</th>
+<th style="text-align: left;">目标基座与训练方式</th>
+<th style="text-align: left;">相对 API 的收益</th>
+<th style="text-align: left;">核心依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><strong>Tier 1（首选）</strong></td>
+<td style="text-align: left;"><strong>精细制作分段动画代码（Author / Painter）</strong></td>
+<td style="text-align: left;">30B-A3B MoE 或 32B Dense 代码模型<br>5.5 分段代码 <strong>SFT → 门禁 RLVR</strong></td>
+<td style="text-align: left;">推理成本 <strong>-95%+</strong><br>单镜生成 <strong>5–7x 提速</strong><br>极速首帧压进 <strong>&lt;10s</strong></td>
+<td style="text-align: left;">精细制作单片定价 ~500 积分但上游 cap 达 12,000 积分；每片并发 8–16 镜占总 token 70–85%；有现成确定性门禁</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Tier 1（配套必做）</strong></td>
+<td style="text-align: left;"><strong>视觉审片与坐标修复裁判（Visual Reviewer）</strong></td>
+<td style="text-align: left;">7B–14B 开源 VLM（如 Qwen-VL）<br>用 135 份 <code>log.md</code> + 回归坏例微调</td>
+<td style="text-align: left;">修图耗时 <strong>30 分钟 → 30 秒</strong><br>兼作代码模型 RL 视觉 Reward</td>
+<td style="text-align: left;">Opus 5.5 自己每部都要截 15–26 张静帧改 10–30 轮坐标重叠；小 VLM 线上质检 + 离线 RL 一鱼两吃</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Tier 1.5（投入最小）</strong></td>
+<td style="text-align: left;"><strong>白板生图风格化</strong>（<code>pipeline:whiteboard</code>）</td>
+<td style="text-align: left;">开源生图基座（Flux / Qwen-Image）<br><strong>轻量 Style LoRA</strong></td>
+<td style="text-align: left;">废片/重绘率大幅下降<br>单图成本几分钱</td>
+<td style="text-align: left;">痛点极明确：GRS 透明不稳、绿幕 <code>#00FF00</code> 串色、排线过多导致 stroke 爆炸、清单外乱出字；几百张过闸图几小时即可训完</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Tier 1.5（复用底座）</strong></td>
+<td style="text-align: left;"><strong>模板同步 DSL / 数学 Manim 代码</strong>（<code>shotcraft</code> / <code>concept</code> / <code>problem</code>）</td>
+<td style="text-align: left;">并入上方 <strong>Visual Code 专用模型</strong>多任务混合训练</td>
+<td style="text-align: left;">消除 <code>missing_element</code> 等语法降级；摊薄推理卡成本</td>
+<td style="text-align: left;">强私有语法（<code>#段名</code> + <code>@name[i].field</code>、<code>sync_contract</code>）+ 强确定性校验器，与精细制作高度同构</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Tier 3（仅限局部 LoRA）</strong></td>
+<td style="text-align: left;"><strong>视频生成模型（MiniMax-H3 短剧/儿童动画）</strong></td>
+<td style="text-align: left;">仅在固定 IP 时于开源视频基座训轻量 Character/Style LoRA</td>
+<td style="text-align: left;">整模型自训经济账倒挂（API 仅 ¥0.06–0.50/s）</td>
+<td style="text-align: left;">训练与推理显存重，且大厂基座每 3–6 个月迭代一代，小团队自训通用视频模型极易贬值</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>Tier 3（继续买 API）</strong></td>
+<td style="text-align: left;"><strong>主控 <code>task_agent</code>、导演 <code>director</code>、探探选题（<code>learn_evolve</code>）</strong></td>
+<td style="text-align: left;">不建议自训（用 385 张手法卡做 RAG）</td>
+<td style="text-align: left;">自训易掉智、知识陈旧；强 API 单片仅 ¥0.3–¥0.5</td>
+<td style="text-align: left;">极度依赖世界知识、跨学科类比与复杂工具编排，单次任务调用次数少，买最强前沿 API 最划算</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2>三、138 部 Opus 5.5 真实数据与源码量化体检</h2>
+<p>对 OSS <code>content/opus-reference/2026-11-15/dataset.json</code>（138 条）与本机 135 个完整源码工程的扫描结果如下：</p>
+<h3>1. 成本、时长、耗时与迭代轮次分布</h3>
+<ul>
+<li><strong>样本覆盖</strong>：138 部（101 横屏 1920×1080、23 竖屏 1080×1920、14 竖屏 1080×1440），覆盖 20 个赛道（教学讲解、论文拆解、职场办公、历史地图、讲书、科技拆解、生活普法、财报研报等）。</li>
+<li><strong>成片时长</strong>：P50 = <strong>170.5 秒</strong>，均值 162.4 秒，P90 = 274.2 秒，最长 388.8 秒。</li>
+<li><strong>单部直接成本（USD）</strong>：min = $3.06，<strong>P50 = $5.20（约 ¥35）</strong>，均值 $5.37，P90 = $6.99，max = $8.70。</li>
+<li><strong>单部生成耗时（分钟）</strong>：min = 13 分钟，<strong>P50 = 29 分钟</strong>，均值 <strong>34 分钟</strong>，P90 = 50 分钟，max = 126 分钟。</li>
+<li><strong>单部修改轮次（<code>num_turns</code>）</strong>：min = 1，<strong>P50 = 10 轮</strong>，均值 <strong>15 轮</strong>，P90 = 29 轮，max = 107 轮。</li>
+</ul>
+<h3>2. Opus 5.5 实际代码形态与技术栈统计（135 个源码工程）</h3>
+<ul>
+<li><strong>文件结构</strong>：129 部为单文件 <code>a/scene.js</code>，6 部为单文件 <code>a/index.html</code>。</li>
+<li><strong>代码体量</strong>：min = 177 行，<strong>P50 = 664 行（40.4 KB）</strong>，均值 674 行，P90 = <strong>936 行（57.8 KB）</strong>，max = 1,239 行（约 <strong>12,000–16,000 output tokens</strong>）。</li>
+<li><strong>实际调用技术栈</strong>：</li>
+<li><strong>Canvas 2D（<code>getContext('2d')</code>）</strong>：<strong>128 / 135（94.8%）</strong></li>
+<li><strong>极薄引擎工具库</strong>（仅 <code>fx.js</code> / <code>cam.js</code> / <code>map.js</code> / <code>geomath.js</code>）：<strong>110 / 135（81.5%）</strong></li>
+<li><strong>手写贝塞尔曲线（<code>bezierCurveTo</code> / <code>quadraticCurveTo</code>）</strong>：<strong>72 / 135（53.3%）</strong></li>
+<li><strong>SVG</strong>：8 部；<strong>KaTeX</strong>：4 部；<strong>Three.js (3D)</strong>：3 部（如 <code>dougong112</code> 斗拱拆解）；<strong>D3</strong>：1 部；<strong>GSAP</strong>：0 部。</li>
+</ul>
+<h3>3. 为什么 95% 选了裸写 Canvas 2D？是否限制了发挥？（对照实证）</h3>
+<ul>
+<li><strong>并非模型自发偏好，而是任务书 <code>prompts/brief.md</code> 第 1 条的显式强锚定</strong>：<blockquote>
+<p><code>画面是时间 t 的纯函数，页面不发网络请求。写成 a/scene.js（导出 DUR、SAYS、mount(...) 返回 draw(t)，可以用引擎库，写法见 {README 路径} 和 {smoke/scene.js 路径}），或单文件 a/index.html（全局 DUR、SAYS、window.seek(t)）。</code></p>
+</blockquote>
+</li>
+<li><strong>最直接的 A/B 对照实证（加 <code>smoke/scene.js</code> 范本前后）</strong>：</li>
+</ul>
+<div class="wrap"><table>
+<thead>
+<tr>
+<th style="text-align: left;">阶段</th>
+<th style="text-align: left;">入口形态</th>
+<th style="text-align: left;">实际选用的技术栈</th>
+<th style="text-align: left;">代码行数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><strong>早期 6 部</strong>（未提供 <code>smoke/scene.js</code> 范本：<code>compute1</code>、<code>traffic1</code>、<code>goldfish1</code>、<code>hanzi1</code>、<code>induction1</code>、<code>lightyear1</code>）</td>
+<td style="text-align: left;"><strong>6 / 6 全部自选 <code>index.html</code></strong></td>
+<td style="text-align: left;"><strong>6 / 6 全部选了 SVG + DOM</strong>（仅 <code>compute1</code> 混少量 Canvas，其余 5 部 <code>Canvas = False</code>）</td>
+<td style="text-align: left;"><strong>177–290 行</strong>（均值 <strong>244 行</strong>）</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>后面 129 部</strong>（<code>brief.md</code> 将 Canvas 版 <code>smoke/scene.js</code> 放第一选项）</td>
+<td style="text-align: left;"><strong>129 / 129 全部照抄 <code>scene.js</code></strong></td>
+<td style="text-align: left;"><strong>95%（128 部）全写裸 Canvas 2D</strong>，SVG 暴跌到个位数</td>
+<td style="text-align: left;"><strong>P50 = 664 行</strong>，P90 = <strong>936 行</strong>（暴涨近 3 倍）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>影响评估与对后训练的重大利好</strong>：</li>
+<li><strong>视觉自由度上未受限，但排版效率被严重拖累</strong>：Canvas 2D 没有盒模型与自动折行，129 份源码里 <strong>119 份（92.2%）被迫手写 <code>measureText</code> 算像素宽高</strong>，且仍无法一次写对。抽查 <code>sushi51</code>、<code>attn108</code>、<code>newton97</code> 的 <code>log.md</code> 可见，Opus 5.5 首版无报错，但每部都要截 15–26 张静帧拼 2×2 接触表，人工看图修 2–4 轮<strong>朱印压地名、公式溢出、标签重叠、下标错位</strong>等低级排版 bug。</li>
+<li><strong>对后训练的直接利好</strong>：Opus 5.5 本身最精炼、最擅长的写法其实是 <strong>SVG + DOM</strong>（200 多行就能出 <code>hanzi1</code>、<code>induction1</code>、<code>lightyear1</code> 等高口碑片子）。只要把 <code>smoke</code> 范本改为 <strong>SVG + DOM/HTML（配 <code>GSAP timeline.seek(t)</code> 满足纯函数 <code>t</code>）+ 按需 Canvas 2D</strong>，代码量可直接从 670 行降回 200–300 行，不仅 5.5 复刻外部爆款更快更稳，<strong>30B 开源代码模型学起来也比学 670 行裸 Canvas 容易一个数量级</strong>。</li>
+</ul>
+<hr />
+<h2>四、四大核心难点的可训练性实证拆解</h2>
+<p>基于 135 份 <code>notes.md</code>（共沉淀 <strong>385 张手法卡</strong>）与 129 份 <code>scene.js</code> 的量化模式统计，四个核心难点必须区别对待：</p>
+<h3>1. 骨架编排（视觉隐喻与教学结构）→ ❌ 不训，继续用强 API + 手法卡 RAG</h3>
+<ul>
+<li><strong>5.5 做法</strong>：如 <code>cpr124</code>（左八步清单 + 顶时钟 + 横向实演 + 弹出胸腔剖面）、<code>fire128</code>（双章同构四格步骤条 + 3 分钟倒计时 + 整楼剖面跟拍）、<code>kedali40</code>（电芯实物 → 原表圈注 → 增速交叉线钩子 → 顺着追因）、<code>sushi51</code>（古地图一图到底 + 墨线/虚线/红线分层 + 结尾账本）。</li>
+<li><strong>结论</strong>：吃跨学科世界知识与认知设计，30B 小模型遇到全新题材很难举一反三。由于每片仅调用 1 次（&lt;¥0.5），继续用最强 API 并把 <strong>385 张 <code>notes.md</code> 手法卡建成 RAG 检索库</strong>是最优解。</li>
+</ul>
+<h3>2. 运动丝滑感（节奏与运镜）→ ✅ 完全能训会（核心红利区）</h3>
+<ul>
+<li><strong>129 份 <code>scene.js</code> 高频运动原语统计</strong>：</li>
+<li><code>lerp</code> 平滑插值：<strong>128 / 129（99%）</strong></li>
+<li><code>globalAlpha</code> 交叉淡入淡出：<strong>127 / 129（98%）</strong></li>
+<li><code>seg(t, a, b)</code> / <code>win(t, a, b)</code> 时间窗显隐：<strong>124 / 129（96%）</strong></li>
+<li><code>setLineDash</code> / <code>drawRoute</code> 线条逐笔生长：<strong>124 / 129（96%）</strong></li>
+<li><code>ease.out3</code> / <code>ease.inOut3</code> 三次缓动：<strong>118 / 129（91%）</strong></li>
+<li>持续环境微动（粒子/流动/脉动循环）：<strong>94 / 129（73%）</strong></li>
+<li><code>springAt</code> / <code>pop</code> 弹性过冲：<strong>63 / 129（49%）</strong></li>
+<li><code>camKeys</code> / <code>camApply</code> 相机平滑推拉：<strong>43 / 129（33%）</strong></li>
+<li><strong>结论</strong>：所谓电影级丝滑感，95% 是上述 8 个固定时间函数 + 词级锚点 <code>at(i, f)</code> 的组合，非常适合通过 SFT + 门禁 RLVR 内化进 30B 代码模型权重。</li>
+</ul>
+<h3>3. 布局与防重叠 → ✅ 靠“混合排版 + 小 VLM 闭环”能训会</h3>
+<ul>
+<li><strong>5.5 做法</strong>：125/129 用卡片分区，119/129 手算 <code>measureText</code>，但实际靠 2–4 轮看静帧修坐标兜底。</li>
+<li><strong>结论</strong>：文字卡片、步骤条、标签、公式改用 <strong>HTML/CSS/SVG 自动布局</strong>（根源消灭 70% 压字）；同时用 135 份 <code>log.md</code> 的真实修改对微调 <strong>7B–14B 视觉修图 VLM</strong>，自动定位重叠并输出坐标补丁。</li>
+</ul>
+<h3>4. 随机应变的自定义元素 → ⚠️ 能力分水岭（几何图表行，具象手绘不行）</h3>
+<ul>
+<li><strong>129 份 <code>scene.js</code> 绘制方式统计</strong>：</li>
+<li><strong>预加载外部图片/原图贴图（<code>drawImage</code> / <code>preload</code>）</strong>：<strong>115 / 129（89%！）</strong></li>
+<li><strong>基础几何与路径拼装（<code>beginPath</code> / <code>arc</code> / <code>bezierCurveTo</code>）</strong>：<strong>127 / 129（98%）</strong></li>
+<li><strong>数据图表/矩阵/网格</strong>：<strong>69 / 129（53%）</strong></li>
+<li><strong>结论</strong>：30B 代码模型能写好<strong>图表、流程图、地图、物理几何示意图、对图片做高亮圈注与剖面推拉</strong>（占 ~75%），但无法凭空用几十行贝塞尔曲线手绘精细人物/复杂机械（占 ~25%）。工程解法：<strong>具象物体/人物拆分给生图模型（透明底 PNG/SVG，几分钱一张）</strong>，后训练代码模型专注动效、图表、圈注与运镜。</li>
+</ul>
+<hr />
+<h2>五、目标架构设计与“外部爆款复刻”飞轮</h2>
+<h3>1. 放弃重型私有 DSL，采用“极薄宿主壳 + 开源通用 Web 动画栈”</h3>
+<p><strong>极薄宿主壳（&lt;200 行，只定 4 条死规矩，不限制表现形式）</strong>：
+1. <strong>确定性时钟合约</strong>：暴露 <code>render(t)</code> 或 <code>timeline.seek(t)</code>，保证无头浏览器逐帧录屏与实时播放 100% 确定。
+2. <strong>词级时间戳注入</strong>：注入 <code>timing.js</code>（<code>B[i]</code> / <code>D[i]</code> 与词级开口时间），代码直接按词触发动效。
+3. <strong>画幅与字幕禁区常量</strong>：注入 <code>W, H, safeRect, subtitleBand</code>，供门禁自动检测越界与遮挡。
+4. <strong>共享舞台与 Design Tokens</strong>：全片共享一份 <code>C</code>（色板/字体/缓动曲线）与持久化对象容器，支持跨镜平滑相机推拉或元素过渡，而非生硬黑切。</p>
+<p><strong>开源通用表现栈（模型预训练熟悉度极高）</strong>：
+* <strong>文字卡片 / 步骤条 / 信息图 / 丝滑微动效</strong>：<code>HTML/CSS + Inline SVG + GSAP</code>（<code>gsap.timeline({ paused: true }).seek(t)</code> 天然确定性 seek，自带电影级缓动与形变）。
+* <strong>物理机制 / 剖面动画 / 粒子流 / 地图轨迹</strong>：<code>Canvas 2D</code> + 轻量工具（<code>fx.js</code>、<code>cam.js</code>、<code>map.js</code>）。
+* <strong>数据图表 / 数学公式 / 3D 拆解</strong>：<code>D3 / Chart.js</code>、<code>KaTeX</code>、<code>Three.js</code>。
+* <strong>逐帧录制与封装</strong>：沿用现有 <code>HyperFrames</code> / <code>record.py</code>。</p>
+<h3>2. 端到端四角色分工架构</h3>
+<div class="wrap"><pre class="mermaid">flowchart LR
+    U[&quot;输入素材 / 主题&quot;] --&gt; D[&quot;1. 导演 Director&lt;br/&gt;最强 API + 385 手法卡 RAG&lt;br/&gt;输出: 骨架 + Design Tokens + 分段手法卡&quot;]
+    D --&gt; T[&quot;TTS 配音&lt;br/&gt;生成词级 timing.js&quot;]
+    D --&gt; I[&quot;2. 具象素材生成&lt;br/&gt;生图模型透明底 PNG/SVG&lt;br/&gt;(白板走轻量 Style LoRA)&quot;]
+    D --&gt; C[&quot;3. 分段代码作者 Coder&lt;br/&gt;后训练 30B-A3B MoE&lt;br/&gt;并发写 60-150 行/段代码&quot;]
+    T --&gt; C
+    I --&gt; C
+    C --&gt; G[&quot;确定性门禁&lt;br/&gt;语法 / 渲染 / 越界 / 字幕遮挡&quot;]
+    G --&gt; V[&quot;4. 专职视觉修图 VLM&lt;br/&gt;后训练 7B-14B VLM&lt;br/&gt;看 2x2 接触表自动出坐标补丁&quot;]
+    V -- &quot;有重叠/溢出(最多2轮)&quot; --&gt; C
+    V -- &quot;通过&quot; --&gt; R[&quot;HyperFrames 录制与成片合成&quot;]
+</pre></div>
+<h3>3. “外部爆款 → 5.5 复刻 → 学进模型”持续飞轮</h3>
+<ol>
+<li><strong>复刻入库</strong>：发现全网高赞讲解视频 → 抽关键帧与节奏 → 让 Opus 5.5 在“极薄宿主壳 + 开源栈”内复刻 → 过门禁与人工验收。</li>
+<li><strong>反向标注</strong>：用 LLM 从过审代码反向生成标准化的 <code>notes.md</code>（骨架 + 风格标签 + 分段手法卡），自动切分为 <code>(Design Tokens + 分段手法卡 + timing) → (单段 60–150 行代码)</code>。</li>
+<li><strong>增量学习（防学杂、防遗忘）</strong>：
+   * <strong>快迭代</strong>：新爆款风格攒够 30–50 个镜头，1–2 小时训一个轻量风格 LoRA 即可上线；
+   * <strong>周期融合</strong>：每攒够 300–500 个新镜头，按比例混入历史高分核心集（Replay）重跑一轮全量 SFT + 门禁 RLVR。</li>
+</ol>
+<hr />
+<h2>六、数据量、卡时成本、推理成本与耗时收益测算</h2>
+<h3>1. 数据量规划</h3>
+<ul>
+<li><strong>冷启动 PoC（先验可用性）</strong>：直接切分本机现有的 <strong>135 部 Opus 5.5 工程</strong>，按内部阶段函数可切出约 <strong>1,000–1,200 个独立段落样本</strong>（每段 60–150 行，2K–3K tokens）+ 数百条 <code>log.md</code> 视觉修复样本。</li>
+<li><strong>生产级泛化</strong>：</li>
+<li><strong>SFT 数据</strong>：扩至 <strong>5,000–10,000 个高质量段落</strong>（约 500–800 部片；现有 135 部 + 离线用 5.5 补跑短板风格，补数据 API 费约 ¥1万–¥2万）。</li>
+<li><strong>RLVR 数据</strong>：无需人工标 GT，准备 <strong>5,000–15,000 条“分段手法卡 + timing”输入</strong>，让模型 rollout 生成代码，直接跑确定性门禁 + 视觉裁判 VLM 拿自动奖励。</li>
+</ul>
+<h3>2. 训练卡型与算力成本测算（以 30B-A3B MoE / 32B Dense 为例）</h3>
+<p>不同卡型基准换算：
+* <strong>H100 / H800 80GB</strong>：基准速度 1.0x，市价约 <strong>¥18–25 / 卡时</strong>（推荐主力训练卡）。
+* <strong>A100 80GB</strong>：速度约 0.5x，市价约 <strong>¥8–12 / 卡时</strong>（总费用持平，时间翻倍）。
+* <strong>H20 96GB</strong>：训练较慢但显存大，市价 <strong>¥8–14 / 卡时</strong>（高并发推理部署性价比极高）。
+* <strong>L40S / RTX 4090</strong>：无 NVLink 适合小规模 QLoRA 摸底或单卡低并发推理。</p>
+<div class="wrap"><table>
+<thead>
+<tr>
+<th style="text-align: left;">阶段</th>
+<th style="text-align: left;">数据规模</th>
+<th style="text-align: left;">算力消耗（H100/H800 卡时）</th>
+<th style="text-align: left;">租卡成本（估算）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><strong>PoC：LoRA SFT</strong></td>
+<td style="text-align: left;">~1,200 段（现有 135 部切分）</td>
+<td style="text-align: left;">8 卡 × 2–3 小时（~20 卡时）</td>
+<td style="text-align: left;"><strong>¥400 – ¥800</strong></td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>生产版：全参/高秩 SFT</strong></td>
+<td style="text-align: left;">8,000 段</td>
+<td style="text-align: left;">8 卡 × 12–18 小时（~120 卡时）</td>
+<td style="text-align: left;"><strong>¥2,500 – ¥4,000</strong></td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>生产版：RLVR (GRPO)</strong></td>
+<td style="text-align: left;">5,000–10,000 prompts × 8 rollouts</td>
+<td style="text-align: left;">GPU ~300–500 卡时 + 渲染门禁 CPU 集群</td>
+<td style="text-align: left;"><strong>¥8,000 – ¥15,000</strong></td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>专职 7B VLM 审片微调</strong></td>
+<td style="text-align: left;">2,000–5,000 张静帧+补丁对</td>
+<td style="text-align: left;">8 卡 × 3–5 小时（~30 卡时）</td>
+<td style="text-align: left;"><strong>¥600 – ¥1,200</strong></td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>总算力账单</strong>：从 PoC 到第一版生产级（代码模型 + 审片 VLM），纯训练算力约 <strong>¥1.2万 – ¥2.1万元</strong>；主要隐性成本在数据清洗与并行门禁封装（1–2 周工程人力）。</p>
+</blockquote>
+<h3>3. 推理成本对比与盈亏平衡点</h3>
+<ul>
+<li><strong>现状（Opus 5.5 API）</strong>：精细制作单部（3 分钟全片约 ¥35，60s 精简版约 ¥8–¥20）。</li>
+<li><strong>后训练 30B-A3B MoE（FP8，vLLM/SGLang）</strong>：</li>
+<li>风格与引擎原语内化进权重后，Prompt 缩减 70%–85%。</li>
+<li><strong>初期防空转（Serverless 按 token 托管）</strong>：单片 10–12 段代码总推理成本压至 <strong>¥0.15 – ¥0.50</strong>（<strong>降本 20x–50x</strong>）。</li>
+<li><strong>放量期（独占 1 张 H20/H100，月租 ¥1.2万–¥2.5万）</strong>：按单片省 ¥10 算，<strong>月产 1,500–2,500 部精细视频即打平</strong>，超出后边际成本趋近于零。</li>
+</ul>
+<h3>4. 预计耗时降幅</h3>
+<div class="wrap"><table>
+<thead>
+<tr>
+<th style="text-align: left;">指标</th>
+<th style="text-align: left;">现状（Opus 5.5 / 生产现状）</th>
+<th style="text-align: left;">改造+后训练后（30B-A3B MoE + 7B VLM）</th>
+<th style="text-align: left;">提升幅度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><strong>单段代码生成耗时</strong></td>
+<td style="text-align: left;">15–40 秒</td>
+<td style="text-align: left;"><strong>3–6 秒</strong>（短预填充 + 150–250 tok/s）</td>
+<td style="text-align: left;"><strong>5x–7x 提速</strong></td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>极速精细首帧（<code>instant.py</code>）</strong></td>
+<td style="text-align: left;">35–47.5 秒（常超时回退标题卡）</td>
+<td style="text-align: left;"><strong>6–10 秒</strong>（首段 4s + 过闸 1s + 首句 TTS 2s）</td>
+<td style="text-align: left;"><strong>稳定达标 &lt;15s</strong></td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>整片代码阶段（并发）</strong></td>
+<td style="text-align: left;">1.5–3 分钟</td>
+<td style="text-align: left;"><strong>15–25 秒</strong></td>
+<td style="text-align: left;"><strong>5x+ 提速</strong></td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>视觉审片与修坐标闭环</strong></td>
+<td style="text-align: left;">20–40 分钟（10–30 轮）</td>
+<td style="text-align: left;"><strong>30–60 秒</strong>（1–2 轮小 VLM 自动打补丁）</td>
+<td style="text-align: left;"><strong>30x+ 提速</strong></td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2>七、长期壁垒：便宜且追平 5.5 的 API 出现后，如何持续保持优势？</h2>
+<p>如果只把后训练当成“静态蒸馏 5.5 来省钱”，6–12 个月后必将被降价的通用 API 追平。真正可持续的壁垒有四条：</p>
+<ol>
+<li><strong>零 Prompt 内化与极致低延迟</strong>：通用 API 再便宜也不知道你们的极薄壳合约、词级时间规范与数百套爆款手法肌理，长上下文预填充和公网 RTT 天然难以满足 &lt;10s 极速起播。</li>
+<li><strong>核心资产是“数据 + 门禁 + 线上审美飞轮”，而非某一代静态权重</strong>：通用 API 卷的是 SWE-bench 通用编程，不会针对“科普讲解信息密度、不压字幕、视觉美感”做 RL。线上用户的真实修改、下载、分享数据 + 确定性门禁 + 审片 VLM 构成无法被买 API 抄走的闭环。</li>
+<li><strong>3 天换底盘，拥抱基座进化</strong>：未来更强 API（如 Opus 6）和更强开源小模型出现时，用新强 API 复刻更难的爆款特效做 Teacher，用新开源基座做 Student，跑同一套流水线 2–3 天重训，始终保持“最新底盘 + 专有视觉 RL = 专精 95 分”。</li>
+<li><strong>放量期的供给与定价权</strong>：摆脱高峰期第三方 API 限流、涨价与风控限制，支撑极速精细低价/免费引流策略。</li>
+</ol>
+<hr />
+<h2>八、分阶段可执行路线图（先花 1 周 + &lt;¥1,000 验证）</h2>
+<h3>阶段 0：1 周低成本 PoC 验证（预算 &lt; ¥1,000）</h3>
+<ol>
+<li><strong>切分现有 135 个工程</strong>：写脚本将 <code>opus_reference/</code> 里的 <code>scene.js</code> 按内部阶段函数切分成 ~1,000–1,200 条 <code>(全片色板 + 段落手法卡 + timing) → (单段 60–150 行 JS)</code>；同步从 135 份 <code>log.md</code> 抽取“静帧问题 → 代码修改”样本。</li>
+<li><strong>单点 LoRA 摸底</strong>：租 8 卡 H100 跑 2–3 小时（¥500）训一版 <strong>Qwen3-Coder-30B-A3B LoRA</strong>。</li>
+<li><strong>硬指标验收（15 个 Hold-out 测试题材）</strong>：
+   * 给定相同手法卡，单段代码一次运行通过率（目标 ≥ 85%）；
+   * 单段生成 P50 耗时（目标 ≤ 6 秒）；
+   * 渲染成片与 Opus 5.5 盲评对比（目标达到 5.5 效果的 80–85% 以上，即可确认路线成立）。</li>
+</ol>
+<h3>阶段 1：工程升级与生产首版（3–4 周）</h3>
+<ol>
+<li><strong>定版极薄宿主壳</strong>：补充 <code>HTML/CSS/SVG + GSAP</code> 与 <code>Canvas 2D</code> 混合范例，以及具象元素走生图素材的规范。</li>
+<li><strong>上线 385 手法卡 RAG 导演</strong>：先不依赖后训练，立刻提升线上强 API 导演的骨架与手法多样性。</li>
+<li><strong>跑通 RLVR + 7B VLM 审片闭环</strong>：补齐 5,000+ 高质量分段样本，接入 <code>cut.py</code> 门禁跑 GRPO，同步微调 7B 视觉审片 VLM 替代人工/Opus 多轮修图。</li>
+<li><strong>灰度上线</strong>：先用 Serverless GPU 托管推理接入极速精细通道，验证首帧 &lt;15s 与毛利改善。</li>
+</ol>
+<h3>阶段 2：持续飞轮与多线复用（长期）</h3>
+<ol>
+<li>跑通“外部爆款 → 5.5 复刻 → 反向标手法卡 → 增量 LoRA / 周期 Replay RLVR”月度迭代。</li>
+<li>并行交付白板路线专用生图 Style LoRA，以及将 <code>shotcraft</code> / Manim 语法并入统一 Visual Code 专用模型。</li>
+</ol>
+<hr />
+<h2>九、进阶方向：H3 视频生成与程序化生成的深度结合与后训练轨迹</h2>
+<p>前面单独看 H3（MiniMax-H3）时，结论是“不建议对 H3 本身做整模型后训练”；但如果把 <strong>H3（像素视频生成）+ 程序化代码（Canvas/SVG/GSAP/Three.js）</strong> 结合起来，<strong>其效果天花板、传播力和系统壁垒都远大于两者单打独斗</strong>——这实际上是 AI 知识视频的终局形态（对标 Netflix 科普纪录片 / Vox / 商业硬核拆解大片）。</p>
+<h3>1. 为什么 1 + 1 &gt; 3？（天花板与成本空间）</h3>
+<ul>
+<li><strong>互补极强</strong>：</li>
+<li><strong>纯程序化</strong>精准、丝滑、逻辑严密，但缺乏真实世界质感、具象人物表演与情绪张力（如 135 个案例中，小模型无法用贝塞尔曲线手绘出活灵活现的人物和复杂实景）。</li>
+<li><strong>纯 H3</strong>有电影级画面、角色表情和极强的开场吸睛钩子，但完全无法承载精确中文文字、公式、数据曲线与多步因果（且长镜头易漂移）。</li>
+<li><strong>经济账极划算</strong>：H3 走 YuxiBox 768P 仅 <strong>¥0.06/秒</strong>。一部 60–90 秒的混合大片，哪怕 30 秒用 H3，视频 API 仅 <strong>¥1.8</strong>，叠加后训练代码模型（¥0.3–¥0.8）与生图/TTS，<strong>单部总成本仅 ¥3.5–¥5.5</strong>（不到纯 Opus 5.5 裸写成本 ¥35 的 1/6），却能产出传统人工剪辑 + AE 特效级别的成片。</li>
+</ul>
+<h3>2. 如何结合更好？（三个融合梯度，重点打穿 L2 与 L3）</h3>
+<p>当前 <code>animated-explainer-engine</code> 处于 <strong>L1（镜间硬切：<code>h3</code> 镜头切 <code>Diagram.tsx</code>）</strong>，容易产生“两部片拼在一起”的割裂感。真正拉开代差的是 <strong>L2 和 L3</strong>：</p>
+<div class="wrap"><table>
+<thead>
+<tr>
+<th style="text-align: left;">融合层级</th>
+<th style="text-align: left;">核心玩法</th>
+<th style="text-align: left;">观感与工程价值</th>
+<th style="text-align: left;">推荐优先级</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><strong>L1：镜间交替</strong></td>
+<td style="text-align: left;">剧情/氛围镜用 H3，原理镜硬切程序化动画</td>
+<td style="text-align: left;">实现最简单，但节奏和画风容易割裂</td>
+<td style="text-align: left;">现有基线</td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>L2：同镜 AR 叠层 + 定格拆解（核心）</strong></td>
+<td style="text-align: left;">① <strong>H3 做活底，程序化代码作透明层直接画在视频上</strong>（按词级时间戳叠矢量力箭头、温度曲线、高亮标签、KaTeX 公式）；<br>② <strong>Freeze-Frame 定格拆解</strong>：H3 播到关键帧自动定格/降饱和/暗角 → 程序化代码拉出结构引导线与放大镜拆解 → 讲完恢复播放；<br>③ <strong>分屏同步</strong>：左 H3 演实景/实验，右程序化同步跑数据曲线与步骤条</td>
+<td style="text-align: left;"><strong>性价比最高、立刻出“科普纪录片”质感</strong>；完美复用 HyperFrames 浏览器同层合成（<code>&lt;video&gt;</code> + 透明 SVG/Canvas/GSAP）</td>
+<td style="text-align: left;"><strong>首选主攻</strong></td>
+</tr>
+<tr>
+<td style="text-align: left;"><strong>L3：无缝视觉桥接（Match-Cut）</strong></td>
+<td style="text-align: left;">将 H3 尾帧（或首帧）直接作为程序化 Canvas/WebGL 的初始贴图，程序化代码对其做线稿化、X-Ray 剖面切开、相机推入微观原理，讲完平滑拉回下一段 H3 首帧</td>
+<td style="text-align: left;">电影级一镜到底体验；需统一首帧生图与程序化的 Design Tokens</td>
+<td style="text-align: left;">中期进阶</td>
+</tr>
+</tbody>
+</table></div>
+<h3>3. 结合架构下，哪些适合后训练？训练什么“轨迹”？</h3>
+<p><strong>核心原则不变：依然不微调 H3 视频模型本身</strong>，而是把后训练集中在<strong>“让 H3 与程序化代码严丝合缝咬合”的三条专属轨迹</strong>上：</p>
+<div class="wrap"><pre class="mermaid">flowchart LR
+    H[&quot;H3 生成视频段&lt;br/&gt;(带预留留白构图)&quot;] --&gt; F[&quot;抽取关键帧 + 定格帧&lt;br/&gt;+ 主体检测 BBox&quot;]
+    F --&gt; M[&quot;轨迹 1: 多模态叠层代码模型&lt;br/&gt;(后训练 VLM-Coder)&lt;br/&gt;看视频帧写避让/对齐的 AR 透明层代码&quot;]
+    S[&quot;讲稿 + 词级 timing&quot;] --&gt; M
+    M --&gt; C[&quot;浏览器同层合成&lt;br/&gt;&amp;lt;video&amp;gt; + SVG/GSAP/Canvas&quot;]
+    C --&gt; R[&quot;轨迹 3: 混合视觉审片 VLM&lt;br/&gt;(后训练 7B-14B VLM)&lt;br/&gt;查指偏/挡脸/对比度/风格割裂并出代码补丁&quot;]
+    R -- &quot;只改代码补丁(不重跑 H3)&quot; --&gt; C
+    R -- &quot;验收通过&quot; --&gt; O[&quot;成片输出 + 高分轨迹反哺导演(轨迹 2)&quot;]
+</pre></div>
+<h4>① 轨迹一（Tier 1，核心壁垒）：多模态“看 H3 视频帧 → 写 AR 程序化叠层代码”轨迹（VLM-Coder）</h4>
+<ul>
+<li><strong>解决什么痛点</strong>：纯文本代码模型没看过 H3 实际画面，闭眼写叠层坐标必然导致<strong>箭头指偏、标签挡人脸、亮背景叠白字看不清</strong>。</li>
+<li><strong>训练轨迹设计</strong>：</li>
+<li><strong>Input</strong>：<code>H3 片段均匀抽帧 / 定格帧 + 可选主体 BBox + 该镜讲稿与词级 timing + 叠层意图</code></li>
+<li><strong>Output</strong>：<code>带定格/变速控制、避让主体坐标、自适应底色蒙版与高对比配色的 HTML/SVG/GSAP/Canvas 透明叠层代码</code></li>
+<li><strong>数据与 RLVR 闭环</strong>：</li>
+<li>先用 Opus 5.5（看 H3 抽帧 + 写叠层 + 审合成帧修 2 轮）合成 1,000–3,000 条高质量轨迹做 SFT；</li>
+<li>接入<strong>多模态确定性门禁跑 RLVR</strong>：自动检测叠层元素与人脸/主体框的 IoU（= 0）、文字区域与视频局部背景的 WCAG 对比度（≥ 4.5）、字幕禁区零侵入、定格时刻与口播关键词误差（&lt; 0.2s）。</li>
+<li><strong>基座与收益</strong>：开源 7B–32B 级多模态代码模型，单镜 3–5 秒输出、成本几分钱，<strong>效果直接超越盲写坐标的纯文本前沿 API</strong>。</li>
+</ul>
+<h4>② 轨迹二（Tier 1.5）：混合导演的“留白构图与路由决策”轨迹（Hybrid Director）</h4>
+<ul>
+<li><strong>解决什么痛点</strong>：普通文生视频 Prompt 产出的 H3 画面太满、机位乱晃，根本没法叠程序化标注。</li>
+<li><strong>训练轨迹设计</strong>：记录 <code>(主题/分镜) → (路由决定：纯 H3 / 纯程序化 / L2 同镜叠层 + 带“构图留白区、固定机位、暗部背景”约束的 image2/H3 Prompt) → (H3 实测留白合规率 + 合成成片评分)</code>。</li>
+<li><strong>落地节奏</strong>：前期先用强 API + 混合手法卡 RAG 跑通；攒够 500+ 部混合成片反馈后做 DPO 偏好对齐，专门优化“为程序化叠层服务的前置构图指令”，大幅降低 H3 废片率。</li>
+</ul>
+<h4>③ 轨迹三（Tier 1，复用现有规划）：混合合成帧的“只修代码、不重跑视频”审片轨迹（Hybrid Visual Reviewer VLM）</h4>
+<ul>
+<li>直接扩展第六章的 7B–14B 专职审片 VLM，新增三类混合质检项：<strong>标注指偏</strong>、<strong>背景杂乱导致文字不可读（自动补渐变遮罩/毛玻璃底）</strong>、<strong>叠层视觉风格与 H3 色调割裂（自动吸取视频主色调修正 CSS 变量）</strong>。</li>
+<li><strong>关键经济价值</strong>：审出问题时<strong>只打几行代码补丁（0.1 秒、零成本），不重跑 H3 视频</strong>，彻底锁死成本与耗时。</li>
+</ul>
+<h3>4. 综合成本、耗时与落地切入点</h3>
+<ul>
+<li><strong>单部 60–90s 混合成片账单</strong>：强 API 混合导演（¥0.5）+ 关键帧生图（¥0.8）+ H3 30 秒（¥1.8）+ 后训练 VLM-Coder 与审片 VLM（¥0.5）+ TTS/合成（¥0.8）≈ <strong>¥4.4 / 部</strong>，整片并发耗时 <strong>2–3 分钟</strong>。</li>
+<li><strong>系统级护城河</strong>：纯 H3 易被大厂底模内卷，纯代码在社媒平台缺吸睛度；而<strong>“前置留白构图 → H3 活底 → 看帧写 AR 叠层代码 → 定格拆解 → 跨层 VLM 自动修补”</strong>这套多模态轨迹飞轮，需要视频理解、代码生成与合成门禁三者深度耦合，是纯调通用 API 极难复制的产品代差。</li>
+<li><strong>最小验证动作</strong>：先不做 L3，从现有 <code>opus_reference</code> 中挑 3 个强实景/物理题材（如 <code>fire128</code> 消防、<code>cpr124</code> 急救、<code>newton97</code> 牛顿定律），用 H3 替换其背景/实演片段，让 Opus 5.5 按 L2（<code>&lt;video&gt;</code> + 透明 SVG/GSAP 叠层 + 定格拆解）跑出 3 条标杆样片；盲评完播感与讲解清晰度明显优于纯程序化和纯 H3 后，再批量合成轨迹训练 VLM-Coder。</li>
+</ul>
+<p class="src">原文：Antigravity 会话产出 <code>post_training_analysis_and_roadmap.md</code>，2026-11-30 收录。</p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({startOnLoad:true,theme:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'neutral'});</script>
+</body></html>
