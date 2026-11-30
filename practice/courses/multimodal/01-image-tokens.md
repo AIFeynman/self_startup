@@ -16,7 +16,7 @@ L.vision_encoder()
 ve = SiglipVisionModel.from_pretrained(L.VE_DIR).eval()
 proc = SiglipImageProcessor.from_pretrained(L.VE_DIR)
 name, img = L.eval_images()[0]
-L.show(img.resize((256, 256)), title=f"{name}：缩放到 256×256，网格线是 32 像素的 patch 边界", size=64, grid=32)
+ss.image(L.patch_grid(img.resize((256, 256)), 32), title=f"{name}：缩放到 256×256，网格线是 32 像素的 patch 边界")
 px = proc(images=img, return_tensors="pt").pixel_values
 conv = ve.vision_model.embeddings.patch_embedding
 patches = px.unfold(2, 32, 32).unfold(3, 32, 32).permute(0, 2, 3, 1, 4, 5).reshape(1, 64, 3 * 32 * 32)

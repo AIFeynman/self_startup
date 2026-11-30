@@ -15,7 +15,7 @@ train_pq, val_pq = L.split_parquet(src, 4500, 500, "pt")
 rows = L.read_rows(val_pq, 4)
 ss.table([[i, r["conversations"][0]["content"].replace("<image>", "〈图〉"), r["conversations"][1]["content"][:120] + "…"] for i, r in enumerate(rows)],
          cols=["#", "user", "assistant（截断）"], title="对齐数据长这样：各种问法的「描述这张图」+ 一段长描述（中英混合）")
-L.show(rows[0]["image"], title="第 0 条的图（256×256，灰度缩略图）", size=48)
+ss.image([r["image"] for r in rows], title="这 4 条对齐数据的图（256×256）", caption=[f"#{i}" for i in range(len(rows))])
 ```
 
 > 思考：同一张图在数据里常常出现两次（一条英文描述、一条中文描述）。这对对齐有什么好处？切训练 / 验证集时要注意什么？

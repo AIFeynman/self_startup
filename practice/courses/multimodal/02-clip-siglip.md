@@ -70,7 +70,7 @@ for which in ("clip", "siglip2"):
     res[which] = {"颜色绑定": np.mean(ok[0::2]), "数数": np.mean(ok[1::2])}
 ss.table([[k, f"{v['颜色绑定']:.0%}", f"{v['数数']:.0%}"] for k, v in res.items()], cols=["模型", "「红圆 + 蓝方」vs「蓝圆 + 红方」选对", "「4 个」vs「5 个」选对"],
          title=f"二选一，随机猜 = 50%（{len(tests) // 2} 组合成图）")
-L.show(tests[0][0], title=f"例图：正确 = {tests[0][1]}，干扰 = {tests[0][2]}", size=40)
+ss.image([tests[0][0], tests[1][0]], title="例图", caption=[f"正确 = {t[1]}，干扰 = {t[2]}" for t in tests[:2]])
 ```
 
 本机实测：「4 个 vs 5 个」这种粗粒度数数两个模型都还行，但**属性绑定接近随机**——同一组词换个搭配，双塔模型分不出来。

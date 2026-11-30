@@ -76,7 +76,7 @@ rows = []
 for name, im in L.eval_images():
     rows.append([name, L.v_chat(v, im, max_new_tokens=60)])
 ss.table(rows, cols=["图片", "minimind-v（65M）的描述"], title="官方 sft_vlm_768.pth · 贪心解码")
-L.show(L.eval_images()[3][1], title=f"{L.eval_images()[3][0]}（灰度缩略图）", size=48)
+ss.image([im for _, im in L.eval_images()], title="评测图", caption=[n for n, _ in L.eval_images()])
 ```
 
 > 思考：65M 的模型能说出主体和颜色，但常常编造细节。你觉得错误主要来自视觉编码器（看不清）、投影层（翻译错）、还是 LLM（太小、爱编）？下一格给一个线索。

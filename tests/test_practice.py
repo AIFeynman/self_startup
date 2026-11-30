@@ -463,3 +463,36 @@ def test_sweep_precomputes_every_value_on_one_shared_scale(monkeypatch):
 def test_skip_torch_keeps_torchvision_and_torchaudio():
     c = {"pip": ["torch==2.8.0", "torchvision==0.23.0", "torchaudio==2.8.0", "Torch>=2", "transformers==4.57.6"]}
     assert RT.pip_pkgs(c, skip_torch=True) == ["torchvision==0.23.0", "torchaudio==2.8.0", "transformers==4.57.6"]
+
+
+def _png(src):
+    import base64, io
+    from PIL import Image
+    assert src.startswith("data:image/png;base64,")
+    return Image.open(io.BytesIO(base64.b64decode(src.split(",", 1)[1])))
+
+
+def test_image_downscales_to_png_and_scales_boxes_with_it(monkeypatch):
+    from PIL import Image
+    ss, shown = _ss(monkeypatch)
+    ss.image(Image.new("RGB", (1024, 512), (200, 30, 30)), title="图", boxes=[(100, 50, 300, 150, "cat"), (0, 0, 10, 10)], caption="说明")
+    kind, d = shown[-1]
+    assert kind == "image" and d["title"] == "图"
+    (it,) = d["items"]
+    png = _png(it["src"])
+    assert (it["w"], it["h"]) == png.size == (512, 256) and png.getpixel((5, 5))[:3] == (200, 30, 30)
+    assert it["boxes"] == [[50.0, 25.0, 150.0, 75.0, "cat"], [0.0, 0.0, 5.0, 5.0, ""]] and it["caption"] == "说明"
+
+
+def test_image_accepts_numpy_path_and_grid_of_several(monkeypatch, tmp_path):
+    import numpy as np
+    from PIL import Image
+    ss, shown = _ss(monkeypatch)
+    Image.new("RGB", (40, 30), (0, 0, 255)).save(tmp_path / "a.png")
+    ss.image([np.ones((20, 10), dtype=np.float32), np.zeros((8, 8, 3), dtype=np.uint8), tmp_path / "a.png", str(tmp_path / "a.png")],
+             boxes=[None, [(1, 1, 4, 4, "x")], [], None], caption=["白", "黑", "蓝", ""])
+    kind, d = shown[-1]
+    a, b, c, e = d["items"]
+    assert (a["w"], a["h"]) == (10, 20) and _png(a["src"]).convert("RGB").getpixel((3, 3)) == (255, 255, 255)   # 0–1 浮点灰度当亮度，小图不放大
+    assert b["boxes"] == [[1.0, 1.0, 4.0, 4.0, "x"]] and c["boxes"] == [] and _png(c["src"]).getpixel((0, 0))[:3] == (0, 0, 255)
+    assert [x["caption"] for x in d["items"]] == ["白", "黑", "蓝", ""] and (e["w"], e["h"]) == (40, 30)

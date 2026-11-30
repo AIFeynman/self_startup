@@ -100,6 +100,14 @@ const CSS = `
 .vz-tok span { display: inline-block; border-radius: 3px; padding: 1px 3px; margin: 1px; font: 13px/1.5 var(--mono); color: #222; white-space: pre; }
 .vz-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .vz-cmp > div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
 .vz-cmp b { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; } .vz-cmp pre { margin: 0; white-space: pre-wrap; font: 12.5px/1.55 var(--mono); }
+.vz-img { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; align-items: start; }
+.vz-img.one { grid-template-columns: 1fr; }
+.vz-img figure { margin: 0; min-width: 0; } .vz-img .fr { position: relative; line-height: 0; }
+.vz-img .fr img { display: block; width: 100%; height: auto; border-radius: 4px; background: var(--bg-2); }
+.vz-img .bx, .vz-img .bx > div, .vz-img .bx svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.vz-img .bx span { position: absolute; transform: translateY(-100%); color: #fff; font: 600 11px/1.4 var(--mono); padding: 0 4px; border-radius: 3px 3px 0 0; white-space: nowrap; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.vz-img .bx span.in { transform: none; border-radius: 0 0 3px 0; }
+.vz-img figcaption, .vz-imgb > .cap { font-size: 12.5px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
 .vz-heat { display: grid; gap: 1px; font-size: 10px; overflow-x: auto; } .vz-heat i { display: block; min-width: 14px; height: 14px; }
 .vz-line svg { width: 100%; height: auto; max-height: 260px; } .vz-line svg text { fill: var(--muted); font-size: 10px; }
 .vz-sweep svg { width: 100%; height: auto; max-height: 260px; } .vz-sweep svg text { fill: var(--muted); font-size: 10px; }
@@ -174,6 +182,10 @@ function viz(ctx, d) {
         h('span'), ...d.cols.map((c) => h('span', { style: { writingMode: 'vertical-rl' } }, c)),
         ...d.values.flatMap((r, i) => [h('span', {}, d.rows[i]), ...r.map((v) => h('i', { title: v, style: { background: `rgba(184,67,47,${mx > mn ? (v - mn) / (mx - mn) : 0})` } }))])])]);
     }
+    case 'image':
+      return box('vz-imgb', [h('div.vz-img' + (d.items.length === 1 ? '.one' : ''), {}, d.items.map((it) => h('figure', {}, [
+        h('div.fr', { style: { maxWidth: `${it.w}px` } }, [h('img', { src: it.src, alt: it.caption || d.title || '图片', width: it.w, height: it.h }), it.boxes?.length ? boxSvg(ctx, it) : null]),
+        it.caption ? h('figcaption', {}, it.caption) : null]))), d.caption ? h('div.cap', {}, d.caption) : null]);
     case 'line':
       return box('vz-line', [lineSvg(ctx, d), d.samples?.length ? h('div.vz-trace', {}, d.samples.map(([s, t]) => h('div.assistant', {}, [h('small', {}, `step ${s}`), t]))) : null,
         d.tail?.length ? h('pre', {}, d.tail.map(ansi).join('\n')) : null]);
@@ -203,6 +215,14 @@ function viz(ctx, d) {
     default:
       return h('pre', {}, JSON.stringify(d).slice(0, 2000));
   }
+}
+
+function boxSvg(ctx, it) {
+  // 框画在与图片像素同尺寸的 viewBox 上，随图片缩放；标签用百分比定位的 HTML，字号不随缩放变小
+  const pct = (v, n) => `${(v / n) * 100}%`;
+  const rects = it.boxes.map(([x1, y1, x2, y2], i) => `<rect x="${x1}" y="${y1}" width="${Math.max(0, x2 - x1)}" height="${Math.max(0, y2 - y1)}" fill="none" stroke="${PALETTE[i % 8]}" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`).join('');
+  return ctx.h('div.bx', {}, [ctx.h('div', { html: `<svg viewBox="0 0 ${it.w} ${it.h}" preserveAspectRatio="none" aria-hidden="true">${rects}</svg>` }),
+    ...it.boxes.map(([x1, y1, , , label], i) => (label ? ctx.h('span' + (y1 < it.h * 0.06 ? '.in' : ''), { style: { left: pct(x1, it.w), top: pct(y1, it.h), background: PALETTE[i % 8] } }, label) : null))]);
 }
 
 function lineSvg(ctx, d) {

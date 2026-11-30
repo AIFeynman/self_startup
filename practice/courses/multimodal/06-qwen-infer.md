@@ -31,7 +31,7 @@ name, photo = L.eval_images()[0]
 r = L.ask(photo, "Describe this image in two sentences.", max_new_tokens=80)
 ss.kv({"回答": r["text"], "输入 token（其中视觉）": f"{r['in_tokens']}（{r['vis_tokens']}）", "预填充": f"{r['prefill_s']} 秒",
        "总耗时": f"{r['total_s']} 秒", "解码速度": f"{r['tok_s']} token/秒"}, f"{name} · {photo.size[0]}×{photo.size[1]}")
-L.show(photo, title=name, size=48)
+ss.image(photo, title=name)
 ```
 
 ## 任务 2：OCR 与结构化抽取
@@ -49,7 +49,7 @@ for s in range(3):
     rows.append([s, pred.get("store") == gt["store"], pred.get("date") == gt["date"], f"{items_ok}/{len(gt['items'])}",
                  abs(float(pred.get("total", -1)) - gt["total"]) < 0.01, r["vis_tokens"], r["total_s"]])
 ss.table(rows, cols=["小票", "店名对", "日期对", "商品行对", "总价对", "视觉 token", "秒"], title="Qwen3-VL-2B 结构化抽取：逐字段判分")
-L.show(img, title="第 2 张小票", size=48)
+ss.image(img, title="第 2 张小票")
 ```
 
 > 思考：生产里抽取结果要进财务系统。除了逐字段判分，你还会加哪些「自洽性」检查？（提示：商品金额之和是否等于总价。）
@@ -69,7 +69,7 @@ for q, ans in qs:
     ok = (str(ans) in t) if isinstance(ans, str) else any(abs(float(x) - ans) < 0.05 for x in re.findall(r"-?\d+(?:\.\d+)?", t))
     rows.append([q, t, ans, "✓" if ok else "✗"])
 ss.table(rows, cols=["问题", "模型回答", "标准答案", "对错"], title="图表问答（柱顶标了数值）")
-L.show(img, title="测试图表", size=48)
+ss.image(img, title="测试图表")
 ```
 
 本机实测：读单个值、找最大值都对，**求和却算错**——2B 模型的「心算」不可靠。生产里的常见做法是让 VLM 只负责读数，计算交给代码（第 11 课的 Agent 就这么分工）。
@@ -92,7 +92,8 @@ for o in objs:
                  "✓" if o["color"] in lab.lower() and o["shape"] in lab.lower() else "✗"])
 ss.table(rows, cols=["真实物体", "预测标签", "真实框（像素）", "最匹配的预测框（换算后）", "IoU", "标签对"],
          title=f"定位：{len(pred)} 个预测框 · 平均 IoU {sum(float(x[4]) for x in rows) / len(rows):.2f}")
-L.show(img, title="预测框画回原图（深色框线）", size=64, boxes=boxes)
+ss.image([img, img], title="框画回原图", caption=["真实框（程序生成时记下）", "模型预测（0–1000 换算回像素）"],
+         boxes=[[(*o["box"], f"{o['color']} {o['shape']}") for o in objs], [(*b, p.get("label", "")) for b, p in zip(boxes, pred)]])
 ```
 
 > 思考：如果把上面的 `to_pixels` 换成「直接当像素用」，在这张 448×448 的图上框会偏到哪里？在一张 1920×1080 的图上呢？
@@ -105,7 +106,7 @@ name, photo = L.eval_images()[0]
 r = L.ask(photo, 'Locate the dog and every balloon. Output JSON only: [{"bbox_2d": [x1, y1, x2, y2], "label": str}]', max_new_tokens=300)
 pred = L.parse_json(r["text"]) or []
 ss.table([[p.get("label"), p.get("bbox_2d")] for p in pred], cols=["标签", "bbox_2d（0–1000）"], title=f"{name}：{len(pred)} 个框")
-L.show(photo, title="预测框（深色框线）", size=64, boxes=[L.to_pixels(p["bbox_2d"], photo) for p in pred if len(p.get("bbox_2d", [])) == 4])
+ss.image(photo, title=f"{name}：预测框", boxes=[(*L.to_pixels(p["bbox_2d"], photo), p.get("label", "")) for p in pred if len(p.get("bbox_2d", [])) == 4])
 ```
 
 > 思考：定位能力是怎么训出来的？（提示：训练数据里把框坐标写成普通文本 token，比如 `[120, 340, 560, 900]`，模型就是在「生成数字」。这也意味着它会像编文字一样编坐标。）

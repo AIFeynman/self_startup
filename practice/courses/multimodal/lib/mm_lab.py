@@ -1,4 +1,4 @@
-"""多模态课共用的工具：下载模型与数据小子集、把图片画成 ss.heat、程序生成带标准答案的测试图、
+"""多模态课共用的工具：下载模型与数据小子集、程序生成带标准答案的测试图、
 加载 minimind-v 与 Qwen3-VL、调 DeepSeek 并按 usage 记账、显示源码片段。
 
 课里的格子只写和本课主题相关的核心逻辑，准备工作都从这里 import。
@@ -137,33 +137,18 @@ def read_rows(path: str, n: int = 0) -> list[dict]:
     return out
 
 
-# ---------- 把图片显示出来：ss 没有图片组件，用 heat 画灰度缩略图，框也画进去 ----------
+# ---------- 图片辅助 ----------
 
-def gray(img, size: int = 40):
-    from PIL import Image
-    w, h = img.size
-    s = size / max(w, h)
-    g = img.convert("L").resize((max(1, round(w * s)), max(1, round(h * s))), Image.BILINEAR)
-    return np.asarray(g, dtype=np.float32) / 255.0
-
-
-def show(img, title: str = "", size: int = 40, boxes=(), grid: int = 0):
-    """图片 → 灰度 ss.heat（越亮值越大）。boxes=[(x1,y1,x2,y2), ...] 用原图像素坐标，画成值为 -0.5 的框线；grid>0 每隔 grid 像素画一条网格线。"""
-    a = gray(img, size)
-    H, W = a.shape
-    sx, sy = W / img.size[0], H / img.size[1]
-    for b in boxes:
-        x1, y1, x2, y2 = [int(round(v)) for v in (b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy)]
-        x1, x2 = max(0, min(W - 1, x1)), max(0, min(W - 1, x2))
-        y1, y2 = max(0, min(H - 1, y1)), max(0, min(H - 1, y2))
-        a[y1, x1:x2 + 1] = a[y2, x1:x2 + 1] = -0.5
-        a[y1:y2 + 1, x1] = a[y1:y2 + 1, x2] = -0.5
-    if grid:
-        for k in range(1, int(img.size[0] / grid)):
-            a[:, min(W - 1, int(k * grid * sx))] = -0.2
-        for k in range(1, int(img.size[1] / grid)):
-            a[min(H - 1, int(k * grid * sy)), :] = -0.2
-    return ss.heat(a, [""] * H, [""] * W, title or f"{img.size[0]}×{img.size[1]}（灰度缩略图）")
+def patch_grid(img, step: int, color=(255, 255, 255)):
+    """在图上每隔 step 像素画一条网格线（看 ViT 怎么把图切成 patch），返回新图。"""
+    from PIL import ImageDraw
+    im = img.convert("RGB").copy()
+    d = ImageDraw.Draw(im)
+    for x in range(step, im.width, step):
+        d.line([(x, 0), (x, im.height)], fill=color, width=1)
+    for y in range(step, im.height, step):
+        d.line([(0, y), (im.width, y)], fill=color, width=1)
+    return im
 
 
 # ---------- 程序生成的测试图：每张都带标准答案 ----------

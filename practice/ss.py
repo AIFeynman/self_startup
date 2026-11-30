@@ -101,6 +101,46 @@ def heat(values, rows: list, cols: list, title: str = "") -> View:
     return View("heat", {"title": title, "rows": [str(x) for x in rows], "cols": [str(x) for x in cols], "values": v})
 
 
+def _pil(img):
+    from PIL import Image
+    if isinstance(img, (str, Path)):
+        return Image.open(img)
+    if isinstance(img, Image.Image):
+        return img
+    import numpy as np
+    a = np.asarray(img)
+    if a.dtype != np.uint8:
+        a = (np.clip(a.astype(np.float32), 0, 1) * 255).round().astype(np.uint8)
+    return Image.fromarray(a[..., 0] if a.ndim == 3 and a.shape[2] == 1 else a)
+
+
+def _image_item(img, boxes, caption: str, max_side: int) -> dict:
+    import base64
+    import io
+    from PIL import Image
+    im = _pil(img)
+    im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
+    s = min(1.0, max_side / max(im.size))
+    if s < 1:
+        im = im.resize((max(1, round(im.width * s)), max(1, round(im.height * s))), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "PNG", optimize=True)
+    bx = [[round(float(v) * s, 2) for v in b[:4]] + [str(b[4]) if len(b) > 4 else ""] for b in boxes or []]
+    return {"src": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(), "w": im.width, "h": im.height,
+            "boxes": bx, "caption": str(caption or "")}
+
+
+def image(img, title: str = "", boxes=None, caption="", max_side: int = 512) -> View:
+    """显示彩色图片：img 是 PIL.Image / numpy 数组（uint8，或 0–1 浮点）/ 文件路径；传列表就排成网格。
+    boxes=[(x1, y1, x2, y2, 标签), ...] 用原图像素坐标，页面上叠加成检测框；多张图时 boxes、caption 按图给列表。长边超过 max_side 会等比缩小。"""
+    if not isinstance(img, (list, tuple)):
+        return View("image", {"title": title, "caption": "", "items": [_image_item(img, boxes, caption, max_side)]})
+    bxs = list(boxes) if boxes is not None else [None] * len(img)
+    caps = list(caption) if isinstance(caption, (list, tuple)) else [""] * len(img)
+    return View("image", {"title": title, "caption": "" if isinstance(caption, (list, tuple)) else str(caption or ""),
+                          "items": [_image_item(i, b, c, max_side) for i, b, c in zip(img, bxs, caps)]})
+
+
 def compare(a_title: str, a_text: str, b_title: str, b_text: str, title: str = "") -> View:
     return View("compare", {"title": title, "a": [a_title, a_text], "b": [b_title, b_text]})
 

@@ -16,7 +16,8 @@ corpus = L.rag_corpus(n_extra=10)
 queries = L.RAG_QUERIES
 ss.table([[k, sum(c["kind"] == k for c in corpus)] for k in ("照片", "文档")] + [["查询", len(queries)]], cols=["", "数量"], title="小图文库")
 GROUPS = {"照片": range(0, 4), "主题文档": range(4, 12), "细粒度文档": range(12, len(queries))}
-L.show(corpus[-3]["image"], title=corpus[-3]["id"], size=56)
+ex = [next(c for c in corpus if c["kind"] == "照片"), next(c for c in corpus if c["kind"] == "文档"), corpus[-3]]
+ss.image([c["image"] for c in ex], title="图文库举例", caption=[c["id"] for c in ex])
 ```
 
 ## 路线 A：视觉向量检索（CLIP vs SigLIP2）

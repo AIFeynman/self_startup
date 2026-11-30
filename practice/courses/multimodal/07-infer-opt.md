@@ -78,7 +78,8 @@ ss.table([["A · 全图 · 小 max_pixels", a_small["vis_tokens"], a_small["tota
           ["A · 全图 · 大 max_pixels", a_big["vis_tokens"], a_big["total_s"], a_big["text"], ans["order"] in a_big["text"]],
           ["B · 两阶段（定位 + 裁剪）", loc["vis_tokens"] + b_read["vis_tokens"], round(loc["total_s"] + b_read["total_s"], 2), b_read["text"], ans["order"] in b_read["text"]]],
          cols=["方案", "视觉 token 合计", "总秒", "回答", "对"], title=f"标准答案 {ans['order']}")
-L.show(doc, title="大图与第一阶段预测的框", size=64, boxes=[(x1, y1, x2, y2), ans["box"]])
+ss.image([doc, crop], title="两阶段：先在缩略图上定位，再裁原图读字", caption=[f"{doc.size[0]}×{doc.size[1]} 原图", f"第二阶段读的裁剪图 {crop.size[0]}×{crop.size[1]}"],
+         boxes=[[(x1, y1, x2, y2, "第一阶段预测"), (*ans["box"], "真实位置")], None])
 ```
 
 > 思考：两阶段方案多了一次模型调用。什么情况下它反而更慢、更贵？如果第一阶段框错了，怎么设计兜底？

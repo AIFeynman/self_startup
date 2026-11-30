@@ -31,7 +31,7 @@ for name, preds in (("Qwen3-VL-2B", preds_q), ("minimind-v（65M）", preds_v)):
         sub = [(it, p) for it, p in zip(items, preds) if it["setting"] in ("positive", st)]
         rows.append([name, st, *L.pope_metrics([a for a, _ in sub], [b for _, b in sub]).values()])
 ss.table(rows, cols=["模型", "负样本", "准确率", "精确率", "召回率", "F1", "yes 比例"], title=f"POPE 式评估：{len(items)} 道题（每种设置 正:负 = 3:1，yes 比例的中性值是 0.75）")
-L.show(items[0]["image"], title="例题图：" + "、".join(f"{it['obj'][0]} {it['obj'][1]}（{it['label']}）" for it in items[:6]), size=40)
+ss.image(items[0]["image"], title="例题图", caption="、".join(f"{it['obj'][0]} {it['obj'][1]}（{it['label']}）" for it in items[:6]))
 ```
 
 本机实测：Qwen3-VL-2B 在这些干净的合成图上几乎不犯错，三种负样本没有区别（天花板效应）；65M 的 minimind-v 准确率只有约 0.6，yes 比例高于中性值 0.75，而且 popular / adversarial 比 random 更差——这正是「语言先验脑补」和「属性绑定错误」两种幻觉的样子。真实 POPE 用的是物体杂乱的 COCO 照片，比这里难得多。
