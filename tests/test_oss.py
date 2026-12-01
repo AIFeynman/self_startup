@@ -274,6 +274,34 @@ def test_gql_nodes_splits_on_github_timeout(monkeypatch):
     assert sizes[:3] == [100, 50, 25]
 
 
+def test_gql_nodes_splits_down_to_one_and_falls_back_without_readme(monkeypatch):
+    """单个巨型仓库拖慢整批 502：拆到 1 个单查；单查探 README 仍超时则跳过 README 字段，不冲掉原有 readme_oid。"""
+    def fake(c, q, v):
+        ids = v["ids"]
+        if "SLOW" in ids and len(ids) > 1:
+            raise col.GqlTimeout("GraphQL 502")
+        if "HUGE" in ids and "r0:" in q:
+            raise col.GqlTimeout("GraphQL 502")
+        if "r0:" in q:
+            return {"data": {"nodes": [{"id": i, "nameWithOwner": i, "stargazerCount": 1234, "r0": {"oid": "new_oid"}} for i in ids]}}
+        return {"data": {"nodes": [{"id": i, "nameWithOwner": i, "stargazerCount": 1234} for i in ids]}}
+
+    monkeypatch.setattr(col, "_gql", fake)
+    ids = ["OK1", "SLOW", "OK2", "HUGE", "OK3"]
+    got = col.gql_nodes(None, ids, with_text=False)
+    assert list(got) == ids
+    assert "r0" in got["SLOW"] and "r0" not in got["HUGE"]
+
+    # _apply_refresh：跳过 README 探测的仓库保留原有 readme_oid，正常探测的照常更新
+    for nid in ("SLOW", "HUGE"):
+        db.insert("oss_repos", {"name": nid, "node_id": nid, "stars": 1000, "readme_oid": "keep_oid",
+                                "src": "slice", "first_seen": "2026-01-01", "updated": "2026-01-01"})
+    rows = db.rows("SELECT id, name, node_id FROM oss_repos WHERE node_id IN ('SLOW','HUGE')")
+    col._apply_refresh(rows, got, "2026-12-01T10:00:00")
+    oids = {r["name"]: r["readme_oid"] for r in db.rows("SELECT name, readme_oid FROM oss_repos WHERE node_id IN ('SLOW','HUGE')")}
+    assert oids == {"SLOW": "new_oid", "HUGE": "keep_oid"}
+
+
 def test_gql_retries_dropped_connection(monkeypatch):
     """连接断了重试一次就好：不让整轮刷新失败。"""
     import httpx

@@ -237,15 +237,17 @@ def _gql(c: httpx.Client, query: str, variables: dict) -> dict:
 
 
 def gql_nodes(c: httpx.Client, node_ids: list[str], with_text: bool) -> dict[str, dict | None]:
-    """node_id → 仓库信息（含 README oid / 文本）；查不到的（删了 / 转私有）值为 None。GitHub 超时就对半拆开再查。"""
+    """node_id → 仓库信息（含 README oid / 文本）；查不到的（删了 / 转私有）值为 None。GitHub 超时就对半拆开再查，单个仍超时则跳过 README 探测。"""
     q = f"query($ids: [ID!]!) {{ nodes(ids: $ids) {{ ... on Repository {{ {_REPO_FIELDS} {_readme_fields(with_text)} }} }} }}"
     try:
         data = _gql(c, q, {"ids": node_ids})
     except GqlTimeout:
-        if len(node_ids) <= 5:
+        if len(node_ids) > 1:
+            mid = len(node_ids) // 2
+            return {**gql_nodes(c, node_ids[:mid], with_text), **gql_nodes(c, node_ids[mid:], with_text)}
+        if with_text:
             raise
-        mid = len(node_ids) // 2
-        return {**gql_nodes(c, node_ids[:mid], with_text), **gql_nodes(c, node_ids[mid:], with_text)}
+        data = _gql(c, f"query($ids: [ID!]!) {{ nodes(ids: $ids) {{ ... on Repository {{ {_REPO_FIELDS} }} }} }}", {"ids": node_ids})
     nodes = (data.get("data") or {}).get("nodes")
     if nodes is None:
         raise RuntimeError(f"GraphQL 没给结果：{str(data.get('errors') or data)[:200]}")
@@ -320,18 +322,18 @@ def _apply_refresh(batch: list[dict], got: dict, now: str) -> tuple[int, int, in
                        [now, r["id"]])
             gone += 1
             continue
-        oid, _ = _readme_of(n)
+        oid = _readme_of(n)[0] if "r0" in n else None
         name = n.get("nameWithOwner") or r["name"]
         if name != r["name"]:
             renamed += 1
             db.execute("UPDATE oss_labels SET name=? WHERE name=?", [name, r["name"]])
         topics = [x["topic"]["name"] for x in ((n.get("repositoryTopics") or {}).get("nodes") or [])]
         db.execute("UPDATE oss_repos SET name=?, stars=?, pushed=?, archived=?, descr=?, lang=?, topics=?, "
-                   "readme_oid=CASE WHEN readme_oid IS NULL THEN NULL WHEN readme_oid!=? THEN ? ELSE readme_oid END, "
+                   "readme_oid=CASE WHEN readme_oid IS NULL OR ? IS NULL THEN readme_oid WHEN readme_oid!=? THEN ? ELSE readme_oid END, "
                    "status='ok', gone_at='', updated=? WHERE id=?",
                    [name, int(n.get("stargazerCount") or 0), n.get("pushedAt") or "", int(bool(n.get("isArchived"))),
                     clean(n.get("description") or ""), (n.get("primaryLanguage") or {}).get("name") or "",
-                    json.dumps(topics, ensure_ascii=False), oid, oid, now, r["id"]])
+                    json.dumps(topics, ensure_ascii=False), oid, oid, oid, now, r["id"]])
         upd += 1
     return upd, gone, renamed
 
