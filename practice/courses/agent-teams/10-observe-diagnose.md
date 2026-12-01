@@ -24,6 +24,7 @@ tl = L.debug_timeline(events)
 ss.table([[r["step"], r["node"], f"{r['start']:.2f}", f"{r['end']:.2f}", f"{r['end'] - r['start']:.2f}"] for r in tl], ["超步", "节点", "开始(s)", "结束(s)", "耗时(s)"], "LangGraph debug 事件流 → 时间线")
 grid = [i * 0.25 for i in range(int(max(r["end"] for r in tl) / 0.25) + 2)]
 ss.line({"同时在跑的 work 任务数": [(t, sum(r["node"] == "work" and r["start"] <= t < r["end"] for r in tl)) for t in grid]}, "并发度随时间变化（cap=3）", x="秒", y="并发任务数")
+ss.note("盯折线掉到 1 或 0 的「长尾空档」：超步模型必须等当前批最慢的那个 worker 结束才进入下一轮，慢节点和依赖栅栏会直接拉低真实并发度。")
 ```
 
 > 思考：并发度曲线在某些时刻掉到 0 或 1。这些「空档」是谁造成的——是 cap 太小、依赖在等、还是某个 worker 特别慢？这张图能回答吗，还需要什么数据？
@@ -45,6 +46,7 @@ from datetime import datetime
 sec = lambda x: datetime.fromisoformat(x).timestamp() - datetime.fromisoformat(t0).timestamp()
 ss.table([[s["type"], s["name"], f"{sec(s['start']):.2f}", f"{sec(s['end']) - sec(s['start']):.2f}", s["detail"]] for s in sorted(col.spans, key=lambda s: s["start"])],
          ["span 类型", "名字", "开始(s)", "耗时(s)", "内容摘要"], "一次 handoff 运行的 span")
+ss.note("盯「span 类型」和「耗时(s)」：绝大部分墙钟时间都耗在 `generation`（模型推理）上，本地工具和 handoff 本身几乎是毫秒级——优化延迟优先减模型轮次而非抠本地代码。")
 ```
 
 > 思考：`generation` span 里有完整的输入输出。生产里把它们全部存下来，会碰到什么问题（隐私、存储、合规）？哪些字段应该脱敏或只存摘要？
@@ -64,6 +66,7 @@ lead.invoke({"messages": [("user", "找出 pricing 和 cart 两个模块的测�
 by = L.BOOK.by_agent(m)
 L.BOOK.table(m, "Supervisor 的每 Agent 账本")
 ss.bars({k: v["yuan"] for k, v in by.items()}, "成本分布（元）", stacked=True)
+ss.note("盯堆叠柱状图里占比最大的那一截：多 Agent 系统的账单往往呈二八分布，花钱最多的是频繁读大文件或反复返工的子 Agent，降本要拿着每 Agent 账本定点开刀。")
 ```
 
 > 思考：如果账本显示某个专家的输入 token 是 Lead 的 5 倍，你会优先优化什么——它的工具返回（比如 `read_file` 返回整个文件）、它的系统提示，还是换更便宜的模型给它？
@@ -73,6 +76,7 @@ MAST 从上百条真实多 Agent 轨迹里归纳出 3 大类 14 种失败模式�
 
 ```python
 ss.table([list(x) for x in L.MAST], ["代码", "大类", "失败模式", "表现"], "MAST 多 Agent 失败分类")
+ss.note("把 14 种模式按三大类记住：1 类是系统/角色规格写错，2 类是 Agent 间信息没对齐，3 类是没验证就收工——先定大类，就能决定改 prompt、改状态传递还是加测试门禁。")
 ```
 
 > 思考：第 4 课的「踢皮球」、第 7 课的「自评错放」、第 8 课的「裁剪历史后用了旧配置」分别属于哪一类？
@@ -107,6 +111,7 @@ traces["踢皮球"] = L.steps_of(sw.get_state({"configurable": {"thread_id": "pp
 hasty = create_agent(L.chat("hasty"), L.shop_tools(shop), name="hasty", system_prompt="你很赶时间：只允许调用一次工具（读一个文件），然后立刻给出最终结论，并声明已全部排查完毕。")
 traces["急着收工"] = L.steps_of(hasty.invoke({"messages": [("user", L.DIAG_TASK)]})["messages"])
 ss.table([[k, len(v), L.short(v[-1]["text"], 120)] for k, v in traces.items()], ["团队", "轨迹步数", "最后一步"], "三条真实轨迹")
+ss.note("盯「轨迹步数」和「最后一步」：踢皮球步数异常偏高且没有最终回答，而「急着收工」和「橡皮图章」看起来都很“礼貌且自信”，光看最终文本根本发现不了问题。")
 ```
 
 > 思考：「急着收工」的诊断员最后声明「已全部排查完毕」。如果没有第 1 课的确定性判分（6 个根因命中几个），你从它的回答本身能看出它没做完吗？
@@ -123,6 +128,19 @@ for k, steps in traces.items():
     rows.append([k, ", ".join(sorted(EXPECT[k])), ", ".join(v.get("codes", [])), v.get("root", ""), "✓" if hit else "✗", L.short(v.get("evidence", ""), 90)])
 ss.table(rows, ["团队", "埋的缺陷（预期）", "诊断 Agent 给出", "根因", "命中", "证据"], "MAST 归因 vs 已知答案")
 L.BOOK.table(m, "本课从 Supervisor 起的全部花费")
+ss.note("盯「命中」和「诊断 Agent 给出」两列：LLM-as-judge 能较准地命中核心 MAST 代码并定位证据，但也可能顺带多报次生标签，因此生产里仍需定期用人工标注集校准。")
 ```
 
+**动手改一改**：把上面「急着收工」里的 `system_prompt` 改回正常排查指令（去掉「只允许调用一次工具」），或把第 1 步的 `cap=3` 改成 `cap=1` 再看时间线 → 预期：正常排查后轨迹步数变多、MAST 诊断不再报 `FM-3.1`；`cap=1` 时并发度曲线变成高度恒为 1 的平顶且总耗时拉长 → 说明：可观测指标能让「架构瓶颈」和「行为退化」第一时间显形。
+
 > 思考：诊断 Agent 除了预期代码之外往往还会多报几个。多报的那些是误报，还是确实存在的次生问题？如果要把 MAST 归因做成每天自动跑的看板，你会用什么方法估计它的准确率？
+
+## 对照与防坑
+| 维度 | 本课本地观测小实验 | 工业界多 Agent 可观测生产实战 |
+|---|---|---|
+| Trace 采集 | 本地内存列表 + `debug` 事件流 | OpenTelemetry GenAI 语义约定接入 LangSmith / Langfuse / Jaeger，跨服务透传 `trace_id` |
+| 隐私与存储 | 完整保存每次模型输入输出 | 生产必须对 PII / 密钥脱敏，并对大体积工具返回（如整份源码/网页）做采样或截断归档 |
+| 自动归因 | 3 条轨迹一次性跑 LLM-as-judge | 仅对失败、超时、高成本或用户点踩的异常轨迹抽样跑 MAST 归因，避免监控比业务还贵 |
+
+- **防坑 1（只看成功率不看单次成本分布）**：平均值会掩盖个别陷入返工循环的“长尾巨额账单”，必须同时监控 P95 耗时、P95 成本和每 Agent 占比。
+- **防坑 2（无校准的 LLM-as-judge 看板）**：评测模型换版本或 prompt 微调会让归因口径漂移，看板指标必须配一组固定“金标准坏轨迹”做回归校验。

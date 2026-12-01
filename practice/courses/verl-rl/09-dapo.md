@@ -39,6 +39,7 @@ for a, b in zip(edges, edges[1:]):
                  f"{(p_old[pos] * 1.2).clamp(max=1).mean():.3f}" if pos.any() else "—", f"{(p_old[pos] * 1.28).clamp(max=1).mean():.3f}" if pos.any() else "—"])
 ss.table(rows, cols=["π_old 区间", "token 数", "其中 A>0", "A>0 平均 π_old", "ε_high=0.2 时一次最多涨到", "ε_high=0.28 时一次最多涨到"],
          title=f"真实回答 {int(M.sum())} 个 token：按采样时的概率分桶")
+ss.note("读结果要点：盯住前两行（π_old < 0.1）和最后一行（π_old ≥ 0.9）——高概率确定词本来就接近 1.0 涨不动，低概率分叉词才是探索新思路的关键，放宽 ε_high 正是为了给它们多留上涨空间。")
 ```
 
 > 思考：A<0 的 token 不受 clip-higher 影响（下界还是 0.2）。为什么 DAPO 只放宽上界、不放宽下界？（提示：下界放宽，坏回答里的 token 概率可以被压到接近 0。）
@@ -95,6 +96,7 @@ while len(got) < target and batches < 4:
 n_all = 4 * batches
 ss.kv({"采了多少组": n_all, "有信号（保留）的组": f"{len(got)}（{len(got) / n_all:.0%}）", "退化组（扔掉）": n_all - len(got),
        "生成开销": f"凑 {target} 组用了 {batches} 批，是不过滤时的 {batches}×"}, title="动态采样的代价")
+ss.note("读结果要点：盯住「生成开销」与「保留比例」——动态采样用多倍 rollout 换来 batch 内 100% 有效梯度，但当模型过弱或过强时退化组激增，补采倍率会急剧拉长单步耗时。")
 ```
 
 动态采样保证每个 batch 里**每条回答都在贡献梯度**，代价是生成量变成原来的几倍（模型越强或越弱，退化组越多，补采越多）。verl 用 `max_inflight_gen_batches` 控制最多同时补采几批。
@@ -114,12 +116,15 @@ s, l = min(wrong, key=lambda i: ro.lengths[i]), max(wrong, key=lambda i: ro.leng
 ss.table([[mode, f"{W[mode][s, 0] * 1e4:.2f}", f"{W[mode][l, 0] * 1e4:.2f}", f"{W[mode][l, 0] / W[mode][s, 0]:.2f}"] for mode in W],
          cols=["loss_agg_mode", f"短的错回答（{int(ro.lengths[s])} token）单 token 权重 ×1e4", f"长的错回答（{int(ro.lengths[l])} token）单 token 权重 ×1e4", "长 / 短"],
          title="同样是答错，每个 token 被惩罚的力度")
+ss.note("读结果要点：盯住最后一列「长 / 短」——seq-mean-token-mean 下比值远小于 1，意味着错答写得越长每个 token 挨打越轻；换成 token-mean 后比值严格为 1.00，堵住了靠写长逃避惩罚的漏洞。")
 ```
 
 seq-mean-token-mean 下，长的错回答每个 token 的权重更小——「写长」能稀释惩罚；token-mean 下两者一样。
 
+> 思考：如果一道难题的正确回答普遍比错误回答长（需要多步推导才能算对），换成 `token-mean` 后，长正确回答的整条总权重也变大了——这对鼓励模型做长思考是有利还是有弊？
+
 ## 超长惩罚：verl 的 DAPORewardManager
-被截断的回答本来就是 0 分；超长惩罚再加一段**软惩罚**：设 `max_resp_len=L_max`、缓冲区长度 `L_buf`，长度超过 `L_max − L_buf` 后线性扣分，写满时扣满 `penalty_factor`。下面把这批真实回答（上限 256）包成 DataProto，直接调 verl 的 `DAPORewardManager`：
+被截断的回答本来就是 0 分；超长惩罚再加一段**软惩罚**：设 `max_resp_len=L_max`、缓冲区长度 `L_buf`，长度超过 `L_max − L_buf` 后线性扣分，写满时扣满 `penalty_factor`。比如 `L_max=256, L_buf=64`，从 `192` token 进入「黄灯减速区」：写到 `224` token（超出一半缓冲区）温和扣 `0.5` 分，写满 `256` 才扣满 `1.0` 分——把原本「255 字免费、256 字断崖判 0」变成平滑提醒。下面把这批真实回答（上限 256）包成 DataProto，直接调 verl 的 `DAPORewardManager`：
 
 ```python
 import numpy as np
@@ -146,6 +151,7 @@ a1 = C.compute_grpo_outcome_advantage(L.outcome_rewards(pen, mask_cpu), mask_cpu
 ss.table([[ro.index[i], int(ro.lengths[i]), "是" if ro.truncated[i] else "", f"{base[i]:.0f}", f"{info['overlong_reward'][i]:+.3f}", f"{pen[i]:+.3f}", f"{a0[i]:+.2f}", f"{a1[i]:+.2f}"]
           for i in range(len(ro))], cols=["题", "长度", "截断", "原始分数", "超长惩罚", "最终奖励", "GRPO 优势（不罚）", "GRPO 优势（罚）"],
          title="max_resp_len=256、overlong_buffer.len=64、penalty_factor=1.0：超过 192 token 开始扣分")
+ss.note("读结果要点：对比最后两列 GRPO 优势——组内长度有差异时，超过 192 token 的冗长错答会被更重地压低；但如果全组都写满 256，扣分相同、优势依然归零。")
 ```
 
 逐组看：
@@ -168,7 +174,13 @@ for buf in (0, 32, 64, 128):
     rows.append([buf, 256 - buf if buf else "—", f"{sum(1 for x in inf.get('overlong', []) if x)}/{len(ro)}", f"{r.mean():+.3f}", f"{(a != 0).float().mean():.0%}",
                  f"{torch.corrcoef(torch.stack([a, ro.lengths.float().cpu()]))[0, 1]:+.2f}" if a.std() > 0 else "—"])
 ss.table(rows, cols=["overlong_buffer.len", "从多长开始扣分", "被扣分的回答", "平均奖励", "优势不为 0 的回答", "优势和长度的相关"], title="同一批 16 条回答，只改缓冲区长度")
+ss.note("读结果要点：盯住「优势和长度的相关」列——缓冲区越宽（0 → 128），被扣分的回答越多、优势与长度的负相关越强，模型被推着写短的力度也越大。")
 ```
+
+**动手改一改**：
+- 把上面循环里的 `dapo_reward(buf)` 改成 `dapo_reward(buf, factor=0.2)` → 预期：平均奖励降幅变小，即使答对的长回答也不会被扣掉几乎全部正确分 → 说明：`penalty_factor` 控制软惩罚与正确率分数的相对权重，不能大到盖过答对本身的收益。
+
+> 思考：随着 `overlong_buffer.len` 从 0 放大到 128，「优势和长度的相关」越来越负。如果缓冲区设得过大（占到 `max_resp_len` 的一半），会对需要长思考的难题造成什么伤害？
 
 ## 云端：DAPO 配置训 60 步（可选）
 和第 8 课的 GRPO 同样的数据和规模，换成 DAPO 的四个改动、去掉 KL。跑完把 `out/dapo_run.jsonl` 拉回来，用第 8 课的 `replay` 对照两条曲线（重点看 `actor/entropy` 是不是降得更慢、`training/filter_groups/evicted_samples` 每步扔掉多少）。
@@ -198,9 +210,20 @@ cmd = f"""set -o pipefail; VERL_FILE_LOGGER_PATH=out/dapo_run.jsonl uv run --fro
  2>&1 | python3 -u {tag} {STEPS}"""
 ss.train_live(cmd, title="verl DAPO · Qwen2.5-0.5B · GSM8K",
               metrics=("critic/score/mean", "actor/entropy", "actor/pg_clipfrac", "response_length/mean", "training/filter_groups/evicted_samples"))
+ss.note("读结果要点：和第 8 课 GRPO 对照时重点看 actor/entropy（下降是否变缓）和 training/filter_groups/evicted_samples（每步扔掉了多少退化组）。")
 ```
 
-## 读图要点
+> 思考：云端 DAPO 配置里同时设了 `algorithm.filter_groups.enable=True` 和 `actor.use_kl_loss=False`。如果训到第 50 步发现 `training/filter_groups/evicted_samples` 越来越高、每步耗时明显变慢，背后是什么原因？
+
+## 对照与防坑
+| 维度 | 原始 GRPO | Dr.GRPO | DAPO |
+|---|---|---|---|
+| 组内优势 | 减均值 ÷ 组内 std | 减均值（不除 std，去难度偏差） | 减均值 ÷ 组内 std（配合动态采样） |
+| 损失聚合 | `seq-mean-token-mean`（有长度偏差） | `seq-mean-token-sum-norm`（固定常数分母） | `token-mean`（单 token 平权） |
+| 裁剪上界 | 对称 `0.2 / 0.2` | 对称 `0.2 / 0.2` | 非对称 `clip-higher 0.2 / 0.28`（保探索） |
+| 退化组 & 超长 | 不处理 | 不处理 | 动态采样丢退化组 + 超长软惩罚/过滤 |
+| KL 约束 | 开 `use_kl_loss=True` | 可选 | 关闭（允许长推理远离初始分布） |
+
 ```python
 ss.note("读图要点：低概率 token 的比率涨得最快、也被裁得最多，clip-higher 只给 A>0 这一侧放宽；动态采样用多倍生成换「每条回答都有梯度」；"
         "token-mean 让长短回答的单 token 惩罚一样；超长惩罚给接近上限的回答扣分，组内长度不同时长的回答优势更低，组内都写满时没有信号。")

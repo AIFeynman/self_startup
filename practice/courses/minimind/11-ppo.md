@@ -20,36 +20,48 @@ minimind 把「AI 反馈」理解得宽一些：奖励可以来自**奖励模型
 - **优势项 A_t**：这个回答比「平均水平」好多少（这很关键：大模型算对定积分不稀奇，小模型答对加减法就该被鼓励）；
 - **正则项 h(KL)**：别离参考模型太远，防跑偏，但也别管太死。
 
-| 算法 | 策略项 | 优势项 | 正则项 | 训练的模型数 |
-|---|---|---|---|---|
-| DPO | log r_w − log r_l | 无显式优势 | 隐含在 β 里 | 1（前向 2 个） |
-| PPO | min(r·A, clip(r, 1−ε, 1+ε)·A) | Critic 网络 / GAE 估计 | β·E[KL] | 2 |
-| GRPO | 同 PPO | 组内归一化 (R−μ)/σ | β·KL_t | 1 |
-| CISPO | clip(r, 0, ε_high)·A·log π | 组内归一化 | β·KL_t | 1 |
+| 算法 | 策略项 | 优势项（基线来源） | 正则项 | 采样方式 | 训练的模型数 | 本质定位与典型权衡 |
+|---|---|---|---|---|---|---|
+| DPO | $\log r_w - \log r_l$ | 无显式优势（成对偏序） | 隐含在 $\beta$ 里 | off-policy（静态） | 1（前向 2 个） | 最省资源、收敛稳，但无在线探索 |
+| PPO | $\min(rA, \text{clip}(r,1\pm\varepsilon)A)$ | Critic 网络 + GAE（逐 token 基线） | $\beta\cdot\mathbb{E}[\text{KL}]$ | on-policy（在线） | 2（Actor+Critic） | 信号精细，但显存大、Critic 冷启动慢 |
+| GRPO | 同 PPO | 组内归一化 $(R-\mu)/\sigma$（整句基线） | $\beta\cdot\text{KL}_t$ | on-policy（在线） | 1（省掉 Critic） | 省一半显存，但依赖组大小与组内方差 |
+| CISPO | $\text{sg}(\text{clip}(r,0,\varepsilon_{\text{high}}))A\log\pi$ | 组内归一化 | $\beta\cdot\text{KL}_t$ | on-policy / 异步 | 1 | 被裁剪后仍保留梯度，训推分离更稳 |
 
-**说白了，这些算法不是各自孤立的，而是同一个目标函数在不同权衡下的自然变体。**
+**说白了，所有 xxPO 的共同本质都是：用某种基线（偏好对 / Critic 估值 / 组内均值）把「比平均水平更好」的策略挑出来推高概率、把更差的压低概率，同时靠 KL 正则拉住不跑偏。** 牵引收敛的核心始终是外部偏好/奖励信号与 KL 锚点的平衡。
+
+> 思考：既然所有 xxPO 都在「推高好回答、压低坏回答」，为什么不能直接用绝对奖励 $R$ 乘以 $\log\pi$，而非要减去一个基线得到优势 $A$？
 
 ## PPO 的核心：裁剪
-PPO（OpenAI 2017）是 LLM 强化学习最经典的基线。新策略和采样时的旧策略差太多，梯度估计就不可靠，所以把概率比 r 限制在 [1−ε, 1+ε]：
-- 优势为正（好回答）：r 超过 1+ε 后不再给奖励——**涨够了就停**；
-- 优势为负（坏回答）：r 低于 1−ε 后不再惩罚——**压够了就停**。
+PPO（OpenAI 2017）是 LLM 强化学习最经典的基线。新策略和采样时的旧策略差太多，梯度估计就不可靠，所以把概率比 $r = \pi_{\text{new}}/\pi_{\text{old}}$ 限制在 $[1-\varepsilon, 1+\varepsilon]$：
+- 优势为正（好回答）：$r$ 超过 $1+\varepsilon$ 后不再给奖励——**涨够了就停**；
+- 优势为负（坏回答）：$r$ 低于 $1-\varepsilon$ 后不再惩罚——**压够了就停**。
+
+> 举例：假设旧策略给某个好词的概率是 0.2（$A=+1$），更新一轮后新策略涨到 0.28，概率比 $r = 0.28 / 0.2 = 1.4$，超过了 $\varepsilon=0.2$ 的安全区上限 1.2——Clip 强行把 $r$ 截在 1.2 让这部分梯度归零，防止模型因为某一句答得好就一步把概率推爆而训崩。
+
+拖动下面 `ε` 滑块，观察安全区宽度 $[1-\varepsilon, 1+\varepsilon]$ 如何随裁剪阈值伸缩：
 
 ```python
 import torch, math, json, os
 r = torch.linspace(0.2, 2.0, 91)
-eps = 0.2
-def ppo_obj(r, A):
-    return torch.minimum(r * A, r.clamp(1 - eps, 1 + eps) * A)
-ss.line({"A = +1（好回答）": [[round(x, 3), round(y, 3)] for x, y in zip(r.tolist(), ppo_obj(r, 1).tolist())],
-         "A = −1（坏回答）": [[round(x, 3), round(y, 3)] for x, y in zip(r.tolist(), ppo_obj(r, -1).tolist())]},
-        title="PPO 的裁剪目标：横轴是概率比 r = π_new / π_old（ε = 0.2）", x="r", y="目标值")
+def ppo_clip_sweep(eps):
+    def obj(A):
+        return torch.minimum(r * A, r.clamp(1 - eps, 1 + eps) * A)
+    curves = {"A = +1（好回答）": [(round(x, 3), round(y, 3)) for x, y in zip(r.tolist(), obj(1).tolist())],
+              "A = −1（坏回答）": [(round(x, 3), round(y, 3)) for x, y in zip(r.tolist(), obj(-1).tolist())]}
+    return curves, f"ε={eps}：安全更新区间 [{1 - eps:.2f}, {1 + eps:.2f}]，超出即变平（梯度=0）"
+
+ss.sweep(ppo_clip_sweep, [0.05, 0.1, 0.2, 0.3, 0.5], param="ε", x="概率比 r", y="目标值")
+ss.note("盯住曲线变平的拐点：A=+1 在 r > 1+ε 后变平，A=-1 在 r < 1-ε 后变平；变平意味着该 token 梯度彻底为 0，强行锁住单步更新幅度。")
 ```
 
 > 思考：A>0 时，r 小于 1−ε 那一段为什么**没有**被裁？（提示：min 取的是更悲观的那个。）
 
 ## 优势怎么来：Critic 与 GAE
-PPO 训练一个 **Critic（价值网络）** 预测「从这里往后能拿多少奖励」V(s)。**GAE（广义优势估计）** 把每一步的 TD 误差 `δ_t = r_t + γV(s_{t+1}) − V(s_t)` 按 (γλ) 衰减加权求和，在偏差和方差之间折中。
-LLM 场景里奖励通常只在最后一个 token 给（奖励模型对整段回答打分），中间每步奖励为 0（再扣一点 KL）。下面手算一个 6 个 token 的回答：
+PPO 训练一个 **Critic（价值网络）** 预测「从当前 token 往后最终能拿多少总奖励」$V(s_t)$——注意 $V$ 是**期望基线**，不是优势 $A$。
+**GAE（广义优势估计）** 则用来把 $V$ 和实际奖励 $r_t$ 变成策略项 $r\cdot A$ 里的优势 $A_t$：先算每步的 TD 误差 $\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)$（实际比预期多拿了多少），再按 $(\gamma\lambda)$ 从后往前衰减累加。
+
+> 举例：假设一句 3 步回答只在末尾拿到奖励 1.0（$r=[0, 0, 1.0]$），Critic 对每步的预期是 $V=[0.2, 0.5, 0.8]$（取 $\gamma=1$）。三步的“超出预期惊喜”依次是 $\delta_0 = 0+0.5-0.2=+0.3$、$\delta_1 = 0+0.8-0.5=+0.3$、$\delta_2 = 1.0+0-0.8=+0.2$；GAE 把这些惊喜从后往前按 $\lambda$ 折扣累加，就得到每个 token 真正该被鼓励多少（$A_t$）。
+LLM 场景里即时奖励 $r_t$ 通常只在最后一个 token 给（奖励模型对整段回答打分），中间每步 $r_t=0$。下面手算一个 6 个 token 的回答：
 
 ```python
 def gae(rewards, values, gamma=1.0, lam=0.95):
@@ -63,8 +75,9 @@ def gae(rewards, values, gamma=1.0, lam=0.95):
 rewards = [0, 0, 0, 0, 0, 2.0]                 # 奖励模型只给最后一个 token 打分
 values = [0.5, 0.6, 0.8, 1.1, 1.5, 1.8]        # Critic 对每个位置的估计
 adv = gae(rewards, values)
-ss.table([[t, rewards[t], values[t], f"{adv[t]:+.3f}"] for t in range(6)], cols=["token 位置", "即时奖励", "Critic 估值 V", "GAE 优势"],
+ss.table([[t, rewards[t], values[t], f"{adv[t]:+.3f}"] for t in range(6)], cols=["token 位置", "即时奖励 r", "Critic 估值 V", "GAE 优势 A"],
          title="GAE：最终奖励 2.0 被「分摊」回前面每个 token")
+ss.note("看清两列反向趋势的根因：越接近结尾，Critic 越确信能拿到 2.0，所以 V 从 0.5 涨到 1.8；而 GAE 优势是「最终实际收益相对当前预期的惊喜值」，开头预期只有 0.5 却拿了 2.0（惊喜 +1.5），结尾预期已达 1.8（惊喜仅 +0.2），所以 A 随位置递减。")
 ```
 
 > 思考：如果 Critic 一开始估得很不准，优势就不准，Actor 会往错误方向更新——这就是作者说 PPO「reward 提升缓慢」的原因。GRPO 怎么绕开 Critic？（下一课。）
@@ -88,7 +101,10 @@ ss.kv({"回答 token 数": len(ratio), "概率比 r 的均值": f"{ratio.mean():
        "近似 KL(old‖new)": f"{(lp_old - lp_new).mean():.4f}"}, "SFT 回答在 PPO 模型下的概率比")
 ss.bars([(tok.decode([t]), round(x, 2)) for t, x in zip(ids[0, n:n + 30].tolist(), ratio[:30].tolist())], title="前 30 个 token 的概率比 r（>1 = PPO 更倾向这个词）")
 ss.compare("SFT", ans, "PPO（官方）", ss.chat(ppo, q, max_new_tokens=100, temperature=0.7), title=q)
+ss.note("结论：健康的 PPO 并不是把 SFT 推倒重来，而是把绝大多数 token 的概率比稳在 1.0 附近、KL 保持很小，只在关键转折词和组织结构上做精细微调。")
 ```
+
+> 思考：如果训练结束后发现「近似 KL」高达 5.0 以上、大半 token 的概率比都远偏离 1，生成文本通常会出现什么症状（提示：reward hacking / 复读）？
 
 ## 本机小跑官方 PPO：Critic、优势、ratio 与 clip
 直接 import `trainer/train_ppo.py` 的 `CriticModel` 和 `ppo_train_epoch`，不抄代码。只换两样：
@@ -148,6 +164,7 @@ R = RuleRM().get_score(msgs, ro.completions[0])
 adv = gae([0.0] * (L - 1) + [R], V[:L])
 ss.table([[tok.decode([t]), f"{v:+.3f}", f"{a:+.3f}"] for t, v, a in zip(resp[:L], V[:L], adv)], cols=["token", "Critic 估值 V", "GAE 优势"],
          title=f"{msgs[0]['content']} → {ro.completions[0].strip()[:30]} · 规则分 {R:+.2f}")
+ss.note("看 Critic 估值 V：因为 value_head 是随机初始化的，现在全是零附近噪声。工业界常用的 Critic 热身（warmup）做法是：前几步冻结 Actor，用当前 SFT 采出的回答和真实奖励 R 单独回归训练 Critic，等 Critic Loss 降稳后再放开 Actor。")
 del engine, ref
 ```
 
@@ -181,6 +198,7 @@ r1 = run_ppo(1, 4)
 ss.table([[it, f"{sum(r[3] for r in rs) / len(rs):.4f}", f"{sum(r[4] for r in rs) / len(rs):.3f}", f"{rs[0][5]:.3f} → {rs[-1][5]:.3f}"]
           for it, rs in ((1, r1), (2, r2))], cols=["ppo_update_iters", "平均 Approx KL", "平均 ClipFrac", "Critic Loss 首 → 末"],
          title=f"同一批 rollout 更新 1 次 vs 2 次（各 4 步，共 {time.time() - t0:.0f}s）")
+ss.note("盯住平均 ClipFrac：update_iters=1 时策略从未在旧数据上二次更新，ratio 恒为 1、ClipFrac 为 0；调到 2 后 Approx KL 和 ClipFrac 才开始上升，clip 机制正式介入。")
 ```
 
 日志里的量：
@@ -215,7 +233,13 @@ for a, b in [(random.randint(100, 999), random.randint(100, 999)) for _ in range
     rows.append([f"{a}*{b}", f"{binary.var(unbiased=False):.3f}", f"{cont.var(unbiased=False):.3f}", outs[0].strip()[:30]])
 ss.table(rows, cols=["题目（6 个回答一组）", "二元奖励 Var(r)", "连续奖励 Var(r)", "示例回答"],
          title="Var(r) = 0 时组内优势全是 0，这一批白采")
+ss.note("看两列方差：三位数乘法对 64M 模型完全超纲，二元奖励 Var(r) 全是 0.000（零梯度）；换成连续接近分后立刻出现非零方差，训练信号恢复。")
 ```
+
+**动手改一改**：
+- 改动：把上面 `run_ppo(2, 4, view)` 改成 `run_ppo(4, 4, view)`，对比 `ppo_update_iters=1 / 2 / 4` 的 `Approx KL` 与 `ClipFrac`。
+- 预期：`update_iters=4` 时 `ClipFrac` 和 `Approx KL` 明显抬升，甚至可能触发 `early_stop_kl`。
+- 说明：在线 RL 里复用旧轨迹有严格上限，复用过多会导致策略在过时分布上跑偏。
 
 > 思考：连续奖励也有 Var(r) = 0 的组（比如全都没给出数字）。这时候混一个奖励模型分进来，为什么能救？
 
@@ -223,6 +247,8 @@ ss.table(rows, cols=["题目（6 个回答一组）", "二元奖励 Var(r)", "�
 - **DPO（off-policy）**：静态偏好对，像监督学习一样反复多轮训练，数据效率高、成本低，不需要奖励模型。
 - **PPO（on-policy）**：必须用当前策略实时采样新数据，旧数据只能有限复用，否则分布偏移；数据效率低，但更适合探索。
 - PPO 要同时维护 Actor、Critic（还要参考模型和奖励模型），显存约为单网络方法的 1.5–2 倍。
+
+> 思考：假设你只有单卡显存和 5000 条人工标注的偏好对，没有可自动验证的规则裁判，应该优先选 DPO 还是 PPO？如果换成「有单元测试的代码题」，答案又会怎样？
 
 ## （可选）完整 PPO 训练：上云
 需要 InternLM2-1.8B 奖励模型（约 3.8GB）+ Actor + Critic + 参考模型，本机跑太慢。日志里看 Reward、KL_ref、ClipFrac 三条曲线。
@@ -236,3 +262,9 @@ if not os.path.exists("out/full_sft_768.pth"): ss.weights("full_sft_768.pth", ou
 ss.train_live("python train_ppo.py --data_path ../dataset/rlaif.jsonl --epochs 1 --batch_size 2 --log_interval 1 --save_dir ../out",
               cwd="trainer", title="PPO（云端 A10）", metrics=("Reward", "KL_ref", "ClipFrac"))
 ```
+
+> 思考：在云端跑完整 PPO 时，如果看到 `Reward` 稳步上涨但 `KL_ref` 也在飙升，同时抽检发现模型开始反复输出讨好奖励模型的套话，最应该先调大哪个超参数？
+
+## 对照与防坑
+- **PPO 工程痛点**：四模型同驻显存（Actor / Critic / Ref / RM）且 Critic 冷启动噪声大，这是社区大规模转向 GRPO / CISPO（下一课）的直接动因。
+- **防坑**：监控 `Var(r)` 和 `ClipFrac` 比只盯 `loss` 有用得多——RL 的 loss 并不单调下降，真正看的是 `Reward`、`KL_ref` 与生成质量抽检。

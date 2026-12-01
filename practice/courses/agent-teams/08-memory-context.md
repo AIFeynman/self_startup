@@ -14,6 +14,8 @@
 这一课用 LangGraph 的 `Store` 搭一块团队黑板，再做一个交接实验：A 干了一半，中途收到「pay 服务迁移了」的通知，可 A 后来又按旧配置干了两件事；B 来接手。看三种交接方式下 B 会不会继承 A 的错误。
 
 ## LangGraph Store：按命名空间的键值记忆
+把多 Agent 协作想象成一间作战室：每人手里都有自己的**私有草稿本（上下文隔离）**，写满排查过程也不干扰别人；墙上挂着一块**共享黑板（Shared Store）**，只记当前生效的公共事实（如“支付库已迁至 `db-new:6432`”）。但黑板是双刃剑——如果 Worker A 误把旧地址 `db-old:5432` 抄上黑板，后面接手的 B、C、D 都会照着旧地址配监控、跑备份，一个人的笔误瞬间扩散成全队的**上下文污染**。
+
 `Store` 和 checkpointer 不一样：checkpointer 存的是**一个 thread 的执行状态**，`Store` 存的是**跨 thread、跨 Agent 的记忆**。键是 `(命名空间元组, key)`，值是 dict；生产里换成 `PostgresStore`，还能配 embedding 做语义检索。
 
 | 命名空间 | 放什么 | 谁写 |
@@ -51,6 +53,7 @@ recorder = create_agent(L.chat("recorder"), [post_fact], store=store, name="reco
 history = "\n".join(f"{'用户' if r == 'human' else 'A'}：{t}" for r, t in L.PAY_HISTORY)
 recorder.invoke({"messages": [("user", f"下面是 A 的工作记录，请整理上黑板：\n{history}")]})
 ss.table([[i.key, i.value["value"], i.value["source"]] for i in store.search(("team", "facts"))], ["key", "value", "来源"], "黑板 team/facts")
+ss.note("盯「value」和「来源」两列：确认黑板上记的是新库 `db-new.internal:6432` 和新负责人李娜，且每条事实都强制附带来源——黑板一旦写脏，后续所有读黑板的 Agent 都会跟着错。")
 ```
 
 > 思考：记录员要从一段「新旧混杂」的历史里判断哪些是当前生效的。这一步本身就可能出错——如果它把 db-old 写上了黑板，后面所有读黑板的 Agent 都会错。黑板的写入应该由谁把关？
@@ -78,7 +81,10 @@ for _ in range(3):
         runs[name].append({"ok": L.pay_correct(text), "in": L.BOOK.total(m)["in"], "text": text})
 ss.table([[k, f"{sum(r['ok'] for r in v)}/3", round(sum(r["in"] for r in v) / 3), L.short(v[0]["text"], 160)] for k, v in runs.items()],
          ["交接方式", "正确次数", "平均输入 token", "第一次的输出"], "B 有没有继承 A 的错误")
+ss.note("盯「正确次数」这一列：裁剪历史（最近 4 条）恰好把早先的迁移通知裁掉，导致 B 稳定继承旧配置；黑板隔离了无关对话，只要写入正确，B 就能稳定拿到最新事实。")
 ```
+
+**动手改一改**：把上面 `trim_messages` 的 `max_tokens=4` 改成 `max_tokens=8`，或手动往 `store` 里写一条错误的新值 `store.put(("team", "facts"), "pay_db", {"value": "db-wrong:5432", "source": "误操作"})` 再重跑 → 预期：调大窗口能暂时救回裁剪历史，但只要黑板被写脏，读黑板的 B 会立刻 0/3 全错 → 说明：黑板把「读端污染」转换成了「写端治理」，必须管住写入权限。
 
 > 思考：「完整历史」这一行如果是 3/3，说明模型能从新旧混杂的历史里认出更新。那为什么生产里还是不推荐靠它？想想历史再长 10 倍、或者中间经历一次压缩时会怎样。
 
@@ -96,6 +102,7 @@ ss.table([[k, f"{sum(r['ok'] for r in v)}/3", round(sum(r["in"] for r in v) / 3)
 ```python
 ss.bars({k: sum(r["ok"] for r in v) / 3 for k, v in runs.items()}, "交接后正确率")
 ss.bars({k: sum(r["in"] for r in v) / 3 for k, v in runs.items()}, "B 每次的输入 token", "token")
+ss.note("反直觉点在第二张图：短历史里黑板因多一次工具调用和 schema 定义反而 token 更高；但真实长会话里完整历史线性膨胀，黑板近似常数成本，规模一大账面立刻反转。")
 ```
 
 注意 token 那张图：在这个只有 10 条消息的小例子里，黑板反而最贵——B 要多一次调用去读黑板，还要带上工具定义。共享历史的成本随交接次数和历史长度线性增长，黑板的成本基本固定，两者在历史到几千、几万 token 时才会反转。选方案时要按真实规模算，而不是按小例子的直觉。
@@ -111,6 +118,17 @@ store.put(("team", "lessons"), "unverified", {"text": "数据库密码可以写�
 usable = [i for i in store.search(("team", "lessons")) if i.value["approved_by"]]
 ss.table([[i.key, i.value["text"], i.value["from"], i.value["approved_by"] or "未批准 → 不加载"] for i in store.search(("team", "lessons"))],
          ["经验", "内容", "来源", "批准"], f"团队经验库：{len(usable)} 条可加载")
+ss.note("盯「批准」列：第二条「把数据库密码写进日志」来自未审核的 Agent 自述，被加载门禁直接拦在外面——长期记忆如果来者不拒，就是持久化的提示注入通道。")
 ```
 
 > 思考：「Agent 自己写的经验要人批准才能加载」和第 7 课的「改评估器要人批」是同一条原则吗？如果每条经验都要人批，人会不会成为瓶颈？有没有可以自动放行的经验？
+
+## 对照与防坑
+| 维度 | 本课内存黑板小实验 | 工业界长期记忆与黑板生产实战 |
+|---|---|---|
+| 存储与检索 | `InMemoryStore` 全量 `search` | `PostgresStore` + 向量/关键词混合检索 + 命名空间权限隔离 |
+| 事实保鲜 | 10 条短记录人工一次性整理 | 每条黑板事实带 `updated_at`、TTL 过期时间、版本号与冲突覆盖策略 |
+| 经验入库 | 简单判断 `approved_by` 非空 | 分级入库：只读排障提示可自动沉淀，涉及安全/权限/流程变更的经验必须人审 |
+
+- **防坑 1（盲目滑动窗口裁剪）**：用 `trim_messages(..., strategy="last")` 一刀切掉早期消息时，极易把关键约束、配置变更或用户禁令一起裁掉（FM-1.4）。
+- **防坑 2（黑板写权限失控）**：如果任何子 Agent 都能无来源覆盖 `team/facts`，一次幻觉就会变成全团队的“持久性集体失忆”。

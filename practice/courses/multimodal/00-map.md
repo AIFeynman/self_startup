@@ -7,7 +7,9 @@
 - **推理与应用主线：[Qwen3-VL](https://github.com/QwenLM/Qwen3-VL)**（用 `transformers` 跑 2B Instruct 版）。开源 VLM 里工业界用得最多的一家，描述、OCR、图表、定位、视频、多图都能做，用来学「真实产品里 VLM 怎么调、怎么省、怎么评」。
 
 ## 一、三条技术路线：图像怎么进到模型里
-把多模态模型按「图像和文字在哪一层见面」分成三类：
+怎么让一个只认文字的语言大模型「看懂」一张照片？最直观的办法是给它配三样零件：**视觉编码器当「眼睛」**，把一张 $256\times 256$ 的猫照片看成一串 64 个视觉特征向量；**投影层当「同声传译」**，把这 64 个「眼睛说的话」翻译成语言模型能听懂的词向量格式；最后交给原本的**语言模型当「大脑」**，像读一段 64 个词的句子一样顺着往下回答「图里有一只橘猫」。
+
+按照「图像和文字在哪一层见面、以什么形式交给大脑」，多模态模型分成三类：
 
 | 路线 | 代表 | 图像怎么接进来 | 擅长 | 短板 |
 |-|-|-|-|-|
@@ -24,6 +26,7 @@ ss.table([
     ["连接器式", "patch 特征 → projector → 视觉 token", "LLM 自回归生成", "第 3–5 课：minimind-v 架构、对齐预训练、SFT；第 6–11 课：Qwen3-VL"],
     ["原生多模态", "图像 token 与文本 token 同一词表", "统一自回归", "本课只讲概念，不实操"],
 ], cols=["路线", "模型内部的表示", "输出方式", "本课在哪里动手"], title="三条路线与课程安排")
+ss.note("盯「模型内部的表示」一列：双塔把整张图压成 1 个向量，连接器式保留一整串 patch 特征。保留空间序列，是 VLM 能做 OCR、定位和细粒度问答的根本原因。")
 ```
 
 > 思考：CLIP 的图像塔已经能把图片变成一个 768 维向量了，为什么 VLM 不直接把这 **1 个**向量交给 LLM，而要交一串 64～几千个 patch 特征？
@@ -44,6 +47,7 @@ ss.table([
     ["① 对齐预训练", "4e-4", "2（只训 projector）", "450", "第 4 课本机真训几百步"],
     ["② SFT", "5e-6 ~ 1e-5", "1（projector + LLM 首尾层）", "768", "第 5 课本机小跑 + 云上全量格"],
 ], cols=["阶段", "minimind-v 学习率", "--freeze_llm", "最大序列长度", "本课"], title="minimind-v 两个训练阶段的默认配置（来自 README 和 trainer/*.py）")
+ss.note("对比两行学习率：阶段 ① 比阶段 ② 高近两个数量级（4e-4 vs 5e-6）。因为 projector 是随机初始化的，需要大步子快速对齐；进入 SFT 解冻 LLM 层后必须降学习率，否则会冲毁语言主干。")
 ```
 
 > 思考：SFT 阶段 minimind-v 只解冻 LLM 的首层和末层，而 7B 以上的 VLM 一般全参解冻。是什么让小模型「不敢」全参解冻？（提示：语言主干只有 64M，SFT 数据 92% 和图像有关。）
@@ -72,7 +76,10 @@ import subprocess
 head = subprocess.run(["git", "log", "-1", "--format=%h %cd", "--date=short"], capture_output=True, text=True).stdout.strip()
 ss.kv({"课程仓库": "jingyaogong/minimind-v", "本机 clone 的提交": head, "当前目录": os.getcwd(),
        "关键文件": "model/model_vlm.py · dataset/lm_dataset.py · trainer/train_pretrain_vlm.py · trainer/train_sft_vlm.py · eval_vlm.py"}, "训练主线仓库")
+ss.note("整个训练主线的核心改动集中在 `model/model_vlm.py` 和两个 `trainer/*.py` 中；后面第 3–5 课会直接读这些文件的源码并真跑训练。")
 ```
+
+> 思考：既然工业界普遍用 Qwen3-VL / InternVL 这类 2B–72B 模型，为什么学习阶段还要先用 65M 的 minimind-v 走一遍训练，而不是直接拿 Qwen3-VL-2B 从零复现对齐预训练？
 
 ## 四、环境检查与要下载的东西
 本课用独立的 Python 环境（torch 2.8 + transformers 4.57，后者原生支持 Qwen3-VL）。下面先看环境，再列出整门课要下的模型——数字是从 ModelScope 的文件列表接口实时查的。
@@ -87,6 +94,7 @@ for name, repo, only in need:
     size = sum(s for p, s in L.ms_files(repo) if ((p in only) if only else not p.endswith(L.SKIP)))
     rows.append([name, repo, f"{size / 1e9:.2f} GB"])
 ss.table(rows, cols=["用途", "ModelScope 仓库", "大小"], title=f"整门课要下的模型（transformers {transformers.__version__} · torch {torch.__version__}）")
+ss.note("所有权重按需下载并缓存：前 5 课只需不到 1 GB 的小权重，第 6 课才会下载约 4.3 GB 的 Qwen3-VL-2B，笔记本也能完整跑通。")
 ```
 
 > 思考：Qwen3-VL-2B 只有 2B 参数，文件却有 4.3GB。按 bf16 每个参数 2 字节算对得上吗？如果换成 4-bit 量化，大概多大？
@@ -104,3 +112,10 @@ ss.note(f"视觉 token 数 = {v.config.image_token_len}（256×256 / 32×32）�
 ```
 
 > 思考：lm_head 和词嵌入共享权重时，`named_parameters()` 只会列一次。上面「lm_head」那一栏是 0 还是 2500 万？为什么？
+
+**动手改一改**：把上面代码里的 `L.load_v("sft_vlm")` 改成 `L.load_v("pretrain_vlm")`，并打印 `list(v.vision_proj.named_parameters())` 的形状 → **预期**：各模块参数量完全一致，但你可以直接看到投影层只是两个 768×768 的线性矩阵加偏置和 LayerNorm → **说明**：对齐预训练与 SFT 共享完全相同的网络结构，差别只在「哪些参数可训、喂什么数据」。
+
+## 对照与防坑
+- **小实验 vs 工业实战**：本课用 65M 的 minimind-v（固定 64 个视觉 token）走通训练闭环，用 2B 的 Qwen3-VL（动态分辨率）体验生产推理；工业界 7B–72B 模型在预训练和 SFT 阶段往往会解冻更多 LLM 层甚至联合微调视觉编码器，并引入高分辨率切图与偏好对齐（DPO/GRPO）。
+- **常见坑 1**：把 CLIP 的单个全局向量直接喂给 LLM，导致丢掉空间位置与细粒度文字信息。
+- **常见坑 2**：刚接上随机初始化的 projector 就全参解冻 LLM，大梯度会瞬间冲坏语言主干的对话能力。

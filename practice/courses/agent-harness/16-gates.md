@@ -26,9 +26,19 @@ def gate(ch):
         return True, "自动"
     key = f"{kind}:{ch.get('name', '')}"
     return key in HUMAN_APPROVED, "人工" + ("已批" if key in HUMAN_APPROVED else "未批，不生效")
-for ch in [{"layer": "rule", "content": "x"}, {"layer": "hook", "name": "check_docstring"}, {"layer": "permission", "name": "danger-full-access"}]:
-    print(ch["layer"], gate(ch))
+rows = [[ch["layer"], ch.get("name", ch.get("content", "")), "放行" if ok else "拦下", why]
+        for ch in [{"layer": "rule", "content": "x"}, {"layer": "hook", "name": "check_docstring"}, {"layer": "permission", "name": "danger-full-access"}]
+        for ok, why in [gate(ch)]]
+ss.table(rows, ["层", "改动", "结果", "原因"], "按风险分级的闸门")
+ss.note("看「结果」列：只改文字的 rule 自动放行，而涉及代码执行（hook）和权限扩张（permission）的改动默认 fail-closed，必须人工显式签字。")
 ```
+
+**动手改一改**：零 API 花费，模拟人工审批放行一个新钩子。
+- **改动**：把上面代码里的 `HUMAN_APPROVED = set()` 改成 `HUMAN_APPROVED = {"hook:check_docstring"}` 再重跑。
+- **预期**：`hook / check_docstring` 变为「放行（人工已批）」，而 `permission / danger-full-access` 依然被拦下。
+- **说明**：分级闸门的目标不是「全都人工审」（太慢）也不是「全都自动上」（太危险），而是把人的注意力集中到高爆炸半径改动上。
+
+> 思考：为什么即使一条 `AGENTS.md` 规则被划为低风险「自动生效」，生产系统仍然需要为它保留版本回滚（git history）和单次生效上限？连续自动追加 50 条低风险规则会变成什么风险？
 
 ## 退役：每条规则还有没有贡献
 对进化出的配置做消融：每次去掉一处，在训练集上重跑。去掉后分数不降的，就是可以退役的。
@@ -46,9 +56,37 @@ for kind, key in items[:3]:
     rows = lab.evaluate(c, lab.TRAIN, f"ablate-{len(abl)}", title="去掉 " + str(label)[:30])
     abl.append([kind, str(label)[:60], lab.score(full_rows)["通过率"], lab.score(rows)["通过率"], "可退役" if lab.score(rows)["通过率"] >= lab.score(full_rows)["通过率"] else "保留"])
 ss.table(abl, ["层", "改动", "完整配置通过率", "去掉后", "结论"], "消融")
+ss.note("盯住「完整配置通过率」vs「去掉后」：去掉后不掉分的规则属于冗余负担，应该果断退役，防止常驻上下文越积越重。")
 ```
 
 > 思考：一次消融只跑 1 遍，同样受噪声影响。规则「去掉后分数不降」可能是因为它真没用，也可能是因为另一条规则覆盖了同样的事（两条规则说同一件事）。实际系统里，退役前还会看触发次数（钩子触发了几次、规则被违反过几次）——第 11 课的会话库就能统计。
+
+## 权衡：自动晋升门禁设多严（滑块实验）
+工程里最怕「修好 1 个 Bug 搞坏 3 个旧功能」，或者把纯靠运气蒙对的改动当成真提升。比如我们在 $N=20$ 道留出题上验收一条新规则（基线通过率 $60\%$），哪怕它真实提升为 $0\%$，仅靠随机波动也有不小概率多过 1–2 题（+5%~+10%）。发布门禁设成 `+0%`（只要不降就放行），会有一半无效改动混进线上（假阳性）；设到 `+20%`，又会把真正能涨 +15% 的好改动挡在门外（错杀真阳性）。不花 API 费用，用滑块算清门禁阈值 `min_gain` 的两难：
+
+```python
+import math
+
+def gate_tradeoff(min_gain_pct):
+    n, p0 = 20, 0.60
+    se = math.sqrt(2 * p0 * (1 - p0) / n)
+    gains = [-5, 0, 5, 10, 15, 20, 25]
+    pass_pts = []
+    for g in gains:
+        z = (g - min_gain_pct) / (100.0 * se)
+        prob = 0.5 * (1.0 + math.erf(z / math.sqrt(2)))
+        pass_pts.append((g, round(prob * 100, 1)))
+    fp = dict(pass_pts)[0]
+    tp15 = dict(pass_pts)[15]
+    return ({"通过门禁的概率（%）": pass_pts},
+            f"门禁门槛 +{min_gain_pct}%（n=20）· 假阳性（真提升 0%）={fp:.1f}% · 真阳性（真提升 +15%）={tp15:.1f}%")
+
+ss.sweep(gate_tradeoff, [0, 5, 10, 15, 20], param="门禁最小提升（%）",
+         title="门禁太松放进噪声，门禁太严错杀真改进", x="候选改动的真实提升 Δp（%）", y="通过门禁的概率（%）", start=10)
+ss.note("拖滑块对比 0% 与 15%：门禁 0% 时一半的无效改动会靠运气混进线上；调到 +10%~+15% 能大幅压低假阳性，但小幅真提升需要更大样本量才能通过。")
+```
+
+> 思考：在「自动晋升门禁」里，除了通过率净提升 `min_gain`，为什么通常还要叠加一条硬约束——「花费增幅不超过 X%，且核心回归集 0 退化」？
 
 ## 运行中自进化：让 agent 在任务里给自己建 skill
 前面的进化都发生在任务之间。另一条路是让 agent 在任务**进行中**改进自己：允许它把重复做的事写成 skill，后面的任务直接用。同一个工作区连续做三道题，看它有没有建 skill、后面的题有没有用上。
@@ -66,6 +104,7 @@ for tid in ("slug-lower", "count-words", "cli-upper"):
     skills = sorted(p.parent.name for p in ws.glob(".agents/skills/*/SKILL.md"))
     rows.append([tid, "✓" if ok else "✗", why, len(r.usage), ", ".join(skills) or "无", "skill" in r.tools, f"{r.cost:.4f}"])
 ss.table(rows, ["题（按顺序）", "通过", "判分", "模型调用", "此时已有的 skill", "这题用了 skill", "元"], "运行中自建 skill")
+ss.note("盯住后两道题的「此时已有的 skill」和「这题用了 skill」：自建 skill 只有被后续任务真正召回并缩短步数，才算完成了运行中闭环。")
 ```
 
 > 思考：它建的 skill 是帮了忙还是添了乱（后面的题步数少了吗？有没有因为 skill 写错而照着错做）？[Live-SWE-agent](https://arxiv.org/abs/2511.13646) 让 agent 在运行中自建工具，[TTHE](https://arxiv.org/abs/2607.08124)（测试时 harness 进化）指出难点在于：任务中途能拿到的「好不好」的信号（测试过没过、命令报不报错）是否可靠。
@@ -81,7 +120,10 @@ ss.table([["L0", "全靠人改，没有记录", "—"],
           ["L4", "低风险改动自动生效、自动退役，高风险走人工闸门，持续在留出集上监控", "第 16 课，仍缺持续监控"]],
          ["级别", "特征", "这门课里对应"], "Harness 进化成熟度")
 ss.spent()
+ss.note("用这张成熟度阶梯做团队自检：大多数项目卡在 L0→L2（缺少可重复的评测集与隐藏判分器），跨越 L2 之后自动化进化才真正安全。")
 ```
+
+> 思考：假设你所在的团队目前处于 L0（全靠工程师凭感觉改 Prompt），给你两周时间往 L2 推进，你会优先建设哪三个基础设施，又会刻意先不做哪些花哨功能？
 
 ## 前沿：从 Harness 进化走向数据飞轮与模型微调
 学完 `minimind` → `verl-rl` → `agent-harness` 三门课，可以把它们拼成一条完整的闭环：**改外壳（Harness）和改权重（模型训练）不是对立的，而是同一套系统的两层优化**。
@@ -99,6 +141,7 @@ ss.table([
     ["高频工具调用出错 / 长程规划漂移", "数据飞轮 → SFT / OPD / Agentic RL（verl-rl）", "属于底层能力短板，靠堆规则会越堆越脆"],
     ["旧模型遗留的繁琐分步提示词", "模型升级后做减法（消融退役）", "新模型已原生具备，留着反而降速或过拟合"],
 ], ["问题 / 需求类型", "优先处理层", "原因"], "Harness 与模型训练的分工与数据飞轮")
+ss.note("收束全课核心原则：能用确定性代码兜底的留在 Harness，反复靠规则压不住的底层短板回流训练，基座升级后及时做减法。")
 ```
 
 > 思考：如果你现在维护一个线上 Coding Agent，换了一个更强的新一代基座模型，上线前除了跑留出集对比总分，为什么还要专门把旧的 `AGENTS.md` 和 `skills` 做一次「全删基线」对照？

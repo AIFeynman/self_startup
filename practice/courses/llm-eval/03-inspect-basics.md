@@ -23,6 +23,7 @@ from inspect_ai.solver import prompt_template
 from inspect_ai.scorer import match
 E.src(prompt_template, title="inspect_ai/solver/_prompt.py：prompt_template")
 E.src(match, title="inspect_ai/scorer/_match.py：match", max_lines=40)
+ss.note("看 match 源码里的 location 默认值：它默认从回答末尾抽取答案，所以同一句回答末尾多加一个单位或备注，判分结果就可能反转。")
 ```
 
 > 思考：Solver 是「`TaskState` 进、`TaskState` 出」的函数链，而不是「给我 prompt、返回字符串」。这个设计让 Agent（多轮、调工具）和单轮问答能共用同一个 Task 和 Scorer，代价是什么？
@@ -44,6 +45,7 @@ for lg in logs:
     rows.append([lg.eval.task, f"{m['accuracy'].value:.1%}", f"±{1.96 * m['stderr'].value:.1%}", u.input_tokens, u.output_tokens, f"{E.duration(lg):.0f} 秒"])
 ss.table(rows, cols=["任务", "准确率", "95% 区间半宽", "输入 token", "输出 token", "墙钟耗时"], title="同一模型，只换 solver")
 ss.kv({"这一格花费": f"{E.LAST['cost']:.4f} 元", "累计": f"{E.spent():.3f} 元"}, "花费")
+ss.note("把「准确率」和「95% 区间半宽」「输出 token」合在一起看：CoT 的提分是用几倍输出 token 和墙钟耗时换来的；常见误读是只晒准确率涨幅、不报 30 题的大误差带和额外延迟成本。")
 ```
 
 读要点：CoT 多花了几倍输出 token；准确率的差距要和区间半宽一起看——30 道题时 ±10 个百分点很常见（上一课的 Wilson 区间）。
@@ -62,6 +64,7 @@ s = cot.samples[0]
 from collections import Counter
 ss.trace(T.trace_of(s), title=f"cot 第一个样本的消息（判分：{s.scores['match'].value}）")
 ss.bars(Counter(e.event for e in s.events), title="这个样本的事件流里有什么")
+ss.note("错题表里先盯「标准答案」和「抽到的答案」两列：能一眼区分是模型算错了，还是算对了但抽错数字；常见误读是只看总分不看错题明细，结果花大力气调模型却没修判分器。")
 ```
 
 > 思考：事件流里的 `model` 事件记录了发给模型的完整输入和配置。如果三个月后有人质疑「这个分数是怎么来的」，你能仅凭日志复现哪些东西？哪些东西复现不了？
@@ -86,7 +89,13 @@ for lg in logs:
     rows.append([lg.eval.task, f"{E.mean(a):.1%}", f"{E.mean(b):.1%}", f"{E.mean(c):.1%}", sum(1 for x, y in zip(a, b) if x != y)])
 ss.table(rows, cols=["任务", "match(numeric)", "includes", "只认 ANSWER 行", "match 与 includes 不一致"], title="同一批输出，三种判分器（没有再调用模型）")
 E.src(T.answer_line_scorer, title="eval_tasks.py：自定义 scorer（@scorer 装饰器 + async score 函数）")
+ss.note("盯 `cot` 那一行的三列分数：模型输出一字未改，仅把 scorer 从宽松的 includes 换成严格的 ANSWER 行，分数就会明显分化；常见误读是把宽松判分器制造的假阳性当成模型能力提升。")
 ```
+
+**动手改一改**（纯离线复判已有 `logs`，零 API 花费，1 秒出结果）：
+- **改动**：在本格里把 `includes()` 换成 `match(location="begin", numeric=True)`（改从回答**开头**找数字）再跑一次 `rescore`。
+- **预期**：`direct` 分数几乎不变，但 `cot` 会断崖式下跌（因为 CoT 开头是推理步骤里的中间数字，最终答案在末尾）。
+- **说明**：`inspect_ai.score` 让你可以零成本反复调试和对比判分器，不必每次重跑模型。
 
 读要点：`direct` 的回答很短，`includes` 和 `match` 几乎一样；`cot` 的回答里满是中间数字，`includes` 会把一些错题判成对。判分器越宽，分数越高，但这部分「高」是假的。
 
@@ -109,8 +118,16 @@ for s in ep.samples:
 unstable = [[i, "".join("✓" if v else "✗" for v in vs)] for i, vs in per.items() if 0 < sum(vs) < len(vs)]
 ss.table(unstable or [["（没有）", "每题 4 次结果一致"]], cols=["题", "4 次结果"], title="不稳定的题")
 ss.kv({"这一格花费": f"{E.LAST['cost']:.4f} 元", "累计": f"{E.spent():.3f} 元"}, "花费")
+ss.note("盯「reducer」表里 pass_at_2、mean、pass_k_2 的落差以及「不稳定的题」数量：落差越大说明采样方差越高；常见误读是拿 pass_at_2 去估计用户单次提问的稳定体验。")
 ```
 
 读要点：`pass_at_2 ≥ mean ≥ pass_k_2` 总成立；三者差距越大，说明模型在这批题上越「看运气」。对面向用户、只给一次机会的产品，`pass_k` 比 `pass_at` 更贴近体验（第 7 课 Agent 会更明显）。
 
 > 思考：为什么 reducer 要用无偏估计，而不是「4 次里前 2 次有没有对」？如果只跑 2 次就算 pass@2，估计的方差会怎样？
+
+### 对照与防坑：小实验 vs 工业界落地
+| 维度 | 课程小实验（30 题） | 工业界大规模评测落地 | 常见坑 |
+|---|---|---|---|
+| 日志审计 | `.eval` 文件存在本地目录 | 日志统一归档到对象存储，按 commit + dataset hash 索引 | 只把总分写进表格不留原始日志，事后发现 scorer 有 bug 只能全量重跑烧钱 |
+| 判分器演进 | 离线 `rescore` 秒级对比 | 判分器版本化，改正则后对历史基线日志批量重算 | 偷偷升级判分器却拿新分和旧分直接画趋势图，制造虚假增长 |
+| 采样稳定性 | 20 题 × 4 epoch 观察方差 | 核心回归集按温度/业务形态设多 epoch 并监控 `pass_k` | 只跑 `epochs=1` 过门禁，线上温度 > 0 时用户遇到大量偶发错答 |

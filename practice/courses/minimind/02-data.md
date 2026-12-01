@@ -3,6 +3,9 @@
 <!-- know: 预训练语料, SFT 对话数据, 对话模板, 偏好数据, RLAIF 数据, max_seq_len 截断 -->
 
 不同训练阶段吃不同形状的数据：预训练吃大段普通文本，SFT 吃多轮对话，DPO 吃「好回答 vs 差回答」，强化学习吃只有问题、答案由模型现场生成的对话。
+
+> 举例：同样是学“256 乘以 37 等于多少”，四个阶段喂的数据截然不同——**预训练**只给一段普通文本“256 乘以 37 等于 9472……”，让模型做词语接龙；**SFT** 给带角色模板的示范对话（`user` 提问、`assistant` 示范作答）；**DPO** 给同一题的一好一坏两个回答（`chosen` 算对 9472，`rejected` 乱猜 8500）；**RLAIF / Agentic RL** 则只给题目（以及工具和标准答案 `gt=9472`），把回答留空逼模型现场作答再按对错打分。
+
 所有数据都在 ModelScope 的 `gongjy/minimind_dataset`，这课每种只流式读前几十到几千行看样子。
 
 | 文件 | 大小 | 用途 |
@@ -29,7 +32,10 @@ path = ss.fetch_head("gongjy/minimind_dataset", "pretrain_t2t_mini.jsonl", 3000,
 rows = [json.loads(l) for l in open(path, encoding="utf-8")]
 ss.table([{"#": i, "文本（前 100 字）": r["text"][:100].replace("\n", " ") + "…"} for i, r in enumerate(rows[:8])],
          title=f"预训练语料样例（共取 {len(rows)} 条）")
+ss.note("预训练数据不需要问答角色，但必须经过清洗与去重——重复度高的语料会让模型背诵片段，拉低泛化能力。")
 ```
+
+> 思考：预训练时经常把多段短文本拼进同一个 `max_seq_len` 窗口（packing）。如果两段不相关的文章之间漏放了 `<|endoftext|>` 分隔符，对注意力会造成什么问题？
 
 ## 长度分布与截断：max_seq_len 怎么定
 训练时每条样本截到 `max_seq_len` 个 **token**（不是字符）：太长的被砍掉语义，太短的用 pad 补齐浪费算力。没有完美值，只能在算力和语义完整之间找平衡。
@@ -83,6 +89,7 @@ msgs = [{"role": "system", "content": ""},
         {"role": "assistant", "content": "256 乘以 37 等于 9472。"}]
 ss.compare("原始对话（JSON，工具挂在 system 上）", json.dumps([{**msgs[0], "tools": [t["function"]["name"] for t in tools]}, *msgs[1:]], ensure_ascii=False, indent=1),
            "套上模板后真正喂给模型的文本", tok.apply_chat_template(msgs, tokenize=False, tools=tools)[-900:], title="一条工具调用样本")
+ss.note("模型并不直接读 JSON，而是读右栏展开后的纯文本：工具定义被插进 system，调用和返回分别包在 <tool_call> 与 <tool_response> 标签里。")
 ```
 
 > 思考：模板里每段 assistant 回答前都有 `<think>…</think>`，哪怕里面是空的。为什么要保留这个空壳？（第 7 课会揭晓。）
@@ -91,6 +98,7 @@ ss.compare("原始对话（JSON，工具挂在 system 上）", json.dumps([{**ms
 - **DPO**：每条有 `chosen`（更好的回答）和 `rejected`（较差的回答），问题相同。模型学「往好的那边靠」。
 - **RLAIF**：格式和 SFT 一样，但 assistant 内容不用——训练时由模型现场生成几个回答，再由奖励模型或规则打分。它的来历很简单：从 SFT 数据里按总长度和对话轮次筛出一批，把**最后一个 assistant 留空**，留给 rollout 阶段续写。
 - **Agentic RL**：在对话基础上多了工具列表和 `gt`（最终要命中的标准答案），奖励在多轮调用结束后统一结算。
+- **工业界补充（Mid-training / 退火阶段）**：现代大模型在预训练和 SFT 之间常夹一层「中期训练」，用高质量代码、数学、长上下文和 Agent 交互轨迹把模型底座的推理和长程能力先拉起来，再进 SFT / RL。
 
 ```python
 dpo = [json.loads(l) for l in open(ss.fetch_head("gongjy/minimind_dataset", "dpo.jsonl", 30, "dataset/dpo_head.jsonl"), encoding="utf-8")]
@@ -104,6 +112,16 @@ ss.table([["RLAIF", ", ".join(rl[0].keys()), rl[0]["conversations"][0]["content"
          cols=["数据", "字段", "示例"], title="强化学习数据长什么样")
 ss.table([[i, len(c["conversations"]), " → ".join(m["role"] for m in c["conversations"]), repr(c["conversations"][-1]["content"])] for i, c in enumerate(rl[:6])],
          cols=["#", "消息数", "角色顺序", "最后一个 assistant 的内容"], title="RLAIF：最后一个 assistant 都是空的，等模型现场生成")
+ss.note("看最后一列：RLAIF 的 assistant 全是空串，只负责出题；Agentic RL 多了 tools 和 gt，把「工具执行结果 + 最终答案是否命中」变成可验证奖励。")
 ```
 
+**动手改一改**：
+- 改动：在上面长度分布那格里，把 `(340, 512, 768)` 加上 `128` 和 `1024` 重跑。
+- 预期：`128` 时截断率飙升、语义被砍断；`1024` 时截断很少，但 padding 浪费的算力明显上升。
+- 说明：选 `max_seq_len` 本质是在「截断损失」与「padding 算力浪费」之间折中（工业界常用序列拼接 packing 来把 padding 压到接近 0）。
+
 > 思考：RLAIF 数据为什么不需要标准答案？Agentic RL 为什么又需要 `gt`？两种奖励各适合什么任务？
+
+## 对照与防坑
+- **各阶段数据本质差异**：预训练喂原始分布（学世界知识与语言规律），SFT 喂示范轨迹（学对话格式与指令遵循），DPO 喂成对偏序（学相对偏好），RL 只喂题目（靠奖励信号探索更优策略）。
+- **防坑**：训练和推理必须使用**完全一致的 `chat_template`**；哪怕多一个换行或少一个 `<think>` 标签，都会导致小模型答非所问。

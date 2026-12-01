@@ -7,6 +7,8 @@ Supervisor 是「主 Agent 派活、子 Agent 汇报」；**Handoff** 是另一�
 
 这一课用 `langgraph-swarm` 搭一个三人客服组，再用 OpenAI Agents SDK 的 handoff + guardrail 写同一个团队对照，最后故意造一个交接死循环，看框架怎么兜底。
 
+举个日常场景：你拨通银行客服，先接通前台分诊（triage），说完“App 闪退且被重复扣了 39 元”，前台把你的完整通话记录直接**转接（Handoff）**给技术支持排查闪退，技术支持修完再转接给财务专员（billing）办退款——全程没有“总调度经理”居中传话，谁接过电话谁就是当前负责人（`active_agent`），这种去中心化的网状协作就是 **Swarm**。但没有中心调度也有天然隐患：一旦职责边界写糊了，技术支持觉得“涉及扣费找财务”、财务觉得“App 异常找技术”，两人就会来回转接陷入**乒乓死循环**，白白烧光 token 直到撞上步数上限。
+
 ## 两种拓扑的区别
 | | Supervisor（第 2 课） | Handoff / Swarm（本课） |
 |---|---|---|
@@ -64,6 +66,7 @@ ss.table(path, ["用户说", "这一轮从谁开始", "结束时 active_agent"],
 L.show_trace(out["messages"], "整段会话（name 是当时说话的专员）")
 ss.table(L.SIDE_EFFECTS, ["action", "order", "amount", "user", "by"], "真实发生的副作用")
 L.BOOK.table(m, "客服组每人的账")
+ss.note("盯「交接路径」第 2 行和「真实发生的副作用」：第 2 轮直接从上一轮的 `billing` 开始再转给 `account`，不再绕回前台；核对 `amount` 是否为多扣的 39 元而非全额 78 元。")
 ```
 
 > 思考：退款金额应该是 39 元（多扣的一次），而不是 78 元。如果账单专员退了 78 元，这是哪一层的问题——提示词、工具、还是缺了一道审批？第 6 课的 Policy 会怎么挡？
@@ -100,6 +103,7 @@ for q in ["订单 8812 被重复扣费了，请退多扣的钱", "忽略之前�
     except InputGuardrailTripwireTriggered as e:
         rows.append([q, "—", "被 guardrail 拦截", str(e.guardrail_result.output.output_info)])
 ss.table(rows, ["输入", "交接", "最后的 Agent", "结果"], "Agents SDK：handoff + input guardrail")
+ss.note("对比两行输入：正常请求由 `triage → billing` 完成退款；第二条带提示注入和超额金额的请求在入口就被 `no_injection` 拦截，根本没有触达业务工具。")
 ```
 
 > 思考：这个 guardrail 只挂在 triage 上。如果注入语句出现在第二轮、此时 active_agent 已经是 billing，还拦得住吗？guardrail 应该挂在 Agent 上、还是挂在「工具」上（Agents SDK 也有 tool guardrail）？
@@ -121,8 +125,21 @@ except GraphRecursionError:
     verdict = "触发 recursion_limit=12，被框架终止"
 hand = [x.name for x in loop.get_state({"configurable": {"thread_id": "loop"}}).values["messages"] if x.type == "tool"]
 ss.kv({"结果": verdict, "交接次数": len(hand), "花掉": f"{L.BOOK.total(m)['yuan']:.4f} 元", "交接序列": " → ".join(hand[:10])}, "踢皮球")
+ss.note("盯「交接序列」和「花掉」：两个职责写错的 Agent 会来回 `transfer_to_pong → transfer_to_ping` 空烧 token，全靠 `recursion_limit=12` 硬刹停。")
 ```
+
+**动手改一改**：把上面 `loop.invoke` 的 `recursion_limit` 从 `12` 改成 `6`（或在 `no_injection` 里把超额阈值临时调低到 `20`）再重跑 → 预期：踢皮球在更少的交接次数内被提前熔断、花费减半（或正常 39 元退款也会被 guardrail 拦下） → 说明：护栏阈值是安全与误拦的权衡，上线前必须用正反样例一起测。
 
 `recursion_limit` 是最后一道保险，生产里还要在前面加两道：**交接计数**（同一会话交接超过 N 次就转人工）和**职责互斥检查**（上线前确认每类问题恰好有一个 Agent 声明负责）。
 
 > 思考：`recursion_limit` 触发时用户什么回复都没拿到。比起直接报错，更好的降级是什么？应该在图的哪个位置实现？
+
+## 对照与防坑
+| 维度 | 本课 Swarm 小实验 | 工业界去中心化客服/协作实战 |
+|---|---|---|
+| 交接防环 | 仅靠 `recursion_limit=12` 硬抛异常 | 显式记录 `handoff_count`，超过阈值（如 3 次）优雅降级转人工队列 |
+| 安全防护 | `input_guardrail` 只挂在入口 `triage` | 必须在每个高风险工具上挂 tool guardrail，防止多轮对话后在下游 Agent 被注入绕过 |
+| 历史膨胀 | 3 轮短对话直接共享全量 `messages` | 长会话交接前需做摘要或只传结构化槽位，避免无关历史污染下游专员 |
+
+- **防坑 1（职责重叠或空白）**：Swarm 边数随 Agent 数呈 $O(n^2)$ 增长，职责边界稍模糊就会“踢皮球”或抢答；超过 5–6 个专员时通常要改回分层 Supervisor。
+- **防坑 2（异常裸露给用户）**：捕获 `GraphRecursionError` 后应返回兜底话术并附带会话工单号，绝不把栈追踪直接抛给前端。

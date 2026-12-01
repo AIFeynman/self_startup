@@ -691,8 +691,8 @@ LAB_PROMPT = """你在给实践课页面的「实验区」写一个代码格，�
 ## 要求
 - 只输出两部分：第一行「标题：<不超过 20 字>」，然后一个 ```python 代码块，别的都不要。
 - 代码在这门课的同一个 Jupyter 内核里执行：前面格子定义的变量可能还在，但别依赖，需要的 import 和数据自己准备。
-- 结果用 ss 库展示：ss.kv / table / bars / line / compare / code / note，也可以 print。读结果的要点用 ss.note 写一两句。
-- 内核里没有 matplotlib、ipywidgets，页面也显示不了 ipywidgets 控件；想「拖动参数看曲线变化」用 ss.sweep(fn, values, param=..., x=..., y=...)，fn(值) 返回 {{曲线名: [(x, y), ...]}}。
+- 结果用 ss 库展示（也可以 print），常用签名：`ss.kv(pairs, title="")`、`ss.table(rows, cols=None, title="")`、`ss.bars(items, title="", unit="")`、`ss.line(series, title="", x="step", y="loss")`、`ss.compare(a_title, a_text, b_title, b_text, title="")`、`ss.code(text, lang="python", title="")`、`ss.note(text, level="info")`。读结果的要点用 `ss.note(...)` 写一两句。
+- 内核里没有 matplotlib、ipywidgets，页面也显示不了 ipywidgets 控件；想「拖动参数看曲线变化」用 `ss.sweep(fn, values, param="参数", title="", x="x", y="y")`，fn(值) 返回 `{{曲线名: [(x, y), ...]}}` 或 `(曲线, "读数说明")`。
 - 控制在 1 分钟内跑完；要调大模型用 ss.llm(prompt, system)；不访问外网、不读写课程目录以外的文件。
 - 不要使用任何工具，直接给代码。"""
 
@@ -868,8 +868,8 @@ GEN_PROMPT = """为本地学习平台的「实践」板块写一门实践课，�
 要求：讲解和动手交替，读者能在页面里逐格运行代码、看到结果。先读格式说明 {fmt}，再参考范例课程 {example}（看 course.json 和前两课）。
 把课程写到目录 {out}/<课程 id>/（id 用小写英文和短横线）：course.json + 4–6 课 NN-xxx.md。
 - runtime 用 "{runtime}"（cloud=阿里云 GPU，local=本机 CPU / Apple GPU）；依赖写进 pip。
-- 每课 3–6 步，每步：讲清一个概念（为什么这样设计、常见误区）→ 一个短代码格（能在几秒到几分钟内跑完）→ 一个「> 思考：」问题。
-- 可视化一律用 ss 库（ss.kv / table / bars / tokens / topk / heat / compare / line / trace / note / train_live），不用 matplotlib。
+- 每课 3–6 步，每步遵循五件套：讲清一个概念（附参数/符号表）→ 一个短代码格（≤ 25 行，辅助函数放 `lib/`，能在几秒到几十秒内跑完）→ 用 `ss.note(...)` 写清读结果要点 → 适当附「改动 → 预期 → 说明」或 `ss.sweep` 滑块 → 一个「> 思考：」问题；每课末尾加「对照与防坑」或横向对比表。
+- 可视化一律用 ss 库（`ss.kv / table(rows, cols, title) / bars / tokens / topk / heat / image / compare / line / sweep / trace / note / train_live`），严禁使用 matplotlib 或 ipywidgets。
 - 要调大模型就用 ss.llm(prompt, system)（走本机 Claude，不需要 API key）。
 - 代码要真能跑：写完后在本机用 python 检查语法（python -m py_compile 不适用于 md，可把代码格抽出来检查）。
 最后一行只输出课程 id。"""

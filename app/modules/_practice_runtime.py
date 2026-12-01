@@ -156,7 +156,18 @@ def course_src(course: dict) -> Path | None:
     dst = SRC / course["id"]
     if not (dst / ".git").exists():
         SRC.mkdir(parents=True, exist_ok=True)
-        r = _run(["git", "clone", "--depth", "1", *(["--branch", course["ref"]] if course.get("ref") else []), "--", url, str(dst)], timeout=900)
+        ref = (course.get("ref") or "").strip()
+        if ref and re.fullmatch(r"[0-9a-fA-F]{40}", ref):
+            dst.mkdir(parents=True, exist_ok=True)
+            r = _run(["git", "-C", str(dst), "init"], timeout=60)
+            if not r.returncode:
+                r = _run(["git", "-C", str(dst), "remote", "add", "origin", url], timeout=60)
+            if not r.returncode:
+                r = _run(["git", "-C", str(dst), "fetch", "--depth", "1", "origin", ref], timeout=900)
+            if not r.returncode:
+                r = _run(["git", "-C", str(dst), "checkout", "FETCH_HEAD"], timeout=120)
+        else:
+            r = _run(["git", "clone", "--depth", "1", *(["--branch", ref] if ref else []), "--", url, str(dst)], timeout=900)
         if r.returncode:
             raise RuntimeError("拉取课程仓库失败：" + (r.stderr or r.stdout)[-400:])
     return dst

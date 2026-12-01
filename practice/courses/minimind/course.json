@@ -4,6 +4,7 @@
   "summary": "把 MiniMind 的 README 讲解和代码逐段拆开：分词 → 数据 → 结构 → 预训练 → SFT → 思考与工具调用 → LoRA → 蒸馏 → DPO → PPO → GRPO / CISPO → Agentic RL → MoE → 推理部署 → 评估，每个算法都在本机动手跑一遍，全量训练可选上云。",
   "level": "入门",
   "repo": "https://github.com/jingyaogong/minimind",
+  "ref": "96de8920ad12d888fb5c1c8ab4a42065f4c2ed98",
   "runtime": "local",
   "pip": [
     "transformers==4.57.6",

@@ -6,7 +6,7 @@
 
 - **单控制器**：一个驱动进程跑训练循环（`PPOTrainer.fit`），像写单机代码一样按顺序调「生成 → 判分 → 算 logprob → 优势 → 更新」；
 - **WorkerGroup**：每个角色（actor+rollout+ref、critic、reward）是一组 Ray worker，控制器对一组 worker 调方法，数据自动按 data-parallel 切分、分发、收回；
-- **3D-HybridEngine**：actor 训练（FSDP / Megatron 切法）和 rollout 推理（vLLM / SGLang 切法）共用同一批卡，每步在两种切法之间重排权重；
+- **3D-HybridEngine**：actor 训练（FSDP / Megatron 切法）和 rollout 推理（vLLM / SGLang 切法）共用同一批卡，每步在两种切法之间重排权重——比如 4 卡合训一个 7B 模型，FSDP 训练时把参数、梯度、优化器均摊到 4 张卡（每卡常驻 1/4 最省显存），而 vLLM 推理时需按张量并行（TP）切分每层并留出大片 KV cache；HybridEngine 让同一批卡推理完释放 KV cache 休眠 → 切 FSDP 更新权重 → 卡间高速重排把新权重同步回 vLLM，省掉一半机器；
 - **DataProto**：worker 之间传的数据包，一批样本的所有张量（同样的 batch 维）+ 非张量（uid、原始文本）+ meta_info。
 
 ## v1 训练器：数据从队列里取
@@ -17,6 +17,8 @@ import rl_lab as L
 L.src("verl/trainer/ppo/v1/trainer_base.py", lines=(1758, 1800), mark=("kv_batch_get", "DataProto(", "apply_kl_penalty", "token_level_rewards\"] =", "compute_advantage_for_multi_trajectories"),
       title="verl/trainer/ppo/v1/trainer_base.py · _compute_advantage")
 ```
+
+> 思考：v1 训练器引入 TransferQueue 把 rollout 和 actor 训练解耦成异步生产者-消费者，吞吐上去了，但最直接引入的算法风险是什么？（提示：想想队列里积压的轨迹是用几步前的权重生成的。）
 
 ## DataProto：一批数据在 worker 之间怎么切
 用一批真实回答（2 道题 × 4 个回答）构造 DataProto，做训练器里真正会做的几个操作：
@@ -44,6 +46,7 @@ parts = batch.chunk(2)                                                     # 分
 ss.table([*log, *[[f"chunk(2) → 第 {i} 份", len(p), desc(p)] for i, p in enumerate(parts)],
           ["DataProto.concat(parts)", len(DataProto.concat(parts)), "和 union 后的 batch 逐元素相等：" + str(all(torch.equal(DataProto.concat(parts).batch[k], batch.batch[k]) for k in batch.batch.keys()))]],
          cols=["操作", "行数", "内容（张量形状 / uid）"], title="DataProto 的几个操作（真实数据）")
+ss.note("读结果要点：盯住「行数」与 uid 列——repeat(4, interleave=True) 把 2 道题扩成 8 行且同题相邻；chunk(2) 均匀切给 2 个 worker，concat 后逐元素无损还原。")
 ```
 
 `interleave=True` 让同一道题的 4 个回答挨着（uid 是 q.., q.., q.., q..），`chunk` 按行切——同一组的回答通常落在同一个 worker 上。但优势是在控制器上对**整批**算的（`compute_advantage` 在 driver 里跑），所以就算一组被切开了，组内均值也是对的。
@@ -92,6 +95,7 @@ MEAN = {"critic/score/mean": "判分的平均（每条回答一个数）", "crit
 rows = [[k, f"{v:.4g}" if isinstance(v, float) else v, MEAN.get(k, "")] for k, v in sorted(metrics.items()) if not k.startswith("prompt_length")]
 ss.table(rows, cols=["指标名（和 verl 日志一致）", "本机这一步的值", "含义"], title=f"一步 GRPO 的全部指标（{len(ro)} 条回答，总耗时 {timing['step']:.0f}s）")
 ss.bars({k.split("/")[1]: round(v, 2) for k, v in metrics.items() if k.startswith("timing_s/") and k != "timing_s/step"}, title="这一步各环节耗时", unit="s")
+ss.note("读结果要点：盯住耗时柱状图里的 gen 柱——自回归采样几乎吃掉了整步的大头时间，这也是为什么生产环境必须用 HybridEngine 接入 vLLM/SGLang 加速 rollout。")
 ```
 
 本机上 `gen` 占了一步的大半时间：HF `generate` 一次只能逐 token 解码。生产环境里 vLLM / SGLang 的连续批处理和 PagedAttention 让生成快一两个数量级，但第 8 课的官方日志里 `timing/gen` 仍然是最大的几项之一。
@@ -119,7 +123,11 @@ for k, mb in enumerate((16, 8, 4), 1):
     rows.append([mb, len(clips), " / ".join(f"{c:.3f}" for c in clips), " / ".join(f"{x:+.5f}" for x in kls), f"{k3:.5f}", f"{time.time() - t1:.1f}s"])
     v.update(rows=rows, cols=["ppo_mini_batch_size", "优化器步数", "每个 mini-batch 的 pg_clipfrac", "每个 mini-batch 的 ppo_kl", "更新后 KL(π_old‖π_θ)", "耗时"],
              title=f"同一批 16 条回答 · 第 {k}/3 种切法 · {time.time() - t0:.0f}s")
+ss.note("读结果要点：盯住「每个 mini-batch 的 pg_clipfrac」——无论怎么切，第 1 个 mini-batch 必为 0；从第 2 个起数据已变成 off-policy，切得越细，末尾 mini-batch 漂移越远、最终 KL 越大。")
 ```
+
+**动手改一改**：
+- 把上面循环里的 `(16, 8, 4)` 改成 `(16, 8, 2)` → 预期：`mb=2` 走 8 次优化器步，后面 mini-batch 的 `pg_clipfrac` 和最终 `KL(π_old‖π_θ)` 明显继续增大 → 说明：增大每步优化器步数相当于提高数据复用率，但也把训练推向更强的 off-policy 区间。
 
 第一个 mini-batch 的 pg_clipfrac 和 ppo_kl 永远是 0（策略还没动）；从第二个开始，数据已经是「旧策略」采的了，比率开始偏离 1，裁剪开始起作用。mini-batch 越小，一批数据走的优化器步数越多，策略离 π_old 越远。
 
@@ -146,9 +154,18 @@ ss.table([[k, str(OmegaConf.select(cfg, k)), d] for k, d in KEYS], cols=["配置
 n, bs, mb = 4, 64, 16
 ss.kv({"每步回答数": f"train_batch_size × n = {bs} × {n} = {bs * n}", "每步优化器步数": f"train_batch_size / ppo_mini_batch_size × ppo_epochs = {bs} / {mb} × 1 = {bs // mb}",
        "每次优化器更新用的回答数": f"ppo_mini_batch_size × n = {mb * n}"}, title="批大小换算（以第 8 课云端格的配置为例：train_batch_size=64、rollout.n=4、ppo_mini_batch_size=16）")
+ss.note("读结果要点：最容易踩坑的是批大小单位——train_batch_size 和 ppo_mini_batch_size 均按「题数」算（会自动乘 rollout.n），而 ppo_micro_batch_size_per_gpu 按「每卡单次前向条数」算，只改显存不改数学。")
 ```
 
-## 读图要点
+> 思考：上面换算里 `train_batch_size=64, rollout.n=4, ppo_mini_batch_size=16`。如果只把 `ppo_micro_batch_size_per_gpu` 从 8 降到 2 来省显存，每步优化器更新次数和数学梯度会变吗？
+
+## 对照与防坑
+| 工程维度 | 常见误区 / 坑 | 正确做法 |
+|---|---|---|
+| `mini_batch` vs `micro_batch` | 把 `ppo_mini_batch_size` 当成显存参数乱调小 | 调显存只改 `ppo_micro_batch_size_per_gpu`；改 `mini_batch` 会改变每步优化器更新次数与 off-policy 程度 |
+| 同卡 Hybrid vs 异卡 Separate | 以为异步一定更快更准 | 同步 Hybrid 卡利用率高、无陈旧度偏差；异步 Separate 吞吐稳，但需控 staleness + 上 TIS 截断 |
+| 推理引擎显存预留 | `gpu_memory_utilization` 设太高（如 0.9）导致切回训练 OOM | 共卡模式下一般设 `0.4~0.6`，给 FSDP 参数、梯度和优化器状态留足余量 |
+
 ```python
 ss.note("读图要点：DataProto 是按行对齐的一包张量 + 非张量，repeat / union / chunk / concat 就是训练器里数据流动的全部操作；"
         "compute_data_metrics 和 compute_timing_metrics 把一批数据变成官方日志里的指标名；ppo_mini_batch_size 越小，一批数据走的优化器步数越多，"
@@ -187,6 +204,7 @@ def mismatch_curve(sigma):
 
 ss.sweep(mismatch_curve, [0.05, 0.15, 0.30, 0.50, 0.80], param="失配 σ",
          title="训推 log_prob 失配越大，原始重要性比率尾部越陡，TIS 截断防止梯度爆炸", x="token 排序分位", y="修正权重", start=0.30)
+ss.note("读结果要点：拖动失配 σ 滑块——当 σ ≥ 0.30 时，原始比率最右侧尾部急剧翘起（>2x 甚至 >6x），极少数毛刺 token 就会炸毁整步梯度；TIS 把修正权重硬封顶在 C=2.0 守住了稳定性。")
 ```
 
 > 思考：既然 MoE 模型在推理和训练间更容易出现路由不一致（失配 `σ` 更大），把 TIS 截断和第 4 课的 GSPO 序列级比率结合起来，各解决什么问题？

@@ -7,6 +7,6 @@
   "ref": "0.3.292",
   "runtime": "local",
   "torch": "2.8.0",
-  "pip": ["inspect-ai==0.3.292", "lm-eval==0.4.13", "transformers==4.57.6", "accelerate==1.16.0", "openai==3.60.0", "ragas==0.4.4", "sentence-transformers==5.7.0", "datasets==5.0.1", "pandas==3.1.1", "pyarrow==26.0.1", "scikit-learn==1.9.1", "ipywidgets==8.1.9"],
+  "pip": ["inspect-ai==0.3.292", "lm-eval==0.4.13", "transformers==4.57.6", "accelerate==1.16.0", "openai==3.60.0", "ragas==0.4.4", "sentence-transformers==5.7.0", "datasets==5.0.1", "pandas==3.1.1", "pyarrow==26.0.1", "scikit-learn==1.9.1"],
   "know": ["评估分层", "能力 benchmark", "lm-evaluation-harness", "loglikelihood 与 generate_until", "acc_norm", "few-shot", "prompt 格式敏感度", "置信区间", "bootstrap", "配对检验", "聚类标准误", "最小可检测差异 MDE", "pass@k 无偏估计", "pass^k 稳定性", "inspect_ai", "Task / Solver / Scorer", "eval log", "LLM-as-judge", "位置偏差", "冗长偏差", "自我偏好", "Cohen's kappa", "判官校准", "执行判分", "沙箱", "RAG 评估", "faithfulness", "context precision / recall", "answer relevancy", "Agent 评估", "轨迹级与结果级评估", "tau-bench", "评估集构建", "数据污染", "Min-K% Prob", "benchmark 饱和", "红队", "越狱", "提示注入", "过度拒答", "回归门禁", "评估集版本化", "线上评估与 A/B"]
 }

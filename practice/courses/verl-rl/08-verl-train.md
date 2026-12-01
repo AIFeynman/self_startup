@@ -31,6 +31,7 @@ cmd = f"""set -o pipefail; VERL_FILE_LOGGER_PATH=out/grpo_run.jsonl uv run --fro
  2>&1 | python3 -u {tag} {STEPS}"""
 pts = ss.train_live(cmd, title="verl GRPO · Qwen2.5-0.5B · GSM8K",
                     metrics=("critic/score/mean", "actor/entropy", "actor/kl_loss", "actor/pg_clipfrac", "response_length/clip_ratio"))
+ss.note("读结果要点：实时看板优先盯 actor/entropy 和 actor/kl_loss 是否平稳，再看 critic/score/mean 是否抬升；如果 response_length/clip_ratio 持续 >30%，说明 512 上限偏紧。")
 ```
 
 跑完后 `out/grpo_run.jsonl` 是每步全部指标，`out/rollout_data/` 是每步的回答。用 `ss.from_cloud("out/grpo_run.jsonl")` 拉回本机后，下面「读自己的日志」那一格就会用它画图。
@@ -60,9 +61,13 @@ def replay(M, n, title, every=15):
 replay(M, P["n_steps"], "官方 PPO 回放")
 tm = {k.split("/")[1]: sum(v for _, v in M[k]) / len(M[k]) for k in M if k.startswith("timing/")}
 ss.bars({k: round(v, 1) for k, v in tm.items()}, title="官方日志：每步各环节平均耗时（testing 只在测验证集的步上有）", unit="s")
+ss.note("读结果要点：盯三条核心趋势——前 30 步验证分从 1.3% 跃升到 45.8%（主要在学格式），后期 400 步缓慢爬到 55% 且熵一路塌到 0.06；耗时柱图里 Critic 的 values + update_critic 几乎与 update_actor 持平。")
 ```
 
-几条值得盯住的曲线：
+**动手改一改**：
+- 在上面的 `groups` 字典里把 `"Critic 损失": ["critic/vf_loss"]` 加进去再回放一次 → 预期：`critic/vf_loss` 开局高达 14，几十步后跌到 0.1 以下 → 说明：PPO 前几十步 Critic 本身还在剧烈收敛期，这也是 GAE 早期常把 `λ` 设为 `1.0` 的原因。
+
+几条值得**联动**盯住的曲线（读 RL 日志不能只看分数，健康训练应是 `reward↑ + kl 缓升 + entropy 缓降不归零 + clipfrac 低位 + 长度稳`；一旦 `entropy` 飙升或 `kl` 冲天，哪怕 `reward` 还没跌也已开始训崩）：
 - **训练分数 0.01 → 0.74、验证集 1.3% → 55%**，但几乎全部涨幅发生在前 30 步：第 9 步验证集 1.3%，第 29 步已经 45.8%，之后 400 步只再涨了不到 10 个点；
 - **熵 0.53 → 0.06**：第 5 课说的熵塌缩，后期模型几乎每个位置只选一个 token；
 - **KL 0 → 0.21**：一直在涨，β=0.001 的惩罚很轻；
@@ -87,6 +92,7 @@ ss.table([["strict（官方训练和验证用的判分）", f"{sum(strict) / 32:
          cols=["同一批 32 个贪心回答", "比例", "对照"], title=f"初始模型（生成 {ro.gen_s:.0f}s）：改判分方法，分数差多少")
 i = next((k for k in range(32) if flex[k] and not strict[k]), 0)
 ss.compare("题目", probs[i]["question"], f"模型的回答（flexible 判对、strict 判错；标准答案 {probs[i]['gt']}）", L.short(ro.texts[i], 500))
+ss.note("读结果要点：对照表中 strict 与 flexible 两行——初始模型本来就能算对不少题，只是习惯用 \\boxed{} 收尾；这直接解释了为什么官方 PPO 前 30 步验证分暴涨主要是在补齐格式对齐。")
 ```
 
 初始模型 flexible 已经有三成左右，strict 几乎为 0：它会算，只是不按 `####` 的格式写。官方日志前 30 步从 1% 涨到 46%，主体是**学会了格式**；之后到 55% 的那部分才更接近能力本身的提升。读 RL 曲线时要先问：这个分数涨，是在学任务，还是在学判分器的口味？
@@ -117,9 +123,18 @@ else:
         rec = [json.loads(x) for x in dumps[-1].read_text().splitlines()[:3]]
         ss.table([[L.short(r.get("input", ""), 80), L.short(r.get("output", ""), 200), r.get("score", r.get("reward", ""))] for r in rec], cols=["prompt", "回答", "分数"],
                  title=f"rollout_data_dir 里第 {dumps[-1].stem} 步的回答")
+    ss.note("读结果要点：对照首尾表与 rollout_data 原文——不仅要看分数是否涨了，还要亲眼确认回答结尾是否真正写出了合理推导 + 规范格式，而不是靠重复或钻空子拿分。")
 ```
 
-## 读图要点
+> 思考：在 `out/rollout_data` 里抽查第 1 步和第 60 步的回答原文时，除了看分数有没有涨，你最应该重点检查哪两个信号来排除「只学了格式 / 钻了空子」？
+
+## 对照与防坑
+| 维度 | 官方 PPO（GAE + Critic） | 本课 GRPO（无 Critic） | 实战防坑要点 |
+|---|---|---|---|
+| 显存与单步耗时 | 多维护一个 Critic 模型，`values + update_critic` 占比可观 | 省去 Critic，但每题需采 `n ≥ 4` 条，rollout 耗时更重 | 算力受限时，对比的是「Critic 训练开销」vs「多倍 rollout 开销」 |
+| 前期涨分归因 | 前 30 步从 1% → 46% 大头是 `####` 格式对齐 | 同上，若直接用 strict 判分，前几步退化组极多 | 看 RL 曲线务必同时查初始模型的 `flexible` 基线，别把学格式当成能力暴涨 |
+| 后期瓶颈 | 熵从 0.53 塌到 0.06，探索枯竭 | 同样容易熵塌缩，且后期简单题全对导致退化组增多 | 后期需配合下一课 DAPO 的 `clip-higher` + 动态采样续命 |
+
 ```python
 ss.note(f"读图要点：官方 PPO 的验证集 {M['val/test_score/openai/gsm8k'][0][1]:.1%} → {M['val/test_score/openai/gsm8k'][2][1]:.1%}（前 30 步）→ {M['val/test_score/openai/gsm8k'][-1][1]:.1%}（第 {M['val/test_score/openai/gsm8k'][-1][0]} 步），"
         f"本机初始模型 strict {sum(strict) / 32:.0%}、flexible {sum(flex) / 32:.0%}：前期涨幅主要是格式。熵从 {M['actor/entropy_loss'][0][1]:.2f} 塌到 {M['actor/entropy_loss'][-1][1]:.2f}，"

@@ -10,6 +10,15 @@ dsh 给了三个层次：
 - `workflow`：用程序写死编排（谁先谁后、扇出几个），不让模型临场决定怎么拆。
 
 ## 一个要读很多文件的调研任务
+把活分出去之前，先分清 dsh 四种协作原语的上下文隔离方式：
+
+| 机制 | 子方看到的上下文 | 编排方式 | 适用场景 |
+|---|---|---|---|
+| `subagent` | 全新空上下文（仅主 Agent 给的 prompt） | 主 Agent 临场决定 | 独立调研、隔离大日志/大文件阅读 |
+| `subagent_fork` | 继承主会话已有全部历史 | 主 Agent 临场决定 | 需要复用主会话已有前置背景的分支探索 |
+| `agent-team` | 各成员持久独立上下文，通过消息互传 | 对等/分工异步协作 | 长期角色分工（开发、测试、审查并发推进） |
+| `workflow` | 程序指定输入输出 | 代码写死 DAG / 扇出 | 固定批量流水线，避免模型临场漏项或跑偏 |
+
 在 dsh 源码里（只读模式）调研：`packages/compaction` 下每个包各管什么、彼此怎么配合。单 agent 自己读 vs 要求它把每个包派给一个子 agent。比主上下文的峰值、总花费、耗时。
 
 ```python
@@ -26,6 +35,7 @@ for name, prompt in ways:
     answers[name] = r.final
 ss.table(rows, ["方式", "主会话调用", "主上下文峰值 token", "子会话调用", "子会话输入 token", "总花费（元）", "秒"], "上下文隔离的账")
 ss.compare("单 agent 的结论", answers["单 agent"][:2000], "委托子 agent 的结论", answers["委托子 agent"][:2000])
+ss.note("重点对比「主上下文峰值 token」和「总花费（元）」：委托子 Agent 明显压低了主会话峰值，但因为每个子 Agent 都要重新背一份系统前缀，总花费通常会高于单 Agent。")
 ```
 
 > 思考：哪份结论更准？逐条对一下 `packages/compaction/README.zh.md` 里的官方说法。如果委托版丢了细节，丢在哪一环——子 agent 没读到，还是交回结论时被压缩掉了？
@@ -40,7 +50,15 @@ wf = [c for c in r.calls if c["name"] == "workflow"]
 ss.kv({"调用 workflow 次数": len(wf), "子会话调用": len(r.sub_usage), "花费（元）": f"{r.cost:.4f}"}, "workflow")
 if wf:
     ss.show("table", title="模型写的编排程序（参数开头）", cols=["参数"], rows=[[wf[0]["arguments"][:1500]]])
+ss.note("看「调用 workflow 次数」和下面展开的编排代码：workflow 把扇出和汇总逻辑固化进一段确定性脚本，主模型不再需要逐个盯进度。")
 ```
+
+**动手改一改**：把上面 `Q` 里的目录从 `packages/compaction` 换成只含 1–2 个包的目录（如 `packages/spill`），比较单 Agent 与 `workflow` 的耗时和花费。
+- **改动**：替换 `Q` 中的目录路径后重跑。
+- **预期**：子目录很少时，写 workflow + 拉起子会话的固定开销反而超过单 Agent 直接读。
+- **说明**：多 Agent 扇出存在明显的「规模盈亏线」——只有当并行分支数足够多、单分支上下文足够重时才划算。
+
+> 思考：如果 `workflow` 扇出 10 个子 Agent 调研，其中 1 个中途超时失败了，你希望整个 workflow 立刻报错重跑，还是允许部分失败并在汇总阶段显式标注缺失项？这两种策略分别适合什么业务？
 
 ## 对照与坑
 - 源码：`packages/subagent/subagent`、`packages/subagent/subagent-fork-in-process`、`packages/team/agent-team`、`packages/workflow/workflow-ptc`。
@@ -63,6 +81,7 @@ ss.table([
     ["独立 Subagent + git worktree", "模块边界清晰的并行开发/多方案对比", "代码修改与单测互不干扰，失败可直接丢弃分支", "合并冲突需主 Agent 验收，Token 成本约 ×N"],
     ["Workflow（程序编排）", "固定流水线（收集 → 评审 → 汇总）", "流程确定、不会跑偏，适合大批量扇出", "灵活性低于自主 Agent"],
 ], ["模式", "最适合的场景", "核心优势", "主要风险"], "多 Agent 架构选型与隔离边界")
+ss.note("选型口诀：强耦合用单 Agent，只读广度调研用 Subagent，并行写代码必须配 git worktree 物理隔离。")
 ```
 
 > 思考：什么时候应该用「主 Agent 自己串行干完」，什么时候值得派 3 个子 Agent 并行？（提示：从「上下文污染程度」「任务间耦合度」「文件写冲突」三个维度判断。）

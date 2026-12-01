@@ -9,6 +9,13 @@
 dsh 内置了前者；后者要我们自己搭——用 SessionStart 钩子在开工时注入进度文件，用 Stop 钩子在收工前检查交接写了没有。这是 learn-harness-engineering 项目 03 的做法，这里在 dsh 上复现。
 
 ## 跑到一半强制关掉，再恢复
+两种长任务连续性方案解决的是不同的中断场景：
+
+| 方案 | 依赖载体 | 保留内容 | 优势 | 局限 |
+|---|---|---|---|---|
+| 同会话恢复（`resume=True`） | 持久化事件日志（`session.v4.jsonl*`） | 逐字完整历史（含弯路和报错） | 进程崩溃后无缝续跑，不丢任何细节 | 上下文继续膨胀；若前面思路已走偏，恢复后会接着偏 |
+| 新会话 + 交接文件（`PROGRESS.md`） | 磁盘上的结构化进度文档 + 钩子 | 提炼后的现状、决策、下一步 | 上下文彻底清零、防腐烂，适合跨天/多阶段接力 | 依赖交接质量；写得敷衍会让下一任重复踩坑 |
+
 在第 3 步结束时直接关掉运行时（模拟进程被杀），然后用同一个 DSH_HOME 起一个新运行时，`resume_session` 接着跑。
 
 ```python
@@ -30,6 +37,7 @@ r2 = ss.agent("刚才被中断了，接着把任务做完。", h=h2, session=sid
 h2.close()
 ok, why = lab.grade(task, ws)
 ss.kv({"恢复后判分": why, "恢复后模型调用": len(r2.usage), "恢复后第一步输入 token": r2.usage[0]["inputTokens"] + r2.usage[0]["cacheReadTokens"] if r2.usage else 0}, "resume")
+ss.note("看「恢复后判分」与「恢复后第一步输入 token」：事件日志让新进程直接重建第 3 步前的完整状态，不用从头再来。")
 ```
 
 > 思考：恢复后第一步的输入里包含了被杀前的全部历史（所以 token 不少），但缓存还在不在？如果中断发生在一个工具执行到一半时，恢复后这个工具调用算什么状态？
@@ -61,7 +69,15 @@ for name, patches in (("无交接", []), ("交接文件 + 钩子", [HANDOFF])):
     ok, why = lab.grade(task, ws)
     rows.append([name, "✓" if ok else "✗", why, len(b.usage), f"{a.cost + b.cost:.4f}", (ws / "PROGRESS.md").exists(), "top_words" in (ws / "textkit/cli.py").read_text()])
 ss.table(rows, ["方式", "通过", "判分", "会话 2 调用", "两段总花费", "有 PROGRESS.md", "会话 2 复用了 top_words"], "两个新会话接力")
+ss.note("盯住「会话 2 调用」和「会话 2 复用了 top_words」：有交接钩子时，下一任会话开局就知道第一阶段已经写好了 `top_words`，避免重复造轮子。")
 ```
+
+**动手改一改**：把 `handoff_stop` 的检查条件从「只看文件修改时间 < 600 秒」改成同时校验内容结构。
+- **改动**：在 `handoff_stop` 里增加检查 `all(k in open("PROGRESS.md").read() for k in ("已完成", "下一步"))`。
+- **预期**：如果会话 1 敷衍地只写了一行字，Stop 钩子会把它拦下重写，会话 2 接手更顺畅。
+- **说明**：光检查「交接文件存不存在」还不够，生产里需要用结构化模板保证交接信息密度。
+
+> 思考：假设一个大重构要跨越 5 个会话接力，如果每次都只把新进展追加到 `PROGRESS.md` 末尾而不覆盖旧内容，到第 5 个会话时会出现什么问题？交接文件应该设计成「状态快照」还是「流水账日志」？
 
 ## 对照与坑
 - 源码：`packages/session/session-persistence`（日志即状态）、`packages/core/session`。

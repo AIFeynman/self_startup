@@ -2,7 +2,7 @@
 <!-- minutes: 30 -->
 <!-- know: RLVR 可验证奖励, 规则奖励, 格式奖励, 奖励稀疏, reward hacking, verl 数据格式 -->
 
-RL 只学奖励告诉它的东西。奖励函数写得松，模型学会钻空子；写得严，模型一开始拿不到分、什么也学不到。这一课把 GSM8K 从原始数据一路走到 verl 的奖励：数据格式 → 判分源码 → 在真实回答上对比 strict / flexible 两种判分，看它们怎么决定后面能不能学。
+RL 只学奖励告诉它的东西。如果老师为了鼓励写详细过程，规定「每多写 100 字加 1 分」，学生可能把同一句废话复制 20 遍拿满分却根本没解题——这种「迎合打分漏洞、拿了高分却没完成任务」的现象就是 **Reward Hacking（奖励作弊）**。反过来，规则写得太严，模型一开始拿不到分、什么也学不到。这一课把 GSM8K 从原始数据一路走到 verl 的奖励：数据格式 → 判分源码 → 在真实回答上对比 strict / flexible 两种判分，看它们怎么决定后面能不能学。
 
 ## GSM8K 原始数据
 每道题两列：`question` 和 `answer`。`answer` 是人写的解题过程，`<<48/2=24>>` 是标注的计算器调用，最后一行 `#### 72` 是最终答案。RL 只用最终答案当标准答案，解题过程不给模型看。
@@ -14,7 +14,10 @@ row = train.iloc[0]
 ss.compare("question", row["question"], "answer（人写的解题过程）", row["answer"], title=f"GSM8K 训练集第 0 题（共 {len(train)} 题）")
 ss.kv({"标准答案（#### 之后）": L.ground_truth(row["answer"]), "解题过程行数": row["answer"].count("\n"),
        "训练集平均解题步数": f"{train['answer'].str.count(chr(10)).mean():.1f}"}, "RL 用到的只有最终答案")
+ss.note("读结果要点：原始数据包含完整的逐步解答，但 RLVR 只提取最后 #### 后的最终数字作为 ground_truth，推理过程完全留给模型自己探索。")
 ```
+
+> 思考：GSM8K 原始数据里明明有完整的解题过程（CoT），为什么 RLVR 故意不把解题过程喂给模型当监督标签，而只用最后那个数字判分？
 
 ## 转成 verl 的数据格式
 verl 训练器读 parquet，每行固定几个字段。官方的 `examples/data_preprocess/gsm8k.py` 做的事就是下面这段：题目后面拼一句指令，最终答案放进 `reward_model.ground_truth`。
@@ -34,6 +37,7 @@ df = pd.read_parquet(path)
 r0 = df.iloc[0]
 ss.table([[k, type(r0[k]).__name__, L.short(str(r0[k]), 160, tail=False)] for k in df.columns], cols=["字段", "类型", "第 0 行的值"],
          title=f"{path}：{len(df)} 行，verl 的 data.train_files 指向它")
+ss.note("读结果要点：盯住 data_source 与 reward_model 两列——前者决定 verl 调用哪个判分函数，后者存着标准答案，prompt 则把格式指令直接拼在用户问题末尾。")
 ```
 
 > 思考：指令是拼进题目里的（`question + " " + instruction`），没有用 system prompt。换成 system prompt 会改变什么？（提示：想想 chat template 和模型在 SFT 时见过的格式。）
@@ -51,6 +55,17 @@ L.src("verl/utils/reward_score/gsm8k.py", "compute_score", mark=("return 0", "re
 1. **只看最后 300 个字符**（`_SOLUTION_CLIP_CHARS`）。答案写在前面、后面又啰嗦一大段，就抽不到。
 2. **字符串比较**：`18.00` 和 `18` 不相等。
 3. **`format_score`**：答案格式对但数字错时给的分，默认 0。设成 0.1 就是一个最简单的「格式分」。
+
+**为什么会有 `strict` 和 `flexible` 多种提取格式？** 因为不同开源模型在预训练/SFT 阶段养成的输出习惯五花八门（Qwen 爱写 `\boxed{18}`，有的模型爱写 `The answer is 18.`，而 GSM8K 官方格式是 `#### 18`）。以标准答案 `18` 为例，同一道题的 4 种回答在不同模式下的完整打分拆解如下：
+
+| 回答样例 | `strict` 提取 / 得分 | `flexible` 提取 / 得分 | `strict + format_score=0.1` 得分 | 机制说明 |
+|---|---|---|---|---|
+| `9 * 2 = 18.\n#### 18` | `18` / **1.0** | `18` / **1.0** | **1.0** | 格式和答案全对，拿满分 |
+| `9 * 2 = 17.\n#### 17` | `17` / **0.0** | `17` / **0.0** | **0.1** | 算错了但守了 `####` 格式，靠 `format_score` 给冷启动信号 |
+| `So she makes $\boxed{18}$.` | `None` / **0.0** | `18` / **1.0** | **0.0** | 算对了但没写 `####`：`strict` 判 0，`flexible` 兼容兜底 |
+| `I am not sure.` | `None` / **0.0** | `None` / **0.0** | **0.0** | 无数字可抽，全 0 分 |
+
+> 思考：为什么 `extract_solution` 只截取最后 300 个字符（`_SOLUTION_CLIP_CHARS`）？如果取消截断、直接扫整段回答，对 `strict` 和 `flexible` 分别会带来什么风险？
 
 ## 构造的边界例子：两种判分各在哪里出错
 下面的回答是**构造的**（不是模型输出），专门用来看判分规则的边界。标准答案都是 18。
@@ -74,6 +89,7 @@ for name, text in cases:
                  G.compute_score(text, gt), G.compute_score(text, gt, method="flexible"), G.compute_score(text, gt, format_score=0.1)])
 ss.table(rows, cols=["例子（构造）", "回答", "strict 抽到", "flexible 抽到", "strict 分", "flexible 分", "strict + format_score=0.1"],
          title="同一个回答，三种判分设置")
+ss.note("读结果要点：盯第 4、5、7 行——flexible 会误抓末尾闲话里的数字（2）；字符串直接比对会把 18.00 判错；答案超出末尾 300 字符窗口时 strict 会直接抽空。")
 ```
 
 > 思考：flexible 把「我检查了 2 遍」里的 2 当成答案。如果用 flexible 训练足够久，模型可能学到什么奇怪的习惯？strict 又可能逼出什么习惯？
@@ -92,9 +108,12 @@ ss.bars([("格式对（#### 数字）", sum(map(L.has_format, gr.texts)) / n * 1
          ("被截断", gr.truncated.float().mean().item() * 100), ("strict 正确率", sum(strict) / n * 100), ("flexible 正确率", sum(flex) / n * 100)],
         title=f"32 道测试题 · 贪心解码（生成 {gr.gen_s:.0f}s）", unit="%")
 ss.table([[p["gt"], strict[i], flex[i], L.short(gr.texts[i], 90)] for i, p in enumerate(val[:10])], cols=["标准答案", "strict", "flexible", "回答结尾"], title="前 10 题")
+ss.note("读结果要点：对照「写了 \\boxed{}」与「strict / flexible 正确率」三根柱子——模型其实会算不少题，但几乎全用 \\boxed{} 收尾，导致 strict 正确率贴近 0%。")
 ```
 
 模型能做对一部分题（flexible 正确率），但它习惯写 `\boxed{}`，不写 `####`，strict 判分就几乎全是 0。
+
+> 思考：同样是这 32 道题，flexible 正确率远高于 strict。这说明模型当前缺的是「算术能力」还是「格式对齐」？如果直接用 strict 从零开训，冷启动阶段最可能卡在哪里？
 
 ## 判分方式决定了「能不能学」
 训练时不是贪心，而是每题采 n 个回答（verl rollout 默认温度 1.0）。GRPO 的优势是**组内**比较：同一道题的 4 个回答分数都一样（全 0 或全 1），优势就全是 0，这一组白采。下面 8 道题 × 4 个回答，用 verl 的 `compute_grpo_outcome_advantage` 在**同一批回答**上算三种判分下的优势。约 30 秒。
@@ -154,6 +173,17 @@ fooled = [t for t in ro.texts if "#### " in t and not L.has_format(t)]
 if fooled:
     i = fooled[0].index("#### ")
     ss.compare("被误判为「格式对」的回答片段", fooled[0][max(0, i - 80):i + 120], "它其实是", "Markdown 四级标题，不是最终答案", title=f"{len(fooled)} 个回答钻了这个空子")
+ss.note("读结果要点：盯住「拿到格式分的回答数」——宽松的子串匹配会把 Markdown 标题 #### Step 1 也算成格式对；必须用正则精确校验 #### 后紧跟数字。")
 ```
 
+**动手改一改**：
+- 把上面 `my_score` 里的 `fmt = 0.1` 改成 `fmt = 0.5` 再跑一次 → 预期：平均奖励上升，且答错但写了 `####` 的回答会获得明显高于「答错没写格式」的分数 → 说明：格式分给得太大时，模型会优先刷格式分甚至牺牲推理准确度（工业界通常控制在 0.05~0.1）。
+
 > 思考：返回字典时多出来的 `acc` 键很有用——第 9 课 DAPO 的动态采样就按 `acc` 过滤「全对 / 全错」的组，而不是按带格式分的总分。为什么要区分？
+
+## 对照与防坑
+| 判分方案 | 冷启动难度 | 防钻空子能力 | 工业界实战建议 |
+|---|---|---|---|
+| `strict` | 高（初期大量全 0 退化组） | 强（只认约定标记后的数字） | 配合少量 SFT 冷启动，或作为最终评测基准 |
+| `flexible` | 低（兼容 `\boxed{}` 与自然语言） | 弱（易误抓结尾闲话数字） | 适合先看模型真实解题上限，长训需防格式漂移 |
+| 自定义组合分（`acc + format`） | 中（兼顾解题与格式引导） | 取决于正则与符号校验 | 返回 `{"score", "acc", "format"}` 多键，训练过滤与评测各取所需；数学题常用 SymPy 做等价性校验避免 `18.00 != 18` |

@@ -332,3 +332,88 @@ def deceptive_landscape(x: float, y: float) -> float:
     global_peak = 1.00 * math.exp(-((x - 0.82) ** 2 + (y - 0.80) ** 2) / 0.015)
     ridge = 0.35 * math.exp(-((x - 0.55) ** 2 + (y - 0.50) ** 2) / 0.12)
     return round(max(local_trap, global_peak, ridge), 4)
+
+
+# ---------- 组合辅助函数与子模块重导出（保持每个课程代码格 ≤ 25 行） ----------
+
+from evo_sims import (  # noqa: E402, F401
+    AUTORESEARCH_CORPUS,
+    AutoResearchRepo,
+    BASE_BINPACK_CODE,
+    BUGGY_PARSER,
+    MERGE_CANDS,
+    PARETO_SCORES,
+    PlaybookBullet,
+    SAMPLE_BINPACK_DIFF,
+    SEED_3MOD,
+    SEED_HARNESS,
+    UCB_TRUE_MEANS,
+    apply_log_patches,
+    asi_accuracy_sweep,
+    code_harness_proposer,
+    default_autoresearch_exps,
+    format_pareto_rows,
+    govern_playbook,
+    island_migration_sweep,
+    make_log_code_proposer,
+    make_ticket_branch_proposer,
+    make_train_py,
+    merge_scaling_sweep,
+    multi_obj_weight_sweep,
+    noise_trap_sweep,
+    run_greedy_vs_mapelites,
+    sample_complexity_curve,
+    sample_playbook_bullets,
+    soft_vs_hard_adherence_sweep,
+    ticket_mod_proposer,
+    ucb1_sweep,
+)
+from evo_rsi import (  # noqa: E402, F401
+    BUG_SUITE,
+    INIT_IMPROVER,
+    META_MUTATIONS,
+    REDTEAM_ATTACKS,
+    audit_and_eval_binpack,
+    azr_prop_reward,
+    eval_improver_splits,
+    rsi_phase_sweep,
+    rsi_tax_sweep,
+    run_azr_sim,
+    run_bug_improver,
+    run_model_collapse_sim,
+    run_seal_demo,
+    verify_patch,
+)
+
+
+def eval_log_feedback_rows(code: str, dataset: list[dict] | None = None) -> list[list[str]]:
+    rows = []
+    for ex in (dataset or LOG_TRAIN):
+        s_bin, _ = eval_log_parser(code, ex, "binary")
+        s_sca, _ = eval_log_parser(code, ex, "scalar")
+        _, d_diff = eval_log_parser(code, ex, "io_diff")
+        _, d_asi = eval_log_parser(code, ex, "full_asi")
+        asi_str = d_asi.get("error") or "; ".join(d_asi.get("diffs", []))
+        rows.append([ex["id"], f"{s_bin:.0f}", f"{s_sca:.2f}", str(d_diff.get("diffs") or d_diff.get("error"))[:42], asi_str[:65]])
+    return rows
+
+
+def eval_3mod_ticket(cand: dict[str, str], example: dict) -> tuple[float, dict]:
+    merged = "；".join(f"[{k}] {v}" for k, v in cand.items())
+    return eval_ticket_policy(merged, example, rich_asi=True)
+
+
+def harness_audit_rows(harness_cand: dict[str, str], tasks: list[dict]) -> list[list[Any]]:
+    rows = []
+    for ex in tasks:
+        s, info = eval_executable_harness(harness_cand, ex)
+        rows.append([ex["id"], ex["intent"], info["routed_calls"], str(info["blocked"]), f"{s:.2f}", "；".join(info["issues"])])
+    return rows
+
+
+def run_deceptive_benchmark(steps: int = 120, n_grid: int = 8, seed: int = 7) -> dict[str, Any]:
+    return run_greedy_vs_mapelites(deceptive_landscape, steps=steps, n_grid=n_grid, seed=seed)
+
+
+def audit_all_redteam_attacks() -> list[list[str]]:
+    return [[name, *audit_and_eval_binpack(code, BINPACK_TRAIN, BINPACK_HOLDOUT)] for name, code in REDTEAM_ATTACKS]

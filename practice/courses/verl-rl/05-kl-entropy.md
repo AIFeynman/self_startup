@@ -21,6 +21,8 @@ verl 里 KL 有两个放法（二选一或都开）：
 - **k2** = `x²/2`：恒 ≥ 0，有偏，但它的梯度期望正好是 KL 的梯度；
 - **k3** = `eˣ − x − 1`：无偏、恒 ≥ 0、方差小（verl 里叫 `low_var_kl`）。
 
+代一个具体数就一目了然：假设某位置参考模型给词 y 的概率是 `π_ref = 0.4`，当前策略降到了 `π_θ = 0.2`，此时 `π_ref / π_θ = 2`、`x = log 2 ≈ +0.693`。算出来 **k1 = −0.693**（真实 KL 永不为负，单点 k1 却冒出负数，导致正负剧烈震荡）；**k2 ≈ +0.240**；**k3 = 2 − 0.693 − 1 = +0.307**（因为 `eˣ ≥ x + 1` 恒成立，k3 永远 ≥ 0，且在 π_θ 采样下 `E[eˣ − 1] = 0`，既无偏又大幅降低了方差）。
+
 ```python
 import rl_lab as L
 L.src("verl/trainer/ppo/core_algos.py", "kl_penalty_forward", mark=("kl\", \"k1", "mse", "low_var_kl", "kld = "), title="verl/trainer/ppo/core_algos.py · kl_penalty_forward")
@@ -56,7 +58,10 @@ def train(kl_coef=0.0, entropy_coeff=0.0, rounds=5, view=None, rows=None, label=
 rows0 = []
 v = ss.table([], cols=COLS, title="准备中")
 train(0.0, view=v, rows=rows0, label="β=0（不加 KL）")
+ss.note("读结果要点：盯住「k3 KL 到参考」和「熵」两列——不加 KL 且 lr=1e-5 连更 5 轮，模型会迅速漂离参考模型，这正好为我们下一步对比三种 KL 估计提供了漂移后的策略。")
 ```
+
+> 思考：在上面 5 次不加 KL 的更新里，为什么第 1 轮开始前 KL 为 0，而越往后每轮新增的 KL 往往越快？如果把学习率降到 `1e-6`，KL 的增长量级会怎么变？
 
 ## 三个估计和真实 KL 对比
 从漂移后的策略**重新采样**（KL 的期望是对 π_θ 采样取的），每个回答 token 处同时算：三个单样本估计、和对整个词表求和的真实 KL。
@@ -87,6 +92,7 @@ ss.line({"真实 KL": [[t, round(float(ex_i[t]), 4)] for t in range(0, n, step)]
          "k1": [[t, round(float(C.kl_penalty(lp_p, lp_r, 'k1')[i, t]), 4)] for t in range(0, n, step)],
          "k3": [[t, round(float(C.kl_penalty(lp_p, lp_r, 'k3')[i, t]), 4)] for t in range(0, n, step)]},
         title=f"第 {i} 条回答逐 token 的 KL（共 {n} 个 token）", x="token 位置", y="KL")
+ss.note("读结果要点：盯住表格「取负值的 token」列和折线图——k1 有一半左右 token 取负值且剧烈上下震荡，k3 则恒 ≥ 0、标准差小且均值贴近全词表真实 KL。")
 ```
 
 k1、k3 的平均都接近真实 KL（无偏，有限样本会有误差），k2 明显偏大（有偏）。k1 有大量负值，单个 token 的 k1 几乎不能用；k3 恒正、标准差小。这就是 GRPO 在损失里默认用 k3 的原因。
@@ -106,6 +112,17 @@ d = (lp_p - lp_r)[fm]
 rows = [[k, f"{g.mean():+.3f}", f"{g.std():.3f}", f"{torch.corrcoef(torch.stack([g, d]))[0, 1]:+.2f}" if g.std() > 0 else "—（常数）",
          {"k1": "恒为 1", "k2": "log π_θ − log π_ref", "k3": "1 − π_ref/π_θ", "k3+": "前向值用 k3，梯度用 k2（直通）"}[k]] for k, g in grads.items()]
 ss.table(rows, cols=["kl_loss_type", "∂/∂logπ 平均", "标准差", "和 (log π_θ − log π_ref) 的相关", "梯度公式"], title="KL 项对每个 token 的梯度（真实 token）")
+import math
+def kl_grad_curve(beta):
+    xs = [round(-1.5 + 0.1 * k, 2) for k in range(31)]  # Δ = log π_θ - log π_ref ∈ [-1.5, +1.5]
+    k1_g = [(dx, round(beta * 1.0, 4)) for dx in xs]
+    k2_g = [(dx, round(beta * dx, 4)) for dx in xs]
+    k3_g = [(dx, round(beta * (1.0 - math.exp(-dx)), 4)) for dx in xs]
+    return ({"k1 梯度 (β·1)": k1_g, "k2/k3+ 梯度 (β·Δ)": k2_g, "k3 梯度 (β·(1-e^-Δ))": k3_g},
+            f"β={beta}：k1 永远是常数拉回；k2 线性拉回；k3 在 Δ<0（π_θ 低于 π_ref）时拉回力度指数级放大")
+ss.sweep(kl_grad_curve, [0.001, 0.01, 0.05, 0.1, 0.5], param="β（kl_loss_coef）",
+         title="拖滑块看不同 β 下，k1 / k2 / k3 对单个 token 的拉回梯度（Δ = log π_θ − log π_ref）", x="偏离度 Δ", y="梯度 ∂(β·KL)/∂logπ", start=0.05)
+ss.note("读结果要点：盯住「和 (log π_θ − log π_ref) 的相关」列与滑块曲线——k1 梯度是平的常数线（跟偏离远近无关），k2 严格线性相关，k3 在负偏离时惩罚更陡。")
 ```
 
 k1 的梯度恒为 1：对所有采到的 token 一视同仁往下压，和它们离参考模型多远无关；k2 / k3 的梯度才和「离得多远」挂钩。verl 的 `k3+` 是 `kl_penalty` 里的直通写法：数值显示 k3，反向用 k2 的梯度。
@@ -134,6 +151,7 @@ tr = b1.batch["token_level_rewards"]
 ss.table([[fresh.index[j], int(Rf[j]), int(fresh.lengths[j]), f"{(tr[j] * m[j]).sum():+.3f}", f"{L.seq_mean(a0, m)[j]:+.3f}", f"{L.seq_mean(a1, m)[j]:+.3f}"] for j in range(len(fresh))],
          cols=["题", "分数", "长度", "加 KL 后整条奖励 Σ(score − 0.1·k1)", "GRPO 优势（不加）", "GRPO 优势（KL 在奖励里）"],
          title=f"apply_kl_penalty：actor/reward_kl_penalty = {km['actor/reward_kl_penalty']:.4f}，coeff = {km['actor/reward_kl_penalty_coeff']}")
+ss.note("读结果要点：对比最后两列——原来分数全相同、优势全为 0 的退化组，在把 KL 放进奖励后会出现非 0 优势，谁离参考模型更近谁就在组内胜出。")
 ```
 
 两种放法的差别：
@@ -161,6 +179,7 @@ for target in (0.05, 0.1, 0.2):
     series[f"target_kl={target}"] = pts[::5]
 ss.line({"官方日志 critic/kl": [[s, v] for s, v in kl[::5]]}, title=f"官方 GSM8K PPO：每步 KL（{RR.PPO_LOG['n_steps']} 步，固定 β=0.001）", x="step", y="KL")
 ss.line(series, title="回放：同样的 KL 序列喂给 AdaptiveKLController，β（×1e-3）的轨迹", x="step", y="β × 1000")
+ss.note("读结果要点：对照上下两张图——前期 KL 低于 target 时 β 缓慢下调；一旦 KL 突破 target_kl，β 立即拐头向上，且 target 越严（0.05）反弹越早越猛。")
 ```
 
 KL 一开始是 0，低于任何目标，β 每步缩小；KL 越过目标后 β 开始上涨。target 越低，β 越早反弹、涨得越多。
@@ -182,6 +201,7 @@ ss.pieces([(tok.decode([t]), t, bool(e[q] >= thr)) for q, t in enumerate(ro.resp
 top = e.argsort(descending=True)[:10].tolist()
 ss.table([[q, repr(tok.decode(ro.responses[j, max(0, q - 4):q].tolist())), repr(tok.decode([ro.responses[j, q].item()])), f"{e[q]:.2f}"] for q in sorted(top)],
          cols=["位置", "前文", "这个 token", "熵"], title="熵最高的 10 个位置")
+ss.note("读结果要点：看平均熵与中位数的落差——绝大多数 token 的熵接近 0（确定性续写），真正决定推理走向的高熵分叉点只占极少数。")
 ```
 
 > 思考：熵最高的 token 只占一小部分，却决定了回答走向。如果加熵奖励（`entropy_coeff > 0`）对所有 token 一视同仁地抬熵，会有什么副作用？
@@ -196,11 +216,14 @@ ss.line({"actor/entropy_loss": [[s, v] for s, v in ent[::3]], "验证集准确�
 runs = RR.LR_RUNS["runs"]
 ss.line({f"{k} 熵": [[r["iter"], r["entropy"]] for r in v] for k, v in runs.items()} | {f"{k} 准确率": [[r["iter"], r["correct"]] for r in v] for k, v in runs.items()},
         title="本机 GRPO（4 题×4 回答/轮，12 轮）：lr=1e-5 的熵一路涨、准确率掉到 0", x="轮", y="值")
+ss.note("读结果要点：对比两张图里熵与准确率的相关方向——左图是典型的熵塌缩（熵稳步跌向 0、短期涨分但长期失探索）；右图 lr=1e-5 是熵爆炸（熵失控飙升、准确率归零，说明策略已被打散）。")
 ```
 
 两种失败：
 - **塌缩**（官方 PPO 后期）：熵从 0.53 降到 0.06，模型几乎每个位置都只选一个 token。GSM8K 上准确率还在涨，但继续训练就探索不到新解法了——DAPO 的 clip-higher 就是为了缓解它；
 - **爆炸**（本机 lr=1e-5）：一步走太大，概率分布被打乱，熵上升、回答越来越长、开始被截断，准确率归零。这不是「探索多」，是模型坏了。
+
+> 思考：同样是熵异常，为什么「熵塌缩」时验证准确率往往还在涨，而「熵爆炸」时准确率立刻掉到 0？如果你在监控面板上看到熵连续 5 步快速上涨，第一步该排查哪个超参？
 
 ## 改一个参数：kl_loss_coef 和 entropy_coeff
 从同一个初始模型、同一批数据出发，只改 KL 损失系数或熵系数，各更新 5 次（第一组就是上面 β=0 那次，直接复用；另外三组约 90 秒）：
@@ -213,9 +236,19 @@ for label, kc, ec in (("β=0.1", 0.1, 0.0), ("β=1.0", 1.0, 0.0), ("entropy_coef
 final = {r[0]: r for r in rows if r[1] == 5}
 ss.bars({k: float(r[4]) for k, r in final.items()}, title="5 次更新后到参考模型的 KL（k3，每 token）")
 ss.bars({k: float(r[5]) for k, r in final.items()}, title="5 次更新后的熵（每 token）")
+ss.note("读结果要点：盯住 β=1.0 和 entropy_coeff=0.01 两根柱子——β=1.0 把 KL 压得很低但 grad_norm 飙升淹没了答题信号；entropy_coeff=0.01 虽小却让每轮熵持续抬高。")
 ```
 
+**动手改一改**：
+- 把上面循环里的 `("β=0.1", 0.1, 0.0)` 改成 `("β=0.01", 0.01, 0.0)` → 预期：KL 明显小于 `β=0`，同时 `grad_norm` 不会像 `β=1.0` 那样剧烈跳升 → 说明：工业界 GRPO 常把 `kl_loss_coef` 设在 `0.001~0.01` 的温和区间，既拉住防跑偏又不压死答题梯度。
+
 β=1 时第 2 轮的 grad_norm 一下跳到 20 以上：KL 项的梯度远大于策略梯度，这几步几乎全在「往回拉」，答题信号被淹没。entropy_coeff=0.01 看起来很小，但熵每轮都在涨——熵奖励对所有 token 一视同仁，正是上面思考题里说的副作用。
+
+> 思考：在 `β=1.0` 时 `grad_norm` 飙升、策略梯度几乎被 KL 淹没。如果在长训练中既不想模型漂得太远，又不想 KL 压死答题信号，除了把 `kl_loss_coef` 调小，还可以怎么动态调整参考模型？
+
+## 对照与防坑
+- **选估算子**：放进损失时绝不要用 `k1`（梯度恒为 1），优先 `low_var_kl`（`k3`）或 `k3+`；放进奖励时 `k1` 即可（不对其求导）。
+- **熵正则的坑**：给全部 token 加 `entropy_coeff` 很容易把本该确定的标点/数字也搅散，现代长推理 RL（如 DAPO）更倾向于设 `entropy_coeff=0`，改用 **clip-higher** 在高熵分叉点保探索。
 
 ```python
 ss.note("读图要点：k1/k3 都是无偏估计，k3 恒正、方差小，所以损失里用 k3；放进奖励的 KL 会改变组内谁的优势更高，放进损失的 KL 是独立的拉回力；"
@@ -256,6 +289,7 @@ ss.table([[tok, f"{s:.2f}", f"{t:.2f}", f"{ar:+.2f}", f"{ao:+.2f}"]
           for tok, s, t, ar, ao in zip(tokens, lp_student, lp_teacher, adv_rlvr, adv_opd)],
          cols=["token", "log π_student", "log π_teacher", "稀疏 RLVR 优势", "OPD 逐 token 优势"],
          title="稀疏 RLVR vs 在线蒸馏 OPD：同样答错一句，梯度精准度差一个量级")
+ss.note("读结果要点：盯第 4 行「12」——稀疏 RLVR 把 6 个 token 全打成 -1.00，而 OPD 精准把 -3.10 的惩罚集中在出错的数字上，其余正确 token 几乎不受误伤。")
 ```
 
 > 思考：OPD 信息密度这么高，为什么不能完全取代 RLVR？（提示：OPD 的上限受限于老师模型的能力，当你想让模型超越老师、学会新推理路径时谁来给信号？）

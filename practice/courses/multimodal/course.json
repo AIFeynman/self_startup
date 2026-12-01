@@ -4,6 +4,7 @@
   "summary": "以 minimind-v 为训练主线、Qwen3-VL 为工业推理主线：图像怎么变成 token → CLIP/SigLIP 对比学习 → VLM 架构拆解 → 对齐预训练 → 指令微调 → Qwen3-VL 描述/OCR/图表/定位 → 推理优化与 vLLM → 视频与多图 → 多模态 RAG → 幻觉评估 → 多模态 Agent，每一步都在本机真实跑。",
   "level": "进阶",
   "repo": "https://github.com/jingyaogong/minimind-v",
+  "ref": "041d528e037a8a373c3c8aa7278a3ba3bd26b6dc",
   "runtime": "local",
   "torch": "2.8.0",
   "pip": ["torchvision==0.23.0", "transformers==4.57.6", "datasets==3.6.0", "pyarrow==21.0.0", "pillow==11.3.0", "accelerate==1.10.1", "openai==1.109.1", "numpy==2.2.6"],

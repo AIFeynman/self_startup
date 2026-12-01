@@ -4,6 +4,7 @@
   "summary": "以 GEPA 为主线，串联 AutoResearch、OpenEvolve（AlphaEvolve）、Meta-Harness / ACE、Absolute Zero（AZR）、SEAL 与前沿二阶 RSI（Darwin Gödel Machine / HyperAgents），用贴近产业的小数据真实实验逐个动手：ASI 文本梯度 → GEPA 帕累托与 Merge → MIPRO/ACE → 可执行 Harness 进化 → PyTorch train.py AutoResearch → MAP-Elites 算法演化 → AZR/SEAL 与防作弊 → 二阶递归自改进与模型塌缩相变。",
   "level": "进阶",
   "repo": "https://github.com/gepa-ai/gepa",
+  "ref": "ce5b0d6e3d6af6c6dbec6de2c54536bbb961d309",
   "runtime": "local",
   "pip": ["gepa==0.1.4"],
   "know": [

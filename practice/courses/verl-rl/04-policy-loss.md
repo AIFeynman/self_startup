@@ -2,12 +2,22 @@
 <!-- minutes: 40 -->
 <!-- know: 重要性比率 ratio, PPO-clip, dual-clip, clip_ratio_low/high, GSPO, CISPO, pg_clipfrac, ppo_kl, loss_agg_mode, 长度偏差 -->
 
-有了优势 A，最直接的损失是 `−A · log π(token)`。但 RL 一批数据通常要更新好几次（`ppo_epochs`、多个 mini-batch），第二次更新时数据已经不是「当前策略」采出来的了。PPO 的做法：
+有了优势 A，最直接的损失是 `−A · log π(token)`。但 RL 一批数据通常要更新好几次（`ppo_epochs`、多个 mini-batch），第二次更新时数据已经不是「当前策略」采出来的了。举个极简例子：旧策略给某个好词的概率是 `0.1`，更新一轮后新策略涨到了 `0.2`，拿旧策略采的样本估新策略收益时，权重就得乘以 `0.2 / 0.1 = 2.0` 来纠偏；但若新策略一口气拉到 `0.5`（比率 `5.0`），靠旧样本外推早已失真。PPO 的做法：
 
 1. 用**重要性比率** `r = π_θ(token) / π_old(token)` 修正分布差异，目标变成 `r · A`；
-2. **裁剪**：r 超出 `[1−ε, 1+ε]` 且继续往「有利」方向走时不再给梯度——不让一批数据把策略推得太远。
+2. **裁剪**：r 超出 `[1−ε, 1+ε]`（如 `[0.8, 1.2]`）且继续往「有利」方向走时立刻松油门（不再给梯度）——不让一批数据把策略推得太远。
 
 ## verl 的 PPO-clip 源码
+先熟悉策略损失的几个核心超参，再对照源码：
+
+| 参数 | 含义 | verl 默认 | 调大 / 调小的影响 |
+|---|---|---|---|
+| `clip_ratio_low` | 重要性比率裁剪下界 `1 − ε_low` | `0.2` | 调小：更保守、更多负优势 token 被裁；调大：允许更快压低坏 token |
+| `clip_ratio_high` | 重要性比率裁剪上界 `1 + ε_high` | `0.2`（DAPO 用 `0.28`） | 调大（clip-higher）：给好回答里的低概率 token 更多上涨空间，缓解熵塌缩 |
+| `clip_ratio_c` | dual-clip 封顶常数 `c`（仅 `A<0` 生效） | `3.0` | 调大或 `∞`：失去封顶保护，`A<0` 且 `r` 极大时梯度可能炸崩 |
+| `loss_mode` | 策略损失形式 | `vanilla` | 可选 `gspo`（序列级比率，MoE 更稳）、`cispo`（裁权重不丢梯度） |
+| `loss_agg_mode` | 逐 token 损失聚合成标量的方式 | `token-mean` | `seq-mean-token-mean` 会稀释长回答单 token 权重，引发长度偏差 |
+
 verl 里这一步在 `verl/trainer/ppo/core_algos.py`，按 `actor_rollout_ref.actor.policy_loss.loss_mode` 选函数（`vanilla` 就是 PPO-clip + dual-clip）：
 
 ```python
@@ -15,6 +25,8 @@ import rl_lab as L
 L.src("verl/trainer/ppo/core_algos.py", lines=(1336, 1369), mark=("ratio = torch.exp", "torch.clamp(", "torch.maximum", "clip_ratio_c", "torch.where", "agg_loss("),
       title="verl/trainer/ppo/core_algos.py · compute_policy_loss_vanilla（核心部分）")
 ```
+
+> 思考：源码里先算 `ratio = exp(log_prob - old_log_prob)` 再裁剪到 `[1 - ε_low, 1 + ε_high]`，而不是直接裁剪 `log_prob - old_log_prob`。当 `ε = 0.2` 时，上涨 20%（`r=1.2`）和下跌 20%（`r=0.8`）对应的对数概率变化幅度对称吗？
 
 ## 真实的比率从哪来：同一批数据更新 4 次
 4 道训练题 × 4 个回答，算出 `old_log_prob` 和 GRPO 优势后，用 lr=1e-6（官方 GSM8K PPO 示例的 actor 学习率）在这同一批数据上连续更新 4 次（相当于 `ppo_epochs=4`），每次更新后重算比率。表格每轮刷新（约 60 秒）。
@@ -46,6 +58,7 @@ edges = [0, 0.5, 0.8, 0.9, 0.95, 1.0, 1.05, 1.1, 1.2, 1.5, 2.0, 1e9]
 rv = ratio[mask.bool()]
 hist = {f"{a:g}–{b:g}" if b < 1e9 else f">{a:g}": int(((rv >= a) & (rv < b)).sum()) for a, b in zip(edges, edges[1:])}
 ss.bars(hist, title=f"4 次更新后每个 token 的比率 π_θ/π_old 分布（共 {len(rv)} 个 token）", unit="个 token")
+ss.note("读结果要点：盯住「pg_clipfrac」和柱状图尾部——第 1 轮参数未动时 clipfrac 必为 0，随后每轮策略漂移变大、出界 token 增多；但绝大多数 token 仍聚在 1.0 附近，少数极端 token 主导了尾部。")
 ```
 
 表里的 `pg_clipfrac`、`ppo_kl` 都是**更新前**那一刻（用上一轮的参数）算的：第 1 轮参数还没动，比率全是 1，clipfrac 必然为 0、ppo_kl 为 0；之后每轮策略离 `π_old` 更远，被裁剪的 token 越来越多。大部分 token 的比率仍在 1 附近——一次 lr=1e-5 的更新对绝大多数 token 影响很小，少数 token 变化很大。
@@ -56,9 +69,9 @@ ss.bars(hist, title=f"4 次更新后每个 token 的比率 π_θ/π_old 分布�
 在同一组真实的 `log_prob / old_log_prob / advantages` 上，手写四种损失，和 verl 的函数比较损失值和指标。
 
 - **PPO-clip**：`max(−A·r, −A·clip(r, 1−ε_low, 1+ε_high))`，逐 token；
-- **dual-clip**：A<0 时再和 `−A·c`（c=`clip_ratio_c`=3）取 min，防止 r 很大时负优势的损失无限大；
-- **GSPO**：比率改成**整条回答**的几何平均 `s = exp(mean_t(log π_θ − log π_old))`，整条回答一起裁剪；
-- **CISPO**：不丢梯度，裁剪的是**权重**：`−sg(clip(r)) · A · log π_θ`（sg = 停止梯度）。
+- **dual-clip**：A<0 时再和 `−A·c`（c=`clip_ratio_c`=3）取 min——比如常见词 `"the"` 落在错答里（`A=−1`）且新策略比率飙到 `r=5`，普通 PPO-clip 会给出 `+5` 的巨额惩罚把语言能力压崩，dual-clip 把它封顶在 `c=3`；
+- **GSPO**：比率改成**整条回答**的几何平均 `s = exp(mean_t(log π_θ − log π_old))`，整条回答一起裁剪——哪怕 100 个词里有 1 个词因 MoE 路由抖动飙到 `r=3`，整条平均下来仍在 `1.01` 附近，不会被误伤；
+- **CISPO**：不丢梯度，裁剪的是**权重**：`−sg(clip(r)) · A · log π_θ`（sg = 停止梯度）——比率出界时只把步幅封顶在 `1±ε`，仍保留 `log π_θ` 的更新方向。
 
 ```python
 lp_d, old_d, A, M = lp.detach(), old_lp, adv, mask
@@ -89,7 +102,15 @@ seq_r = s[:, 0]
 ss.table([[ro.index[i], int(R[i]), int(ro.lengths[i]), f"{A[i, 0]:+.2f}", f"{ratio[i][M[i].bool()].min():.3f}", f"{ratio[i][M[i].bool()].max():.3f}", f"{seq_r[i]:.4f}",
            "被裁剪" if (seq_r[i] - 1).abs() > eps_h and (A[i, 0] * (seq_r[i] - 1)) > 0 else ""] for i in range(len(ro))],
          cols=["题", "R", "长度", "优势", "逐 token 比率最小", "逐 token 比率最大", "GSPO 序列比率 s", "GSPO"], title="逐 token 比率 vs 序列比率")
+ss.note("读结果要点：先核对上表「手写损失」与「verl 损失」完全一致；再对比下表「逐 token 比率最大」与「GSPO 序列比率 s」——单 token 比率可飙到数倍，但整条几何平均几乎贴近 1，故 GSPO 裁剪极少触发。")
 ```
+
+| 策略损失 | 比率粒度 | 裁剪后梯度 | 核心优势与工业界适用场景 |
+|---|---|---|---|
+| **PPO-clip** | 逐 token | 往有利方向出界时归 0 | 经典稳健，单卡/稠密模型默认首选 |
+| **dual-clip** | 逐 token | `A<0` 且 `r>c` 时额外归 0 | 防止高频常见词在坏回答里被超大比率一步压崩 |
+| **GSPO** | 整条序列几何平均 | 整条一起裁或一起留 | 抹平单 token 噪声，MoE 模型训推路由抖动时显著更稳 |
+| **CISPO** | 逐 token（`detach` 权重） | 永不归 0，仅把权重封顶在 `1±ε` | 训推分离 / off-policy 比率偏离大时不丢有效学习信号 |
 
 GSPO 把整条回答几百个 token 的 log 比率取平均，单个 token 比率再极端，平均下来也很接近 1，所以 GSPO 的 clipfrac 通常比逐 token 小得多——要么整条被裁、要么整条不裁。这一批里逐 token 比率最大到了十几，但序列比率都还在 [0.8, 1.2] 里，GSPO 一条都没裁。CISPO 的损失值量级和其他三种不同（乘的是 log π 而不是 π），只看梯度方向就行。
 
@@ -113,6 +134,7 @@ for cell, sel in cells.items():
     n = int(sel.sum())
     rows.append([cell, n, *[f"{(G[k][sel] == 0).float().mean():.0%}" if n else "—" for k in G]])
 ss.table(rows, cols=["token 类别（真实）", "token 数", *[f"{k} 梯度为 0 的比例" for k in G]], title="对 log_prob 求导：裁剪丢掉的是哪些 token")
+ss.note("读结果要点：盯住「A>0 且 r>1.2」与「A<0 且 r<0.8」两行——PPO-clip 在这两行把 100% 梯度清零（防止贪多走远），而 CISPO 在所有行里都是 0%（一个梯度都不丢）。")
 ```
 
 PPO-clip 只在「已经往有利方向走出区间」的 token 上丢梯度（A>0 且 r>1+ε、A<0 且 r<1−ε）；另外两种出界（A>0 但 r 被压低了）它照样给梯度，把策略拉回来。CISPO 一个梯度都不丢，只是把这些 token 的权重封顶在 1±ε。GSPO 是整条回答一起丢——这批没有序列比率出界，所以它那一列全是 0%。
@@ -132,6 +154,7 @@ for a in (1.0, -1.0):
         rows.append([f"{a:+.0f}", rv0, *out])
 ss.table(rows, cols=["A（构造）", "r（构造）", "PPO-clip 损失", "PPO-clip ∂/∂logπ", "dual-clip 损失", "dual-clip ∂/∂logπ", "CISPO 损失", "CISPO ∂/∂logπ"],
          title="单个 token 的损失和梯度（ε=0.2，c=3；构造的比率）")
+ss.note("读结果要点：盯最后一行 A=-1, r=5.0——PPO-clip 给出高达 +5.00 的惩罚梯度（极易把常见词压崩），而 dual-clip 把损失封顶在 +3.00、梯度清零。")
 ```
 
 看 A=−1、r=5 这一行：PPO-clip 的损失是 +5，而且梯度 +5——一个本来就被采到概率涨了 5 倍的坏 token，会被很大的梯度往下压，一步就可能压崩。dual-clip 把这一行的损失封顶在 c=3、梯度变 0。
@@ -153,7 +176,11 @@ for lo, hi in ((0.1, 0.1), (0.2, 0.2), (0.3, 0.3), (0.4, 0.4), (0.2, 0.28)):
     rows.append([lo, hi, f"{loss.item():+.5f}", f"{m['actor/pg_clipfrac']:.3f}", f"{zero:.1%}", f"{up:.1%}", f"{g.abs().sum():.4f}"])
 ss.table(rows, cols=["clip_ratio_low", "clip_ratio_high", "pg_loss", "pg_clipfrac", "梯度为 0 的 token（A≠0）", "其中 A>0 的 token 丢梯度比例", "总梯度大小 Σ|∂L/∂logπ|"],
          title="同一批真实比率，只改 ε")
+ss.note("读结果要点：对照 (0.2, 0.2) 和最后一行 (0.2, 0.28)——clip-higher 只放宽上界，精准降低了「A>0 丢梯度比例」，让好回答里的低概率探索词有更多涨概率的空间。")
 ```
+
+**动手改一改**：
+- 在上面循环里多加一组 `(0.2, 0.5)` 或 `(0.05, 0.05)` → 预期：`(0.05, 0.05)` 时大部分出界 token 都被裁掉、总梯度锐减；`(0.2, 0.5)` 时 `A>0` 侧几乎不丢梯度 → 说明：`clip_ratio_high` 决定了策略往新解法探索的步幅上限。
 
 ε 越小，被裁的 token 越多、总梯度越小——更新更保守。clip-higher（0.2 / 0.28）只减少了 A>0 那一侧被丢掉的梯度：让「好回答里概率还低的 token」有更多上涨空间，DAPO 用它对抗熵塌缩（第 9 课）。
 
@@ -174,6 +201,7 @@ def grad_curve(eps):
             f"ε={eps:.2f}：ratio > {1+eps:.2f} 时 PPO-clip 梯度归零，CISPO 保持封顶斜率 {1+eps:.2f}")
 
 ss.sweep(grad_curve, [0.05, 0.1, 0.2, 0.28, 0.4], param="ε", title="A=+1 时，PPO-clip vs CISPO 的策略梯度随 ratio 变化", x="概率比 ratio", y="|∂L/∂logπ|", start=0.2)
+ss.note("读结果要点：拖动 ε 滑块观察 ratio = 1+ε 处的断崖——PPO-clip 跨过上界后梯度直接跌落到 0（硬截断），而 CISPO 只是把梯度封顶在水平线 1+ε 上（软封顶）。")
 ```
 
 > 思考：ε 越大更新越激进，那为什么不干脆不裁剪？在什么样的设置下（ppo_epochs、mini-batch 数）不裁剪也没问题？
@@ -195,6 +223,7 @@ ss.table(rows, cols=["题", "长度", "R", *[f"{k} 整条权重" for k in modes]
          title="真实回答按长度排序：每条回答在策略损失里的权重")
 ss.line({k: [[int(ro.lengths[i]), round(float(W[k][i].sum() / W[k].sum()), 4)] for i in order] for k in modes},
         title="每条回答的权重占比 vs 长度", x="回答长度（token）", y="权重占比")
+ss.note("读结果要点：盯住 seq-mean-token-mean 那条水平线——每条回答权重恒等意味着长回答的单个 token 权重被严重稀释，长错答反而受罚轻；token-mean 与 seq-mean-token-sum-norm 则让整条权重与长度成正比，每个 token 平权。")
 ```
 
 - `token-mean`（verl 默认、DAPO 推荐）：每个 token 一样重，长回答整条权重更大；
@@ -204,7 +233,10 @@ ss.line({k: [[int(ro.lengths[i]), round(float(W[k][i].sum() / W[k].sum()), 4)] f
 
 > 思考：token-mean 的分母是「这一批的总 token 数」，这批回答都很长时，每个 token 的权重就变小。Dr.GRPO 为什么坚持用一个**固定常数**做分母？
 
-## 读图要点
+## 对照与防坑
+- **配置陷阱**：verl 里 `clip_ratio_low` 和 `clip_ratio_high` 默认都是 `0.2`（不是 `None`），只改旧键 `clip_ratio` 不会覆盖它们，务必显式修改 `low`/`high`。
+- **单步 on-policy 误区**：如果 `ppo_epochs=1` 且 `ppo_mini_batch_size == train_batch_size`，全步只有 1 次优化器更新，`ratio` 恒等于 1，裁剪根本不会触发；只有拆成多个 mini-batch 或多 epoch 时，裁剪和 GSPO/CISPO 的差异才会显现。
+
 ```python
 ss.note("读图要点：比率只有在一批数据更新多次后才偏离 1，裁剪丢掉的是「已经往有利方向走出区间」的 token 梯度；dual-clip 只在 A<0、r>c 时生效；"
         "GSPO 用整条回答的平均比率，裁剪是整条进出；CISPO 不丢梯度只封顶权重；loss_agg_mode 决定长回答和短回答谁的分量更大。")

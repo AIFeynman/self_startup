@@ -15,7 +15,16 @@
 - **R_unfinished**：轮数用完还没答完扣 0.5；
 - 没调工具的回答则走长度 / 思考格式 / 奖励模型打分。
 
+> 举例：问「256 × 37 等于多少」，如果只靠奖励模型打分，模型可能不调计算器而编一段文风工整的“经严谨推导等于 9482”骗到高分；改用**环境反馈**（实际执行 `calculate_math` 并核对 `gt=9472`），编得再像没命中 9472 也是 0 分，钻不了空子。
+
 ## 一条 Agentic RL 样本
+
+| 关键要素 | 本课做法 | 为什么这样设计 |
+|---|---|---|
+| 奖励来源 | 工具执行结果 + `gt` 命中（环境反馈） | 确定、难钻空子；奖励模型看不懂长链路可执行语义 |
+| `response_mask` | 只对模型输出算 loss，屏蔽 `tool_response` | 防止模型学会「自己编造工具返回结果」 |
+| `num_generations` | 默认 4（本机小跑用 2） | 组太小易出现 `GrpStd=0` 无梯度；组太大显存与 rollout 耗时翻倍 |
+| `max_turns` | 默认 3 轮 | 限制多轮死循环，防止单条样本拖垮整批 rollout |
 
 ```python
 import json, re, sys, torch
@@ -27,7 +36,10 @@ rows = [json.loads(l) for l in open(ss.fetch_head("gongjy/minimind_dataset", "ag
 ex = rows[0]
 tools = json.loads(ex["conversations"][0]["tools"])
 ss.kv({"用户问题": ex["conversations"][1]["content"], "可用工具": "、".join(t["function"]["name"] for t in tools), "gt（要命中的答案）": json.dumps(ex["gt"], ensure_ascii=False)}, "样本")
+ss.note("Agentic RL 数据没有标准对话过程，只给「问题 + 工具集 + 最终 gt」：中间调几次工具、怎么拆步，全由模型在多轮交互中自行探索。")
 ```
+
+> 思考：为什么 `gt` 设计成「最终回答中需命中的关键值列表」，而不是要求整个自然语言回答与标准答案一字不差地完全匹配？
 
 ## 跑一条多轮轨迹，并用训练时的奖励函数打分
 `rollout`：模型生成 → 发现 `<tool_call>` 就执行工具、把结果作为 tool 消息拼回去 → 继续，最多 3 轮——和仓库 `rollout_single` 的默认 `max_turns=3`、`rl_train_epoch` 里写死的 `max_turns=3` 一致。然后直接调用仓库里的 `calculate_rewards`（不接奖励模型）给这条轨迹打分。
@@ -65,7 +77,13 @@ def score(row, turns, unfinished):
 sft = ss.load("full_sft")
 trace, turns, unfinished = rollout(sft, ex)
 ss.trace(trace, title=f"SFT 模型的轨迹 · 奖励 R(τ) = {score(ex, turns, unfinished):+.2f}")
+ss.note("奖励 R(τ) 直到整条多轮轨迹结束才统一结算（延迟奖励）：即便第一步工具调对了，若最后总结抄错数字或超过 3 轮没收尾，整条轨迹仍拿不到高分。")
 ```
+
+**动手改一改**：
+- 改动：把上面 `rollout(sft, ex)` 改成 `rollout(sft, ex, max_turns=1)` 和 `rollout(sft, ex, temperature=1.0)`（多跑两次）。
+- 预期：`max_turns=1` 时常触发 `unfinished=True` 扣 0.5 分；`temperature=1.0` 时同一题会出现不同工具调用路径与不同得分。
+- 说明：RL 采样必须用较高温度制造轨迹多样性，才能在同一题内分出优劣轨迹。
 
 > 思考：为什么 Agent 任务更偏向**环境反馈**（工具执行结果、gt 是否命中），而不是让奖励模型给整段回答打分？（提示：奖励模型看不懂长链路的可执行语义，容易被钻空子。）
 
@@ -95,6 +113,7 @@ ss.table([["mask=1 · 模型生成，算 loss" if m else "mask=0 · 工具返回
 R = AG.calculate_rewards([""], [final], [item["gt"]], [item["tools"]], 1, None, device="cpu", turn_outputs_batch=[turn_outs], unfinished_batch=[unf])
 ss.kv({"gt": json.dumps(item["gt"], ensure_ascii=False), "轮数用完还没答完 (unfinished)": unf, "R(τ)（不接奖励模型）": f"{R[0].item():+.2f}",
        "参与 loss 的 token 占比": f"{sum(r_mask) / max(len(r_mask), 1):.0%}"}, "这条轨迹")
+ss.note("记住这条铁律：模型只学习如何发起工具调用和整合答案（mask=1），绝不学习工具返回的内容（mask=0）。")
 ```
 
 > 思考：如果 mask 写错、把工具返回也算进 loss，模型会学到什么？（提示：它会开始「自己编」工具结果。）
@@ -122,6 +141,7 @@ AG.rl_train_epoch(0, loader, 10**9, TorchRolloutEngine(AG.model, tok, ss.device(
 get = lambda k, s: float(re.search(rf"{k}:(-?[\d.]+)", s)[1])
 ss.table([[i + 1, loader[i]["messages"][0][1]["content"][:24], get("Reward", s), get("GrpStd", s), get("KL", s), get("Loss", s), get("AvgLen", s)] for i, s in enumerate(logs)],
          cols=["step", "题目", "Reward", "GrpStd", "KL", "Loss", "AvgLen"], title=f"官方 rl_train_epoch · CISPO · 3 步 × 每题 2 条轨迹 · {time.time() - t0:.0f}s")
+ss.note("读日志要点：盯住 GrpStd——哪一步为 0 说明 2 条轨迹分数完全相同（退化组），这一步几乎没推动策略更新；KL 贴近 0 表示策略还没偏离 SFT；AvgLen 只统计 mask=1 的模型输出长度；Loss 正负无绝对意义。")
 AG.model.eval()
 ```
 
@@ -150,7 +170,10 @@ for i, row in enumerate(tasks):
 ss.table(detail, cols=["题目", "gt", "full_sft（命中 / 奖励）", "agent（命中 / 奖励）"], title="逐题结果")
 ss.bars({f"{k} 命中率": round(100 * sum(h for h, _ in v) / len(v)) for k, v in res.items()}, title="工具任务命中率", unit="%")
 ss.kv({f"{k} 平均奖励": f"{sum(r for _, r in v) / len(v):+.2f}" for k, v in res.items()}, "平均轨迹奖励")
+ss.note("看命中率与平均奖励两张图：同样的 64M 参数，经过可验证环境反馈（RLVR）训练的 agent 权重在工具任务上显著拉开了与纯 SFT 的差距。")
 ```
+
+> 思考：SFT 阶段已经喂过约 10 万条工具调用样本，为什么加上 Agentic RL 后命中率还能再跳一大截（60% → 85%）？RL 补上的到底是什么能力？
 
 ## 对齐税：工具更强了，聊天呢？
 作者的观察：`agent` 在轻量工具任务上明显更强，但开放问答的事实性往往下降，「工具任务做得更好，开放问答反而更敢编」。后训练能把一条能力线拉高，几乎都伴随「对齐税」——模型越来越擅长迎合当前的奖励定义，不等于整体能力无损提升。
@@ -158,6 +181,7 @@ ss.kv({f"{k} 平均奖励": f"{sum(r for _, r in v) / len(v):+.2f}" for k, v in 
 ```python
 for q in ["万有引力是谁提出的？", "海水为什么是咸的？"]:
     ss.compare("full_sft", ss.chat(sft, q, max_new_tokens=120, temperature=0.3), "agent（RL 后）", ss.chat(agent, q, max_new_tokens=120, temperature=0.3), title=q)
+ss.note("对比两栏：agent 权重在开放知识题上更容易偏题或幻觉，这是单一目标 RL 在 64M 小容量模型上最典型的「对齐税」。")
 ```
 
 > 思考：如果你的产品既要工具调用、又要靠谱的知识问答，你会怎么安排训练和部署？（一个模型？两个模型路由？RL 时混入通用对话的奖励？）
@@ -176,6 +200,7 @@ ss.table([[q[:14], *[f"{rep_penalty(o[n]):.2f} · {o[n].count('共')}" for n in 
          cols=["问题", *[f"{n}（重复扣分 · 「共」字数）" for n in models]], title="训练时的 rep_penalty（上限 0.5）越高 = 3-gram 重复越多")
 q = qs[1]
 ss.compare("GRPO", outs[q]["grpo"], "Agent-CISPO", outs[q]["agent"], title=q)
+ss.note("看 rep_penalty 列：SFT 基本接近 0，而 RL 后的权重一旦在开放题上跑偏，很容易反复堆叠高分套话词（如「共舞」「共融」）。")
 ```
 
 > 思考：`calculate_rewards` 里明明有 `rep_penalty` 扣分，上限是 0.5，为什么还是挡不住「共舞」？（提示：和长度分、奖励模型分比，0.5 有多大？换个词重复，3-gram 还算重复吗？）
@@ -187,7 +212,9 @@ ss.compare("GRPO", outs[q]["grpo"], "Agent-CISPO", outs[q]["agent"], title=q)
 - `TorchRolloutEngine.update_policy` 只是换个引用，rollout 和训练用的永远是同一份权重；
 - `SGLangRolloutEngine.update_policy` 要把权重存盘、再让 sglang 服务从磁盘重载。训练循环只在每 `save_interval`（默认 10）步调一次，中间的 rollout 用的是旧权重，ratio 会偏离 1——这正是第 12 课说的 CISPO 和 GRPO 拉开差距的地方。
 
-sglang 服务加载的是 transformers 格式的 `./minimind-3`。README 说明 transformers 版如无特殊说明通常由 `full_sft` 转换而来，正好对上 `train_agent.py` 默认的 `--from_weight full_sft`；第一次同步之前，两边的策略是同一个。另外，并非所有阶段的权重都会持续公开维护，以实际 release 为准。
+sglang 服务加载的是 transformers 格式的 `./minimind-3`。README 说明 transformers 版如无特殊说明通常由 `full_sft` 转换而来，正好对上 `train_agent.py` 默认的 `--from_weight full_sft`；第一次同步之前，两边的策略是同一个。注意：这里的「异步权重同步」发生在**离线训练集群内部**（训练节点定期把新权重推给 rollout 推理节点），线上对外服务的模型权重通常是冻结的，不会随每个用户请求实时改参数。
+
+> 思考：在训推分离架构里，如果把 `save_interval`（权重同步间隔）从 10 步拉大到 100 步，rollout 吞吐会变高，但策略优化会遇到什么风险？
 
 ## （可选）完整 Agentic RL：上云
 
@@ -201,6 +228,7 @@ ss.train_live("python train_agent.py --data_path ../dataset/agent_rl.jsonl --epo
               cwd="trainer", title="Agentic RL（云端 A10）", metrics=("Reward", "KL", "AvgLen"))
 ```
 
+> 思考：如果云端完整 Agentic RL 跑了半天发现 `AvgLen` 越训越短，同时工具调用次数跌成 0，最可能触发了奖励函数里的哪一项惩罚？
 
 ## （可选）用 sglang 做 rollout：上云
 命令来自 README：先起 sglang 服务，再让 `train_agent.py` 走 `--rollout_engine sglang`。需要 CUDA，本机跑不了。
@@ -227,3 +255,9 @@ try:
 finally:
     server.terminate()
 ```
+
+> 思考：工业界大规模 Agentic RL 为什么几乎必然采用「vLLM / SGLang 负责 rollout + FSDP/Megatron 负责训练」的训推分离架构，而不是直接用 PyTorch `model.generate`？
+
+## 对照与防坑
+- **单轮 RL vs Agentic RL**：Agentic RL 的核心难点不在公式，而在**多轮上下文拼接、工具返回 mask=0 隔离、环境执行并发与防 reward hacking**。
+- **防坑**：多轮工具 RL 极易产生对齐税（专精工具、聊天退化），工业界通常通过「混合通用对话任务 + 强 KL 锚定 + 沙盒执行隔离」来守住通用能力底线。
