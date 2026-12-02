@@ -1,12 +1,13 @@
-"""X 长文库：按时间窗口采集 AI 相关长文，逐层过滤，提炼摘要 / 标签 / 可迁移结论。
+"""X 长文库：按时间窗口采集 AI 相关和内容增长类长文，逐层过滤，提炼摘要 / 标签 / 可迁移结论。
 
 漏斗（便宜的在前，每层只处理上一层留下的）：
   found   GetXAPI 搜索 `url:"x.com/i/article"`，窗口撞上单次上限就对半拆（上限约 60 条，实测）
   titled  vxtwitter 免费取标题 + 预览；失败的用 GetXAPI article/get 补（顺带拿到全文）
-  rel     本机 Claude 按标题 + 预览判是不是 AI 核心内容
-  full    GetXAPI article/get 拉全文（0.001 美元/篇，只拉 AI 核心且过阅读门槛的）
+  rel     本机 Claude 按标题 + 预览判是不是 AI 核心或内容增长（短视频 / 叙事 / 个人品牌）内容
+  full    GetXAPI article/get 拉全文（0.001 美元/篇，只拉入选且过阅读门槛的）
   scored  本机 Claude 严格打分 + 摘要 + 标签 + 可迁移结论
 被丢弃的行保留（stage=drop_*），门槛改了可以回捞。
+热度回捞：每天按点赞数再搜最近 HOT_SPAN 的长文刷新阅读 / 点赞；判过无关但后来火了的（≥HOT_VIEWS 阅读或 ≥HOT_LIKES 赞）放回重判一次。
 """
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ CREATE TABLE IF NOT EXISTS x_art (
   title TEXT DEFAULT '', preview TEXT DEFAULT '', text TEXT DEFAULT '', n INTEGER DEFAULT 0,
   rel TEXT DEFAULT '', rel_why TEXT DEFAULT '', q INTEGER, mkt INTEGER DEFAULT 0, kind TEXT DEFAULT '', domain TEXT DEFAULT '',
   summary TEXT DEFAULT '', tags TEXT DEFAULT '[]', take TEXT DEFAULT '', why TEXT DEFAULT '',
-  tries INTEGER DEFAULT 0, updated TEXT DEFAULT ''
+  tries INTEGER DEFAULT 0, rejudge INTEGER DEFAULT 0, updated TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS x_art_ix_stage ON x_art(stage);
 CREATE INDEX IF NOT EXISTS x_art_ix_day ON x_art(day);
@@ -66,11 +67,15 @@ GRAB_CAP = 600
 MONTH_STOP_CALLS = 90000
 RUN_HOUR = 4
 ALL = 10 ** 6
+HOT_FAVES = 500
+HOT_SPAN = 7 * 86400
+HOT_VIEWS = 100000
+HOT_LIKES = 1000
 DOMAINS = {
     "agent": "Agent / 多 Agent / 工作流编排", "coding": "AI 编程工具与实践（Claude Code、Codex、Cursor 等）",
     "prompt": "提示词 / 上下文工程 / Skill / MCP", "model": "模型发布 / 能力评测 / 对比",
     "rag": "检索 / 记忆 / 知识库", "train": "训练 / 微调 / 对齐 / 推理优化", "infra": "部署 / 成本 / 工程基础设施",
-    "product": "AI 产品", "startup": "AI 创业 / 商业模式 / 增长", "org": "AI 与组织 / 管理 / 团队协作", "strategy": "AI 战略 / 行业与投资判断", "research": "论文解读 / 研究观点", "other": "其他",
+    "product": "AI 产品", "startup": "AI 创业 / 商业模式 / 增长", "org": "AI 与组织 / 管理 / 团队协作", "growth": "内容创作 / 短视频 / 个人品牌 / 增长打法", "strategy": "AI 战略 / 行业与投资判断", "research": "论文解读 / 研究观点", "other": "其他",
 }
 KINDS = ("经验", "教程", "观点", "研究", "新闻汇总", "产品介绍", "其他")
 MKT = re.compile(r"完全保存版|【保存版】|プロンプト公開|販売|限定|配布|無料プレゼント|収益化|副業|月収|LINE登録|講座|サロン|附.{0,6}提示词|先收藏|公式LINE|マガジン|入群|课程")
@@ -78,6 +83,8 @@ MKT = re.compile(r"完全保存版|【保存版】|プロンプト公開|販売|
 
 def init() -> None:
     db.init([SCHEMA])
+    if "rejudge" not in {r["name"] for r in db.rows("PRAGMA table_info(x_art)")}:
+        db.execute("ALTER TABLE x_art ADD COLUMN rejudge INTEGER DEFAULT 0")
 
 
 def _headers() -> dict:
@@ -106,10 +113,10 @@ def _utc(day: str) -> int:
     return int(datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
 
 
-def _search(c: httpx.Client, t0: int, t1: int, stat: dict) -> list[dict]:
+def _search(c: httpx.Client, t0: int, t1: int, stat: dict, extra: str = "") -> list[dict]:
     out, cur = {}, None
     for _ in range(8 if t1 - t0 <= MIN_WINDOW else 2):
-        p = {"q": f'url:"x.com/i/article" since_time:{t0} until_time:{t1}', "product": "Latest"}
+        p = {"q": f'url:"x.com/i/article" {extra}since_time:{t0} until_time:{t1}', "product": "Latest"}
         if cur:
             p["cursor"] = cur
         j = _get(c, f"{API}/twitter/tweet/advanced_search", p)
@@ -122,12 +129,12 @@ def _search(c: httpx.Client, t0: int, t1: int, stat: dict) -> list[dict]:
     return list(out.values())
 
 
-def search_window(c: httpx.Client, t0: int, t1: int, stat: dict) -> list[dict]:
-    got = _search(c, t0, t1, stat)
+def search_window(c: httpx.Client, t0: int, t1: int, stat: dict, extra: str = "") -> list[dict]:
+    got = _search(c, t0, t1, stat, extra)
     if len(got) < SPLIT_AT or t1 - t0 <= MIN_WINDOW:
         return got
     cut = [t0 + (t1 - t0) * i // 3 for i in range(4)]
-    merged = {t["id"]: t for i in range(3) for t in search_window(c, cut[i], cut[i + 1], stat)}
+    merged = {t["id"]: t for i in range(3) for t in search_window(c, cut[i], cut[i + 1], stat, extra)}
     return list(merged.values())
 
 
@@ -205,9 +212,33 @@ def crawl_since(now: int | None = None, step: int = START_STEP) -> dict:
             for t in search_window(c, s, min(s + step, now), stat):
                 if t["id"] not in seen:
                     seen.add(t["id"])
-                    new += _save_found(t, datetime.fromtimestamp(_ts(t.get("createdAt")), timezone.utc).strftime("%Y-%m-%d"))
+                    new += _save_found(t, _day(t))
     db.execute("INSERT OR REPLACE INTO x_art_mark (k,v) VALUES ('crawl',?)", [now])
     return {"from": t0, "to": now, "found": len(seen), "new": new, "calls": stat["calls"], **({"gap": True} if gap else {})}
+
+
+def _day(t: dict) -> str:
+    return datetime.fromtimestamp(_ts(t.get("createdAt")), timezone.utc).strftime("%Y-%m-%d")
+
+
+def hot_sweep(now: int | None = None) -> dict:
+    """按点赞数搜最近 HOT_SPAN 的长文：已入库的刷新阅读 / 点赞（日常抓取只在发布后几小时见到一次），漏掉的补进来。"""
+    init()
+    now = int(now or time.time())
+    stat, new, seen = {"calls": 0}, 0, set()
+    with _client() as c:
+        for t in search_window(c, now - HOT_SPAN, now, stat, f"min_faves:{HOT_FAVES} "):
+            if t["id"] not in seen:
+                seen.add(t["id"])
+                new += _save_found(t, _day(t))
+    return {"found": len(seen), "new": new, "calls": stat["calls"]}
+
+
+def revive() -> dict:
+    """判过不相关、后来火了的长文放回 titled 重判一次（rejudge 标记防止反复重判）。"""
+    n = db.execute("UPDATE x_art SET stage='titled', rejudge=1, updated=? WHERE stage='drop_rel' AND rejudge=0 AND (views>=? OR likes>=?)",
+                   [db.now(), HOT_VIEWS, HOT_LIKES])
+    return {"revived": n}
 
 
 def watch() -> list[str]:
@@ -387,12 +418,13 @@ def grab(limit: int = 0, workers: int = 8, per_day: int = 0, min_views: int = 0,
     return {**stat, "todo": len(rows)}
 
 
-REL_PROMPT = """你是 AI 内容库的筛选员。对每篇 X 长文（只给标题和开头预览）判断它与 AI 的关系，只输出 JSON 数组，不要其他文字。
-元素: {"id":"...","rel":"core|topic|none","why":"≤20字中文理由"}
+REL_PROMPT = """你是 AI 与内容增长知识库的筛选员。对每篇 X 长文（只给标题和开头预览）判断它属于哪类，只输出 JSON 数组，不要其他文字。
+元素: {"id":"...","rel":"core|growth|topic|none","why":"≤20字中文理由"}
 - core: 主要讲 AI 模型、Agent、AI 编程工具(Claude Code/Codex/Cursor 等)、提示词/上下文/工作流实践、AI 产品、AI 论文或技术；也包括 AI 战略与行业判断、AI 对组织/管理/团队协作的影响、AI 创业(做 AI 产品或公司的经验、商业模式、增长、融资、市场分析)
+- growth: 不以 AI 为主，但讲内容创作与增长的方法：短视频/爆款内容、叙事与讲故事、钩子与留存、个人品牌、受众增长、产品定位与传播，且有可借鉴的做法或原理
 - topic: AI 只是话题或噱头(AI 副业赚钱教程、泛 AI 新闻汇总、含 AI 字样的泛生活/营销文、AI 概念股/加密货币行情)
-- none: 与 AI 无关(标题含 Claude/Grok 等名字也要看内容是不是真讲 AI)
-从严：只有标题或预览明确在讲 AI 本身，或 AI 带来的战略、组织、创业问题，才给 core；拿不准给 topic。
+- none: 以上都不是(标题含 Claude/Grok 等名字也要看内容是不是真讲 AI)；副业赚钱、卖课引流、个人生活、娱乐八卦、行情喊单都算 none
+从严：只有标题或预览明确在讲 AI 本身，或 AI 带来的战略、组织、创业问题，才给 core；AI 相关但拿不准给 topic；内容增长类必须明确在讲方法或原理才给 growth。
 """
 
 
@@ -407,7 +439,7 @@ def _json_list(text: str) -> list[dict]:
 def relevance(limit: int = 0, batch: int = 20, workers: int = 4) -> dict:
     rows = db.rows("SELECT id,title,preview FROM x_art WHERE stage='titled'" + (f" LIMIT {limit}" if limit else ""))
     chunks = [rows[i:i + batch] for i in range(0, len(rows), batch)]
-    stat = {"core": 0, "topic": 0, "none": 0, "miss": 0, "err": 0}
+    stat = {"core": 0, "growth": 0, "topic": 0, "none": 0, "miss": 0, "err": 0}
 
     def one(ch):
         user = "\n".join(f"### id={r['id']}\n标题: {r['title']}\n预览: {r['preview'][:200]}" for r in ch)
@@ -424,11 +456,11 @@ def relevance(limit: int = 0, batch: int = 20, workers: int = 4) -> dict:
             stat["last_err"] = "无法解析：" + txt[:150]
         for r in ch:
             x = got.get(r["id"])
-            if not x or x.get("rel") not in ("core", "topic", "none"):
+            if not x or x.get("rel") not in ("core", "growth", "topic", "none"):
                 stat["miss"] += 1
                 continue
             stat[x["rel"]] += 1
-            stage = "rel" if x["rel"] == "core" else "drop_rel"
+            stage = "rel" if x["rel"] in ("core", "growth") else "drop_rel"
             db.execute("UPDATE x_art SET rel=?,rel_why=?,stage=?,updated=? WHERE id=?", [x["rel"], str(x.get("why") or "")[:60], stage, db.now(), r["id"]])
 
     with ThreadPoolExecutor(workers) as ex:
@@ -461,7 +493,7 @@ def fulltext(limit: int = 0, workers: int = 8, per_day: int = FULL_PER_DAY) -> d
     return {**stat, "todo": len(rows)}
 
 
-SCORE_PROMPT = """你是 AI 内容库的严格评审。对每篇 X 长文打分并提炼，只输出 JSON 数组，不要其他文字。
+SCORE_PROMPT = """你是 AI 与内容增长知识库的严格评审。对每篇 X 长文打分并提炼，只输出 JSON 数组，不要其他文字。
 元素: {"id":"...","q":0-5整数,"mkt":true|false,"kind":"经验|教程|观点|研究|新闻汇总|产品介绍|其他","d":"领域code","sum":"≤60字中文简介","tags":["3-5个中文检索标签，写具体问题/方法/工具名，不写泛词"],"take":"可迁移的结论或机制，≤50字；没有就写空串","why":"≤30字打分理由"}
 领域 code 只能从这些里选一个：__DOMAINS__
 评分很严格，大多数文章应落在 0-2 分。只看内容价值，不看篇幅；个人经验可以得高分，但必须能让别人学到东西:
@@ -470,9 +502,9 @@ SCORE_PROMPT = """你是 AI 内容库的严格评审。对每篇 X 长文打分�
 3 个人经验里有可迁移的做法，并说明了原因或适用边界；或观点有自己的论据
 4 有机制解释(为什么这样)，加数据、日志、实验或对比，并给出自己的判断与局限
 5 深度实践或原创研究：有完整的方法、可复现的证据、对机制的洞察，别人读完能直接改变做法
-战略/组织/创业类同样按上面的标准：「机制」指商业或组织机制(为什么这样做有效、适用边界)，有数据、案例、复盘和自己的判断才给 3 分以上；空谈趋势、鸡汤、融资新闻搬运最多 2 分。
+战略/组织/创业/内容增长类同样按上面的标准：「机制」指商业或组织机制(为什么这样做有效、适用边界)，有数据、案例、复盘和自己的判断才给 3 分以上；空谈趋势、鸡汤、融资新闻搬运最多 2 分。
 单次实测、没有解释原理、没有边界说明的，最多 2 分。take 写不出可迁移内容的，不能超过 2 分。
-mkt=true: 主要目的是引流/售卖课程/社群/服务/代币，或软广；教程若信息完整可独立复现则 mkt=false。
+mkt=true: 主要目的是引流/售卖课程/社群/服务/代币，或软广；教程若信息完整可独立复现则 mkt=false。正文完整、只在结尾求关注或带一句作者介绍的不算引流。
 """
 
 
@@ -613,7 +645,7 @@ def _month_calls(today: str) -> int:
 def _calls(res: dict) -> int:
     """已花掉的 GetXAPI 调用：抓取 + 取标题 + 取全文；中途失败也按已跑完的步骤算。"""
     grab, full = res.get("grab") or {}, res.get("full") or {}
-    return (res.get("crawl") or {}).get("calls", 0) + grab.get("ok", 0) + grab.get("drop", 0) \
+    return (res.get("crawl") or {}).get("calls", 0) + (res.get("hot") or {}).get("calls", 0) + grab.get("ok", 0) + grab.get("drop", 0) \
         + full.get("ok", 0) + full.get("short", 0) + full.get("failed", 0)
 
 
@@ -640,7 +672,7 @@ def _check(step: str, r: dict) -> None:
 
 
 def daily(now: datetime | None = None) -> dict:
-    """一轮：从水位线抓到现在 → 超过 STALE_DAYS 还没处理的放弃 → 候选门槛 → 优先级取全文标题 → 去重 → 判相关 → 取全文 → 打分。每天定时跑一次，也可手动刷新（只抓上次到现在）。
+    """一轮：从水位线抓到现在 → 超过 STALE_DAYS 还没处理的放弃 → 按点赞刷新近期热度 → 候选门槛 → 优先级取全文标题 → 去重 → 后来火了的放回重判 → 判相关 → 取全文 → 打分。每天定时跑一次，也可手动刷新（只抓上次到现在）。
     关注名单作者自己发的长文由信息推荐刷新随时登记进库，这里一并过同一条流水线。按已用调用数记账，月累计到 MONTH_STOP_CALLS 停。"""
     init()
     now = now or datetime.now()
@@ -652,9 +684,11 @@ def daily(now: datetime | None = None) -> dict:
     try:
         res["crawl"] = crawl_since(int(now.timestamp()))
         res["stale"] = stale()
+        res["hot"] = hot_sweep(int(now.timestamp()))
         res["gate"] = gate()
         res["grab"] = grab(ids=grab_ids())
         res["dedupe"] = dedupe()
+        res["revive"] = revive()
         res["rel"] = relevance()
         _check("判相关", res["rel"])
         res["full"] = fulltext(per_day=ALL)

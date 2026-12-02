@@ -85,6 +85,8 @@ def _stub_xart(x, monkeypatch, rel):
     monkeypatch.setattr(x, "grab_ids", lambda: [])
     monkeypatch.setattr(x, "grab", lambda **k: {"ok": 10, "drop": 2})
     monkeypatch.setattr(x, "stale", lambda: 0)
+    monkeypatch.setattr(x, "hot_sweep", lambda now: {"calls": 0})
+    monkeypatch.setattr(x, "revive", lambda: {})
     monkeypatch.setattr(x, "dedupe", lambda: {})
     monkeypatch.setattr(x, "relevance", lambda **k: rel)
     monkeypatch.setattr(x, "fulltext", lambda **k: {"ok": 3, "short": 0, "failed": 0})

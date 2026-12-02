@@ -1,4 +1,4 @@
-"""X 长文库全流程（可断点续跑）：python -m scripts.xart_run crawl|gate|titles|rel|full|score|funnel [起 止] [--limit N]"""
+"""X 长文库全流程（可断点续跑）：python -m scripts.xart_run crawl|hot|gate|titles|revive|rel|full|score|funnel [起 止] [--limit N]"""
 import json
 import sys
 
@@ -19,8 +19,8 @@ def main(argv: list[str]) -> None:
         for step in ("gate", "titles", "relevance", "fulltext", "score"):
             print(step, json.dumps(getattr(x, step)(), ensure_ascii=False), flush=True)
     else:
-        fn = {"gate": x.gate, "titles": x.titles, "grab": x.grab, "audit": x.audit, "rel": x.relevance, "full": x.fulltext, "score": x.score, "funnel": x.funnel}[cmd]
-        print(json.dumps(fn(limit=limit) if cmd not in ("gate", "funnel") else fn(), ensure_ascii=False))
+        fn = {"gate": x.gate, "titles": x.titles, "grab": x.grab, "audit": x.audit, "rel": x.relevance, "full": x.fulltext, "score": x.score, "funnel": x.funnel, "hot": x.hot_sweep, "revive": x.revive}[cmd]
+        print(json.dumps(fn(limit=limit) if cmd not in ("gate", "funnel", "hot", "revive") else fn(), ensure_ascii=False))
     print("funnel", json.dumps(x.funnel(), ensure_ascii=False))
 
 

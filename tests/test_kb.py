@@ -86,6 +86,8 @@ def test_xart_daily_runs_once_a_day_and_stops_over_budget(client, monkeypatch):
     monkeypatch.setattr(x, "grab_ids", lambda: [])
     monkeypatch.setattr(x, "grab", lambda **k: {"ok": 10, "drop": 2})
     monkeypatch.setattr(x, "stale", lambda: 0)
+    monkeypatch.setattr(x, "hot_sweep", lambda now: {"calls": 0})
+    monkeypatch.setattr(x, "revive", lambda: {})
     monkeypatch.setattr(x, "dedupe", lambda: {})
     monkeypatch.setattr(x, "relevance", lambda **k: {"todo": 0, "miss": 0, "err": 0})
     monkeypatch.setattr(x, "fulltext", lambda **k: {"ok": 3, "short": 0, "failed": 0})
@@ -94,7 +96,7 @@ def test_xart_daily_runs_once_a_day_and_stops_over_budget(client, monkeypatch):
     assert x.due(now) and not x.due(datetime(2026, 11, 17, 3, 0))
     assert x.daily(now)["calls"] == 415
     assert not x.due(now)
-    db.execute("UPDATE x_art_run SET calls=?", [x.MONTH_STOP_CALLS])
+    db.execute("UPDATE x_art_run SET calls=? WHERE day='2026-11-17'", [x.MONTH_STOP_CALLS])
     assert x.daily(datetime(2026, 11, 18, 5, 0)) == {"stopped": "月调用数到上限"}
 
 

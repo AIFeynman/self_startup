@@ -1,4 +1,4 @@
-// X 长文库：AI 相关 X 长文，按质量分 / 时间 / 观看数 / 作者粉丝排序，可设最低质量；顶部主搜索输入的关键词在库内筛选，没有就一键去 X 上搜（后端见 app/modules/_xart.py）。
+// X 长文库：AI 相关和内容增长类 X 长文，按质量分 / 时间 / 观看数 / 作者粉丝排序，可设最低质量；顶部主搜索输入的关键词在库内筛选，没有就一键去 X 上搜（后端见 app/modules/_xart.py）。
 // 路由：#kb/xart
 const CSS = `
 .xa-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
