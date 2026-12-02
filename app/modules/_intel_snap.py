@@ -23,7 +23,7 @@ MAX_CHARS = 200_000     # 正文上限：changelog 一般最新在前，截前�
 MIN_ADDED = 30          # 新增块不到这么多字符的忽略（改个日期、按钮文案之类）
 BLOCK_MAX = 1500        # 一个候选最多带多少字正文给分类
 FIRST_DAYS = 14         # 首次快照只把最近这么多天的条目当候选
-TIMEOUT = httpx.Timeout(25.0, connect=10.0)
+TIMEOUT = httpx.Timeout(25.0, connect=15.0)
 LLM_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 JINA_READER = "https://r.jina.ai/"
 JINA_TIMEOUT = httpx.Timeout(90.0, connect=15.0)

@@ -295,15 +295,45 @@ def fetch_podcast(pool: list[dict], pause: float = 2.5) -> tuple[list[dict], lis
 
 
 # ---------- 论文：arXiv 按作者名合并查询，作者名精确对上才算 ----------
+def _paper_via_html(c: httpx.Client, chunk: list[dict], since: str, pause: float,
+                    found: dict[str, dict], errs: list[str]) -> None:
+    """export.arxiv.org API 返回 403 时，按作者回退到 arxiv.org/search/ HTML 检索。"""
+    for j, p in enumerate(chunk):
+        if j and pause:
+            time.sleep(min(pause, 1.5))
+        try:
+            r = c.get("https://arxiv.org/search/", headers={"User-Agent": src.BROWSER_UA}, timeout=30, params={
+                "query": p["name"], "searchtype": "author", "order": "-announced_date_first", "size": "25"})
+            r.raise_for_status()
+        except httpx.HTTPError as e:
+            code = getattr(getattr(e, "response", None), "status_code", "")
+            errs.append(f"arXiv {p['name']}: {type(e).__name__} {code}".strip())
+            continue
+        target = p["name"].lower()
+        for e in src.parse_arxiv_html(r.text):
+            if e["date"] and e["date"] < since:
+                continue
+            if target in {a.strip().lower() for a in e["authors"]}:
+                pid = e["id"]
+                hit = found.setdefault(pid, _item(f"arxiv:{pid}", "paper", [], e["title"],
+                                                  f"https://arxiv.org/abs/{pid}", e["date"], e["summary"],
+                                                  authors=e["authors"][:8]))
+                hit["people"] = sorted(set(hit["people"]) | {p["id"]})
+
+
 def fetch_paper(pool: list[dict], pause: float = 3.0) -> tuple[list[dict], list[str]]:
     since = _cutoff("paper")[:10]
     authors = [p for p in pool if p.get("papers") and p["name"]]
     found: dict[str, dict] = {}
     errs = []
+    use_html = False
     with src._client() as c:
         for i, chunk in enumerate(_chunks(authors, ARXIV_CHUNK)):
             if i and pause:
-                time.sleep(pause)
+                time.sleep(min(pause, 1.5) if use_html else pause)
+            if use_html:
+                _paper_via_html(c, chunk, since, pause, found, errs)
+                continue
             q = " OR ".join(f'au:"{p["name"]}"' for p in chunk)
             r = None
             for attempt in range(3):
@@ -315,10 +345,16 @@ def fetch_paper(pool: list[dict], pause: float = 3.0) -> tuple[list[dict], list[
                 except httpx.HTTPError as e:
                     code = getattr(getattr(e, "response", None), "status_code", "")
                     r = None
+                    if code == 403:
+                        use_html = True
+                        break
                     if attempt == 2:
                         errs.append(f"arXiv {chunk[0]['name']}…: {type(e).__name__} {code}".strip())
                     elif pause:
                         time.sleep(pause * 3 * (attempt + 1))
+            if use_html:
+                _paper_via_html(c, chunk, since, pause, found, errs)
+                continue
             if r is None:
                 continue
             for e in feedparser.parse(r.text).entries:
@@ -412,19 +448,63 @@ def fetch_blog(pool: list[dict]) -> tuple[list[dict], list[str]]:
     return out, errs
 
 
-# ---------- B站：经公共 RSSHub 按中文名搜视频（实例常不可用，失败不影响其他渠道；连发会被 429，人与人之间留间隔） ----------
+# ---------- B站：优先直连官方搜索接口（先取 buvid3 cookie），失败再回退公共 RSSHub ----------
+def _bili_search_direct(c: httpx.Client, keyword: str) -> list[dict] | None:
+    """直连 B 站搜索接口按发布时间查视频；成功返回结果列表（可为空），失败返回 None 供调用方回退 RSSHub。"""
+    try:
+        r = c.get("https://api.bilibili.com/x/web-interface/search/type",
+                  params={"search_type": "video", "keyword": keyword, "order": "pubdate"},
+                  headers={"User-Agent": src.BROWSER_UA, "Referer": "https://search.bilibili.com/"}, timeout=15)
+        if r.status_code != 200:
+            return None
+        body = r.json()
+        if body.get("code") != 0:
+            return None
+        return (body.get("data") or {}).get("result") or []
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def fetch_bili(pool: list[dict], bases: list[str] | None = None, pause: float = 3,
                retry_wait: float = 20) -> tuple[list[dict], list[str]]:
     from .feed import cfg
+    use_direct = bases is None
     bases = bases or cfg("rsshub_bases") or src.RSSHUB_BASES
     since = _cutoff("bili")
     found: dict[str, dict] = {}
     errs = []
     zh = [p for p in pool if p.get("zh")]
     with src._client() as c:
+        direct_ok = False
+        if use_direct and zh:
+            try:
+                r0 = c.get("https://www.bilibili.com/", headers={"User-Agent": src.BROWSER_UA}, timeout=15)
+                direct_ok = r0.status_code == 200
+            except Exception:  # noqa: BLE001
+                direct_ok = False
         for n, p in enumerate(zh):
             if n and pause:
-                time.sleep(pause)
+                time.sleep(min(pause, 1.5) if direct_ok else pause)
+            if direct_ok:
+                rows = _bili_search_direct(c, p["zh"])
+                if rows is not None:
+                    for v in rows:
+                        ts = v.get("pubdate")
+                        date = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(int(ts))) if ts else ""
+                        title = src.clean(re.sub(r"</?em[^>]*>", "", v.get("title") or ""), 200)
+                        desc = src.clean(v.get("description") or "")
+                        if (date and date < since) or not mentions(p, f"{title} {desc}"):
+                            continue
+                        bvid = str(v.get("bvid") or "").strip()
+                        link = f"https://www.bilibili.com/video/{bvid}" if bvid else (v.get("arcurl") or "")
+                        if not link:
+                            continue
+                        iid = f"bilibili:{bvid}" if bvid else "bili:" + hashlib.sha1(link.encode()).hexdigest()[:16]
+                        hit = found.setdefault(iid, _item(iid, "bili", [], title, link, date, desc,
+                                                          author=v.get("author") or ""))
+                        hit["people"] = sorted(set(hit["people"]) | {p["id"]})
+                    continue
+                direct_ok = False
             text = None
             for b in bases:
                 url = f"{b.rstrip('/')}/bilibili/vsearch/{quote(p['zh'])}/pubdate"

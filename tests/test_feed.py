@@ -1289,3 +1289,70 @@ def test_provisional_without_official_twin_stays(client):
                  _xiv("arxiv:2611.other", "A Completely Different Paper About Agents", extra={"github_url": ""})])
     assert {r["id"] for r in db.rows("SELECT id FROM feed_items")} == \
         {"arxiv:2611.28298", "arxiv:2611.mistral-large-4", "arxiv:2611.other"}
+
+
+def test_retry_transport_retries_get_timeout_and_not_post(monkeypatch):
+    import pytest
+    monkeypatch.setattr(src.time, "sleep", lambda _: None)
+    calls = {"get": 0, "post": 0}
+
+    def fake_super(self, req):
+        if req.method == "GET":
+            calls["get"] += 1
+            if calls["get"] < 3:
+                raise httpx.ConnectTimeout("timed out")
+            return httpx.Response(200, text="ok")
+        calls["post"] += 1
+        raise httpx.ConnectTimeout("timed out")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", fake_super)
+    t = src._RetryTransport(attempts=3, backoff=0.01)
+    assert t.handle_request(httpx.Request("GET", "https://example.com")).status_code == 200
+    assert calls["get"] == 3
+    with pytest.raises(httpx.ConnectTimeout):
+        t.handle_request(httpx.Request("POST", "https://example.com"))
+    assert calls["post"] == 1
+
+
+def test_arxiv_search_falls_back_to_html_on_403(monkeypatch):
+    today = datetime.now(timezone.utc).strftime("%-d %B, %Y")
+    html_page = f'''<ol>
+    <li class="arxiv-result">
+      <p class="list-title"><a href="https://arxiv.org/abs/2612.02421">arXiv:2612.02421</a></p>
+      <div class="tags"><span class="tag">cs.SE</span><span class="tag">cs.AI</span></div>
+      <p class="title">Green CI Agents</p>
+      <p class="authors"><a href="/a">Alice</a>, <a href="/b">Bob</a></p>
+      <p class="abstract"><span class="abstract-full">Full abstract text.<a href="#">Less</a></span></p>
+      <p class="is-size-7"><span>Submitted</span> {today};</p>
+    </li></ol>'''
+    hosts = []
+
+    def handler(req):
+        hosts.append(req.url.host)
+        if req.url.host == "export.arxiv.org":
+            return httpx.Response(403, text="Forbidden")
+        return httpx.Response(200, text=html_page)
+
+    monkeypatch.setattr(src.time, "sleep", lambda _: None)
+    monkeypatch.setattr(src, "_client", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    items, errs = src.fetch_arxiv_search(["coding agent", "multi-agent"], days=10, per_query=5)
+    assert not errs and [it["id"] for it in items] == ["arxiv:2612.02421"]
+    assert items[0]["summary"] == "Full abstract text."
+    assert hosts == ["export.arxiv.org", "arxiv.org", "arxiv.org"]
+
+
+def test_bilibili_ranking_prefers_direct_api():
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    body = {"code": 0, "data": {"list": [
+        {"bvid": "BV1direct0001", "title": "大模型推理优化", "desc": "详解 KV cache",
+         "pubdate": now_ts, "owner": {"name": "某技术UP"}, "stat": {"view": 12345}}
+    ]}}
+
+    def handler(req):
+        assert req.url.host == "api.bilibili.com"
+        return httpx.Response(200, json=body)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+        items = src.bilibili_ranking(c, "knowledge", ["https://should-not-be-called"], days=21)
+    assert len(items) == 1 and items[0]["id"] == "bilibili:BV1direct0001"
+    assert items[0]["popularity"] == 12345.0 and items[0]["extra"]["channel"] == "某技术UP"

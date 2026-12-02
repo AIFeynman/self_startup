@@ -22,8 +22,9 @@ import httpx
 from .. import usage
 
 UA = "self-startup-feed/0.1 (local learning platform)"
-TIMEOUT = httpx.Timeout(15.0, connect=8.0)
+TIMEOUT = httpx.Timeout(25.0, connect=15.0)
 SUMMARY_MAX = 400
+_RETRY_ERRORS = (httpx.ConnectTimeout, httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError)
 
 BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36"
 # X 搜索结果不在名单里，要求更强的 AI 词（单个 agent / assistant / model 常是体育经纪人、执法人员之类）
@@ -39,8 +40,32 @@ def clean(text, limit: int = SUMMARY_MAX) -> str:
     return t if len(t) <= limit else t[: limit - 1].rstrip() + "…"
 
 
+class _RetryTransport(httpx.HTTPTransport):
+    """对幂等 GET / HEAD 的瞬时连接、SSL 握手、读超时做退避重试，避免代理抖动或并发峰值直接失败。"""
+
+    def __init__(self, attempts: int = 3, backoff: float = 1.5, **kwargs):
+        super().__init__(**kwargs)
+        self._attempts = max(1, attempts)
+        self._backoff = backoff
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        if request.method not in ("GET", "HEAD"):
+            return super().handle_request(request)
+        for i in range(self._attempts):
+            try:
+                return super().handle_request(request)
+            except _RETRY_ERRORS:
+                if i == self._attempts - 1:
+                    raise
+                time.sleep(self._backoff * (i + 1))
+
+
 def _client() -> httpx.Client:
-    return httpx.Client(timeout=TIMEOUT, headers={"User-Agent": UA}, follow_redirects=True)
+    return httpx.Client(timeout=TIMEOUT, headers={"User-Agent": UA}, follow_redirects=True, transport=_RetryTransport())
+
+
+def _browser_client() -> httpx.Client:
+    return httpx.Client(timeout=TIMEOUT, headers={"User-Agent": BROWSER_UA}, follow_redirects=True, transport=_RetryTransport())
 
 
 def _iso(dt: datetime | None) -> str:
@@ -176,24 +201,87 @@ def parse_arxiv_search(text: str, via: str, days: int = 10, now: datetime | None
     return out
 
 
+def parse_arxiv_html(page: str) -> list[dict]:
+    """解析 https://arxiv.org/search/ 的 HTML 结果页（export.arxiv.org API 403 时的回退）。"""
+    out = []
+    for block in re.findall(r'<li class="arxiv-result">(.*?)</li>', page, re.S):
+        m = re.search(r"arxiv\.org/abs/([^\"'?\s]+)", block)
+        if not m:
+            continue
+        pid = re.sub(r"v\d+$", "", m.group(1))
+        tm = re.search(r'<p class="title[^"]*">(.*?)</p>', block, re.S)
+        title = clean(tm.group(1), 200) if tm else ""
+        if not title:
+            continue
+        cats = [c.strip() for c in re.findall(r'<span class="tag[^"]*"[^>]*>([^<]+)</span>', block) if c.strip()]
+        am = re.search(r'<p class="authors">(.*?)</p>', block, re.S)
+        authors = [clean(a, 100) for a in re.findall(r"<a[^>]*>(.*?)</a>", am.group(1), re.S)] if am else []
+        sm = re.search(r'<span class="abstract-full[^"]*"[^>]*>(.*?)</span>', block, re.S) or \
+            re.search(r'<span class="abstract-short[^"]*"[^>]*>(.*?)</span>', block, re.S)
+        summary = clean(re.sub(r"<a\b[^>]*>.*?</a>", "", sm.group(1), flags=re.S)) if sm else ""
+        dm = re.search(r"Submitted</span>\s*(\d{1,2}\s+[A-Za-z]+,?\s+\d{4})", block)
+        date = ""
+        if dm:
+            try:
+                date = datetime.strptime(dm.group(1).replace(",", ""), "%d %B %Y").strftime("%Y-%m-%d")
+            except ValueError:
+                date = ""
+        out.append({"id": pid, "title": title, "summary": summary, "date": date, "authors": authors, "cats": cats})
+    return out
+
+
+def _arxiv_html_query(c: httpx.Client, q: str, days: int, per_query: int) -> list[dict]:
+    r = c.get("https://arxiv.org/search/", headers={"User-Agent": BROWSER_UA}, params={
+        "query": f'"{q}"', "searchtype": "all", "source": "header", "order": "-announced_date_first", "size": "25"})
+    r.raise_for_status()
+    cutoff = _iso(_days_ago(days))[:10]
+    cat_set = set(ARXIV_CATS)
+    out = []
+    for e in parse_arxiv_html(r.text):
+        if (e["date"] and e["date"] < cutoff) or (e["cats"] and not (set(e["cats"]) & cat_set)):
+            continue
+        pid = e["id"]
+        out.append({"id": f"arxiv:{pid}", "source": "arxiv", "type": "paper", "title": e["title"],
+                    "summary": e["summary"], "url": f"https://arxiv.org/abs/{pid}", "date": e["date"], "popularity": 0.0,
+                    "extra": {"via": q, "query": q}})
+        if len(out) >= per_query:
+            break
+    return out
+
+
 def fetch_arxiv_search(queries: list[str], days: int = 10, per_query: int = 8) -> tuple[list[dict], list[str]]:
-    """按搜索词查 arXiv 最近发的论文（HF / AlphaXiv 只给当天热榜，冷门方向的论文要靠搜）。接口要求两次请求间隔 3 秒。"""
+    """按搜索词查 arXiv 最近发的论文（HF / AlphaXiv 只给当天热榜，冷门方向的论文要靠搜）。
+    优先用 export.arxiv.org API（间隔 3 秒）；遇到 403（出口 IP 被限）时自动回退到 arxiv.org/search/ HTML。"""
     cats = " OR ".join(f"cat:{c}" for c in ARXIV_CATS)
     out: dict[str, dict] = {}
     errs: list[str] = []
+    use_html = False
     with _client() as c:
         for i, q in enumerate(queries):
             if i:
-                time.sleep(3)
+                time.sleep(1.5 if use_html else 3)
+            if not use_html:
+                try:
+                    r = c.get("https://export.arxiv.org/api/query", params={
+                        "search_query": f'all:"{q}" AND ({cats})', "sortBy": "submittedDate", "sortOrder": "descending", "max_results": per_query})
+                    r.raise_for_status()
+                    for it in parse_arxiv_search(r.text, q, days):
+                        out.setdefault(it["id"], it)
+                    continue
+                except httpx.HTTPStatusError as e:
+                    if e.response.status_code == 403:
+                        use_html = True
+                    else:
+                        errs.append(f"arxiv {q}: {type(e).__name__} {e.response.status_code}")
+                        continue
+                except httpx.HTTPError as e:
+                    errs.append(f"arxiv {q}: {type(e).__name__}")
+                    continue
             try:
-                r = c.get("https://export.arxiv.org/api/query", params={
-                    "search_query": f'all:"{q}" AND ({cats})', "sortBy": "submittedDate", "sortOrder": "descending", "max_results": per_query})
-                r.raise_for_status()
+                for it in _arxiv_html_query(c, q, days, per_query):
+                    out.setdefault(it["id"], it)
             except httpx.HTTPError as e:
                 errs.append(f"arxiv {q}: {type(e).__name__}")
-                continue
-            for it in parse_arxiv_search(r.text, q, days):
-                out.setdefault(it["id"], it)
     return list(out.values()), errs
 
 
@@ -1006,13 +1094,13 @@ def fetch_sites(sites: list[dict], known_urls: set[str] | frozenset = frozenset(
 
     def run(site):
         try:
-            with httpx.Client(timeout=TIMEOUT, headers={"User-Agent": BROWSER_UA}, follow_redirects=True) as c:
+            with _browser_client() as c:
                 return one(c, site), None
         except Exception as e:  # noqa: BLE001
             return [], f"{site.get('name')}: {type(e).__name__}: {str(e)[:120]}"
 
     items, errors = [], []
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         for got, err in ex.map(run, sites):
             items += got
             if err:
@@ -1076,7 +1164,7 @@ def fetch_xiaoyuzhou(urls: list[str], days: int = 30, per_feed: int = 5,
         return [], f"{u}: 直连失败（{why}），RSSHub 也没取到"
 
     items, errors = [], []
-    with httpx.Client(timeout=TIMEOUT, headers={"User-Agent": BROWSER_UA}, follow_redirects=True) as c, \
+    with _browser_client() as c, \
             ThreadPoolExecutor(max_workers=4) as ex:
         for got, err in ex.map(lambda u: one(c, u), urls):
             items += got
@@ -1187,6 +1275,7 @@ TECH_TOPIC_RE = re.compile(
 def tech_topic(it: dict) -> bool:
     return bool(TECH_TOPIC_RE.search(f"{it.get('title', '')} {(it.get('summary') or '')[:600]}"))
 BILI_BOARDS = {"knowledge": "知识区", "tech": "科技区"}
+BILI_BOARD_RIDS = {"knowledge": 36, "tech": 188}
 
 
 def youtube_trending(c: httpx.Client, key: str, categories=("28", "27"), region: str = "US", per_cat: int = 25,
@@ -1220,9 +1309,50 @@ def _bili_fix(it: dict, **extra) -> dict:
     return it
 
 
+def _bilibili_ranking_direct(c: httpx.Client, board: str, name: str, days: int, limit: int) -> list[dict]:
+    """直连 B 站分区排行榜官方接口（无需登录），避免公共 RSSHub 实例不可用。"""
+    rid = BILI_BOARD_RIDS.get(board)
+    if not rid:
+        return []
+    try:
+        r = c.get("https://api.bilibili.com/x/web-interface/ranking/v2",
+                  params={"rid": rid, "type": "all"},
+                  headers={"User-Agent": BROWSER_UA, "Referer": "https://www.bilibili.com/"}, timeout=15)
+        if r.status_code != 200:
+            return []
+        body = r.json()
+        if body.get("code") != 0:
+            return []
+        rows = (body.get("data") or {}).get("list") or []
+    except Exception:  # noqa: BLE001
+        return []
+    cutoff = _iso(_days_ago(days)) if days else ""
+    out = []
+    for n, v in enumerate(rows, 1):
+        bvid = str(v.get("bvid") or "").strip()
+        title = clean(v.get("title") or "", 200)
+        if not bvid or not title:
+            continue
+        ts = v.get("pubdate")
+        date = _iso(datetime.fromtimestamp(int(ts), timezone.utc)) if ts else ""
+        if cutoff and date and date < cutoff:
+            continue
+        out.append({
+            "id": f"bilibili:{bvid}", "source": "bilibili", "type": "video", "title": title,
+            "summary": clean(v.get("desc") or ""), "url": f"https://www.bilibili.com/video/{bvid}",
+            "date": date, "popularity": float((v.get("stat") or {}).get("view") or 0),
+            "extra": {"channel": (v.get("owner") or {}).get("name") or "", "via": "ranking", "board": name, "rank": n},
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
 def bilibili_ranking(c: httpx.Client, board: str, bases: list[str], days: int = 21, limit: int = 30) -> list[dict]:
-    """B 站分区排行榜（经 RSSHub /bilibili/ranking/:分区）。条目顺序就是名次。"""
+    """B 站分区排行榜：优先直连官方接口，失败再经 RSSHub (/bilibili/ranking/:分区)。条目顺序就是名次。"""
     name = f"B 站{BILI_BOARDS.get(board, board)}排行"
+    if direct := _bilibili_ranking_direct(c, board, name, days, limit):
+        return direct
     for base in bases:
         try:
             r = c.get(f"{base.rstrip('/')}/bilibili/ranking/{board}", timeout=15)
@@ -1353,7 +1483,7 @@ def fetch_videos(channels: list[str], queries: list[str] = (), bilibili: list[st
         return [], f"B 站 uid {uid}: RSSHub 各实例都没取到"
 
     items, errors = [], []
-    with _client() as c, ThreadPoolExecutor(max_workers=6) as ex:
+    with _client() as c, ThreadPoolExecutor(max_workers=4) as ex:
         for got, err in list(ex.map(lambda x: chan(c, x), channels)) + list(ex.map(lambda x: bili(c, x), bilibili)):
             items += got
             if err:
@@ -1389,7 +1519,7 @@ def resolve_youtube_channel(text: str) -> tuple[str, str]:
         h = re.sub(r"^(?:https?://)?(?:www\.|m\.)?youtube\.com/", "", t).strip("/")
         h = h if h.startswith(("@", "c/", "user/")) else "@" + h.lstrip("@")
         url = f"https://www.youtube.com/{h}"
-    with httpx.Client(timeout=TIMEOUT, headers={"User-Agent": BROWSER_UA}, follow_redirects=True) as c:
+    with _browser_client() as c:
         r = c.get(url)
         r.raise_for_status()
         if "feeds/videos.xml" in url:

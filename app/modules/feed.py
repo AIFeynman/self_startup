@@ -653,7 +653,7 @@ def refresh_sync(only: list[str] | None = None, gists: bool | None = None) -> di
             log.warning("feed source %s failed: %s", name, e)
             return name, {"count": 0, "errors": [f"{type(e).__name__}: {str(e)[:200]}"]}
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         for name, res in ex.map(run, names):
             results[name] = res
     if {"hf", "alphaxiv"} & set(names):

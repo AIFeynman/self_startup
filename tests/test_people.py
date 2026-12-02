@@ -114,6 +114,34 @@ def test_fetch_paper_matches_exact_author(monkeypatch):
     assert not errs and [i["id"] for i in items] == ["arxiv:2611.00001"] and items[0]["people"] == ["neel"]
 
 
+def test_fetch_paper_falls_back_to_html_on_403(monkeypatch):
+    today = datetime.now(timezone.utc).strftime("%-d %B, %Y")
+    html_page = f'''<ol>
+      <li class="arxiv-result">
+        <p class="list-title"><a href="https://arxiv.org/abs/2612.00001">arXiv:2612.00001</a></p>
+        <p class="title">Exact Author Paper</p>
+        <p class="authors"><a href="/a">Neel Nanda</a></p>
+        <p class="abstract"><span class="abstract-full">Summary.<a href="#">Less</a></span></p>
+        <p class="is-size-7"><span>Submitted</span> {today};</p>
+      </li>
+      <li class="arxiv-result">
+        <p class="list-title"><a href="https://arxiv.org/abs/2612.00002">arXiv:2612.00002</a></p>
+        <p class="title">Wrong Author Paper</p>
+        <p class="authors"><a href="/b">Neel Nandakumar</a></p>
+        <p class="abstract"><span class="abstract-full">Summary.<a href="#">Less</a></span></p>
+        <p class="is-size-7"><span>Submitted</span> {today};</p>
+      </li></ol>'''
+
+    def handler(req):
+        if req.url.host == "export.arxiv.org":
+            return httpx.Response(403, text="Forbidden")
+        return httpx.Response(200, text=html_page)
+
+    _mock(monkeypatch, handler)
+    items, errs = P.fetch_paper([_person("neel")], pause=0)
+    assert not errs and [i["id"] for i in items] == ["arxiv:2612.00001"] and items[0]["people"] == ["neel"]
+
+
 def test_news_items_keep_titles_naming_the_person_within_window():
     pub = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
     old = (datetime.now(timezone.utc) - timedelta(days=9)).strftime("%a, %d %b %Y %H:%M:%S GMT")
@@ -144,6 +172,24 @@ def test_bili_waits_and_retries_when_rsshub_rate_limits(monkeypatch):
     items, errs = P.fetch_bili([_person("ng"), _person("feifei")], bases=["https://hub.a"], pause=2, retry_wait=9)
     assert not errs and [i["id"] for i in items] == ["bilibili:BV1aa411c7mD"]
     assert hits == ["hub.a"] * 3 and slept == [9, 2]
+
+
+def test_bili_prefers_direct_search_api(monkeypatch):
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+
+    def handler(req):
+        if req.url.host == "www.bilibili.com":
+            return httpx.Response(200, text="ok")
+        if req.url.host == "api.bilibili.com":
+            return httpx.Response(200, json={"code": 0, "data": {"result": [
+                {"bvid": "BV1dir000001", "title": '<em class="keyword">吴恩达</em>谈 Agent',
+                 "description": "深度访谈", "author": "某UP", "pubdate": now_ts}
+            ]}})
+        raise AssertionError(f"unexpected host {req.url.host}")
+
+    _mock(monkeypatch, handler)
+    items, errs = P.fetch_bili([_person("ng")], pause=0)
+    assert not errs and [i["id"] for i in items] == ["bilibili:BV1dir000001"] and items[0]["title"] == "吴恩达谈 Agent"
 
 
 def test_bilingual_people_are_searched_in_both_languages(monkeypatch):
