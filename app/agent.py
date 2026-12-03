@@ -12,6 +12,7 @@ run_stream() 产出统一事件：
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -154,15 +155,57 @@ def _codex_cmd(prompt: str, system: str, session: str, add_dirs: list[str], cwd:
     return cmd + [full]
 
 
-def _agy_cmd(prompt: str, system: str, session: str, add_dirs: list[str], readonly: bool = False, model: str = "") -> list[str]:
-    """Antigravity 没有系统提示参数：新会话把系统提示拼在问题前，续聊只发问题。只读用 plan 模式（命令、写文件都会被拒）。"""
+AGY_PLUGIN = "platform"
+# 只读时拦下会改东西的工具（读文件、搜索、读网页、MCP 留着）；命令和写文件另有权限规则兜底
+AGY_WRITE_TOOLS = ("run_command", "send_command_input", "write_file", "edit_file", "replace_file_content", "multi_replace_file_content",
+                   "sed_file", "notebook_edit", "notebook_execution", "delete_knowledge", "generate_image", "send_message", "schedule",
+                   "manage_task", "manage_inbox", "run_workflow", "invoke_subagent", "define_subagent", "manage_subagents", "browser_subagent",
+                   "open_browser_url", "click_browser_pixel", "execute_browser_javascript", "browser_click_element", "browser_drag_pixel_to_pixel",
+                   "browser_input", "browser_mouse_down", "browser_mouse_up", "browser_move_mouse", "browser_press_key", "browser_refresh_page",
+                   "browser_resize_window", "browser_scroll", "browser_scroll_dom", "browser_select_option")
+AGY_WEB_TOOLS = ("search_web", "read_url_content")
+
+
+def _agy_home(mcp: dict | None, readonly: bool, web: bool) -> str:
+    """agy 不能在命令行临时挂 MCP，也没有关工具的开关，只认工作区插件：每套配置一个固定目录，
+    里面放 .agents/plugins/platform（mcp_config.json 挂服务，hooks.json 用 PreToolUse 钩子拒掉不该用的工具），agy 在这里跑。
+    都不需要时返回空串。agy 会把环境变量传给 MCP 服务，env_vars 不用写。"""
+    deny = {"readonly": AGY_WRITE_TOOLS} if readonly else {}
+    deny |= {"noweb": AGY_WEB_TOOLS} if not web else {}
+    if not mcp and not deny:
+        return ""
+    servers = {k: {f: v for f, v in srv.items() if f != "env_vars"} for k, srv in (mcp or {}).items()}
+    key = json.dumps([servers, sorted(deny)], ensure_ascii=False, sort_keys=True)
+    plugin = DATA_DIR / "agy-home" / hashlib.sha1(key.encode()).hexdigest()[:12] / ".agents" / "plugins" / AGY_PLUGIN
+    plugin.mkdir(parents=True, exist_ok=True)
+    (plugin / "plugin.json").write_text(json.dumps({"name": AGY_PLUGIN, "version": "1.0.0", "description": "本地学习平台给这次调用的 MCP 服务和工具限制"}))
+    if servers:
+        (plugin / "mcp_config.json").write_text(json.dumps({"mcpServers": servers}, ensure_ascii=False))
+    hooks = {}
+    for name, tools in deny.items():
+        why = "这次调用是只读的，不能改文件、跑命令或操作浏览器" if name == "readonly" else "这次调用不允许联网"
+        script = plugin / f"deny_{name}.sh"
+        script.write_text(f"#!/bin/sh\ncat >/dev/null\necho '{json.dumps({'decision': 'deny', 'reason': why}, ensure_ascii=False)}'\n")
+        script.chmod(0o755)
+        hooks[f"platform_{name}"] = {"PreToolUse": [{"matcher": "|".join(tools), "hooks": [{"type": "command", "command": str(script)}]}]}
+    (plugin / "hooks.json").write_text(json.dumps(hooks, ensure_ascii=False))
+    return str(plugin.parents[2])
+
+
+def _agy_cmd(prompt: str, system: str, session: str, add_dirs: list[str], readonly: bool = False, model: str = "",
+             mcp: dict | None = None) -> list[str]:
+    """Antigravity 没有系统提示参数：新会话把系统提示拼在问题前，续聊只发问题。
+    只读不用 plan 模式（那样它会先写计划等人批准，不直接回答）：权限规则拒掉命令和写文件，其余工具由 _agy_home 的钩子拦。
+    mcp：无人值守时 MCP 工具调用默认被拒，按服务放行。要在 _agy_home 的目录里跑。"""
     cfg = settings.get("engines.antigravity", {})
     full = f"{system}\n\n---\n\n{prompt}" if system and not session else prompt
     cmd = [cfg.get("bin", "agy"), "-p", full, "--output-format", "stream-json", "--model", model_for(model, "antigravity")]
     if session:
         cmd += ["--conversation", session]
-    if readonly:
-        cmd += ["--mode", "plan"]
+    perms = {"allow": [f"mcp({AGY_PLUGIN}_{name}/*)" for name in mcp or {}]} if mcp else {}
+    perms |= {"deny": ["command(*)", "write_file(*)"]} if readonly else {}
+    if perms:
+        cmd += ["--settings", json.dumps({"permissions": perms})]
     for d in add_dirs:
         cmd += ["--add-dir", d]
     return cmd
@@ -499,13 +542,15 @@ def run_stream(prompt: str, *, engine: str = "", system: str = "", session: str 
         if not available(eng):
             yield {"type": "error", "text": f"{eng} 不可用，尝试备选" if i + 1 < len(order) else f"{eng} 不可用"}
             continue
+        home = _agy_home(mcp, readonly, True) if eng == "antigravity" else ""
         cmd = _claude_cmd(prompt, system, session, add_dirs, model, readonly, mcp) if eng == "claude" \
             else _codex_cmd(prompt, system, session, add_dirs, cwd, readonly, model, mcp) if eng == "codex" \
-            else _agy_cmd(prompt, system, session, add_dirs, readonly, model)
+            else _agy_cmd(prompt, system, session, [cwd, *add_dirs] if home else add_dirs, readonly, model, mcp)
+        run_cwd = home or cwd
         for attempt in range(TRANSIENT_RETRIES + 1):
             failed = retry = False
             ready = _take_warm(cmd, prompt) if readonly and eng == "claude" and default_cwd and not attempt else None
-            for ev in _run(eng, cmd, cwd, on_proc, ready):
+            for ev in _run(eng, cmd, run_cwd, on_proc, ready):
                 # fatal = 进程退出且没产出任何文本，重跑不会重复已做的工作
                 if ev.get("fatal") and not ev.get("gateway") and attempt < TRANSIENT_RETRIES and _transient(ev["text"]):
                     retry = True
@@ -550,9 +595,9 @@ def complete(system: str, user: str, *, model: str, module: str, web: bool = Fal
     cwd = cwd or _workspace()
     env = _child_env(engine, cwd)
     if engine == "antigravity":
-        # agy 不从 stdin 读问题，只能放参数里；plan 模式下读文件、搜索可用，跑命令和写文件都被拒（web 开关管不到）
-        p = subprocess.run(_agy_cmd(user, system, "", [], readonly=True, model=model), capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL, timeout=timeout, env=env, cwd=cwd)
+        # agy 不从 stdin 读问题，只能放参数里；只读，web=False 时钩子拒掉搜索和读网页
+        p = subprocess.run(_agy_cmd(user, system, "", [cwd], readonly=True, model=model), capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=timeout, env=env, cwd=_agy_home(None, True, web))
         texts, final, used, parse = [], "", usage.empty(), _AgyParser()
         for line in p.stdout.splitlines():
             if not line.startswith("{"):

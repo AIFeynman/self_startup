@@ -132,9 +132,9 @@ def test_antigravity_tiers_and_commands(monkeypatch):
     x = agent._agy_cmd("问题", "系统", "", ["/d"], model="light")
     assert x[0] == "agy" and x[x.index("--model") + 1] == "gemini-4-hydrogen-low" and x[x.index("--output-format") + 1] == "stream-json"
     assert "系统" in x[x.index("-p") + 1] and "问题" in x[x.index("-p") + 1] and x[x.index("--add-dir") + 1] == "/d"
-    assert "--mode" not in x
+    assert "--mode" not in x and "--settings" not in x
     ro = agent._agy_cmd("问题", "系统", "c1", [], readonly=True)
-    assert ro[ro.index("--mode") + 1] == "plan" and ro[ro.index("--conversation") + 1] == "c1"
+    assert ro[ro.index("--conversation") + 1] == "c1"
     assert ro[ro.index("-p") + 1] == "问题"                                                    # 续聊不再重复系统提示
 
 
@@ -162,7 +162,8 @@ def test_complete_on_antigravity(client, monkeypatch):
     monkeypatch.setattr(agent.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)) or SimpleNamespace(stdout=AGY_OUT, stderr="", returncode=0))
     assert agent.complete("你是标注器", "标这条", model="light", module="paper") == ("hi", 0.0)
     cmd, kw = calls[0]
-    assert cmd[0] == "agy" and cmd[cmd.index("--mode") + 1] == "plan" and cmd[cmd.index("--model") + 1] == "gemini-4-hydrogen-low"
+    assert cmd[0] == "agy" and cmd[cmd.index("--model") + 1] == "gemini-4-hydrogen-low"
+    assert "write_file(*)" in cmd[cmd.index("--settings") + 1] and kw["cwd"] == agent._agy_home(None, readonly=True, web=False)   # 只读、不联网
     assert "你是标注器" in cmd[cmd.index("-p") + 1] and "标这条" in cmd[cmd.index("-p") + 1]
     r = db.row("SELECT * FROM llm_usage ORDER BY id DESC LIMIT 1")
     assert (r["engine"], r["model"], r["input_tokens"], r["cache_read"]) == ("antigravity", "gemini-4-hydrogen-low", 34739, 30456)
@@ -179,3 +180,34 @@ def test_fallback_order_covers_all_three_engines(monkeypatch):
     monkeypatch.setattr(agent, "available", lambda e: True)
     list(agent.run_stream("hi"))
     assert tried == ["antigravity", "claude", "codex"]
+
+
+def test_antigravity_home_carries_mcp_and_deny_hooks(monkeypatch, tmp_path):
+    use(monkeypatch, "antigravity")
+    monkeypatch.setattr(agent, "DATA_DIR", tmp_path)
+    srv = {"voice_search": {"command": "/py", "args": ["-m", "app.x"], "env": {"PYTHONPATH": "/r"}, "env_vars": ["DEEPSEEK_API_KEY"]}}
+    assert agent._agy_home(None, readonly=False, web=True) == ""                                  # 普通写任务不用插件目录
+    home = agent._agy_home(srv, readonly=True, web=True)
+    assert home == agent._agy_home(srv, readonly=True, web=True) and home != agent._agy_home(srv, readonly=True, web=False)
+    plugin = Path(home) / ".agents/plugins/platform"
+    assert json.loads((plugin / "mcp_config.json").read_text()) == {"mcpServers": {"voice_search": {"command": "/py", "args": ["-m", "app.x"], "env": {"PYTHONPATH": "/r"}}}}
+    hooks = json.loads((plugin / "hooks.json").read_text())
+    matchers = [e["matcher"] for h in hooks.values() for e in h["PreToolUse"]]
+    assert len(matchers) == 1 and "run_command" in matchers[0] and "write_file" in matchers[0] and "search_web" not in matchers[0]
+    noweb = json.loads((Path(agent._agy_home(None, readonly=False, web=False)) / ".agents/plugins/platform/hooks.json").read_text())
+    assert [e["matcher"] for h in noweb.values() for e in h["PreToolUse"]] == ["search_web|read_url_content"]
+
+
+def test_antigravity_readonly_and_mcp_command(monkeypatch, tmp_path):
+    use(monkeypatch, "antigravity")
+    monkeypatch.setattr(agent, "DATA_DIR", tmp_path)
+    srv = {"voice_search": {"command": "/py", "args": []}}
+    x = agent._agy_cmd("p", "", "", [], readonly=True, mcp=srv)
+    perms = json.loads(x[x.index("--settings") + 1])["permissions"]
+    assert perms == {"allow": ["mcp(platform_voice_search/*)"], "deny": ["command(*)", "write_file(*)"]} and "--mode" not in x
+    seen = []
+    monkeypatch.setattr(agent, "_run", lambda eng, cmd, cwd, on_proc=None, proc=None: seen.append((cmd, cwd)) or iter([]))
+    monkeypatch.setattr(agent, "available", lambda e: True)
+    list(agent.run_stream("hi", readonly=True, mcp=srv, cwd="/work", fallback=False))
+    cmd, cwd = seen[0]
+    assert cwd == agent._agy_home(srv, readonly=True, web=True) and cmd[cmd.index("--add-dir") + 1] == "/work"   # 在插件目录里跑，原目录照样能读

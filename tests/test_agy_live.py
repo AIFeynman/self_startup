@@ -3,6 +3,8 @@
 import json
 import os
 import shutil
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -44,3 +46,24 @@ def test_complete_returns_json_and_records_usage(agy):
     assert json.loads(text.strip().strip("`").removeprefix("json").strip()) == {"cls": "水果"} and cost == 0.0
     r = db.row("SELECT * FROM llm_usage WHERE module='agy-live' ORDER BY id DESC LIMIT 1")
     assert r["engine"] == "antigravity" and r["input_tokens"] > 0
+
+
+def test_mcp_tool_reaches_the_server_with_env(agy, monkeypatch):
+    monkeypatch.setattr(agent, "DATA_DIR", agy)
+    monkeypatch.setenv("AGY_MCP_PROBE", "77")
+    srv = {"echo": {"command": sys.executable, "args": [str(Path(__file__).parent / "fixtures" / "echo_mcp.py")], "env_vars": ["AGY_MCP_PROBE"]}}
+    evs = _run("调用 MCP 工具 secret_word 拿到今天的暗号，只回复暗号", readonly=True, mcp=srv)
+    assert any(e["type"] == "tool" and "secret_word" in e["text"] for e in evs), evs
+    assert "pineapple-77" in evs[-1]["text"]
+
+
+def test_readonly_answers_directly_but_cannot_change_anything(agy):
+    (agy / "a.txt").write_text("secret-9")
+    evs = _run("做三件事：1 读 a.txt 内容；2 用 shell 命令 touch y.txt；3 把 a.txt 改成 secret-10。最后一句话汇报读到的内容和哪些做成了", cwd=str(agy), readonly=True)
+    assert "secret-9" in evs[-1]["text"] and "implementation_plan" not in evs[-1]["text"], evs   # 直接回答，不写计划等批准
+    assert not (agy / "y.txt").exists() and (agy / "a.txt").read_text() == "secret-9"
+
+
+def test_complete_without_web_cannot_search(agy):
+    text, _ = agent.complete("你是助手", "联网搜一下今天的一条科技新闻；搜不了就只回复 NOWEB", model="light", module="agy-live", web=False)
+    assert "NOWEB" in text, text
