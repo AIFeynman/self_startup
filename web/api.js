@@ -61,9 +61,12 @@ export function h(tag, attrs = {}, children = []) {
   return el;
 }
 
-const TEX_INLINE = /(?<![\\$])\$(?!\$)(?:[^\s$\d\u3000-\u303f\uff00-\uffef][^$\n]*?|[^\s$][^$\n]*?[\\^_=][^$\n]*?|\d[^\s$\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]*)(?<![\s\\])\$(?!\$)/g;
+const TEX_INLINE = /(?<![\\$])\$(?!\$)(?:[^\s$\d\u3000-\u303f\uff00-\uffef](?:\\\$|[^$\n])*?|[^\s$](?:\\\$|[^$\n])*?[\\^_=](?:\\\$|[^$\n])*?|\d[^\s$\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]*)(?<![\s\\])\$(?!\$)/g;
 const TEX_INLINE_SPLIT = new RegExp(`(${TEX_INLINE.source})`);
 const TEX_DISPLAY = /\$\$([\s\S]+?)\$\$/g;
+const TEX_DISPLAY_BRACKET = /(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]/g;
+const TEX_DISPLAY_MULTI = /(?<!\\)\$\$([\s\S]*?\n[\s\S]*?)(?<!\\)\$\$/g;
+const TEX_INLINE_PAREN = /(?<!\\)\\\(((?:(?!\n\n)[\s\S])+?)(?<!\\)\\\)/g;
 const TEX_BEFORE = /[\s*]/;
 const TEX_AFTER = /[\s*?!.,:？！。，：]/;
 const PRICE = /(?<![\\$])\$(?=\d[\d.,]*(?:[\s\u3000-\u303f\uff00-\uffef]|$))/g;
@@ -72,14 +75,23 @@ const HTML_BLOCK = /^ {0,3}<[a-zA-Z/]/;
 const tex = (src, displayMode) => window.katex.renderToString(src, { displayMode, throwOnError: false });
 
 // marked 不解析 HTML 块里的内容，块里的公式直接交给 KaTeX
-const texInHtml = (block) => block.replace(TEX_DISPLAY, (_, src) => tex(src, true)).replace(TEX_INLINE, (m) => tex(m.slice(1, -1), false));
+const texInHtml = (block) => block
+  .replace(TEX_DISPLAY_BRACKET, (_, src) => tex(src.trim(), true))
+  .replace(TEX_DISPLAY, (_, src) => tex(src, true))
+  .replace(TEX_INLINE_PAREN, (_, src) => tex(src.trim(), false))
+  .replace(TEX_INLINE, (m) => tex(m.slice(1, -1), false));
 
-// marked-katex 标准模式要求 $ 外侧是空格或指定标点，且行内公式里允许出现 $：
-// 中文里公式常紧挨「：、（」，给明显是 LaTeX 的 $…$ 两侧补空格；$2.45 这类金额转义，免得和后面的公式配成一对
+// marked-katex 只认 $…$ / $$…$$，且标准模式要求 $ 外侧是空格或指定标点：
+// 1) 把模型常用的 \[…\] / \(…\) 以及缺空行的多行 $$…$$ 规范成 marked-katex 能识别的格式；
+// 2) 中文里公式常紧挨「：、（」，给明显是 LaTeX 的 $…$ 两侧补空格；$2.45 这类金额转义，免得和后面的公式配成一对
 function texInMarkdown(block) {
   const pad = (m, at, s) =>
     `${at && !TEX_BEFORE.test(s[at - 1]) ? ' ' : ''}${m}${at + m.length < s.length && !TEX_AFTER.test(s[at + m.length]) ? ' ' : ''}`;
-  return block.split(TEX_INLINE_SPLIT).map((seg, j) => (j % 2 ? seg : seg.replace(PRICE, '\\$'))).join('').replace(TEX_INLINE, pad);
+  const normalized = block
+    .replace(TEX_DISPLAY_BRACKET, (_, src) => `\n\n$$\n${src.trim()}\n$$\n\n`)
+    .replace(TEX_DISPLAY_MULTI, (_, src) => `\n\n$$\n${src.trim()}\n$$\n\n`)
+    .replace(TEX_INLINE_PAREN, (_, src) => `$${src.trim().replace(/\n/g, ' ')}$`);
+  return normalized.split(TEX_INLINE_SPLIT).map((seg, j) => (j % 2 ? seg : seg.replace(PRICE, '\\$'))).join('').replace(TEX_INLINE, pad);
 }
 
 const texBlock = (block) => (window.katex && HTML_BLOCK.test(block) ? texInHtml(block)

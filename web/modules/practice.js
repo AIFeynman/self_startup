@@ -88,8 +88,11 @@ const CSS = `
 .pr-out pre.stderr { color: var(--muted); }
 .pr-out img { max-width: 100%; }
 .pr-ask { border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 8px 8px 0; padding: 8px 12px; margin: 10px 0; font-size: 14.5px; display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
-.pr-ask b { color: var(--accent); }
-.pr-ask span { flex: 1; min-width: 200px; }
+.pr-ask > b { color: var(--accent); }
+.pr-ask > .pr-ask-body { flex: 1; min-width: 200px; }
+.pr-ask > .pr-ask-body .md { font-size: inherit; line-height: 1.65; }
+.pr-ask > .pr-ask-body .md > :first-child { margin-top: 0; }
+.pr-ask > .pr-ask-body .md > :last-child { margin-bottom: 0; }
 .vz { margin: 8px 0; } .vz > .t { font-weight: 600; font-size: 13px; margin: 0 0 4px; }
 .vz-kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; font-size: 13.5px; } .vz-kv dt { color: var(--muted); } .vz-kv dd { margin: 0; font-variant-numeric: tabular-nums; }
 .vz-tb { overflow-x: auto; } .vz-tb table { border-collapse: collapse; font-size: 12.5px; min-width: 100%; }
@@ -753,7 +756,7 @@ async function lessonPage(el, ctx, cid, lid) {
     let wrap = null;
     for (const p of s.parts) {
       if (p.type === 'md') body.append(enhanceMd(md(p.text)));
-      else if (p.type === 'ask') body.append(h('div.pr-ask', {}, [h('b', {}, '思考'), h('span', {}, p.text),
+      else if (p.type === 'ask') body.append(h('div.pr-ask', {}, [h('b', {}, '思考'), h('div.pr-ask-body', {}, md(p.text)),
         h('button.sm.ghost', { onclick: () => wrap._ask(`思考题：${p.text}\n我的想法：`) }, '和 Claude 对答案')]));
       else {
         const extraBtns = [];
