@@ -64,8 +64,8 @@ export function h(tag, attrs = {}, children = []) {
 const TEX_INLINE = /(?<![\\$])\$(?!\$)(?:[^\s$\d\u3000-\u303f\uff00-\uffef](?:\\\$|[^$\n])*?|[^\s$](?:\\\$|[^$\n])*?[\\^_=](?:\\\$|[^$\n])*?|\d[^\s$\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]*)(?<![\s\\])\$(?!\$)/g;
 const TEX_INLINE_SPLIT = new RegExp(`(${TEX_INLINE.source})`);
 const TEX_DISPLAY = /\$\$([\s\S]+?)\$\$/g;
-const TEX_DISPLAY_BRACKET = /(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]/g;
-const TEX_DISPLAY_MULTI = /(?<!\\)\$\$([\s\S]*?\n[\s\S]*?)(?<!\\)\$\$/g;
+const TEX_DISPLAY_BRACKET = /(^[ \t]*)?(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]/gm;
+const TEX_DISPLAY_ANY = /(^[ \t]*)?(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$/gm;
 const TEX_INLINE_PAREN = /(?<!\\)\\\(((?:(?!\n\n)[\s\S])+?)(?<!\\)\\\)/g;
 const TEX_BEFORE = /[\s*]/;
 const TEX_AFTER = /[\s*?!.,:？！。，：]/;
@@ -76,20 +76,23 @@ const tex = (src, displayMode) => window.katex.renderToString(src, { displayMode
 
 // marked 不解析 HTML 块里的内容，块里的公式直接交给 KaTeX
 const texInHtml = (block) => block
-  .replace(TEX_DISPLAY_BRACKET, (_, src) => tex(src.trim(), true))
+  .replace(TEX_DISPLAY_BRACKET, (_, __, src) => tex(src.trim(), true))
   .replace(TEX_DISPLAY, (_, src) => tex(src, true))
   .replace(TEX_INLINE_PAREN, (_, src) => tex(src.trim(), false))
   .replace(TEX_INLINE, (m) => tex(m.slice(1, -1), false));
 
-// marked-katex 只认 $…$ / $$…$$，且标准模式要求 $ 外侧是空格或指定标点：
-// 1) 把模型常用的 \[…\] / \(…\) 以及缺空行的多行 $$…$$ 规范成 marked-katex 能识别的格式；
+// marked-katex 只认 $…$ / $$…$$，且标准模式要求 $ 外侧是空格或指定标点、$$…$$ 独立成块：
+// 1) 把模型常用的 \[…\] / \(…\) 以及缺空行的 $$…$$ 规范成 marked-katex 能识别的格式（保留列表缩进）；
 // 2) 中文里公式常紧挨「：、（」，给明显是 LaTeX 的 $…$ 两侧补空格；$2.45 这类金额转义，免得和后面的公式配成一对
+const displayBlock = (_, indent = '', src) =>
+  `\n\n${indent}$$\n${src.trim().split('\n').map((l) => indent + l.trimStart()).join('\n')}\n${indent}$$\n\n`;
+
 function texInMarkdown(block) {
   const pad = (m, at, s) =>
     `${at && !TEX_BEFORE.test(s[at - 1]) ? ' ' : ''}${m}${at + m.length < s.length && !TEX_AFTER.test(s[at + m.length]) ? ' ' : ''}`;
   const normalized = block
-    .replace(TEX_DISPLAY_BRACKET, (_, src) => `\n\n$$\n${src.trim()}\n$$\n\n`)
-    .replace(TEX_DISPLAY_MULTI, (_, src) => `\n\n$$\n${src.trim()}\n$$\n\n`)
+    .replace(TEX_DISPLAY_BRACKET, displayBlock)
+    .replace(TEX_DISPLAY_ANY, displayBlock)
     .replace(TEX_INLINE_PAREN, (_, src) => `$${src.trim().replace(/\n/g, ' ')}$`);
   return normalized.split(TEX_INLINE_SPLIT).map((seg, j) => (j % 2 ? seg : seg.replace(PRICE, '\\$'))).join('').replace(TEX_INLINE, pad);
 }
