@@ -130,6 +130,10 @@ def _models() -> tuple[str, str]:
     return "light", settings.get("absorb.strong_model") or "strong"
 
 
+def _d(x) -> dict:
+    return x if isinstance(x, dict) else {}
+
+
 def _ro() -> sqlite3.Connection:
     return sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
 
@@ -174,13 +178,21 @@ class Run:
                                   "step": STAGES.index(self.stage) + 1 if self.stage in STAGES else 0, "steps": len(STAGES),
                                   "cost": cost, "secs": secs, "fails": fails, "updated": time.time(), **kw})
 
-    def call(self, model: str, system: str, user: str):
+    def call(self, model: str, system: str, user: str, key: str = ""):
+        """返回模型输出的 JSON 对象；给了 key 就返回其中的字典字段，结构不对和解析失败一样重试，3 次都不行返回 None。"""
         for _ in range(3):
             try:
                 text, cost = agent.complete(system, user, model=model, module="absorb", cwd=str(self.dir))
                 with self.lock:
                     self.cost[self.stage] = self.cost.get(self.stage, 0.0) + cost
-                return json.loads(re.search(r"\{.*\}", text.strip(), re.S).group(0))
+                o = json.loads(re.search(r"\{.*\}", text.strip(), re.S).group(0))
+                if not key:
+                    return o
+                v = o.get(key)
+                if isinstance(v, str):
+                    v = json.loads(v)
+                if isinstance(v, dict):
+                    return v
             except Exception:  # noqa: BLE001
                 continue
         with self.lock:
@@ -236,7 +248,7 @@ def shorten(r: Run, rows: list[dict], limit: int = 100) -> None:
     long = [u for u in rows if len(u["claim"]) > limit]
 
     def run(b):
-        res = (r.call(r.light, P_SHORT, "\n".join(f"{k} | {u['claim']}" for k, u in enumerate(b))) or {}).get("r", {})
+        res = r.call(r.light, P_SHORT, "\n".join(f"{k} | {u['claim']}" for k, u in enumerate(b)), key="r") or {}
         for k, u in enumerate(b):
             t = str(res.get(str(k)) or "")
             if 0 < len(t) < len(u["claim"]):
@@ -288,9 +300,10 @@ def s_questions(r: Run) -> dict:
     ids = {q["id"] for q in qs}
 
     def run(b):
-        a = (r.call(r.light, sysm, "\n".join(f"{u['i']}|{u['claim']}（{u['scope']}）" for u in b)) or {}).get("a", {})
+        a = r.call(r.light, sysm, "\n".join(f"{u['i']}|{u['claim']}（{u['scope']}）" for u in b), key="a") or {}
         for u in b:
-            u["qid"] = a.get(str(u["i"])) if a.get(str(u["i"])) in ids else "X"
+            q = a.get(str(u["i"]))
+            u["qid"] = q if isinstance(q, str) and q in ids else "X"
     _pmap(run, [units[i:i + 50] for i in range(0, len(units), 50)], 10)
     return {"Q": qs, "U": units, "quote_bad": bad}
 
@@ -360,8 +373,8 @@ def s_compare(r: Run) -> dict:
         return f"{units[i]['claim']}（{units[i]['scope']}）"
 
     def run(b):
-        res = (r.call(r.light, P_PAIR, "\n".join(f"{k} | A：{line(a)} | B：{line(bb)}" for k, (a, bb, _) in enumerate(b))) or {}).get("r", {})
-        return [{"a": a, "b": bb, "sim": s, "rel": (res.get(str(k)) or {}).get("rel", "不同"), "gain": (res.get(str(k)) or {}).get("gain", "")} for k, (a, bb, s) in enumerate(b)]
+        res = r.call(r.light, P_PAIR, "\n".join(f"{k} | A：{line(a)} | B：{line(bb)}" for k, (a, bb, _) in enumerate(b)), key="r") or {}
+        return [{"a": a, "b": bb, "sim": s, "rel": _d(res.get(str(k))).get("rel", "不同"), "gain": _d(res.get(str(k))).get("gain", "")} for k, (a, bb, s) in enumerate(b)]
     return {"J": [x for o in _pmap(run, [pairs[i:i + 15] for i in range(0, len(pairs), 15)], 10) for x in o]}
 
 
@@ -408,8 +421,8 @@ def s_cards(r: Run) -> dict:
     cpl = list(cp.items())
 
     def run(b):
-        res = (r.call(r.strong, P_CONFLICT, "\n".join(f"{k} | A：{line(x)} | B：{line(y)}" for k, (_, (x, y)) in enumerate(b))) or {}).get("r", {})
-        return [{"a": ca, "b": cb, "ua": x, "ub": y, "point": res[str(k)].get("point", "")} for k, ((ca, cb), (x, y)) in enumerate(b) if (res.get(str(k)) or {}).get("c")]
+        res = r.call(r.strong, P_CONFLICT, "\n".join(f"{k} | A：{line(x)} | B：{line(y)}" for k, (_, (x, y)) in enumerate(b)), key="r") or {}
+        return [{"a": ca, "b": cb, "ua": x, "ub": y, "point": _d(res.get(str(k))).get("point", "")} for k, ((ca, cb), (x, y)) in enumerate(b) if _d(res.get(str(k))).get("c")]
     conf = [x for o in _pmap(run, [cpl[i:i + 12] for i in range(0, len(cpl), 12)], 6) for x in o]
     return {"C": cards, "conf": conf, "conf_candidates": len(cpl)}
 
@@ -457,10 +470,10 @@ def s_evidence(r: Run) -> dict:
             cand += [(n, int(i), float(s[i])) for i in np.argsort(-s)[:4] if s[i] >= SIM_EVID]
         if not cand:
             return cid, []
-        res = (r.call(r.light, P_EVID, f"C：{cards[cid]['claim']}（{cards[cid]['scope']}）\n\n" + "\n".join(f"{m} | {POOL_LABEL[n]} | {pools[n][i]['text'][:350]}" for m, (n, i, _) in enumerate(cand))) or {}).get("r", {})
+        res = r.call(r.light, P_EVID, f"C：{cards[cid]['claim']}（{cards[cid]['scope']}）\n\n" + "\n".join(f"{m} | {POOL_LABEL[n]} | {pools[n][i]['text'][:350]}" for m, (n, i, _) in enumerate(cand)), key="r") or {}
         ev = []
         for m, (n, i, s) in enumerate(cand):
-            v = res.get(str(m)) or {}
+            v = _d(res.get(str(m)))
             if v.get("v") in ("佐证", "反对"):
                 x = pools[n][i]
                 ev.append({"pool": n, "v": v["v"], "why": v.get("why", ""), "sim": s, "title": x.get("title") or x.get("name"), "url": x.get("url", ""), "date": x.get("date", ""),
