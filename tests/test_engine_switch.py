@@ -120,3 +120,69 @@ def test_codex_reconnect_notice_is_not_an_error():
     evs = agent._parse_codex({"type": "error", "message": "Reconnecting... 2/5 (stream disconnected before completion: Connection refused (os error 61))"})
     assert [e["type"] for e in evs] == ["tool"] and "重连" in evs[0]["text"]
     assert agent._parse_codex({"type": "error", "message": "quota exceeded"})[0]["type"] == "error"
+
+
+AGY_OUT = "\n".join(json.dumps(x) for x in [
+    {"event": "init", "conversation_id": "c1", "init": {"model": "gemini-4-hydrogen-low"}},
+    {"event": "step_update", "step_update": {"step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "先"}},
+    {"event": "step_update", "step_update": {"step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "看看"}},
+    {"event": "step_update", "step_update": {"step_index": 2, "state": "ACTIVE", "step_type": "tool", "tool_name": "run_command",
+                                             "tool_info": {"name": "run_command", "parameters": {"CommandLine": "ls"}}}},
+    {"event": "step_update", "step_update": {"step_index": 3, "state": "DONE", "step_type": "agent_response", "text_delta": '{"ok": 1}'}},
+    {"event": "result", "result": {"conversation_id": "c1", "status": "SUCCESS", "response": '{"ok": 1}',
+                                   "usage": {"input_tokens": 100, "output_tokens": 7, "thinking_tokens": 3, "cache_read_tokens": 40}}}])
+
+
+def test_antigravity_tiers_and_commands(monkeypatch):
+    use(monkeypatch, "antigravity")
+    assert [agent.model_for(t) for t in ("light", "standard", "strong")] == ["gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-neon-high"]
+    x = agent._agy_cmd("问题", "系统", "", ["/d"], model="light")
+    assert x[0] == "agy" and x[x.index("--model") + 1] == "gemini-4-hydrogen-low" and x[x.index("--output-format") + 1] == "stream-json"
+    assert "系统" in x[x.index("-p") + 1] and "问题" in x[x.index("-p") + 1] and x[x.index("--add-dir") + 1] == "/d"
+    assert "--mode" not in x
+    ro = agent._agy_cmd("问题", "系统", "c1", [], readonly=True)
+    assert ro[ro.index("--mode") + 1] == "plan" and ro[ro.index("--conversation") + 1] == "c1"
+    assert ro[ro.index("-p") + 1] == "问题"                                                    # 续聊不再重复系统提示
+
+
+def test_antigravity_stream_parses_text_tools_session_and_usage(monkeypatch):
+    use(monkeypatch, "antigravity")
+    proc = SimpleNamespace(stdout=iter(AGY_OUT.splitlines()), stderr=None, returncode=0, wait=lambda: 0)
+    evs = list(agent._read("antigravity", proc, agent._parser("antigravity")))
+    assert evs[0] == {"type": "session", "id": "c1"}
+    assert [e["text"] for e in evs if e["type"] == "text"] == ["先看看", '{"ok": 1}']
+    assert any(e["type"] == "tool" and "ls" in e["text"] for e in evs)
+    done = evs[-1]
+    assert done["type"] == "done" and done["text"] == '{"ok": 1}' and done["engine"] == "antigravity"
+    assert (done["usage"]["input_tokens"], done["usage"]["cache_read"], done["usage"]["output_tokens"]) == (100, 40, 10)
+
+
+def test_antigravity_failed_result_is_an_error():
+    p = agent._parser("antigravity")
+    evs = p({"event": "result", "result": {"status": "ERROR", "error": {"message": "quota"}, "response": ""}})
+    assert evs[0]["type"] == "error" and "quota" in evs[0]["text"]
+
+
+def test_complete_on_antigravity(client, monkeypatch):
+    use(monkeypatch, "antigravity")
+    calls = []
+    monkeypatch.setattr(agent.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)) or SimpleNamespace(stdout=AGY_OUT, stderr="", returncode=0))
+    assert agent.complete("你是标注器", "标这条", model="light", module="paper") == ('{"ok": 1}', 0.0)
+    cmd, kw = calls[0]
+    assert cmd[0] == "agy" and cmd[cmd.index("--mode") + 1] == "plan" and cmd[cmd.index("--model") + 1] == "gemini-4-hydrogen-low"
+    assert "你是标注器" in cmd[cmd.index("-p") + 1] and "标这条" in cmd[cmd.index("-p") + 1]
+    r = db.row("SELECT * FROM llm_usage ORDER BY id DESC LIMIT 1")
+    assert (r["engine"], r["model"], r["input_tokens"], r["cache_read"]) == ("antigravity", "gemini-4-hydrogen-low", 100, 40)
+
+
+def test_fallback_order_covers_all_three_engines(monkeypatch):
+    use(monkeypatch, "antigravity")
+    tried = []
+
+    def fake_run(eng, cmd, cwd, on_proc=None, proc=None):
+        tried.append(eng)
+        yield {"type": "error", "text": "boom", "fatal": True}
+    monkeypatch.setattr(agent, "_run", fake_run)
+    monkeypatch.setattr(agent, "available", lambda e: True)
+    list(agent.run_stream("hi"))
+    assert tried == ["antigravity", "claude", "codex"]

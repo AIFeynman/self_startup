@@ -87,7 +87,7 @@ CREATE TABLE IF NOT EXISTS products (
 """
 
 ANGLES = ["技术原理", "关键玩家与竞品", "用户口碑与体验", "商业模式", "风险与局限", "最新进展", "对我的启发"]
-ENGINES = {"claude": "Claude Code", "codex": "Codex", "grokbot": "GrokBot (X/Twitter)", "muse": "Muse"}
+ENGINES = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "grokbot": "GrokBot (X/Twitter)", "muse": "Muse"}
 PENDING = ("queued", "running", "waiting", "awaiting_login")
 GROK_WAIT_SECONDS = 9 * 60
 DOC_DIR = db.DATA_DIR / "research"
@@ -214,7 +214,7 @@ def _brief(r: dict, engine: str) -> str:
         f"- 今天是 {db.today()}，注意信息时效。",
         "- 用中文输出 markdown：先 3-5 条「要点速览」，再按角度分节，最后「待核实 / 开放问题」和「来源列表」。",
     ]
-    if engine in ("claude", "codex"):
+    if engine in agent.ENGINES:
         lines.append("- 只在最终回复中输出调研报告正文，不要写入或修改任何文件。")
     return "\n".join(lines)
 
@@ -238,7 +238,7 @@ def _launch(r: dict, engine: str) -> int:
     brief = _brief(r, engine)
     res_id = db.insert("research_results", {"research_id": r["id"], "engine": engine, "status": "queued",
                                              "brief": brief, "created_at": db.now()})
-    if engine in ("claude", "codex"):
+    if engine in agent.ENGINES:
         DOC_DIR.mkdir(parents=True, exist_ok=True)
         jid = jobs.submit("research", brief, ref=f"research:{r['id']}:r{res_id}", engine=engine, cwd=str(DOC_DIR))
         db.update("research_results", res_id, {"job_id": jid, "status": "running"})
@@ -534,7 +534,7 @@ def _write_doc(rid: int) -> None:
         db.insert("research_docs", {**data, "research_id": rid, "created_at": r["created_at"]})
 
 
-ENGINE_TAGS = {"claude": "Claude Code", "codex": "Codex", "grokbot": "GrokBot", "muse": "Muse"}
+ENGINE_TAGS = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "grokbot": "GrokBot", "muse": "Muse"}
 
 
 def _write_result_doc(res_id: int) -> None:
@@ -598,7 +598,7 @@ def presets():
 
 
 def _engine_ok(e: str) -> bool:
-    if e in ("claude", "codex"):
+    if e in agent.ENGINES:
         return agent.available(e)
     if e == "grokbot":
         return Path(_grok_script()).exists()

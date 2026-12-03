@@ -21,7 +21,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from .. import db, jobs, settings, tasks
+from .. import agent, db, jobs, settings, tasks
 
 TITLE = "规划"
 ORDER = 5
@@ -62,7 +62,7 @@ CREATE INDEX IF NOT EXISTS idx_plan_drafts_date ON plan_drafts(date);
 router = APIRouter()
 
 LEVELS = ("heavy", "medium", "light", "auto")
-EXECUTORS = ("human", "claude", "codex", "mixed")
+EXECUTORS = ("human", *agent.ENGINES, "mixed")
 KICKOFF_MIN = 5
 REVIEW_MIN = 10
 MAX_WAIT_MIN = 30   # 阻塞后续任务的启动/验收，为避开专注窗最多愿意等多久
@@ -334,7 +334,7 @@ DECOMPOSE_PROMPT = """请把下面每个顶层事项拆解成可执行的子任�
 - 专注时间窗（人重度干预）：{focus}；其余时间放低干预/自动任务。Agent 最大并发：{conc}。
 - human_level：heavy=需要人全程深度思考/决策（设计、写作、难题）；medium=人主导但可被打断；
   light=琐碎、几分钟级、碎片时间可做；auto=可交给 Claude Code/Codex 自动完成，人只需启动+验收。
-- executor：human / claude / codex / mixed。auto 任务的 executor 必须是 claude 或 codex。
+- executor：human / claude / codex / antigravity / mixed。auto 任务的 executor 必须是 claude、codex 或 antigravity。
 - 尽量把能自动化的部分拆成独立 auto 子任务（目标写清楚、可验收），把需要人判断的部分单独拆出。
 - est_minutes 为该子任务本身耗时（auto 为 Agent 运行时长估计），子任务一般 15-120 分钟。
 
@@ -366,7 +366,7 @@ questions 写最多 3 个需要用户拍板的取舍（目标范围、今天做�
 ```json
 {{"basis": ["…"], "questions": [{{"q": "…", "default": "…"}}],
  "items": [{{"task_id": 12, "note": "…", "subtasks": [
-  {{"title": "…", "goal": "完成标准", "human_level": "heavy|medium|light|auto", "executor": "human|claude|codex|mixed",
+  {{"title": "…", "goal": "完成标准", "human_level": "heavy|medium|light|auto", "executor": "human|claude|codex|antigravity|mixed",
     "est_minutes": 30, "parallel_group": "", "depends_on": [], "priority": 2}}
 ]}}]}}
 ```"""
@@ -625,7 +625,7 @@ def extract_json(text: str):
 def _norm_sub(s: dict, parent: dict, date: str) -> dict:
     lvl = s.get("human_level") if s.get("human_level") in LEVELS else "medium"
     ex = s.get("executor") if s.get("executor") in EXECUTORS else ("claude" if lvl == "auto" else "human")
-    if lvl == "auto" and ex not in ("claude", "codex"):
+    if lvl == "auto" and ex not in agent.ENGINES:
         ex = "claude"
     try:
         pr = min(4, max(1, int(s.get("priority") or parent["priority"] or 2)))
@@ -778,7 +778,7 @@ class LaunchIn(BaseModel):
 @router.post("/tasks/{tid}/launch")
 def launch(tid: int, body: LaunchIn | None = None):
     t = tasks.get(tid)
-    engine = (body.engine if body else "") or (t["executor"] if t["executor"] in ("claude", "codex") else "")
+    engine = (body.engine if body else "") or (t["executor"] if t["executor"] in agent.ENGINES else "")
     parent = tasks.get(t["parent_id"]) if t.get("parent_id") else None
     prompt = RUN_PROMPT.format(
         title=t["title"], goal=t["goal"] or "（未写，按标题合理完成）",
@@ -836,7 +836,7 @@ def due_tasks(date: str, now_hm: str) -> list[dict]:
     parents = set(_children_map(ts))
     ran = {r["task_id"] for r in db.rows("SELECT DISTINCT task_id FROM plan_runs")}
     out = [t for t in ts if t["id"] not in parents and t["id"] not in ran and t["status"] == "todo"
-           and t["human_level"] == "auto" and t["executor"] in ("claude", "codex")
+           and t["human_level"] == "auto" and t["executor"] in agent.ENGINES
            and t["start_time"] and t["start_time"] <= now_hm
            and all(byid.get(d, {}).get("status") == "done" for d in t["depends_on"])]
     return sorted(out, key=lambda t: (t["start_time"], t["priority"], t["id"]))

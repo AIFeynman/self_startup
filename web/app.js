@@ -323,9 +323,10 @@ async function renderSettings(wrap) {
   const conc = h('input', { type: 'number', value: s.max_agent_concurrency, min: 1, max: 10 });
   const autoRun = h('input', { type: 'checkbox', checked: s.plan_auto_dispatch !== false });
   const tz = h('input', { value: s.timezone || '', placeholder: `留空 = 按作息自动推断（当前 ${s.timezone_effective || '系统'}）` });
-  const eng = h('select', {}, [['codex', 'Codex（本机登录）'], ['claude', 'Claude Code（本机登录）']].map(([e, label]) => h('option', { value: e, selected: s.engines.default === e }, label)));
+  const eng = h('select', {}, [['codex', 'Codex（本机登录）'], ['claude', 'Claude Code（本机登录）'], ['antigravity', 'Antigravity（本机登录）']].map(([e, label]) => h('option', { value: e, selected: s.engines.default === e }, label)));
+  const ENGINE_NAMES = [['codex', 'Codex'], ['claude', 'Claude'], ['antigravity', 'Antigravity']];
   const TIERS = [['light', '轻（抽取 / 初判）'], ['standard', '标准（分析 / 精讲）'], ['strong', '强（讨论 / 综合）']];
-  const tierInputs = Object.fromEntries(['codex', 'claude'].map((e) => [e, Object.fromEntries(TIERS.map(([t]) => [t, h('input', { value: (s.engines[e].models || {})[t] || '' })]))]));
+  const tierInputs = Object.fromEntries(ENGINE_NAMES.map(([e]) => [e, Object.fromEntries(TIERS.map(([t]) => [t, h('input', { value: ((s.engines[e] || {}).models || {})[t] || '' })]))]));
   const claudeBin = h('input', { value: s.engines.claude.bin || 'claude', placeholder: 'reclaude / claude' });
   const repos = h('textarea', { rows: 3, value: (s.repos || []).join('\n'), placeholder: '每行一个目录：复盘时分析的代码库 / 文档' });
   const { timezone_effective: _tzEff, ...stored } = s;
@@ -333,15 +334,15 @@ async function renderSettings(wrap) {
   const save = async (body) => { await api.put('/api/settings', body); toast('已保存'); route(); };
   wrap.append(ui.pageHead('设置', '全局时间窗、引擎和目录；数据都在本地 data/ 下'),
     h('div.card', {}, [
-      h('div.grid', {}, [field('人重度干预时间窗（专注时间）', focus), field('Agent 并发度', conc), field('本机大模型引擎（另一个做备选）', eng), field('你所在的时区（如 Asia/Shanghai）', tz), field('自动任务到点自动派发', autoRun)]),
-      h('div.grid', {}, [field('Claude 启动命令', claudeBin), ...['codex', 'claude'].flatMap((e) => TIERS.map(([t, label]) => field(`${e === 'codex' ? 'Codex' : 'Claude'} · ${label}`, tierInputs[e][t])))]),
+      h('div.grid', {}, [field('人重度干预时间窗（专注时间）', focus), field('Agent 并发度', conc), field('本机大模型引擎（其余做备选）', eng), field('你所在的时区（如 Asia/Shanghai）', tz), field('自动任务到点自动派发', autoRun)]),
+      h('div.grid', {}, [field('Claude 启动命令', claudeBin), ...ENGINE_NAMES.flatMap(([e, name]) => TIERS.map(([t, label]) => field(`${name} · ${label}`, tierInputs[e][t])))]),
       field('复盘分析目录', repos),
       h('button.primary', { onclick: () => save({
         focus_windows: focus.value.split(',').map((x) => x.trim()).filter(Boolean).map((x) => { const [start, end] = x.split('-'); return { start: start.trim(), end: end.trim() }; }),
         max_agent_concurrency: +conc.value,
         timezone: tz.value.trim(),
         plan_auto_dispatch: autoRun.checked,
-        engines: { default: eng.value, codex: { models: Object.fromEntries(TIERS.map(([t]) => [t, tierInputs.codex[t].value.trim()]).filter(([, v]) => v)) },
+        engines: { default: eng.value, ...Object.fromEntries(ENGINE_NAMES.map(([e]) => [e, { models: Object.fromEntries(TIERS.map(([t]) => [t, tierInputs[e][t].value.trim()]).filter(([, v]) => v)) }])),
           claude: { bin: claudeBin.value.trim() || 'claude', models: Object.fromEntries(TIERS.map(([t]) => [t, tierInputs.claude[t].value.trim()]).filter(([, v]) => v)) } },
         repos: repos.value.split('\n').map((x) => x.trim()).filter(Boolean),
       }) }, [ui.icon('check'), '保存']),

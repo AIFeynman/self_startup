@@ -31,7 +31,7 @@ DEFAULTS: dict = {
     # 起后台任务前看机器：1 分钟负载 / CPU 核数超过它、或可用内存低于它（GB）就继续排队
     "job_guard": {"max_load_per_cpu": 0.9, "min_free_mem_gb": 4},
     "engines": {
-        # 本机大模型用哪个引擎：codex / claude，另一个做备选。代码里只写档位，models 把档位对应到各自的模型；default = 没写档位时用哪档
+        # 本机大模型用哪个引擎：codex / claude / antigravity，其余做备选。代码里只写档位，models 把档位对应到各自的模型；default = 没写档位时用哪档
         "default": "codex",
         "claude": {
             # reclaude = 绑定了本机账号的 Claude Code 启动器（参数与 claude 一致），没有就用 claude
@@ -46,6 +46,9 @@ DEFAULTS: dict = {
         # proxy：只给 Codex 用的代理，如 "http://127.0.0.1:12001"；空 = 直连；代理端口没开时自动直连
         "codex": {"bin": "codex", "sandbox": "workspace-write", "proxy": "",
                   "models": {"light": "gpt-6-luna", "standard": "gpt-6.1-terra", "strong": "gpt-6.2-sol", "default": "strong"}},
+        # Antigravity CLI（agy，本机 Google 登录）；可用模型见 `agy models`
+        "antigravity": {"bin": "agy", "proxy": "",
+                        "models": {"light": "gemini-4-hydrogen-low", "standard": "gemini-4-hydrogen-medium", "strong": "gemini-4-neon-high", "default": "strong"}},
         # 调研引擎：GrokBot 走 codex skill 里的 webhook 脚本；Muse 无 CLI，走「复制 brief → 打开网页版（mode=app 时开桌面 App）→ 粘贴结果」
         # app_data：Grok Bot 桌面版聊天记录目录，回传没到本机时从这里按 request_id 取回答（留空用默认位置）
         "grokbot": {"script": str(Path.home() / ".codex/skills/grokbot-webhook/scripts/grokbot.py"), "app_data": ""},

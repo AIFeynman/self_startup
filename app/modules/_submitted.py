@@ -14,7 +14,7 @@ from .. import db, jobs
 
 ORDER = ["needs", "running", "ready", "done"]
 READ_KIND = {"paper": "论文", "github": "项目", "article": "文章", "video": "视频"}
-ENGINE = {"claude": "Claude", "codex": "Codex", "grokbot": "GrokBot", "muse": "Muse"}
+ENGINE = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity", "grokbot": "GrokBot", "muse": "Muse"}
 _LIVE = ("queued", "running")
 
 

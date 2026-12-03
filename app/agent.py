@@ -1,4 +1,4 @@
-"""调用本地 Agent CLI：Claude Code / Codex，由设置 engines.default 切换，另一个做备选。
+"""调用本地 Agent CLI：Claude Code / Codex / Antigravity（agy），由设置 engines.default 切换，其余做备选。
 模型按档位写（light / standard / strong），每个引擎在 engines.<引擎>.models 里把档位对应到自己的模型。
 
 run_stream() 产出统一事件：
@@ -7,8 +7,8 @@ run_stream() 产出统一事件：
     {"type": "delta", "text": "..."}      还在生成的片段（只读板块才有），随后的 text 是这一段的完整内容
     {"type": "tool", "text": "..."}       工具调用摘要
     {"type": "error", "text": "..."}
-    {"type": "done", "text": 最终文本, "engine": "claude|codex"}
-Claude 启动失败或报错时自动回退到 Codex（仅新会话）；启动器/网络的瞬时故障先重试同一引擎。
+    {"type": "done", "text": 最终文本, "engine": "claude|codex|antigravity"}
+所选引擎启动失败或报错时按 ENGINES 顺序回退到其它引擎（仅新会话）；启动器/网络的瞬时故障先重试同一引擎。
 """
 from __future__ import annotations
 
@@ -70,6 +70,7 @@ def available(engine: str) -> bool:
 
 
 TIERS = ("light", "standard", "strong")
+ENGINES = ("claude", "codex", "antigravity")
 
 
 def default_engine() -> str:
@@ -151,6 +152,61 @@ def _codex_cmd(prompt: str, system: str, session: str, add_dirs: list[str], cwd:
     for d in add_dirs:
         cmd += ["--add-dir", d]
     return cmd + [full]
+
+
+def _agy_cmd(prompt: str, system: str, session: str, add_dirs: list[str], readonly: bool = False, model: str = "") -> list[str]:
+    """Antigravity 没有系统提示参数：新会话把系统提示拼在问题前，续聊只发问题。只读用 plan 模式（命令、写文件都会被拒）。"""
+    cfg = settings.get("engines.antigravity", {})
+    full = f"{system}\n\n---\n\n{prompt}" if system and not session else prompt
+    cmd = [cfg.get("bin", "agy"), "-p", full, "--output-format", "stream-json", "--model", model_for(model, "antigravity")]
+    if session:
+        cmd += ["--conversation", session]
+    if readonly:
+        cmd += ["--mode", "plan"]
+    for d in add_dirs:
+        cmd += ["--add-dir", d]
+    return cmd
+
+
+def _parser(engine: str):
+    return {"claude": _parse_claude, "codex": _parse_codex}.get(engine) or _AgyParser()
+
+
+class _AgyParser:
+    """agy 的 stream-json：init → step_update（agent_response 逐段 text_delta，到 DONE 为止是一段；tool 步骤）→ result。"""
+
+    def __init__(self):
+        self.buf: dict[int, str] = {}
+
+    def __call__(self, obj: dict) -> list[dict]:
+        ev = obj.get("event")
+        if ev == "init":
+            return [{"type": "session", "id": obj.get("conversation_id", "")}]
+        if ev == "step_update":
+            st = obj.get("step_update") or {}
+            if st.get("step_type") == "agent_response":
+                i, piece = st.get("step_index", 0), st.get("text_delta", "")
+                self.buf[i] = self.buf.get(i, "") + piece
+                out = [{"type": "delta", "text": piece}] if piece else []
+                if st.get("state") == "DONE":
+                    text = self.buf.pop(i).strip()
+                    out += [{"type": "text", "text": text}] if text else []
+                return out
+            if st.get("step_type") == "tool" and st.get("state") == "ACTIVE":
+                info = st.get("tool_info") or {}
+                params = info.get("parameters") or {}
+                brief = next((params[k] for k in ("CommandLine", "AbsolutePath", "Path", "Url", "Query", "SearchPath") if params.get(k)), "")
+                return [{"type": "tool", "text": f"{st.get('tool_name')}: {str(brief or json.dumps(params, ensure_ascii=False))[:200]}"}]
+            if st.get("state") == "ERROR" and st.get("step_type") != "tool":
+                return [{"type": "error", "text": json.dumps(st.get("error") or st, ensure_ascii=False)[:1000]}]
+            return []
+        if ev == "result":
+            r = obj.get("result") or {}
+            out = [] if r.get("status") == "SUCCESS" else [{"type": "error", "text": f"Antigravity {r.get('status')}: {json.dumps(r.get('error') or r, ensure_ascii=False)[:1000]}"}]
+            return out + [{"type": "result", "text": (r.get("response") or "").strip(), "session": r.get("conversation_id", ""), "usage": usage.from_agy(r)}]
+        if ev == "error":
+            return [{"type": "error", "text": json.dumps(obj, ensure_ascii=False)[:1000]}]
+        return []
 
 
 def _parse_claude(obj: dict) -> list[dict]:
@@ -337,7 +393,7 @@ def _take_warm(cmd: list[str], prompt: str):
 
 
 def _run(engine: str, cmd: list[str], cwd: str, on_proc=None, proc=None) -> Iterator[dict]:
-    parse = _parse_claude if engine == "claude" else _parse_codex
+    parse = _parser(engine)
     try:
         proc = proc or subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, text=True, bufsize=1,
@@ -438,13 +494,14 @@ def run_stream(prompt: str, *, engine: str = "", system: str = "", session: str 
     add_dirs = [d for d in (add_dirs or []) if d and Path(d).expanduser().exists()]
     order = [engine]
     if fallback and not session:
-        order += [e for e in ("claude", "codex") if e != engine]
+        order += [e for e in ENGINES if e != engine]
     for i, eng in enumerate(order):
         if not available(eng):
             yield {"type": "error", "text": f"{eng} 不可用，尝试备选" if i + 1 < len(order) else f"{eng} 不可用"}
             continue
         cmd = _claude_cmd(prompt, system, session, add_dirs, model, readonly, mcp) if eng == "claude" \
-            else _codex_cmd(prompt, system, session, add_dirs, cwd, readonly, model, mcp)
+            else _codex_cmd(prompt, system, session, add_dirs, cwd, readonly, model, mcp) if eng == "codex" \
+            else _agy_cmd(prompt, system, session, add_dirs, readonly, model)
         for attempt in range(TRANSIENT_RETRIES + 1):
             failed = retry = False
             ready = _take_warm(cmd, prompt) if readonly and eng == "claude" and default_cwd and not attempt else None
@@ -488,10 +545,30 @@ def run_once(prompt: str, *, module: str, **kw) -> dict:
 
 def complete(system: str, user: str, *, model: str, module: str, web: bool = False, timeout: int = 900, cwd: str = "") -> tuple[str, float]:
     """一次性问答，不给工具（web=True 时只开联网搜索）→ (最终回答, 美元)。批量标注、抽取用；引擎跟 engines.default。
-    美元是 Claude CLI 报的等价价（订阅不按次扣费）；Codex 记 0，token 数照记。"""
+    美元是 Claude CLI 报的等价价（订阅不按次扣费）；Codex、Antigravity 记 0，token 数照记。"""
     engine = default_engine()
     cwd = cwd or _workspace()
     env = _child_env(engine, cwd)
+    if engine == "antigravity":
+        # agy 不从 stdin 读问题，只能放参数里；plan 模式下读文件、搜索可用，跑命令和写文件都被拒（web 开关管不到）
+        p = subprocess.run(_agy_cmd(user, system, "", [], readonly=True, model=model), capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=timeout, env=env, cwd=cwd)
+        texts, final, used, parse = [], "", usage.empty(), _AgyParser()
+        for line in p.stdout.splitlines():
+            if not line.startswith("{"):
+                continue
+            for ev in parse(json.loads(line)):
+                if ev["type"] == "text":
+                    texts.append(ev["text"])
+                elif ev["type"] == "result":
+                    final, used = ev["text"], ev["usage"]
+                elif ev["type"] == "error":
+                    raise RuntimeError(f"Antigravity 返回错误：{ev['text'][:300]}")
+        final = final or (texts[-1] if texts else "")
+        if not final:
+            raise RuntimeError(f"Antigravity 调用失败：{(p.stdout + p.stderr)[-300:] or '空输出'}")
+        usage.record(module, {**used, "model": model_for(model, "antigravity")}, engine="antigravity")
+        return final, 0.0
     if engine == "codex":
         cmd = [settings.get("engines.codex.bin", "codex"), "exec", *_codex_common(model, web), "--ephemeral", "-s", "read-only", "-C", cwd, "-"]
         p = subprocess.run(cmd, input=f"{system}\n\n---\n\n{user}", capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd)

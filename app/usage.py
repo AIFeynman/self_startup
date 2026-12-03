@@ -1,4 +1,4 @@
-"""大模型用量记账：Claude CLI（json / stream-json 的 result）、Codex（turn.completed）、DeepSeek（usage）、DeepSeek 搜索、
+"""大模型用量记账：Claude CLI（json / stream-json 的 result）、Codex（turn.completed）、Antigravity（result）、DeepSeek（usage）、DeepSeek 搜索、
 Jev（TypeSafe 判别模型）、百炼实时语音，每次调用一行写进 llm_usage；拿不到 token 的（搜索、Jev 没回 usage 时）也记一行，算调用次数。"""
 from __future__ import annotations
 
@@ -35,6 +35,13 @@ def from_codex(obj: dict) -> dict:
     cached = u.get("cached_input_tokens", 0)
     return {**empty(), "input_tokens": u.get("input_tokens", 0) - cached, "output_tokens": u.get("output_tokens", 0),
             "cache_read": cached}
+
+
+def from_agy(result: dict) -> dict:
+    """Antigravity 的 result.usage：input_tokens 不含缓存命中；思考 token 算进输出。"""
+    u = result.get("usage") or {}
+    return {**empty(), "input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0) + u.get("thinking_tokens", 0),
+            "cache_read": u.get("cache_read_tokens", 0)}
 
 
 def from_deepseek(j: dict) -> dict:

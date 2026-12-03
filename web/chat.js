@@ -78,7 +78,7 @@ function render(sessions) {
   root.innerHTML = '';
   sessSel = h('select', { title: '历史对话', onchange: async (e) => { state.sessionId = e.target.value ? +e.target.value : null; await loadMessages(); } },
     [h('option', { value: '' }, '＋ 新对话'), ...sessions.map((s) => h('option', { value: s.id, selected: s.id === state.sessionId }, (s.title || '对话').slice(0, 18)))]);
-  engineSel = h('select', { title: '引擎' }, [h('option', { value: '' }, '默认引擎'), h('option', { value: 'claude' }, 'Claude Code'), h('option', { value: 'codex' }, 'Codex')]);
+  engineSel = h('select', { title: '引擎' }, [h('option', { value: '' }, '默认引擎'), h('option', { value: 'claude' }, 'Claude Code'), h('option', { value: 'codex' }, 'Codex'), h('option', { value: 'antigravity' }, 'Antigravity')]);
   log = noteZone(h('div.chat-log'), chatSource);
   const talk = state.module === 'talk';
   pictures = talk ? imagePicker({ label: '聊天图片', onChange: () => box?.update() }) : null;

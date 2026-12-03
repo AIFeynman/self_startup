@@ -189,7 +189,7 @@ const CSS = `
 .pl-now::before { content: ''; position: absolute; left: -3px; top: -5px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 `;
 const LEVEL = { heavy: '重度', medium: '中度', light: '轻度', auto: '自动' };
-const EXEC = { human: '人', claude: 'Claude', codex: 'Codex', mixed: '混合' };
+const EXEC = { human: '人', claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', mixed: '混合' };
 const STATUS = { todo: '待办', doing: '进行中', done: '完成', partial: '部分', dropped: '放弃' };
 const KIND = { work: '工作', learning: '学习', life: '生活' };
 const SOURCE_LINES = [
@@ -210,7 +210,7 @@ const PX = 1.8; // 每分钟像素
 const KIND_ALIAS = { 学习: 'learning', learn: 'learning', learning: 'learning', 生活: 'life', life: 'life', 工作: 'work', work: 'work' };
 const AT_ALIAS = { auto: ['human_level', 'auto'], 自动: ['human_level', 'auto'], 重: ['human_level', 'heavy'], heavy: ['human_level', 'heavy'],
   中: ['human_level', 'medium'], medium: ['human_level', 'medium'], 轻: ['human_level', 'light'], light: ['human_level', 'light'],
-  claude: ['executor', 'claude'], codex: ['executor', 'codex'], 人: ['executor', 'human'], human: ['executor', 'human'], mixed: ['executor', 'mixed'] };
+  claude: ['executor', 'claude'], codex: ['executor', 'codex'], antigravity: ['executor', 'antigravity'], agy: ['executor', 'antigravity'], 人: ['executor', 'human'], human: ['executor', 'human'], mixed: ['executor', 'mixed'] };
 
 // 与 app/jobs.py needs_you 同口径：`NEEDS_YOU:` 行、「需要你做」小节下的条目、「- 需要你做：…」
 const NEED_HEAD = /需要你|待你|要你(?:决定|确认|拍板)|人工(?:确认|决策|审批)|NEEDS_YOU/;
@@ -438,7 +438,7 @@ export default {
         watch(r.job_id, `执行「${t.title}」`);
       } catch (e) { toast(e.message, true); }
     };
-    const canRun = (t, leaf) => leaf && (t.human_level === 'auto' || ['claude', 'codex'].includes(t.executor)) && t.status !== 'done';
+    const canRun = (t, leaf) => leaf && (t.human_level === 'auto' || ['claude', 'codex', 'antigravity'].includes(t.executor)) && t.status !== 'done';
     const discuss = () => openChat({ module: 'plan', ref: `plan:${state.date}`, title: ctx.title || '规划',
       prefill: '帮我看看这一天的安排：优先级是否合理？哪些可以交给 Agent 并行？' });
 
