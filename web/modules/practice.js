@@ -354,12 +354,18 @@ function runtimeBar(ctx, kind, cid) {
 
 // ---------- 课程首页 ----------
 
+const ts = (at) => (at ? at.slice(0, 16).replace('T', ' ') : '');
+function courseStatus(h, completedAt, doneN) {
+  if (completedAt) return h('span.tag.ok', { title: '已有总复习，整门课算完成' }, `✓ 已完成 · ${ts(completedAt)}`);
+  return doneN ? h('span.tag.warn', {}, '学习中') : h('span.tag.gray', {}, '未开始');
+}
+
 async function homePage(el, ctx) {
   const { h, api, ui, toast } = ctx;
   const d = await api.get('/api/practice/courses');
   const card = (c) => h('div.pr-card', { onclick: () => { location.hash = `#practice/${c.id}`; } }, [
     h('h3', {}, c.title), h('div.muted', {}, c.summary),
-    h('div.meta', {}, [h('span.tag', {}, c.topic || '实践'), h('span.tag.line', {}, RT_NAME[c.runtime] || c.runtime), h('span', {}, `${c.done}/${c.lessons} 课`),
+    h('div.meta', {}, [courseStatus(h, c.completed_at, c.done), h('span.tag', {}, c.topic || '实践'), h('span.tag.line', {}, RT_NAME[c.runtime] || c.runtime), h('span', {}, `${c.done}/${c.lessons} 课`),
       c.minutes ? h('span', {}, `约 ${c.minutes} 分钟`) : null, c.mine ? h('span.tag.gray', {}, '生成的') : null]),
     c.done ? ui.progress((c.done / c.lessons) * 100) : null,
   ]);
@@ -389,7 +395,7 @@ function buildToc(ctx, c, cid, activeId) {
     : null;
   const tocList = h('div.pr-toc-list', {}, [
     sumLink,
-    ...c.lessons.map((x) => h('a' + (x.id === activeId ? '.on' : '') + (c.done[x.id] ? '.done' : ''), { href: `#practice/${cid}/${x.id}` }, x.title)),
+    ...c.lessons.map((x) => h('a' + (x.id === activeId ? '.on' : '') + (c.done[x.id] ? '.done' : ''), { href: `#practice/${cid}/${x.id}`, title: c.done[x.id] ? `完成于 ${ts(c.done[x.id])}` : '' }, x.title)),
   ]);
   const toc = h('nav.pr-toc', { 'aria-label': '课程目录' }, [
     h('div.hd', {}, [h('span.hd-t', { title: c.title }, c.title), tocBtn]),
@@ -414,12 +420,21 @@ function buildToc(ctx, c, cid, activeId) {
   return { wrapEl, toc, main };
 }
 
-function summaryCard(ctx, cid, initialDoc, { collapsible = true } = {}) {
+function summaryCard(ctx, cid, initialDoc, { collapsible = true, generating = false, onDoc = null } = {}) {
   const { h, api, md, toast } = ctx;
   const box = h('div.card.pr-sum');
   let doc = initialDoc;
   let open = true;
-  let busy = false;
+  let busy = generating;
+  const wait = async () => {
+    while (busy && box.isConnected !== false) {
+      await new Promise((res) => setTimeout(res, 3000));
+      let r;
+      try { r = await api.get('/api/practice/courses/' + enc(cid)); } catch { continue; }
+      if (!r.summary_busy) { busy = false; doc = r.summary_doc; paint(); onDoc?.(r); }
+    }
+  };
+  if (generating) wait();
   const gen = async () => {
     if (busy) return;
     busy = true;
@@ -429,6 +444,7 @@ function summaryCard(ctx, cid, initialDoc, { collapsible = true } = {}) {
       doc = r.summary_doc;
       open = true;
       toast('课程总结已更新');
+      onDoc?.(await api.get('/api/practice/courses/' + enc(cid)));
     } catch (e) {
       toast(e.message, true);
     } finally {
@@ -468,20 +484,21 @@ async function coursePage(el, ctx, cid) {
   const { h, api, ui, md } = ctx;
   const c = await api.get('/api/practice/courses/' + enc(cid));
   const first = c.lessons.find((x) => !c.done[x.id]) || c.lessons[0];
-  const sum = summaryCard(ctx, cid, c.summary_doc, { collapsible: true });
+  const sum = summaryCard(ctx, cid, c.summary_doc, { collapsible: true, generating: c.summary_busy });
+  const doneN = Object.keys(c.done).length;
   el.append(...[
     ui.pageHead(c.title, c.summary, [
       c.summary_doc ? h('button.ghost', { onclick: () => { location.hash = `#practice/${cid}/summary`; } }, '★ 复习总结') : null,
       h('button.primary', { onclick: () => { location.hash = `#practice/${cid}/${first.id}`; } }, c.done[first.id] ? '从头复习' : Object.keys(c.done).length ? '继续' : '开始'),
     ].filter(Boolean)),
-    h('div.row', { style: { gap: '6px', flexWrap: 'wrap', margin: '0 0 12px' } }, [h('span.tag', {}, c.topic), h('span.tag.line', {}, RT_NAME[c.runtime]),
+    h('div.row', { style: { gap: '6px', flexWrap: 'wrap', margin: '0 0 12px' } }, [courseStatus(h, c.completed_at, doneN), h('span.muted', {}, `${doneN}/${c.lessons.length} 节完成`), h('span.tag', {}, c.topic), h('span.tag.line', {}, RT_NAME[c.runtime]),
       c.repo ? h('a', { href: c.repo, target: '_blank', rel: 'noopener' }, c.repo.replace('https://github.com/', '')) : null,
       ...(c.know || []).map((k) => h('span.tag.gray', {}, k))]),
-    c.summary_doc || Object.keys(c.done).length ? sum.el : null,
+    c.summary_doc || c.summary_busy || doneN ? sum.el : null,
     c.lessons.some((x) => x.cloud) ? h('div.card.flat', { style: { marginBottom: '12px' } }, md('代码默认都在**本机 Mac** 上跑（用 Apple GPU）。标了「Colab Pro GPU · 可选」的格子（以及较重的本机格）点击「▶ 运行」或「▶ Colab 跑」会直接通过官方 `google-colab-cli` 自动申请 **Google Colab Pro（L4 / A100）**在页面内无缝运行并实时画曲线，空闲 30 分钟自动释放，训出的权重自动拉回本机。')) : null,
     h('div.card', {}, h('div.list', {}, c.lessons.map((x) => h('a.item', { href: `#practice/${cid}/${x.id}`, style: { display: 'block', textDecoration: 'none', color: 'inherit' } }, [
       h('div.row', {}, [h('span.item-title.grow', {}, (c.done[x.id] ? '✓ ' : '') + x.title), x.cloud ? h('span.tag.line', { title: '含可导出到 Google Colab Pro 运行的重型 GPU 格' }, '含 Colab 可选') : null,
-        h('span.muted', {}, `${x.cells} 格 · ${x.minutes} 分钟`)]),
+        c.done[x.id] ? h('span.tag.ok', {}, `完成于 ${ts(c.done[x.id])}`) : null, h('span.muted', {}, `${x.cells} 格 · ${x.minutes} 分钟`)]),
       x.know.length ? h('div.muted', {}, x.know.join(' · ')) : null])))),
   ].filter(Boolean));
 }
@@ -494,9 +511,15 @@ async function summaryPage(el, ctx, cid) {
   const { wrapEl, main } = buildToc(ctx, c, cid, 'summary');
   el.append(wrapEl);
   const first = c.lessons[0];
+  const status = h('div.row', { style: { gap: '6px', flexWrap: 'wrap', margin: '0 0 12px' } });
+  const paintStatus = (cc) => status.replaceChildren(...[courseStatus(h, cc.completed_at, Object.keys(cc.done).length),
+    h('span.muted', {}, `${Object.keys(cc.done).length}/${cc.lessons.length} 节完成`),
+    cc.completed_at ? null : h('span.muted', {}, '生成总复习后整门课记为完成')].filter(Boolean));
+  paintStatus(c);
   main.append(
     h('h1', { style: { margin: '0 0 10px', fontSize: '24px' } }, `${c.title} · 课程总结与复盘`),
-    summaryCard(ctx, cid, c.summary_doc, { collapsible: false }).el,
+    status,
+    summaryCard(ctx, cid, c.summary_doc, { collapsible: false, generating: c.summary_busy, onDoc: paintStatus }).el,
     h('div.pr-nav', {}, [
       h('button.ghost', { onclick: () => { location.hash = `#practice/${cid}`; } }, '← 课程首页'),
       first ? h('button.primary', { onclick: () => { location.hash = `#practice/${cid}/${first.id}`; } }, `进入第 1 课：${first.title} →`) : h('span'),
@@ -513,7 +536,7 @@ async function lessonPage(el, ctx, cid, lid) {
   const hasColabBar = hasCloud || (GPU_COURSES.has(cid) && L.steps.some((s) => s.parts.some((p) => p.long)));
   const rts = { local: runtimeBar(ctx, 'local', cid), colab: hasColabBar ? runtimeBar(ctx, 'colab', cid) : null };
   const idx = c.lessons.findIndex((x) => x.id === lid);
-  const { wrapEl, toc, main } = buildToc(ctx, c, cid, lid);
+  const { wrapEl, main } = buildToc(ctx, c, cid, lid);
   el.append(wrapEl);
   const cells = [];   // {n, ta, out, st, outputs}
 
@@ -572,7 +595,6 @@ async function lessonPage(el, ctx, cid, lid) {
       setSt(cl, r.status, r.secs, !!r.parallel);
       if (!['queued', 'running'].includes(r.status)) {
         cl.ok = r.status === 'done';
-        if (cl.ok && !c.done[lid] && cells.every((x) => x.ok)) refreshDone();
         return;
       }
       await new Promise((res) => setTimeout(res, r.status === 'running' ? 500 : 1200));
@@ -587,10 +609,6 @@ async function lessonPage(el, ctx, cid, lid) {
       const r = await api.post('/api/practice/run', { course: cid, lesson: lid, cell: cl.n, code: cl.ta.value, kind });
       follow(cl, r.id);
     } catch (e) { setSt(cl, 'failed'); toast(e.message, true); }
-  };
-  const refreshDone = async () => {
-    const cc = await api.get('/api/practice/courses/' + enc(cid));
-    if (cc.done[lid]) { c.done[lid] = cc.done[lid]; toc.querySelectorAll('a').forEach((a) => { if (a.getAttribute('href').endsWith('/' + lid)) a.classList.add('done'); }); toast('这一课完成了，已记进学习进度和复盘'); }
   };
 
   // 一个可编辑、可运行的代码格：课程格和实验格共用
@@ -781,6 +799,16 @@ async function lessonPage(el, ctx, cid, lid) {
 
   const prev = c.lessons[idx - 1], next = c.lessons[idx + 1];
   const go = (hash) => () => { location.hash = hash; };
+  const finish = (hash) => async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      const fresh = !c.done[lid];
+      await api.post(`/api/practice/courses/${enc(cid)}/lessons/${enc(lid)}/done`, {});
+      if (fresh) toast('这一节完成了，已记进学习进度');
+    } catch (err) { toast(err.message, true); }
+    location.hash = hash;
+  };
   main.append(h('div.pr-nav', {}, [prev ? h('button.ghost', { onclick: go(`#practice/${cid}/${prev.id}`) }, '← ' + prev.title) : h('span'),
-    next ? h('button.primary', { onclick: go(`#practice/${cid}/${next.id}`) }, next.title + ' →') : h('button.ghost', { onclick: go(`#practice/${cid}`) }, '回到课程')]));
+    next ? h('button.primary', { onclick: finish(`#practice/${cid}/${next.id}`) }, '下一章：' + next.title + ' →')
+      : h('button.primary', { onclick: finish(`#practice/${cid}/summary`) }, '完成本课，去总复习 →')]));
 }

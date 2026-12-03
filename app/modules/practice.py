@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS practice_kernels (course TEXT, kind TEXT, kernel TEXT
 CREATE TABLE IF NOT EXISTS practice_done (course TEXT, lesson TEXT, at TEXT, PRIMARY KEY (course, lesson));
 CREATE TABLE IF NOT EXISTS practice_lab (id TEXT PRIMARY KEY, course TEXT, lesson TEXT, step INTEGER, title TEXT, code TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS practice_summary (course TEXT PRIMARY KEY, content TEXT, qa_count INTEGER DEFAULT 0, at TEXT);
+CREATE TABLE IF NOT EXISTS practice_course_done (course TEXT PRIMARY KEY, at TEXT);
+INSERT OR IGNORE INTO practice_course_done (course, at) SELECT course, at FROM practice_summary;
 """
 router = APIRouter()
 
@@ -123,14 +125,13 @@ def lesson_path(c: dict, lid: str) -> Path:
 
 @router.get("/courses")
 def courses():
-    done = {}
-    for r in db.rows("SELECT course, count(*) AS n FROM practice_done GROUP BY course"):
-        done[r["course"]] = r["n"]
+    done = {r["course"]: r["n"] for r in db.rows("SELECT course, count(*) AS n FROM practice_done GROUP BY course")}
+    finished = {r["course"]: r["at"] for r in db.rows("SELECT course, at FROM practice_course_done")}
     out = []
     for d in course_dirs():
         c = load_course(d.name)
         out.append({k: c.get(k) for k in ("id", "title", "summary", "topic", "runtime", "know", "repo", "level")}
-                   | {"lessons": len(c["lessons"]), "done": done.get(c["id"], 0), "mine": d.parent == MINE,
+                   | {"lessons": len(c["lessons"]), "done": done.get(c["id"], 0), "completed_at": finished.get(c["id"]), "mine": d.parent == MINE,
                       "minutes": sum(x["minutes"] for x in c["lessons"])})
     return {"courses": out, "runtimes": {k: RT.view(k) for k in RT.RUNNERS}}
 
@@ -140,7 +141,26 @@ def course(cid: str):
     c = load_course(cid)
     done = {r["lesson"]: r["at"] for r in db.rows("SELECT lesson, at FROM practice_done WHERE course=?", [cid])}
     srow = db.row("SELECT content, qa_count, at FROM practice_summary WHERE course=?", [cid])
-    return {k: v for k, v in c.items() if k != "dir"} | {"done": done, "summary_doc": dict(srow) if srow else None}
+    fin = db.row("SELECT at FROM practice_course_done WHERE course=?", [cid])
+    return {k: v for k, v in c.items() if k != "dir"} | {"done": done, "summary_doc": dict(srow) if srow else None,
+                                                       "summary_busy": cid in _summary_busy, "completed_at": fin["at"] if fin else None}
+
+
+@router.post("/courses/{cid}/lessons/{lid}/done")
+def lesson_done(cid: str, lid: str):
+    """在一课末尾点「下一章 / 去总复习」就记这一课完成，全部学完自动生成总复习。"""
+    c = load_course(cid)
+    meta = next((x for x in c["lessons"] if x["id"] == lid), None)
+    if not meta:
+        raise HTTPException(404, "没有这一课")
+    if not db.row("SELECT 1 FROM practice_done WHERE course=? AND lesson=?", [cid, lid]):
+        db.execute("INSERT OR IGNORE INTO practice_done (course, lesson, at) VALUES (?,?,?)", [cid, lid, db.now()])
+        from . import _read_log
+        _read_log.log("practice", f"{cid}/{lid}", f"{c['title']} · {meta['title']}", f"#practice/{cid}/{lid}", "实践")
+        done_n = db.row("SELECT count(*) AS n FROM practice_done WHERE course=?", [cid])["n"]
+        if done_n >= len(c["lessons"]) and not db.row("SELECT 1 FROM practice_summary WHERE course=?", [cid]):
+            threading.Thread(target=_generate_summary_safe, args=(cid,), daemon=True).start()
+    return course(cid)
 
 
 @router.get("/courses/{cid}/lessons/{lid}")
@@ -383,8 +403,6 @@ def exec_view(eid: str, ver: int = -1):
     v = e.view()
     if v["ver"] == ver:
         return {"id": eid, "ver": ver, "status": v["status"], "secs": v["secs"], "parallel": v["parallel"], "same": True}
-    if v["status"] in ("done", "error") and e.key.count(":") == 2:
-        _maybe_done(e.key)
     return v
 
 
@@ -499,26 +517,6 @@ def restart(body: KindIn):
     return {"ok": True}
 
 
-def _maybe_done(key: str) -> None:
-    """一课所有代码格都跑成功过 → 记完成，进复盘时间线。"""
-    cid, lid, _ = key.split(":")
-    if db.row("SELECT 1 FROM practice_done WHERE course=? AND lesson=?", [cid, lid]):
-        return
-    try:
-        c = load_course(cid)
-        meta = next(x for x in c["lessons"] if x["id"] == lid)
-    except (HTTPException, StopIteration):
-        return
-    ok = db.row("SELECT count(*) AS n FROM practice_cells WHERE course=? AND lesson=? AND status='done' AND cell GLOB '[0-9]*'", [cid, lid])["n"]
-    if meta["cells"] and ok >= meta["cells"] - meta["optional"]:   # 云端全量 / 可选格子不算，必做的本机格子都跑通就算学完
-        db.execute("INSERT OR IGNORE INTO practice_done (course, lesson, at) VALUES (?,?,?)", [cid, lid, db.now()])
-        from . import _read_log
-        _read_log.log("practice", f"{cid}/{lid}", f"{c['title']} · {meta['title']}", f"#practice/{cid}/{lid}", "实践")
-        done_n = db.row("SELECT count(*) AS n FROM practice_done WHERE course=?", [cid])["n"]
-        if done_n >= len(c["lessons"]) and not db.row("SELECT 1 FROM practice_summary WHERE course=?", [cid]):
-            threading.Thread(target=_generate_summary_safe, args=(cid,), daemon=True).start()
-
-
 # ---------- 课程总结与薄弱点复盘（完课自动生成，也可随时手动生成 / 刷新） ----------
 
 SUMMARY_PROMPT = """你正在为本地学习平台的「实践」课程生成一份「课程总结与复盘」文档，放到课程最前面便于学员复习。
@@ -591,6 +589,7 @@ def _generate_summary(cid: str) -> dict:
     now = db.now()
     db.execute("INSERT OR REPLACE INTO practice_summary (course, content, qa_count, at) VALUES (?,?,?,?)",
                [cid, content, qa_count, now])
+    db.execute("INSERT OR IGNORE INTO practice_course_done (course, at) VALUES (?,?)", [cid, now])
     return {"content": content, "qa_count": qa_count, "at": now}
 
 
@@ -903,4 +902,4 @@ def on_startup():
 
 def agent_context(ref: str) -> str:
     cs = courses()["courses"]
-    return "实践课：" + "；".join(f"{c['title']}（{c['done']}/{c['lessons']} 课完成，运行在{'阿里云 GPU' if c['runtime'] == 'cloud' else '本机'}）" for c in cs)
+    return "实践课：" + "；".join(f"{c['title']}（{'已完成，' if c['completed_at'] else ''}{c['done']}/{c['lessons']} 课完成，运行在{'阿里云 GPU' if c['runtime'] == 'cloud' else '本机'}）" for c in cs)
