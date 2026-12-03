@@ -1,5 +1,6 @@
 """引擎开关：engines.default 切 claude / codex，档位（light / standard / strong）按引擎换成对应模型。"""
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -122,15 +123,7 @@ def test_codex_reconnect_notice_is_not_an_error():
     assert agent._parse_codex({"type": "error", "message": "quota exceeded"})[0]["type"] == "error"
 
 
-AGY_OUT = "\n".join(json.dumps(x) for x in [
-    {"event": "init", "conversation_id": "c1", "init": {"model": "gemini-4-hydrogen-low"}},
-    {"event": "step_update", "step_update": {"step_index": 1, "state": "ACTIVE", "step_type": "agent_response", "text_delta": "先"}},
-    {"event": "step_update", "step_update": {"step_index": 1, "state": "DONE", "step_type": "agent_response", "text_delta": "看看"}},
-    {"event": "step_update", "step_update": {"step_index": 2, "state": "ACTIVE", "step_type": "tool", "tool_name": "run_command",
-                                             "tool_info": {"name": "run_command", "parameters": {"CommandLine": "ls"}}}},
-    {"event": "step_update", "step_update": {"step_index": 3, "state": "DONE", "step_type": "agent_response", "text_delta": '{"ok": 1}'}},
-    {"event": "result", "result": {"conversation_id": "c1", "status": "SUCCESS", "response": '{"ok": 1}',
-                                   "usage": {"input_tokens": 100, "output_tokens": 7, "thinking_tokens": 3, "cache_read_tokens": 40}}}])
+AGY_OUT = (Path(__file__).parent / "fixtures" / "agy_stream.jsonl").read_text()   # 真实 agy -p --output-format stream-json 录下来的（先 cat a.txt 再回答）
 
 
 def test_antigravity_tiers_and_commands(monkeypatch):
@@ -149,12 +142,12 @@ def test_antigravity_stream_parses_text_tools_session_and_usage(monkeypatch):
     use(monkeypatch, "antigravity")
     proc = SimpleNamespace(stdout=iter(AGY_OUT.splitlines()), stderr=None, returncode=0, wait=lambda: 0)
     evs = list(agent._read("antigravity", proc, agent._parser("antigravity")))
-    assert evs[0] == {"type": "session", "id": "c1"}
-    assert [e["text"] for e in evs if e["type"] == "text"] == ["先看看", '{"ok": 1}']
-    assert any(e["type"] == "tool" and "ls" in e["text"] for e in evs)
+    assert evs[0] == {"type": "session", "id": "666b394d-edb9-4053-ac42-d32fab09ea4e"}
+    assert [e["text"] for e in evs if e["type"] == "text"] == ["hi"]
+    assert [e["text"] for e in evs if e["type"] == "tool"] == ["run_command: cat a.txt"]
     done = evs[-1]
-    assert done["type"] == "done" and done["text"] == '{"ok": 1}' and done["engine"] == "antigravity"
-    assert (done["usage"]["input_tokens"], done["usage"]["cache_read"], done["usage"]["output_tokens"]) == (100, 40, 10)
+    assert done["type"] == "done" and done["text"] == "hi" and done["engine"] == "antigravity"
+    assert (done["usage"]["input_tokens"], done["usage"]["cache_read"], done["usage"]["output_tokens"]) == (34739, 30456, 166)   # 思考 token 算输出
 
 
 def test_antigravity_failed_result_is_an_error():
@@ -167,12 +160,12 @@ def test_complete_on_antigravity(client, monkeypatch):
     use(monkeypatch, "antigravity")
     calls = []
     monkeypatch.setattr(agent.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)) or SimpleNamespace(stdout=AGY_OUT, stderr="", returncode=0))
-    assert agent.complete("你是标注器", "标这条", model="light", module="paper") == ('{"ok": 1}', 0.0)
+    assert agent.complete("你是标注器", "标这条", model="light", module="paper") == ("hi", 0.0)
     cmd, kw = calls[0]
     assert cmd[0] == "agy" and cmd[cmd.index("--mode") + 1] == "plan" and cmd[cmd.index("--model") + 1] == "gemini-4-hydrogen-low"
     assert "你是标注器" in cmd[cmd.index("-p") + 1] and "标这条" in cmd[cmd.index("-p") + 1]
     r = db.row("SELECT * FROM llm_usage ORDER BY id DESC LIMIT 1")
-    assert (r["engine"], r["model"], r["input_tokens"], r["cache_read"]) == ("antigravity", "gemini-4-hydrogen-low", 100, 40)
+    assert (r["engine"], r["model"], r["input_tokens"], r["cache_read"]) == ("antigravity", "gemini-4-hydrogen-low", 34739, 30456)
 
 
 def test_fallback_order_covers_all_three_engines(monkeypatch):
