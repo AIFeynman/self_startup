@@ -21,6 +21,7 @@
 | 验收流水线 | 产物+测试 → 独立评审 → 真实入口验证 → 人工批准 → 回写 | 评审节点 + 测试门禁节点 + interrupt | output guardrail | 7、11 |
 | 平台底座 | 权限、可靠性、可观测与成本 | callbacks、`stream_mode="debug"`、RetryPolicy | Tracing processors、RunHooks | 5、10 |
 | 跨团队协议 | 工具与 Agent 跨框架、跨团队互通 | MCP 工具适配、A2A 客户端 | `MCPServerStdio` | 9 |
+| 进阶：管理科学与 Meta-Agent 治理 | 防群体思维、动态重组、反事实检验、可逆轨迹分叉与权限衰减 | `get_state_history` / `update_state` 分叉、证据聚合、声明式 `Grant` | （对照 Shepherd / NeurIPS 2026 治理原则） | 12、13 |
 
 还有三条贯穿全课的原则，后面每课都会用实验验证：
 
