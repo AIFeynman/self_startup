@@ -49,6 +49,7 @@ def _human_stamps(days: int = 10) -> list[datetime]:
     files = [(p, rs.read_claude) for p in rs._claude_files(dirs.get("claude", []), since)]
     for i in range(days + 1):
         files += [(p, rs.read_codex) for p in rs._codex_files(dirs.get("codex", []), today - timedelta(days=i), since)]
+    files += [(p, rs.read_agy) for p in rs._agy_files(dirs.get("antigravity", []), since)]
     out, seen = [], set()
     for p, reader in files:
         if str(p) in seen:

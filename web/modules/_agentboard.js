@@ -21,7 +21,7 @@ export function agentBoard(ctx) {
   const drawFilters = () => filters.replaceChildren(
     pills([[6, '6 小时'], [24, '24 小时'], [72, '3 天'], [168, '7 天']], prefs.hours, (v) => { prefs.hours = v; save(); refresh(); }),
     h('span.ag-sep'),
-    pills([['all', '全部'], ['claude', 'Claude'], ['codex', 'Codex'], ['platform', '平台']], prefs.engine, (v) => { prefs.engine = v; save(); draw(); }),
+    pills([['all', '全部'], ['claude', 'Claude'], ['codex', 'Codex'], ['antigravity', 'Antigravity'], ['platform', '平台']], prefs.engine, (v) => { prefs.engine = v; save(); draw(); }),
     h('span.ag-sep'),
     h('label.row.muted', {}, [h('input', { type: 'checkbox', checked: prefs.automated, onchange: (e) => { prefs.automated = e.target.checked; save(); refresh(); } }),
       `显示脚本会话${data ? `（${data.hidden_automated}）` : ''}`]),
@@ -86,7 +86,7 @@ export function agentBoard(ctx) {
   }
 
   function card(c) {
-    const isSession = c.engine === 'claude' || c.engine === 'codex';
+    const isSession = ['claude', 'codex', 'antigravity'].includes(c.engine);
     const reasonCls = { running: '', attention: '.err', review: '.ok', done: '.gray' }[c.column] || '';
     const pct = c.plan.length ? Math.round((c.plan_done / c.plan.length) * 100) : 0;
     const more = h('div.ag-more', { hidden: true }, [

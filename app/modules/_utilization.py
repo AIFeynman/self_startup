@@ -53,9 +53,7 @@ def _read(path: Path, reader):
 
 def _files(session_dirs: dict, day: Date) -> list[tuple[Path, object]]:
     since = datetime.combine(day, datetime.min.time()).timestamp()
-    out = [(p, rs.read_claude) for p in rs._claude_files(session_dirs.get("claude", []), since)]
-    out += [(p, rs.read_codex) for p in rs._codex_files(session_dirs.get("codex", []), day, since)]
-    return out
+    return [(p, reader) for reader, p in rs.session_files(session_dirs, day, since)]
 
 
 def session_timeline(meta: dict, events: list[dict], day: Date) -> dict | None:

@@ -1,4 +1,4 @@
-"""Agent 看板 · 读取本地 Claude Code / Codex 会话日志，判断每个会话现在处于什么状态。
+"""Agent 看板 · 读取本地 Claude Code / Codex / Antigravity 会话日志，判断每个会话现在处于什么状态。
 
 只读、按 (路径, mtime, 大小) 缓存解析结果；看板每 10 秒刷新也只重读有变化的文件。
 每个会话产出一张卡片：
@@ -15,6 +15,7 @@ import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import _agy_sessions as ag
 from ._review_sessions import _SKIP_PREFIX, _asks, _claude_text, _slash, _ts, parse_cache_key
 
 FRESH = 120          # 秒：日志在这段时间内有写入，视为正在跑
@@ -234,6 +235,42 @@ def read_codex(path: Path) -> dict:
     return s
 
 
+# ---------- Antigravity ----------
+
+def read_agy(path: Path) -> dict:
+    sm = ag.summary(path)
+    s = {"engine": "antigravity", "session_id": path.stem, "file": str(path), "cwd": sm["cwd"], "title": sm["title"], "branch": "",
+         "first_human": "", "last_human": "", "last_agent": "", "plan": [], "humans": 0, "tools": 0, "automated": sm["automated"],
+         "start": None, "last": None, "open": sm["running"], "pending_tool": False, "interrupted": False, "error": "", "asks": False}
+    tail = None
+    for st in ag.steps(path):
+        if not st["ts"]:
+            continue
+        s["start"] = s["start"] or st["ts"]
+        s["last"] = max(s["last"] or st["ts"], st["end"] or st["ts"])
+        tail = st
+        if st["type"] == ag.USER:
+            text = st["text"].strip()
+            if text and not text.startswith(_SKIP_PREFIX):
+                s["humans"] += 0 if s["automated"] else 1
+                s["first_human"] = s["first_human"] or text
+                s["last_human"] = text
+                s["error"], s["interrupted"] = "", False
+        elif st["type"] == ag.AGENT and st["text"].strip():
+            s["last_agent"], s["error"] = st["text"], ""
+        elif st["type"] == ag.TOOL:
+            s["tools"] += 1
+            s["plan"] = ag.plan_of(st) or s["plan"]
+        elif st["type"] == ag.ERROR and st["status"] == ag.DONE:   # 状态 5 的是重试前的瞬时错误
+            s["error"] = _clip(st["error"], 160)
+    if tail:
+        s["open"] = s["open"] or tail["status"] in (ag.PENDING, ag.RUNNING)
+        s["pending_tool"] = tail["type"] == ag.TOOL and tail["status"] == ag.PENDING
+        s["interrupted"] = tail["status"] == ag.CANCELED and not s["open"]
+    s["asks"] = not s["open"] and _asks(s["last_agent"])
+    return s
+
+
 # ---------- 状态与扫描 ----------
 
 def classify(s: dict, now: datetime) -> tuple[str, str]:
@@ -297,7 +334,7 @@ def _files(session_dirs: dict, since: datetime) -> list[tuple[Path, object]]:
             if sub.is_dir():
                 out += [(p, read_codex) for p in sub.glob("*.jsonl") if p.stat().st_mtime >= ts]
             day += timedelta(days=1)
-    return out
+    return out + [(p, read_agy) for p in ag.files(session_dirs.get("antigravity", []), ts)]
 
 
 def scan(session_dirs: dict, hours: float = 24, now: datetime | None = None) -> list[dict]:

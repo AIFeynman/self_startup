@@ -16,7 +16,8 @@ import subprocess
 from datetime import date as Date, datetime
 from pathlib import Path
 
-from ._agents_scan import _clip, _files, classify, _parse, read_claude, read_codex
+from . import _agy_sessions as ag
+from ._agents_scan import _clip, _files, classify, _parse
 from ._review_sessions import _ts, parse_cache_key
 
 _GIT = r"\bgit\s+(?:-C\s+\S+\s+|-c\s+\S+\s+)*"
@@ -136,6 +137,26 @@ def actions_codex(path: Path) -> list[dict]:
     return out
 
 
+def actions_agy(path: Path) -> list[dict]:
+    out: list[dict] = []
+    for st in ag.steps(path):
+        if st["type"] != ag.TOOL or not st["ts"]:
+            continue
+        if st["tool"] == "run_command":
+            cmd = str(st["args"].get("CommandLine") or "")
+            k = classify_cmd(cmd)
+            if k:
+                out.append({"ts": st["ts"], "kind": k, "detail": _clip(cmd, 160), "ok": _ok(k, st["status"] != ag.DONE, st["output"])})
+        elif st["tool"] in ("write_file", "edit_file", "replace_file_content", "multi_replace_file_content") and st["status"] == ag.DONE:
+            p = str(st["args"].get("Path") or st["args"].get("TargetFile") or "")
+            if p:
+                out.append({"ts": st["ts"], "kind": _file_kind(p), "detail": p, "ok": True})
+    return out
+
+
+ACTIONS = {"claude": actions_claude, "codex": actions_codex, "antigravity": actions_agy}
+
+
 def _actions(path: Path, engine: str) -> list[dict]:
     try:
         st = path.stat()
@@ -146,7 +167,7 @@ def _actions(path: Path, engine: str) -> list[dict]:
     if hit and hit[0] == key:
         return hit[1]
     try:
-        acts = (actions_claude if engine == "claude" else actions_codex)(path)
+        acts = ACTIONS[engine](path)
     except Exception:  # noqa: BLE001
         acts = []
     _cache[str(path)] = (key, acts)
@@ -201,21 +222,20 @@ def scan(session_dirs: dict, day: Date, skip_cwd: str = "", now: datetime | None
     start = datetime.combine(day, datetime.min.time())
     seen, out, memo = set(), [], {}
     for path, reader in _files(session_dirs, start):
-        engine = "claude" if reader is read_claude else "codex"
         s = _parse(path, reader)
         if not s or not s["last"] or s["session_id"] in seen or s["last"] < start:
             continue
         if skip_cwd and (s["cwd"] or "").startswith(skip_cwd):
             continue
         seen.add(s["session_id"])
-        acts = [a for a in _actions(path, engine) if a["ts"] and a["ts"].date() == day]
+        acts = [a for a in _actions(path, s["engine"]) if a["ts"] and a["ts"].date() == day]
         j = judge(acts)
         if not j:
             continue
         state, reason = classify(s, now)
         if state == "running" and j["status"] == "delivered":
             j["status"] = "changed_after"  # 还在跑，不算交付完
-        j.update(key=f"{engine}:{s['session_id']}", engine=engine, session_id=s["session_id"], automated=s["automated"],
+        j.update(key=f"{s['engine']}:{s['session_id']}", engine=s["engine"], session_id=s["session_id"], automated=s["automated"],
                  project=os.path.basename(s["cwd"].rstrip("/")) or "?", cwd=s["cwd"], branch=s["branch"],
                  title=_clip(s["title"] or s["first_human"] or "（无标题）", 80), summary=_clip(s["last_agent"], 300),
                  state=state, reason=reason)

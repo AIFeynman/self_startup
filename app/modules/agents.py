@@ -168,7 +168,9 @@ def resume_command(key: str, cwd: str) -> str:
         return f"{cd}{settings.get('engines.claude.bin', 'claude')} --resume {sid}"
     if engine == "codex":
         return f"{cd}codex resume {sid}"
-    raise HTTPException(400, "只有 Claude Code / Codex 会话可以续接")
+    if engine == "antigravity":
+        return f"{cd}{settings.get('engines.antigravity.bin', 'agy')} --conversation {sid}"
+    raise HTTPException(400, "只有 Claude Code / Codex / Antigravity 会话可以续接")
 
 
 class OpenIn(BaseModel):

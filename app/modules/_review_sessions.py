@@ -1,4 +1,4 @@
-"""复盘 · Agent 效率：解析 Claude Code / Codex 会话日志（只读、逐行流式），统计人工介入。
+"""复盘 · Agent 效率：解析 Claude Code / Codex / Antigravity 会话日志（只读、逐行流式），统计人工介入。
 
 统一事件模型（按时间排序）：
     human   人发出的消息（kind 由 classify 判定：new_task/correct/approve/interrupt/answer/check）
@@ -20,6 +20,8 @@ import time
 from datetime import date as Date, datetime, timedelta
 from pathlib import Path
 from typing import Iterable
+
+from . import _agy_sessions as ag
 
 IDLE_CAP = 15 * 60      # 单段 Agent 活跃时间封顶（秒）：更长视为空闲
 WAIT_MAX = 3 * 3600     # 单段等待超过这个视为人离开，不计入「等你」（看板 · 时间利用共用）
@@ -295,6 +297,33 @@ def read_codex(path: Path) -> tuple[dict, list[dict]]:
     return meta, events
 
 
+# ---------- Antigravity ----------
+
+def read_agy(path: Path) -> tuple[dict, list[dict]]:
+    sm = ag.summary(path)
+    meta = {"engine": "antigravity", "session_id": path.stem, "file": str(path), "cwd": sm["cwd"], "title": sm["title"],
+            "automated": sm["automated"]}
+    events: list[dict] = []
+    for st in ag.steps(path):
+        ts = st["ts"]
+        if not ts:
+            continue
+        if st["type"] == ag.USER:
+            text = st["text"].strip()
+            if text and not text.startswith(_SKIP_PREFIX):
+                events.append(_ev("auto" if meta["automated"] else "human", ts, text=text))
+        elif st["type"] == ag.AGENT:
+            events.append(_ev("agent", ts, asks=_asks(st["text"]), text=st["text"][:2000]) if st["text"] else _ev("agent", ts))
+        elif st["type"] == ag.TOOL:
+            events.append(_ev("agent", ts, tool=st["tool"], cmd=ag.brief(st), error=st["status"] == ag.FAILED,
+                              approval=st["status"] == ag.PENDING))
+            if st["end"] and st["end"] > ts:
+                events.append(_ev("agent", st["end"]))
+        elif st["type"] in (ag.NOTICE, ag.ERROR):   # 出错步骤是 API 失败后的自动重试（可隔几小时），不算 Agent 在干活
+            events.append(_ev("notify", ts))
+    return meta, events
+
+
 def promote_platform_chat(meta: dict, events: list[dict], chat_ids: set[str]) -> tuple[dict, list[dict]]:
     """平台对话面板走 claude -p / codex exec，日志里像脚本会话；但提示是人在面板里打的字，按人工交互算。"""
     if meta.get("session_id") not in chat_ids:
@@ -450,11 +479,21 @@ def _codex_files(dirs: Iterable[str], day: Date, since: float) -> list[Path]:
     return out
 
 
+def session_files(session_dirs: dict, day: Date, since: float) -> list[tuple]:
+    """(读取函数, 文件)：三个引擎当天及之后有写入的会话。"""
+    out = [(read_claude, p) for p in _claude_files(session_dirs.get("claude", []), since)]
+    out += [(read_codex, p) for p in _codex_files(session_dirs.get("codex", []), day, since)]
+    return out + [(read_agy, p) for p in _agy_files(session_dirs.get("antigravity", []), since)]
+
+
+def _agy_files(dirs: Iterable[str], since: float) -> list[Path]:
+    return ag.files(dirs, since)
+
+
 def scan(day: Date, session_dirs: dict, chat_ids: set[str] = frozenset()) -> list[dict]:
     since = datetime.combine(day, datetime.min.time()).timestamp()
     out = []
-    jobs = [(read_claude, p) for p in _claude_files(session_dirs.get("claude", []), since)]
-    jobs += [(read_codex, p) for p in _codex_files(session_dirs.get("codex", []), day, since)]
+    jobs = session_files(session_dirs, day, since)
     for reader, p in jobs:
         try:
             s = summarize(*promote_platform_chat(*reader(p), chat_ids), day)

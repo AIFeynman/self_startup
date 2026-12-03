@@ -95,10 +95,12 @@ DEFAULTS: dict = {
     "habits": {"paper_task": True, "paper_minutes": 30, "paper_per_day": 2},
     # 复盘时分析的代码库 / 文档目录
     "repos": [],
-    # Claude Code / Codex 会话日志位置（效率复盘）
+    # Claude Code / Codex / Antigravity 会话日志位置（效率复盘）
     "session_dirs": {
         "claude": [str(Path.home() / ".claude/projects"), str(Path.home() / ".rec/claude/accounts/53616/config/projects")],
         "codex": [str(Path.home() / ".codex/sessions")],
+        # Antigravity 桌面 App 和命令行 agy 各一个
+        "antigravity": [str(Path.home() / ".gemini/antigravity"), str(Path.home() / ".gemini/antigravity-cli")],
     },
     # 信息收集
     "feed": {
