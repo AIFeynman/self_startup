@@ -12,6 +12,7 @@ run_stream() 产出统一事件：
 """
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import logging
@@ -126,11 +127,25 @@ def _toml(v) -> str:
     return json.dumps(str(v), ensure_ascii=False)
 
 
+# 每次冷启动都要重新拉插件 / 应用目录（2026-12 实测一次 8–11MB，关掉后 1–2MB）；平台任务用不到
+CODEX_NO_DOWNLOAD = ("apps", "plugins", "plugin_discovery_prefetch", "remote_plugin", "plugin_sharing", "skill_search", "tool_suggest")
+# 纯文本问答（complete）用不到的工具和说明：关掉后输入从 ~1.9 万 token 降到 ~0.7 万
+CODEX_TEXT_ONLY = ("shell_tool", "unified_exec", "multi_agent", "image_generation", "browser_use", "browser_use_external", "computer_use",
+                   "goals", "view_image", "sleep_tool", "hooks", "shell_snapshot", "in_app_browser", "workspace_dependencies")
+CODEX_NO_CONTEXT = ("include_permissions_instructions", "include_environment_context", "include_collaboration_mode_instructions",
+                    "include_apps_instructions")
+
+
+def _features_off(names) -> list[str]:
+    return [x for f in names for x in ("-c", f"features.{f}=false")]
+
+
 def _codex_common(model: str, web: bool = True, mcp: dict | None = None) -> list[str]:
-    """不加载用户的 ~/.codex/config.toml（那里是全放开沙箱、操控电脑的插件和 MCP），沙箱、审批、联网都由平台指定。"""
+    """不加载用户的 ~/.codex/config.toml（那里是全放开沙箱、操控电脑的插件和 MCP），沙箱、审批、联网都由平台指定。
+    用户的 skills 清单（~1.7 万字）也不进：平台任务的说明由平台自己给。"""
     out = ["--json", "--skip-git-repo-check", "--ignore-user-config", "-m", model_for(model, "codex"),
            "-c", 'approval_policy="never"', "-c", "sandbox_workspace_write.network_access=true",
-           "-c", f'web_search="{"live" if web else "disabled"}"']
+           "-c", f'web_search="{"live" if web else "disabled"}"', *_features_off(CODEX_NO_DOWNLOAD), "-c", "skills.include_instructions=false"]
     for name, srv in (mcp or {}).items():
         # Codex 不把环境变量给 MCP 服务：声明的变量和代理按名字透传；只传当前有的，缺一个它就起不来这个服务
         names = [v for v in dict.fromkeys([*srv.get("env_vars", []), *_PROXY_KEYS, "NO_PROXY", "no_proxy"]) if os.environ.get(v)]
@@ -166,18 +181,30 @@ AGY_WRITE_TOOLS = ("run_command", "send_command_input", "write_file", "edit_file
 AGY_WEB_TOOLS = ("search_web", "read_url_content")
 
 
-def _agy_home(mcp: dict | None, readonly: bool, web: bool) -> str:
+AGY_LEAN_AGENT = """---
+name: lean
+description: Concise text-only assistant for one-shot classification, extraction and writing.
+---
+You are a concise assistant. Follow the user's instructions exactly and answer directly.
+"""
+
+
+def _agy_home(mcp: dict | None, readonly: bool, web: bool, lean: bool = False) -> str:
     """agy 不能在命令行临时挂 MCP，也没有关工具的开关，只认工作区插件：每套配置一个固定目录，
     里面放 .agents/plugins/platform（mcp_config.json 挂服务，hooks.json 用 PreToolUse 钩子拒掉不该用的工具），agy 在这里跑。
     都不需要时返回空串。agy 会把环境变量传给 MCP 服务，env_vars 不用写。"""
     deny = {"readonly": AGY_WRITE_TOOLS} if readonly else {}
     deny |= {"noweb": AGY_WEB_TOOLS} if not web else {}
-    if not mcp and not deny:
+    if not mcp and not deny and not lean:
         return ""
     servers = {k: {f: v for f, v in srv.items() if f != "env_vars"} for k, srv in (mcp or {}).items()}
-    key = json.dumps([servers, sorted(deny)], ensure_ascii=False, sort_keys=True)
-    plugin = DATA_DIR / "agy-home" / hashlib.sha1(key.encode()).hexdigest()[:12] / ".agents" / "plugins" / AGY_PLUGIN
+    key = json.dumps([servers, sorted(deny), lean], ensure_ascii=False, sort_keys=True)
+    home = DATA_DIR / "agy-home" / hashlib.sha1(key.encode()).hexdigest()[:12]
+    plugin = home / ".agents" / "plugins" / AGY_PLUGIN
     plugin.mkdir(parents=True, exist_ok=True)
+    if lean:   # 纯文本问答用的精简 Agent：输入从 ~3.2 万 token 降到 ~2.5 万
+        (home / ".agents" / "agents").mkdir(exist_ok=True)
+        (home / ".agents" / "agents" / "lean.md").write_text(AGY_LEAN_AGENT)
     (plugin / "plugin.json").write_text(json.dumps({"name": AGY_PLUGIN, "version": "1.0.0", "description": "本地学习平台给这次调用的 MCP 服务和工具限制"}))
     if servers:
         (plugin / "mcp_config.json").write_text(json.dumps({"mcpServers": servers}, ensure_ascii=False))
@@ -189,7 +216,7 @@ def _agy_home(mcp: dict | None, readonly: bool, web: bool) -> str:
         script.chmod(0o755)
         hooks[f"platform_{name}"] = {"PreToolUse": [{"matcher": "|".join(tools), "hooks": [{"type": "command", "command": str(script)}]}]}
     (plugin / "hooks.json").write_text(json.dumps(hooks, ensure_ascii=False))
-    return str(plugin.parents[2])
+    return str(home)
 
 
 def _agy_cmd(prompt: str, system: str, session: str, add_dirs: list[str], readonly: bool = False, model: str = "",
@@ -588,6 +615,168 @@ def run_once(prompt: str, *, module: str, **kw) -> dict:
     return {"text": text, "session": session, "engine": eng, "log": "\n".join(log)}
 
 
+class _CodexServer:
+    """常驻的 codex app-server：complete() 的问答都走它，免掉每次 codex exec 冷启动（~4 秒、下载插件/模型清单）。
+    一次问答 = thread/start（临时线程，系统提示和模型按次给）+ turn/start，等 turn/completed；多线程并发按 threadId 分发。
+    进程挂了，等着的调用报错，下一次调用重起；闲置 SERVER_IDLE_S 秒自动退出。"""
+    SERVER_IDLE_S = 600
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.proc: subprocess.Popen | None = None
+        self.key: tuple = ()
+        self.nid = 0
+        self.waiting: dict = {}   # 请求 id 或 threadId → Queue
+        self.starts = 0
+        self.timer: threading.Timer | None = None
+
+    def _start(self, cmd: list[str], env: dict, cwd: str) -> subprocess.Popen:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                bufsize=1, env=env, cwd=cwd)
+        self.proc, self.waiting, self.starts = proc, {}, self.starts + 1
+        threading.Thread(target=self._read, args=(proc,), daemon=True).start()
+        q = self._send(proc, "initialize", {"clientInfo": {"name": "self_startup", "version": "1"}})
+        self._take(q, 30, "初始化")
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "initialized"}) + "\n")
+        proc.stdin.flush()
+        return proc
+
+    def _send(self, proc: subprocess.Popen, method: str, params: dict):
+        import queue
+        q: queue.Queue = queue.Queue()
+        with self.lock:
+            self.nid += 1
+            self.waiting[self.nid] = q
+            proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.nid, "method": method, "params": params}) + "\n")
+            proc.stdin.flush()
+        return q
+
+    @staticmethod
+    def _take(q, timeout: float, what: str) -> dict:
+        import queue
+        try:
+            o = q.get(timeout=timeout)
+        except queue.Empty:
+            raise RuntimeError(f"Codex app-server {what}超时（{timeout:.0f} 秒）") from None
+        if o is None:
+            raise RuntimeError("Codex app-server 进程退出了，下次调用会重起")
+        if "error" in o:
+            raise RuntimeError(f"Codex app-server {what}出错：{str(o['error'])[:300]}")
+        return o
+
+    def _read(self, proc: subprocess.Popen) -> None:
+        for line in proc.stdout:
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            if "id" in o and "method" in o:   # 服务端要批准：平台的问答不给任何工具，一律拒
+                with self.lock:
+                    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": o["id"], "error": {"code": -32601, "message": "not supported"}}) + "\n")
+                    proc.stdin.flush()
+                continue
+            key = o.get("id") if "id" in o else (o.get("params") or {}).get("threadId")
+            with self.lock:
+                q = self.waiting.pop(key, None) if "id" in o else self.waiting.get(key)
+            if q:
+                q.put(o)
+        with self.lock:
+            if self.proc not in (proc, None):
+                return
+            self.proc, dead, self.waiting = None, list(self.waiting.values()), {}
+        for q in dead:
+            q.put(None)
+
+    def stop(self) -> None:
+        with self.lock:
+            proc, self.proc = self.proc, None
+            if self.timer:
+                self.timer.cancel()
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+    def ask(self, system: str, user: str, model: str, web: bool, cwd: str, timeout: float) -> tuple[str, dict]:
+        import queue
+        cmd, env = _codex_server_cmd(), _child_env("codex", cwd)
+        key = (tuple(cmd), env.get("HTTPS_PROXY", ""))
+        with self.lock:
+            if self.timer:
+                self.timer.cancel()
+            proc = self.proc if self.proc and self.proc.poll() is None and self.key == key else None
+        if not proc:
+            self.stop()
+            with _codex_start_lock:
+                with self.lock:
+                    proc = self.proc if self.proc and self.proc.poll() is None and self.key == key else None
+                if not proc:
+                    self.key = key
+                    proc = self._start(cmd, env, _workspace())
+        tid = None
+        try:
+            r = self._take(self._send(proc, "thread/start", {
+                "model": model, "baseInstructions": system or "Follow the user's instructions exactly and answer directly.", "ephemeral": True, "sandbox": "read-only", "approvalPolicy": "never",
+                "cwd": cwd, "config": {"web_search": "live" if web else "disabled"}}), 60, "开线程")
+            tid = r["result"]["thread"]["id"]
+            q: queue.Queue = queue.Queue()
+            with self.lock:
+                self.waiting[tid] = q
+            self._take(self._send(proc, "turn/start", {"threadId": tid, "input": [{"type": "text", "text": user}]}), 60, "提问")
+            text, tokens, end = "", {}, time.time() + timeout
+            while True:
+                o = self._take(q, max(1.0, end - time.time()), "回答")
+                m, prm = o.get("method"), o.get("params") or {}
+                if m == "item/completed" and (prm.get("item") or {}).get("type") == "agentMessage":
+                    text = prm["item"].get("text") or ""
+                elif m == "thread/tokenUsage/updated":
+                    tokens = (prm.get("tokenUsage") or {}).get("total") or {}
+                elif m == "turn/completed":
+                    turn = prm.get("turn") or {}
+                    if turn.get("status") != "completed":
+                        raise RuntimeError(f"Codex 返回错误：{str((turn.get('error') or {}).get('message') or turn.get('status'))[:300]}")
+                    break
+        finally:
+            with self.lock:
+                self.waiting.pop(tid, None)
+                if self.proc and not self.waiting:
+                    self.timer = threading.Timer(self.SERVER_IDLE_S, self.stop)
+                    self.timer.daemon = True
+                    self.timer.start()
+        cached = tokens.get("cachedInputTokens", 0)
+        used = {**usage.empty(), "input_tokens": tokens.get("inputTokens", 0) - cached, "cache_read": cached,
+                "output_tokens": tokens.get("outputTokens", 0)}
+        return text, used
+
+
+def _codex_user_off() -> list[str]:
+    """app-server 没有 --ignore-user-config，-c 只能合并不能删表：把用户 config.toml 里的 MCP 服务和插件逐个关掉、通知钩子置空。"""
+    import tomllib
+    f = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml"
+    try:
+        cfg = tomllib.loads(f.read_text("utf-8"))
+    except (OSError, ValueError):
+        cfg = {}
+    return ["-c", "notify=[]", "-c", 'sandbox_mode="read-only"',
+            *[x for n in cfg.get("mcp_servers") or {} for x in ("-c", f"mcp_servers.{n}.enabled=false")],
+            *[x for n in cfg.get("plugins") or {} for x in ("-c", f"plugins.{n}.enabled=false")]]
+
+
+def _codex_server_cmd() -> list[str]:
+    common = [x for x in _codex_common("", False) if x not in ("--json", "--skip-git-repo-check", "--ignore-user-config")]
+    i = common.index("-m")
+    del common[i:i + 2]
+    return [settings.get("engines.codex.bin", "codex"), "app-server", *common, *_features_off(CODEX_TEXT_ONLY),
+            *[x for k in CODEX_NO_CONTEXT for x in ("-c", f"{k}=false")], "-c", "project_doc_max_bytes=0", *_codex_user_off()]
+
+
+_codex_start_lock = threading.Lock()
+CODEX_SERVER = _CodexServer()
+atexit.register(CODEX_SERVER.stop)
+
+
 def complete(system: str, user: str, *, model: str, module: str, web: bool = False, timeout: int = 900, cwd: str = "") -> tuple[str, float]:
     """一次性问答，不给工具（web=True 时只开联网搜索）→ (最终回答, 美元)。批量标注、抽取用；引擎跟 engines.default。
     美元是 Claude CLI 报的等价价（订阅不按次扣费）；Codex、Antigravity 记 0，token 数照记。"""
@@ -596,8 +785,8 @@ def complete(system: str, user: str, *, model: str, module: str, web: bool = Fal
     env = _child_env(engine, cwd)
     if engine == "antigravity":
         # agy 不从 stdin 读问题，只能放参数里；只读，web=False 时钩子拒掉搜索和读网页
-        p = subprocess.run(_agy_cmd(user, system, "", [cwd], readonly=True, model=model), capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL, timeout=timeout, env=env, cwd=_agy_home(None, True, web))
+        p = subprocess.run([*_agy_cmd(user, system, "", [cwd], readonly=True, model=model), "--agent", "lean"], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=timeout, env=env, cwd=_agy_home(None, True, web, lean=True))
         texts, final, used, parse = [], "", usage.empty(), _AgyParser()
         for line in p.stdout.splitlines():
             if not line.startswith("{"):
@@ -615,26 +804,14 @@ def complete(system: str, user: str, *, model: str, module: str, web: bool = Fal
         usage.record(module, {**used, "model": model_for(model, "antigravity")}, engine="antigravity")
         return final, 0.0
     if engine == "codex":
-        cmd = [settings.get("engines.codex.bin", "codex"), "exec", *_codex_common(model, web), "--ephemeral", "-s", "read-only", "-C", cwd, "-"]
-        p = subprocess.run(cmd, input=f"{system}\n\n---\n\n{user}", capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd)
-        texts, used = [], usage.empty()
-        for line in p.stdout.splitlines():
-            if not line.startswith("{"):
-                continue
-            for ev in _parse_codex(json.loads(line)):
-                if ev["type"] == "text":
-                    texts.append(ev["text"])
-                elif ev["type"] == "usage":
-                    used = usage.add(used, ev["usage"])
-                elif ev["type"] == "error":
-                    raise RuntimeError(f"Codex 返回错误：{ev['text'][:300]}")
-        if not texts:
-            raise RuntimeError(f"Codex 调用失败：{(p.stdout + p.stderr)[-300:] or '空输出'}")
+        text, used = CODEX_SERVER.ask(system, user, model_for(model, "codex"), web, cwd, timeout)
+        if not text:
+            raise RuntimeError("Codex 调用失败：没有回答")
         usage.record(module, {**used, "model": model_for(model, "codex")}, engine="codex")
-        return texts[-1], 0.0
+        return text, 0.0
     cmd = [settings.get("engines.claude.bin", "claude"), "-p", "--model", model_for(model, "claude"), "--output-format", "json",
            "--tools", "WebSearch" if web else "", *(["--allowedTools", "WebSearch"] if web else []),
-           "--system-prompt", system, "--settings", json.dumps({"disableAllHooks": True})]
+           "--system-prompt", system, "--settings", json.dumps({"disableAllHooks": True}), "--strict-mcp-config"]
     p = subprocess.run(cmd, input=user, capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd)
     try:
         j = json.loads(p.stdout)

@@ -1,5 +1,6 @@
 """引擎开关：engines.default 切 claude / codex，档位（light / standard / strong）按引擎换成对应模型。"""
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -81,21 +82,6 @@ CODEX_OUT = "\n".join(json.dumps(x) for x in [
     {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 40, "output_tokens": 7}}])
 
 
-def test_complete_on_codex_returns_last_message_and_records_usage(client, monkeypatch):
-    use(monkeypatch, "codex")
-    calls = []
-    monkeypatch.setattr(agent.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)) or SimpleNamespace(stdout=CODEX_OUT, stderr="", returncode=0))
-    text, cost = agent.complete("你是标注器", "标这条", model="light", module="paper", web=True)
-    assert (text, cost) == ('{"ok": 1}', 0.0)
-    cmd, kw = calls[0]
-    assert cmd[0] == "codex" and cmd[cmd.index("-m") + 1] == "gpt-6-luna" and "read-only" in cmd and 'web_search="live"' in cmd
-    assert "你是标注器" in kw["input"] and "标这条" in kw["input"]
-    r = db.row("SELECT * FROM llm_usage ORDER BY id DESC LIMIT 1")
-    assert (r["module"], r["engine"], r["model"], r["input_tokens"], r["cache_read"], r["output_tokens"]) == ("paper", "codex", "gpt-6-luna", 60, 40, 7)
-    agent.complete("s", "u", model="light", module="paper")
-    assert 'web_search="disabled"' in calls[-1][0]
-
-
 def test_complete_on_claude_checks_local_login(client, monkeypatch):
     use(monkeypatch, "claude")
     out = {"result": "答", "total_cost_usd": 0.01, "usage": {}, "modelUsage": {"claude-haiku-5-5": {"provider": "firstParty"}}}
@@ -163,7 +149,7 @@ def test_complete_on_antigravity(client, monkeypatch):
     assert agent.complete("你是标注器", "标这条", model="light", module="paper") == ("hi", 0.0)
     cmd, kw = calls[0]
     assert cmd[0] == "agy" and cmd[cmd.index("--model") + 1] == "gemini-4-hydrogen-low"
-    assert "write_file(*)" in cmd[cmd.index("--settings") + 1] and kw["cwd"] == agent._agy_home(None, readonly=True, web=False)   # 只读、不联网
+    assert "write_file(*)" in cmd[cmd.index("--settings") + 1] and kw["cwd"] == agent._agy_home(None, readonly=True, web=False, lean=True)   # 只读、不联网
     assert "你是标注器" in cmd[cmd.index("-p") + 1] and "标这条" in cmd[cmd.index("-p") + 1]
     r = db.row("SELECT * FROM llm_usage ORDER BY id DESC LIMIT 1")
     assert (r["engine"], r["model"], r["input_tokens"], r["cache_read"]) == ("antigravity", "gemini-4-hydrogen-low", 34739, 30456)
@@ -211,3 +197,71 @@ def test_antigravity_readonly_and_mcp_command(monkeypatch, tmp_path):
     list(agent.run_stream("hi", readonly=True, mcp=srv, cwd="/work", fallback=False))
     cmd, cwd = seen[0]
     assert cwd == agent._agy_home(srv, readonly=True, web=True) and cmd[cmd.index("--add-dir") + 1] == "/work"   # 在插件目录里跑，原目录照样能读
+
+
+def test_every_codex_run_skips_plugin_and_skill_downloads(monkeypatch):
+    use(monkeypatch, "codex")
+    for cmd in (agent._codex_cmd("p", "", "", [], "/tmp"), agent._codex_cmd("p", "", "s1", [], "/tmp")):
+        assert 'features.plugins=false' in cmd and 'features.apps=false' in cmd and 'features.skill_search=false' in cmd
+        assert "skills.include_instructions=false" in cmd                    # 用户的 skills 清单（~1.7 万字）不进每次调用
+
+
+def test_claude_complete_loads_no_mcp_servers(client, monkeypatch):
+    use(monkeypatch, "claude")
+    out = {"result": "答", "total_cost_usd": 0, "usage": {}, "modelUsage": {"claude-haiku-5-5": {"provider": "firstParty"}}}
+    calls = []
+    monkeypatch.setattr(agent.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(stdout=json.dumps(out), stderr="", returncode=0))
+    agent.complete("s", "u", model="light", module="engine-test")
+    assert "--strict-mcp-config" in calls[0]
+
+
+def test_antigravity_complete_runs_as_the_lean_agent(client, monkeypatch, tmp_path):
+    use(monkeypatch, "antigravity")
+    monkeypatch.setattr(agent, "DATA_DIR", tmp_path)
+    calls = []
+    monkeypatch.setattr(agent.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)) or SimpleNamespace(stdout=AGY_OUT, stderr="", returncode=0))
+    agent.complete("s", "u", model="light", module="paper")
+    cmd, kw = calls[0]
+    assert cmd[cmd.index("--agent") + 1] == "lean" and (Path(kw["cwd"]) / ".agents/agents/lean.md").exists()
+
+
+@pytest.fixture
+def fake_server(monkeypatch):
+    monkeypatch.setattr(agent, "CODEX_SERVER_CMD_REAL", agent._codex_server_cmd, raising=False)
+    monkeypatch.setattr(agent, "_codex_server_cmd", lambda: [sys.executable, str(Path(__file__).parent / "fixtures" / "fake_app_server.py")])
+    agent.CODEX_SERVER.stop()
+    agent.CODEX_SERVER.starts = 0
+    yield agent.CODEX_SERVER
+    agent.CODEX_SERVER.stop()
+
+
+def test_codex_complete_reuses_one_server_and_keeps_parallel_answers_apart(client, fake_server, monkeypatch):
+    use(monkeypatch, "codex")
+    from concurrent.futures import ThreadPoolExecutor
+    qs = [f"问题{i}" + (" SLOW" if i % 2 else "") for i in range(6)]
+    with ThreadPoolExecutor(4) as ex:
+        res = list(ex.map(lambda q: agent.complete("答：", q, model="light", module="paper"), qs))
+    assert [t for t, _ in res] == ["答：" + q for q in qs]                       # 并发的回答不串
+    assert fake_server.starts == 1                                                # 一个进程答完全部
+    r = db.row("SELECT * FROM llm_usage WHERE module='paper' ORDER BY id DESC LIMIT 1")
+    assert (r["engine"], r["model"], r["input_tokens"], r["cache_read"], r["output_tokens"]) == ("codex", "gpt-6-luna", 60, 40, 7)
+
+
+def test_codex_server_failed_turn_raises_and_dead_server_restarts(client, fake_server, monkeypatch):
+    use(monkeypatch, "codex")
+    with pytest.raises(RuntimeError, match="boom"):
+        agent.complete("s", "FAIL", model="light", module="paper")
+    with pytest.raises(RuntimeError, match="退出"):
+        agent.complete("s", "DIE", model="light", module="paper")
+    assert agent.complete("答：", "好", model="light", module="paper")[0] == "答：好"   # 下一次自动重起
+    assert fake_server.starts == 2
+
+
+def test_codex_server_is_text_only_and_each_call_brings_its_own_system_model_and_web(client, fake_server, monkeypatch):
+    use(monkeypatch, "codex")
+    cmd = agent.CODEX_SERVER_CMD_REAL()
+    assert cmd[1] == "app-server" and "features.shell_tool=false" in cmd and "features.plugins=false" in cmd
+    assert "include_environment_context=false" in cmd and "skills.include_instructions=false" in cmd and "-m" not in cmd
+    text, _ = agent.complete("你是标注器", "ECHO", model="light", module="paper", web=True)
+    assert json.loads(text[len("你是"):]) == {"model": "gpt-6-luna", "base": "你是标注器", "web": "live", "sandbox": "read-only", "ephemeral": True}
+    assert json.loads(agent.complete("s", "ECHO", model="light", module="paper")[0][1:])["web"] == "disabled"
