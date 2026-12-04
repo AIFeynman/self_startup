@@ -115,8 +115,12 @@ const CSS = `
 .vz-heat { display: grid; gap: 1px; font-size: 10px; overflow-x: auto; } .vz-heat i { display: block; min-width: 14px; height: 14px; }
 .vz-line svg { width: 100%; height: auto; max-height: 260px; } .vz-line svg text { fill: var(--muted); font-size: 10px; }
 .vz-sweep svg { width: 100%; height: auto; max-height: 260px; } .vz-sweep svg text { fill: var(--muted); font-size: 10px; }
-.vz-sweep-ctl { display: flex; align-items: center; gap: 10px; margin: 2px 0 4px; } .vz-sweep-ctl b { font: 600 13px var(--mono); min-width: 7.5em; }
-.vz-sweep-ctl input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.vz-sweep-ctl { display: flex; align-items: center; gap: 10px; margin: 2px 0 4px; flex-wrap: wrap; } .vz-sweep-ctl b { font: 600 13px var(--mono); min-width: 7.5em; }
+.vz-sweep-ctl input { flex: 1; min-width: 140px; max-width: 360px; accent-color: var(--accent); }
+.vz-sweep-stops { display: flex; flex-wrap: wrap; gap: 4px; }
+.vz-sweep-stops button { border: 1px solid var(--line-2); background: var(--panel); border-radius: 999px; padding: 1px 8px; font: 12px var(--mono); color: var(--muted); cursor: pointer; }
+.vz-sweep-stops button:hover { border-color: var(--accent); color: var(--accent); }
+.vz-sweep-stops button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .vz-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; } .vz-sweep .muted { font-size: 12.5px; margin-top: 2px; }
 .vz-line pre { font: 11.5px/1.45 var(--mono); color: var(--muted); max-height: 18em; overflow: auto; margin: 6px 0 0; white-space: pre-wrap; background: var(--bg-2); padding: 6px 8px; border-radius: 6px; }
 .vz-prog { display: flex; align-items: center; gap: 10px; margin: 4px 0 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -205,19 +209,35 @@ function viz(ctx, d) {
     }
     case 'sweep': {
       // 参数的每个取值都在内核里先算好，拖滑块只是换一组曲线；坐标范围全程固定，才看得出曲线怎么变
+      // 用 step="any" 让拖动立即跟手（避免离散档位少、滑轨宽时拖几十像素完全不动），松手再吸附到整数档位
       const num = (v) => (typeof v === 'number' ? String(+v.toPrecision(4)) : String(v));
+      const max = Math.max(0, d.values.length - 1);
       const val = h('b'), chart = h('div'), legend = h('div.vz-legend'), note = h('div.muted');
-      const slider = h('input', { type: 'range', min: 0, max: d.values.length - 1, step: 1, value: d.start ?? 0, 'aria-label': d.param });
-      const draw = () => {
-        const i = +slider.value, f = d.frames[i];
+      const slider = h('input', { type: 'range', min: 0, max, step: 'any', value: d.start ?? 0, 'aria-label': d.param });
+      const stopBtns = d.values.length <= 12 ? d.values.map((v, k) => h('button', { type: 'button', onclick: () => setIdx(k) }, num(v))) : [];
+      let cur = -1;
+      const draw = (i) => {
+        if (i === cur) return;
+        cur = i;
+        const f = d.frames[i];
         val.textContent = `${d.param} = ${num(d.values[i])}`;
         chart.replaceChildren(lineSvg(ctx, { x: d.x, y: d.y, series: f, range: d.range }));
         legend.replaceChildren(...(f.length > 1 ? f.map(([n], k) => h('span', { style: { color: PALETTE[k % 8] } }, '● ' + n)) : []));
         note.textContent = d.notes?.[i] || '';
+        stopBtns.forEach((b, k) => b.classList.toggle('on', k === i));
       };
-      slider.oninput = draw;
-      draw();
-      return box('vz-sweep', [h('div.vz-sweep-ctl', {}, [val, slider]), chart, legend, note]);
+      const snap = () => Math.max(0, Math.min(max, Math.round(+slider.value)));
+      const setIdx = (i) => { const k = Math.max(0, Math.min(max, i)); slider.value = k; draw(k); };
+      slider.oninput = () => draw(snap());
+      slider.onchange = () => { slider.value = snap(); draw(snap()); };
+      slider.onkeydown = (e) => {
+        const delta = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+        if (delta) { e.preventDefault(); setIdx(snap() + delta); }
+        else if (e.key === 'Home') { e.preventDefault(); setIdx(0); }
+        else if (e.key === 'End') { e.preventDefault(); setIdx(max); }
+      };
+      draw(snap());
+      return box('vz-sweep', [h('div.vz-sweep-ctl', {}, [val, slider, stopBtns.length ? h('div.vz-sweep-stops', {}, stopBtns) : null]), chart, legend, note]);
     }
     case 'trace':
       return box('vz-trace', d.steps.map((s) => h('div.' + (s.role || 'user'), {}, [h('small', {}, { user: '任务', thought: '决定调用', tool: '工具返回', assistant: '最终答案' }[s.role] || s.role),
