@@ -302,8 +302,11 @@ def _extra(r: dict) -> dict:
         return {}
 
 
-def _load_items(limit: int = 5000) -> list[dict]:
-    rows = db.rows("SELECT * FROM feed_items ORDER BY fetched_at DESC LIMIT ?", [limit])
+RANK_LOAD_LIMIT = 5000   # 排序只算最近收的这么多条；搜索不受这个限制，库里的都查
+
+
+def _load_items(limit: int = 0) -> list[dict]:
+    rows = db.rows("SELECT * FROM feed_items ORDER BY fetched_at DESC LIMIT ?", [limit or RANK_LOAD_LIMIT])
     for r in rows:
         r["extra"] = _extra(r)
     return rows
@@ -430,15 +433,54 @@ def _scored(include_hidden: bool, stale_ok: bool) -> list[dict]:
 CN_SOURCES = ("zhihu", "bilibili")
 
 
+_QSEP = re.compile(r"[\s\-_./:：·|,，;；()（）\[\]【】\"'“”‘’!?！？#@+]+")
+
+
+def query_words(q: str) -> list[str]:
+    """连字符、下划线、点、冒号等都当分隔：MiniMax-M4 / MiniMax_M4 / MiniMax M4 是同一个查询。"""
+    return [w for w in _QSEP.split(q.lower()) if w]
+
+
 def matches_query(x: dict, q: str) -> bool:
-    """空格分开的每个词都出现（不要求连在一起、不分大小写），或这条就是用这个词联网搜到的。"""
+    """每个词都出现在标题、简介、链接、作者等任一处（不要求连在一起、不分大小写、不管标点），或这条就是用这个词联网搜到的。"""
     ql = " ".join(q.lower().split())
-    if ql in (x["extra"].get("web_q") or []):
-        return True
     e = x["extra"]
-    hay = " ".join(str(v) for v in (x["title"], x["summary"], e.get("gist", ""), e.get("channel", ""), e.get("author", ""),
-                                    rk.SOURCE_LABEL.get(x["source"], x["source"]))).lower()
-    return all(w in hay for w in ql.split())
+    if ql in (e.get("web_q") or []):
+        return True
+    hay = " ".join(_QSEP.split(" ".join(str(v) for v in (
+        x["title"], x.get("summary") or "", x.get("url") or "", e.get("gist", ""), e.get("channel", ""), e.get("author", ""),
+        rk.SOURCE_LABEL.get(x["source"], x["source"]))).lower()))
+    return all(_has_word(hay, w) for w in query_words(q))
+
+
+def _has_word(hay: str, w: str) -> bool:
+    """短的英文数字词（m4、gpt、r1）要整词出现，不然 m4 会命中 Trainium4、Cortex-M42；长词和中文按子串。"""
+    if len(w) <= 3 and w.isascii() and w.isalnum():
+        return re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", hay) is not None
+    return w in hay
+
+
+def _search_pool(q: str, stale_ok: bool, now: datetime) -> list[dict]:
+    """搜索查整张表：排序里被隐藏、判为没干货、并进同一事件、超出加载条数的，都按库里的原样列出来（分数沿用排序结果，没有的记 0）。"""
+    words = query_words(q)
+    if not words:
+        return []
+    like = " AND ".join("lower(coalesce(title,'') || ' ' || coalesce(summary,'') || ' ' || coalesce(url,'') || ' ' || coalesce(extra,'')) LIKE ?"
+                        for _ in words)
+    rows = db.rows(f"SELECT * FROM feed_items WHERE ({like}) OR extra LIKE ?", [f"%{w}%" for w in words] + [f"%{q.lower()}%"])
+    scored = {x["id"]: x for x in _scored(True, stale_ok)}
+    fb = _feedback() if any(r["id"] not in scored for r in rows) else {}
+    out = []
+    for r in rows:
+        if r["id"] in scored:
+            out.append(scored[r["id"]])
+            continue
+        r["extra"] = _extra(r)
+        new, days = rk.seen_age(r, now)
+        out.append({**r, "score": 0.0, "pop_norm": 0.0, "why": "", "feedback": fb.get(r["id"], {}), "pinned": False, "priority": False,
+                    "release": "", "new": new, "seen_days": days, "also": [], "norm_url": rk.norm_url(r["url"])})
+    out.sort(key=lambda x: (-x["score"], x["id"]))
+    return out
 
 
 def _stem(w: str) -> str:
@@ -447,21 +489,26 @@ def _stem(w: str) -> str:
 
 def relevance(q: str, text: str) -> float:
     """查询里的实词（去掉 your / first 这类停用词，复数当单数）有几成出现在 text 里；查询全是停用词时按全部词算。"""
-    words = {_stem(w) for w in rk.tokens(q)} or {_stem(w) for w in q.lower().split()}
-    t = (text or "").lower()
-    return sum(w in t for w in words) / len(words) if words else 0.0
+    allw = query_words(q)
+    words = {_stem(w) for w in allw if w not in rk._STOP} or {_stem(w) for w in allw}
+    t = " ".join(_QSEP.split((text or "").lower()))
+    return sum(_has_word(t, w) for w in words) / len(words) if words else 0.0
 
 
 WEB_MIN_RELEVANCE = 0.6   # 联网搜到的只留标题 + 简介命中六成以上实词的：X 热门、HN、网页搜索按单个词就会返回很多不相干的
 
 
 def ranked(type_: str = "", saved: bool = False, q: str = "", now: datetime | None = None, days: float = 0,
-           sort: str = "score", read: str = "", stale_ok: bool = False, events: bool = True) -> list[dict]:
+           sort: str = "score", read: str = "", stale_ok: bool = False, events: bool = True, radar: bool = True) -> list[dict]:
     """days: 只要最近 N 天发布的（0 = 不限）；sort: score 综合（默认）/ day 按天（新的天在前，天内按综合） / new 最新 / hot 最热（同源热度百分位）；
     read: unread 只要没读过的 / read 只要读过的（打开过原文、详情、深读结果或手动标过）/ deep 深读完看过的，收藏夹不按这个筛。
     产品雷达已有的内容不重复展示；收藏、搜索、已读里仍能找到。
     只有「全部 + 综合 + 不限时间 + 无筛选」时做类型 / 来源多样化（今日精选就取这个列表的前 5 条）。"""
-    out = _compute_rank(_rank_inputs(), saved, now) if now else _scored(saved, stale_ok)
+    search = bool(q) and not saved
+    if search:
+        out = _search_pool(q, stale_ok, now or datetime.now(timezone.utc))
+    else:
+        out = _compute_rank(_rank_inputs(), saved, now) if now else _scored(saved, stale_ok)
     now = now or datetime.now(timezone.utc)
     if saved:
         out = [x for x in out if x["feedback"].get("saved")]
@@ -480,7 +527,7 @@ def ranked(type_: str = "", saved: bool = False, q: str = "", now: datetime | No
     elif not saved:
         out = [x for x in out if not x["extra"].get("search_only")]
     out = rk.within_days(out, days, now)
-    if not (saved or q or read in ("read", "deep")):
+    if radar and not (saved or q or read in ("read", "deep")):
         out = _without_radar(out)
     deeps = _deep_latest()
     read_urls = _read_log.urls("feed") | {u for u, d in deeps.items() if d.get("finished_at")}
@@ -491,7 +538,7 @@ def ranked(type_: str = "", saved: bool = False, q: str = "", now: datetime | No
     elif read and not saved:
         out = [x for x in out if x["read"] == (read == "read")]
     out = rk.lead_bursts(out)
-    if events and not saved:
+    if events and not saved and not search:
         out = cluster.collapse(out)
     if sort in ("new", "hot", "day", "views", "followers"):
         out = rk.sort_items(out, sort, now)
@@ -1175,24 +1222,110 @@ def _still_open(x: dict) -> bool:
     return (not x["deep"] or x["deep"]["status"] == "failed") and x["feedback"].get("vote", 0) >= 0
 
 
+MUST_HOURS = 48   # 必看只看最近这么久的大事
+MUST_N = 8        # 必看最多几条：S 级在前，再按时间新的在前
+
+
+def _radar_events(now: datetime) -> list[dict]:
+    cutoff = (now.astimezone() - timedelta(hours=MUST_HOURS)).replace(tzinfo=None).isoformat(timespec="seconds")
+    try:
+        return db.rows("SELECT e.id, e.level, e.title, e.summary, e.sources, e.date, e.created_at, c.name AS company FROM intel_event e "
+                       "JOIN intel_company c ON c.id=e.company_id WHERE e.merged_into IS NULL AND e.level IN ('S','A') AND e.created_at>=? "
+                       "ORDER BY e.created_at DESC", [cutoff])
+    except Exception as e:  # noqa: BLE001  雷达表还没建，不影响信息推荐
+        log.debug("radar events unavailable: %s", e)
+        return []
+
+
+def _bigrams(title: str) -> set[str]:
+    t = rk.norm_title(title)
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def must_see(items: list[dict], now: datetime) -> list[dict]:
+    """必看：近 MUST_HOURS 小时产品雷达 S/A 级事件（一件事一张卡：信息流抓到了就用分最高的那条，没抓到用雷达事件卡）、
+    官方重要发布、多来源大事件。不和个性化分数比，看过（打开原文 / 雷达里看过 / 标读完）、踩过的移出。
+    items：带 read 标记、没隐藏的全部条目（含雷达已收录的）。"""
+    by_url: dict[str, dict] = {}
+    for x in items:
+        if x["norm_url"] and (x["norm_url"] not in by_url or x["score"] > by_url[x["norm_url"]]["score"]):
+            by_url[x["norm_url"]] = x
+    read_events = _read_log.refs("intel_event")
+    taken: set[str] = set()
+    events = []
+    seen_titles: list[tuple[str, set[str]]] = []
+    for e in _radar_events(now):
+        if str(e["id"]) in read_events:
+            continue
+        grams = _bigrams(e["title"])
+        if any(c == e["company"] and len(g & grams) >= 0.6 * min(len(g), len(grams)) for c, g in seen_titles):
+            continue   # 雷达里同一件事登记了两次（如 Google / DeepMind 各一条）
+        seen_titles.append((e["company"], grams))
+        srcs = [s for s in (json.loads(e["sources"] or "[]") or []) if isinstance(s, dict)]
+        reps = [by_url[u] for u in {rk.norm_url(s.get("url") or "") for s in srcs} if u in by_url]
+        radar = {"id": e["id"], "level": e["level"], "title": e["title"], "company": e["company"]}
+        tag = f"雷达 {e['level']} 级 · {e['company']}"
+        if reps:
+            rep = max(reps, key=lambda x: x["score"])
+            if rep["id"] in taken or rep["read"] or any(r["read"] or r["feedback"].get("vote", 0) < 0 for r in reps):
+                continue
+            taken.add(rep["id"])
+            events.append((e["level"], e["created_at"], {**rep, "why": tag + " · " + rep["why"], "radar": radar}))
+        else:
+            events.append((e["level"], e["created_at"], {
+                "id": f"intel:event:{e['id']}", "source": "intel", "type": "event", "title": e["title"], "summary": e["summary"] or "",
+                "url": f"#intel/e/{e['id']}", "date": e["date"] or e["created_at"], "popularity": 0, "score": 0.0, "why": tag,
+                "feedback": {}, "also": [s.get("label") or "" for s in srcs][:4], "read": False, "deep": None, "extra": {}, "radar": radar}))
+    events.sort(key=lambda t: t[1], reverse=True)
+    events = [t for t in events if t[0] == "S"] + [t for t in events if t[0] != "S"]
+    out = [t[2] for t in events]
+    cutoff = now - timedelta(hours=MUST_HOURS)
+    extra = []
+    for x in items:
+        if x["id"] in taken or x["read"] or x["feedback"].get("vote", 0) < 0:
+            continue
+        big = (x.get("why") or "").startswith("大事件")
+        if not (x.get("pinned") or big):
+            continue
+        d = rk.item_time(x, now)
+        if not d or d < cutoff:
+            continue
+        taken.add(x["id"])
+        extra.append((d, x if big else {**x, "why": "重要更新 · " + x["why"].replace(" · 重要更新", "")}))
+    out += [x for _, x in sorted(extra, key=lambda t: t[0], reverse=True)]
+    return out[:MUST_N]
+
+
+def _public_must(x: dict) -> dict:
+    if x["source"] == "intel":
+        return {**{k: x[k] for k in ("id", "source", "type", "title", "url", "date", "popularity", "score", "why", "feedback", "also",
+                                     "read", "deep", "summary", "extra", "radar")}, "gist": "", "source_label": "产品雷达"}
+    return {**_public(x), "radar": x.get("radar")}
+
+
 @router.get("/picks")
 def picks():
-    """页面顶部四组：waiting 深读完还没开始读、reading 读了一部分没读完、top 今日精选（打开页面时算，并记下来）、earlier 被换下但还没处理的精选。"""
+    """页面顶部：must 必看（雷达 S/A 级、官方重要发布、多来源大事件，不和个性化分数比）、waiting 深读完还没开始读、
+    reading 读了一部分没读完、top 今日精选（个性化，打开页面时算并记下来，不含必看里的）、earlier 被换下但还没处理的精选。"""
     all_items = ranked(stale_ok=True)
     done = [x for x in all_items if x["deep"] and x["deep"]["status"] == "done"]
     waiting = sorted((x for x in done if not x["deep"]["finished"] and not x["deep"]["reading"]), key=lambda x: -x["deep"]["id"])
     reading = sorted((x for x in done if x["deep"]["reading"]), key=lambda x: -x["deep"]["id"])
     waiting_ids = {x["id"] for x in waiting + reading}
-    rest = [x for x in ranked(read="unread", stale_ok=True) if x["id"] not in waiting_ids]
-    top = rest[:rk.PICKS_N]
     now = datetime.now(timezone.utc)
+    pool = [x for x in ranked(q="", stale_ok=True, events=False, radar=False) if x["id"] not in waiting_ids]
+    must = must_see(pool, now)
+    must_ids = {x["id"] for x in must}
+    rest = [x for x in ranked(read="unread", stale_ok=True) if x["id"] not in waiting_ids and x["id"] not in must_ids]
+    top = rest[:rk.PICKS_N]
     for x in top:
         db.execute("INSERT INTO feed_picks (item_id, first_at, last_at) VALUES (?,?,?) "
                    "ON CONFLICT(item_id) DO UPDATE SET last_at=excluded.last_at", [x["id"], _iso(now), _iso(now)])
     cutoff = _iso(now - timedelta(days=PICKS_KEEP_DAYS))
     shown = {r["item_id"]: r["last_at"] for r in db.rows("SELECT item_id, last_at FROM feed_picks WHERE last_at>=?", [cutoff])}
     earlier = sorted((x for x in rest[rk.PICKS_N:] if x["id"] in shown and _still_open(x)), key=lambda x: shown[x["id"]], reverse=True)
-    return {k: [_public(x) for x in v] for k, v in (("waiting", waiting), ("reading", reading), ("top", top), ("earlier", earlier))}
+    return {"must": [_public_must(x) for x in must],
+            **{k: [_public(x) for x in v] for k, v in (("waiting", waiting), ("reading", reading), ("top", top), ("earlier", earlier))}}
 
 
 class FeedbackIn(BaseModel):

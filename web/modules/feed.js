@@ -37,6 +37,9 @@ const CSS = `
 .fd-row.first + .fd-row::before { display: none; }
 .fd-n { font: 400 34px/1 var(--serif); color: var(--muted); text-align: center; align-self: start; padding-top: 4px; font-variant-numeric: lining-nums; }
 .fd-row.first .fd-n { color: var(--accent); }
+.fd-lv { font: 600 13px/1 var(--sans, inherit); align-self: start; margin-top: 6px; padding: 5px 0; border-radius: 6px; text-align: center; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.fd-lv.S { color: #fff; background: var(--accent); border-color: var(--accent); }
+.fd-lv.A { color: var(--accent); border-color: var(--accent); }
 .fd-t { font: 700 17px/1.4 var(--serif); color: var(--text); }
 .fd-t:hover { color: var(--accent); text-decoration: none; }
 .fd-best { display: inline-block; margin-left: 8px; padding: 0 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent);
@@ -222,6 +225,7 @@ a.fd-cid:hover { color: var(--accent); }
 @media (max-width: 900px) {
   .fd-row { grid-template-columns: 44px minmax(0, 1fr); } .fd-row .fd-acts { grid-column: 2; }
   .fd-n { font-size: 26px; } .fd-item { grid-template-columns: 1fr; } .fd-acts .fd-more { opacity: 1; }
+  .fd-acts { flex-wrap: wrap; } .fd-acts button { white-space: nowrap; }
 }
 `;
 
@@ -253,7 +257,7 @@ export default {
     const [settings, status0] = await Promise.all([api.get('/api/settings'), api.get('/api/feed/status')]);
     let interests = [...(settings.feed?.interests || [])];
     let status = status0;
-    let entries = []; // [{x, el, kind:'wait'|'reading'|'top'|'earlier'|'list', i}]
+    let entries = []; // [{x, el, kind:'must'|'wait'|'reading'|'top'|'earlier'|'list', i}]
     let sel = -1;
     let listOffset = 0, listTotal = 0, loading = false, loadSeq = 0;
 
@@ -309,6 +313,7 @@ export default {
 
     // ---------- 精选 + 列表 ----------
     const waitBox = h('div');
+    const mustBox = h('div');
     const readingBox = h('div');
     const topBox = h('div');
     const earlierBox = h('div');
@@ -335,8 +340,8 @@ export default {
     // 刚刷完的结果常驻在按钮旁；有新增时本次新收的排到列表最前（否则按综合分常落到几十名开外，看着像没刷）
     const freshNote = h('span.fd-fresh');
     let fresh = null;   // { since, added, label }
-    el.append(h('style', {}, CSS), head, evoBox, kwBox, followBox, comp, intsEl, quick, readingBox, waitBox,
-      ui.section('今日精选', '按热度 · 新鲜度 · 兴趣词 · 你的反馈 · 每个来源最多 1 条 · 不含已读'), topBox, earlierBox,
+    el.append(h('style', {}, CSS), head, evoBox, kwBox, followBox, comp, intsEl, quick, mustBox, readingBox, waitBox,
+      ui.section('今日精选', '按热度 · 新鲜度 · 兴趣词 · 你的反馈 · 每个来源最多 1 条 · 不含已读和必看'), topBox, earlierBox,
       h('div.fd-bar', {}, [tabs, tabRefresh, freshNote, opts, kbd]), hnBar, webBar, listBox, libBox, peopleBox, sentinel);
 
     // ---------- 状态 / 刷新 ----------
@@ -698,6 +703,11 @@ export default {
       }
       for (const e of entries) if (e.x.id === entry.x.id) { e.x.read = true; setTimeout(() => mount(e)); }
     };
+    const levelTag = (x) => {
+      const lv = x.radar?.level || '';
+      const name = lv ? `${lv} 级` : (x.why || '').startsWith('大事件') ? '大事件' : '官方';
+      return h('div.fd-lv' + (lv ? '.' + lv : ''), { title: lv ? `产品雷达 ${lv} 级事件` : (name === '官方' ? '官方重要发布' : '多个来源同时在讨论') }, name);
+    };
     const readTag = (x) => x.read ? h('span.fd-readtag', {}, '已读') : null;
     // 新增 / 在榜天数：第一次收进来不到 24 小时标「新」，在榜 3 天以上标天数，长期霸榜的一眼能看出来
     const ageTag = (x) => x.new ? h('span.fd-new', { title: '24 小时内新收录' }, '新')
@@ -787,11 +797,24 @@ export default {
     function build(entry) {
       const { x, kind, i } = entry;
       let node;
-      if (kind === 'top') {
-        node = h('div.fd-row' + (i === 0 ? '.first' : ''), {}, [
-          h('div.fd-n', {}, String(i + 1).padStart(2, '0')),
+      if (kind === 'must' && x.source === 'intel') {
+        // 信息流没抓到的雷达事件：点开去雷达看解读卡，雷达里看过就从必看移出
+        const seen = () => api.post(`/api/intel/events/${x.radar.id}/read`).catch(() => {});
+        node = h('div.fd-row', {}, [
+          levelTag(x),
           h('div', { style: { minWidth: 0 } }, [
-            h('div', {}, [titleLink(x), readTag(x), ageTag(x), i === 0 ? h('span.fd-best', {}, '最推荐') : null]),
+            h('div', {}, [h('a.fd-t', { href: x.url, onclick: seen }, x.title)]),
+            x.summary ? h('div.fd-sum', { title: x.summary }, x.summary) : null,
+            why(x),
+            x.also?.length ? h('div.fd-meta', {}, [h('span.muted', {}, '来源：' + x.also.filter(Boolean).join(' · '))]) : null,
+          ]),
+          h('div.fd-acts', {}, [h('button', { title: '标为已读', onclick: async () => { await seen(); loadTop(); } }, [ui.icon('check'), '读完'])]),
+        ]);
+      } else if (kind === 'top' || kind === 'must') {
+        node = h('div.fd-row' + (kind === 'top' && i === 0 ? '.first' : ''), {}, [
+          kind === 'must' ? levelTag(x) : h('div.fd-n', {}, String(i + 1).padStart(2, '0')),
+          h('div', { style: { minWidth: 0 } }, [
+            h('div', {}, [titleLink(x), readTag(x), ageTag(x), kind === 'top' && i === 0 ? h('span.fd-best', {}, '最推荐') : null]),
             x.gist ? h('div.fd-gist', { title: '模型根据标题和简介生成的一句话概括' }, x.gist) : null,
             x.summary ? h('div.fd-sum', { title: x.summary }, x.summary) : null,
             paBox(entry),
@@ -854,7 +877,7 @@ export default {
           entry.el.remove(); entries.splice(idx, 1);
           if (sel >= entries.length) sel = entries.length - 1;
           if (entries[sel]) entries[sel].el.classList.add('fd-sel');
-          if (['wait', 'reading', 'earlier'].includes(entry.kind)) loadTop();
+          if (['must', 'wait', 'reading', 'earlier'].includes(entry.kind)) loadTop();
           toast('已隐藏，可在「已收藏」或 Agent 里恢复');
           return;
         }
@@ -975,17 +998,19 @@ export default {
       const picked = entries.filter((e) => e.kind !== 'list');
       for (const e of picked) e.el.remove();
       const row = (kind) => (x, i) => ({ x, kind, i });
+      const musts = (r.must || []).map(row('must'));
       const waits = r.waiting.map(row('wait')), readings = r.reading.map(row('reading')), tops = r.top.map(row('top')), earlier = r.earlier.map(row('earlier'));
-      entries = [...readings, ...waits, ...tops, ...earlier, ...entries.filter((e) => e.kind === 'list')];
+      entries = [...musts, ...readings, ...waits, ...tops, ...earlier, ...entries.filter((e) => e.kind === 'list')];
       if (cur && cur.kind !== 'list') sel = entries.findIndex((e) => e.kind === cur.kind && e.x.id === cur.x.id);
       else if (cur) sel = entries.indexOf(cur);
+      mustBox.replaceChildren(...(musts.length ? [ui.section(`必看 ${musts.length}`, '近 48 小时：产品雷达 S/A 级大事 · 官方重要发布 · 多来源大事件 · 不按个人偏好排 · 看过即移出'), h('div.fd-top', {}, musts.map(mount))] : []));
       readingBox.replaceChildren(...(readings.length ? [ui.section(`在读 ${readings.length}`, '点开回到上次读到的位置，读到底或点「读完」后移出'), h('div.fd-list', {}, readings.map(mount))] : []));
       waitBox.replaceChildren(...(waits.length ? [ui.section(`深度完成，待看 ${waits.length}`, '读了一部分进「在读」，读完的在列表筛选「深读过」里'), h('div.fd-list', {}, waits.map(mount))] : []));
       topBox.replaceChildren(tops.length ? h('div.fd-top', {}, tops.map(mount)) : ui.empty('还没有内容', '点右上角「刷新」抓取信息源'));
       earlierBox.replaceChildren(...(earlier.length ? [h('details.fd-earlier', {
         open: st.earlierOpen, ontoggle: (e) => { st.earlierOpen = e.target.open; },
       }, [h('summary', {}, [`之前的精选 ${earlier.length}`, h('span', {}, `被换下但还没处理 · 打开、深读、踩或隐藏后移除 · 7 天没处理退回列表`)]), h('div.fd-list', {}, earlier.map(mount))])] : []));
-      if (st.q) for (const e of [...waits, ...tops, ...earlier]) e.el.classList.toggle('fd-hidden', !matches(e.el));
+      if (st.q) for (const e of [...musts, ...waits, ...tops, ...earlier]) e.el.classList.toggle('fd-hidden', !matches(e.el));
     }
     // 「全部」、综合排序、不限时间且无筛选时，列表从第 6 条开始，避免与精选重复
     const baseOffset = () => (!st.tab && !st.q && st.days === '0' && st.sort === 'score' && st.read === 'unread' && !fresh?.added ? TOP_N : 0);
