@@ -1222,8 +1222,10 @@ def _still_open(x: dict) -> bool:
     return (not x["deep"] or x["deep"]["status"] == "failed") and x["feedback"].get("vote", 0) >= 0
 
 
-MUST_HOURS = 48   # 必看只看最近这么久的大事
-MUST_N = 8        # 必看最多几条：S 级在前，再按时间新的在前
+MUST_HOURS = 48   # 重要事件只看最近这么久的
+MUST_N = 3        # 精选里重要事件最多占几条：S 级在前，再按时间新的在前
+PICKS_TOTAL = rk.PICKS_N   # 精选一共几条（5）：重要事件在前，个性化推荐补足
+MUST_TYPES = ("model", "launch")   # 雷达事件里只有模型发布、产品上线算重要信息；定价、打包、收入、融资留在雷达看
 
 
 def _radar_events(now: datetime) -> list[dict]:
@@ -1231,7 +1233,7 @@ def _radar_events(now: datetime) -> list[dict]:
     try:
         return db.rows("SELECT e.id, e.level, e.title, e.summary, e.sources, e.date, e.created_at, c.name AS company FROM intel_event e "
                        "JOIN intel_company c ON c.id=e.company_id WHERE e.merged_into IS NULL AND e.level IN ('S','A') AND e.created_at>=? "
-                       "ORDER BY e.created_at DESC", [cutoff])
+                       f"AND e.type IN ({','.join('?' * len(MUST_TYPES))}) ORDER BY e.created_at DESC", [cutoff, *MUST_TYPES])
     except Exception as e:  # noqa: BLE001  雷达表还没建，不影响信息推荐
         log.debug("radar events unavailable: %s", e)
         return []
@@ -1243,7 +1245,7 @@ def _bigrams(title: str) -> set[str]:
 
 
 def must_see(items: list[dict], now: datetime) -> list[dict]:
-    """必看：近 MUST_HOURS 小时产品雷达 S/A 级事件（一件事一张卡：信息流抓到了就用分最高的那条，没抓到用雷达事件卡）、
+    """精选里的重要事件：近 MUST_HOURS 小时产品雷达 S/A 级的模型发布和产品上线（一件事一张卡：信息流抓到了就用分最高的那条，没抓到用雷达事件卡）、
     官方重要发布、多来源大事件。不和个性化分数比，看过（打开原文 / 雷达里看过 / 标读完）、踩过的移出。
     items：带 read 标记、没隐藏的全部条目（含雷达已收录的）。"""
     by_url: dict[str, dict] = {}
@@ -1299,14 +1301,14 @@ def must_see(items: list[dict], now: datetime) -> list[dict]:
 def _public_must(x: dict) -> dict:
     if x["source"] == "intel":
         return {**{k: x[k] for k in ("id", "source", "type", "title", "url", "date", "popularity", "score", "why", "feedback", "also",
-                                     "read", "deep", "summary", "extra", "radar")}, "gist": "", "source_label": "产品雷达"}
-    return {**_public(x), "radar": x.get("radar")}
+                                     "read", "deep", "summary", "extra", "radar")}, "gist": "", "source_label": "产品雷达", "must": True}
+    return {**_public(x), "radar": x.get("radar"), "must": True}
 
 
 @router.get("/picks")
 def picks():
-    """页面顶部：must 必看（雷达 S/A 级、官方重要发布、多来源大事件，不和个性化分数比）、waiting 深读完还没开始读、
-    reading 读了一部分没读完、top 今日精选（个性化，打开页面时算并记下来，不含必看里的）、earlier 被换下但还没处理的精选。"""
+    """页面顶部：top 今日精选（前面最多 MUST_N 条重要事件，带 radar / 重要更新标记，不和个性化分数比；其余个性化推荐补到 PICKS_TOTAL 条，
+    个性化的那几条打开页面时记下来）、waiting 深读完还没开始读、reading 读了一部分没读完、earlier 被换下但还没处理的精选。"""
     all_items = ranked(stale_ok=True)
     done = [x for x in all_items if x["deep"] and x["deep"]["status"] == "done"]
     waiting = sorted((x for x in done if not x["deep"]["finished"] and not x["deep"]["reading"]), key=lambda x: -x["deep"]["id"])
@@ -1317,15 +1319,16 @@ def picks():
     must = must_see(pool, now)
     must_ids = {x["id"] for x in must}
     rest = [x for x in ranked(read="unread", stale_ok=True) if x["id"] not in waiting_ids and x["id"] not in must_ids]
-    top = rest[:rk.PICKS_N]
-    for x in top:
+    n = PICKS_TOTAL - len(must)
+    mine = rest[:n]
+    for x in mine:
         db.execute("INSERT INTO feed_picks (item_id, first_at, last_at) VALUES (?,?,?) "
                    "ON CONFLICT(item_id) DO UPDATE SET last_at=excluded.last_at", [x["id"], _iso(now), _iso(now)])
     cutoff = _iso(now - timedelta(days=PICKS_KEEP_DAYS))
     shown = {r["item_id"]: r["last_at"] for r in db.rows("SELECT item_id, last_at FROM feed_picks WHERE last_at>=?", [cutoff])}
-    earlier = sorted((x for x in rest[rk.PICKS_N:] if x["id"] in shown and _still_open(x)), key=lambda x: shown[x["id"]], reverse=True)
-    return {"must": [_public_must(x) for x in must],
-            **{k: [_public(x) for x in v] for k, v in (("waiting", waiting), ("reading", reading), ("top", top), ("earlier", earlier))}}
+    earlier = sorted((x for x in rest[n:] if x["id"] in shown and _still_open(x)), key=lambda x: shown[x["id"]], reverse=True)
+    return {"top": [_public_must(x) for x in must] + [_public(x) for x in mine],
+            **{k: [_public(x) for x in v] for k, v in (("waiting", waiting), ("reading", reading), ("earlier", earlier))}}
 
 
 class FeedbackIn(BaseModel):
