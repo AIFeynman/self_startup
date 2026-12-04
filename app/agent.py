@@ -183,6 +183,7 @@ AGY_WEB_TOOLS = ("search_web", "read_url_content")
 
 AGY_LEAN_AGENT = """---
 name: lean
+tools: []
 description: Concise text-only assistant for one-shot classification, extraction and writing.
 ---
 You are a concise assistant. Follow the user's instructions exactly and answer directly.
@@ -777,6 +778,165 @@ CODEX_SERVER = _CodexServer()
 atexit.register(CODEX_SERVER.stop)
 
 
+def _agy_stream_cmd(model: str, cwd: str) -> list[str]:
+    """常驻 agy：--input-format stream-json 每行一题；-p 必须放最后且带值（--print=），不然它把下一个参数当问题。"""
+    cmd = _agy_cmd("", "", "", [cwd], readonly=True, model=model)
+    i = cmd.index("-p")
+    del cmd[i:i + 2]
+    return [*cmd, "--input-format", "stream-json", "--agent", "lean", "--disable-slash-commands", "--print="]
+
+
+class _AgyPool:
+    """常驻 agy 进程池：complete() 走 Antigravity 时一个进程连答多题，省掉每次 ~4 秒冷启动；
+    同一会话里后面的题命中前缀缓存（每题新输入 ~2k，另 ~2.3 万走缓存），不再每题 2.5 万全价。
+    agy 在 print 模式没有 /clear，各题共享上下文：按系统提示分进程（同一类任务才同进程），每题标明是独立任务，\n    答满 MAX_TURNS 题或上下文超过 MAX_CTX 就换新进程；总进程不超过 MAX_PROCS，满了先关别的任务的闲置进程。
+    usage 是整个进程的累计，按题取差值记。"""
+    MAX_TURNS = 8
+    MAX_CTX = 150_000
+    MAX_PROCS = 4
+    IDLE_S = 600
+    FRESH = "（新的独立任务，和上面的对话无关，不要参考前面的题目和回答，只按下面的要求回答）\n\n"
+
+    def __init__(self):
+        self.cv = threading.Condition()
+        self.idle: dict[tuple, list] = {}
+        self.busy = 0
+        self.starts = 0
+
+    def _spawn(self, key: tuple, home: str) -> dict:
+        import queue
+        cmd = _agy_stream_cmd(key[0], key[1])
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                                cwd=home, env=_child_env("antigravity", key[1]))
+        q: queue.Queue = queue.Queue()
+
+        def read():
+            for line in proc.stdout:
+                if line.startswith("{"):
+                    try:
+                        q.put(json.loads(line))
+                    except ValueError:
+                        pass
+            q.put(None)
+
+        threading.Thread(target=read, daemon=True).start()
+        self.starts += 1
+        return {"proc": proc, "q": q, "turns": 0, "prev": {}, "ctx": 0, "timer": None}
+
+    @staticmethod
+    def _kill(w: dict) -> None:
+        if w.get("timer"):
+            w["timer"].cancel()
+        p = w["proc"]
+        if p.poll() is None:
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
+            try:
+                p.wait(3)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+    def _acquire(self, key: tuple, home: str) -> dict:
+        with self.cv:
+            while True:
+                pool = self.idle.setdefault(key, [])
+                while pool:
+                    w = pool.pop()
+                    if w["timer"]:
+                        w["timer"].cancel()
+                    if w["proc"].poll() is None:
+                        self.busy += 1
+                        return w
+                others = [(k, x) for k, ws in self.idle.items() for x in ws]
+                if self.busy + len(others) >= self.MAX_PROCS and others:
+                    k, x = others[0]
+                    self.idle[k].remove(x)
+                    threading.Thread(target=self._kill, args=(x,), daemon=True).start()
+                    continue
+                if self.busy < self.MAX_PROCS:
+                    self.busy += 1
+                    break
+                self.cv.wait()
+        try:
+            return self._spawn(key, home)
+        except Exception:
+            with self.cv:
+                self.busy -= 1
+                self.cv.notify()
+            raise
+
+    def _release(self, key: tuple, w: dict, ok: bool) -> None:
+        keep = ok and w["proc"].poll() is None and w["turns"] < self.MAX_TURNS and w["ctx"] < self.MAX_CTX
+        with self.cv:
+            self.busy -= 1
+            if keep:
+                w["timer"] = threading.Timer(self.IDLE_S, self._expire, args=(key, w))
+                w["timer"].daemon = True
+                w["timer"].start()
+                self.idle.setdefault(key, []).append(w)
+            self.cv.notify()
+        if not keep:
+            self._kill(w)
+
+    def _expire(self, key: tuple, w: dict) -> None:
+        with self.cv:
+            pool = self.idle.get(key, [])
+            if w not in pool:
+                return
+            pool.remove(w)
+        self._kill(w)
+
+    def stop(self) -> None:
+        with self.cv:
+            ws = [w for pool in self.idle.values() for w in pool]
+            self.idle = {}
+        for w in ws:
+            self._kill(w)
+
+    def ask(self, system: str, user: str, model: str, web: bool, cwd: str, timeout: float) -> tuple[str, dict]:
+        import queue
+        home = _agy_home(None, True, web, lean=True)
+        key = (model, cwd, home, hashlib.sha1(system.encode()).hexdigest()[:12])
+        w = self._acquire(key, home)
+        ok = False
+        try:
+            body = f"{system}\n\n---\n\n{user}" if system else user
+            msg = {"event": "user", "message": {"role": "user", "content": [{"type": "text", "text": (self.FRESH if w["turns"] else "") + body}]}}
+            w["proc"].stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+            w["proc"].stdin.flush()
+            w["turns"] += 1
+            parse, texts, end = _AgyParser(), [], time.time() + timeout
+            while True:
+                try:
+                    o = w["q"].get(timeout=max(1.0, end - time.time()))
+                except queue.Empty:
+                    raise RuntimeError(f"Antigravity 回答超时（{timeout:.0f} 秒）") from None
+                if o is None:
+                    raise RuntimeError("Antigravity 进程退出了，下次调用会重起")
+                if o.get("event") != "result":
+                    texts += [ev["text"] for ev in parse(o) if ev["type"] == "text"]
+                    continue
+                r = o.get("result") or {}
+                total = r.get("usage") or {}
+                delta = {k: (total.get(k) or 0) - (w["prev"].get(k) or 0) for k in total}
+                w["prev"], w["ctx"] = total, delta.get("input_tokens", 0) + delta.get("cache_read_tokens", 0)
+                used = usage.from_agy({"usage": delta})
+                if r.get("status") != "SUCCESS":
+                    raise RuntimeError(f"Antigravity 返回错误：{str(r.get('error') or r.get('status'))[:300]}")
+                ok = True
+                return (r.get("response") or "").strip() or (texts[-1] if texts else ""), used
+        except OSError as e:
+            raise RuntimeError(f"Antigravity 进程退出了，下次调用会重起：{e}") from None
+        finally:
+            self._release(key, w, ok)
+
+
+AGY_POOL = _AgyPool()
+atexit.register(AGY_POOL.stop)
+
+
 def complete(system: str, user: str, *, model: str, module: str, web: bool = False, timeout: int = 900, cwd: str = "") -> tuple[str, float]:
     """一次性问答，不给工具（web=True 时只开联网搜索）→ (最终回答, 美元)。批量标注、抽取用；引擎跟 engines.default。
     美元是 Claude CLI 报的等价价（订阅不按次扣费）；Codex、Antigravity 记 0，token 数照记。"""
@@ -784,25 +944,11 @@ def complete(system: str, user: str, *, model: str, module: str, web: bool = Fal
     cwd = cwd or _workspace()
     env = _child_env(engine, cwd)
     if engine == "antigravity":
-        # agy 不从 stdin 读问题，只能放参数里；只读，web=False 时钩子拒掉搜索和读网页
-        p = subprocess.run([*_agy_cmd(user, system, "", [cwd], readonly=True, model=model), "--agent", "lean"], capture_output=True, text=True,
-                           stdin=subprocess.DEVNULL, timeout=timeout, env=env, cwd=_agy_home(None, True, web, lean=True))
-        texts, final, used, parse = [], "", usage.empty(), _AgyParser()
-        for line in p.stdout.splitlines():
-            if not line.startswith("{"):
-                continue
-            for ev in parse(json.loads(line)):
-                if ev["type"] == "text":
-                    texts.append(ev["text"])
-                elif ev["type"] == "result":
-                    final, used = ev["text"], ev["usage"]
-                elif ev["type"] == "error":
-                    raise RuntimeError(f"Antigravity 返回错误：{ev['text'][:300]}")
-        final = final or (texts[-1] if texts else "")
-        if not final:
-            raise RuntimeError(f"Antigravity 调用失败：{(p.stdout + p.stderr)[-300:] or '空输出'}")
+        text, used = AGY_POOL.ask(system, user, model_for(model, "antigravity"), web, cwd, timeout)
+        if not text:
+            raise RuntimeError("Antigravity 调用失败：没有回答")
         usage.record(module, {**used, "model": model_for(model, "antigravity")}, engine="antigravity")
-        return final, 0.0
+        return text, 0.0
     if engine == "codex":
         text, used = CODEX_SERVER.ask(system, user, model_for(model, "codex"), web, cwd, timeout)
         if not text:

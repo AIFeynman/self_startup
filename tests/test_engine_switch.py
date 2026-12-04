@@ -142,19 +142,6 @@ def test_antigravity_failed_result_is_an_error():
     assert evs[0]["type"] == "error" and "quota" in evs[0]["text"]
 
 
-def test_complete_on_antigravity(client, monkeypatch):
-    use(monkeypatch, "antigravity")
-    calls = []
-    monkeypatch.setattr(agent.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)) or SimpleNamespace(stdout=AGY_OUT, stderr="", returncode=0))
-    assert agent.complete("你是标注器", "标这条", model="light", module="paper") == ("hi", 0.0)
-    cmd, kw = calls[0]
-    assert cmd[0] == "agy" and cmd[cmd.index("--model") + 1] == "gemini-4-hydrogen-low"
-    assert "write_file(*)" in cmd[cmd.index("--settings") + 1] and kw["cwd"] == agent._agy_home(None, readonly=True, web=False, lean=True)   # 只读、不联网
-    assert "你是标注器" in cmd[cmd.index("-p") + 1] and "标这条" in cmd[cmd.index("-p") + 1]
-    r = db.row("SELECT * FROM llm_usage ORDER BY id DESC LIMIT 1")
-    assert (r["engine"], r["model"], r["input_tokens"], r["cache_read"]) == ("antigravity", "gemini-4-hydrogen-low", 34739, 30456)
-
-
 def test_fallback_order_covers_all_three_engines(monkeypatch):
     use(monkeypatch, "antigravity")
     tried = []
@@ -215,16 +202,6 @@ def test_claude_complete_loads_no_mcp_servers(client, monkeypatch):
     assert "--strict-mcp-config" in calls[0]
 
 
-def test_antigravity_complete_runs_as_the_lean_agent(client, monkeypatch, tmp_path):
-    use(monkeypatch, "antigravity")
-    monkeypatch.setattr(agent, "DATA_DIR", tmp_path)
-    calls = []
-    monkeypatch.setattr(agent.subprocess, "run", lambda cmd, **kw: calls.append((cmd, kw)) or SimpleNamespace(stdout=AGY_OUT, stderr="", returncode=0))
-    agent.complete("s", "u", model="light", module="paper")
-    cmd, kw = calls[0]
-    assert cmd[cmd.index("--agent") + 1] == "lean" and (Path(kw["cwd"]) / ".agents/agents/lean.md").exists()
-
-
 @pytest.fixture
 def fake_server(monkeypatch):
     monkeypatch.setattr(agent, "CODEX_SERVER_CMD_REAL", agent._codex_server_cmd, raising=False)
@@ -265,3 +242,67 @@ def test_codex_server_is_text_only_and_each_call_brings_its_own_system_model_and
     text, _ = agent.complete("你是标注器", "ECHO", model="light", module="paper", web=True)
     assert json.loads(text[len("你是"):]) == {"model": "gpt-6-luna", "base": "你是标注器", "web": "live", "sandbox": "read-only", "ephemeral": True}
     assert json.loads(agent.complete("s", "ECHO", model="light", module="paper")[0][1:])["web"] == "disabled"
+
+
+@pytest.fixture
+def fake_agy(monkeypatch, tmp_path):
+    monkeypatch.setattr(agent, "DATA_DIR", tmp_path)
+    real = agent._agy_stream_cmd
+    monkeypatch.setattr(agent, "_agy_stream_cmd", lambda *a: [sys.executable, str(Path(__file__).parent / "fixtures" / "fake_agy_stream.py")])
+    monkeypatch.setattr(agent, "AGY_STREAM_REAL", real, raising=False)
+    agent.AGY_POOL.stop()
+    agent.AGY_POOL.starts = 0
+    yield agent.AGY_POOL
+    agent.AGY_POOL.stop()
+
+
+def test_agy_stream_cmd_is_lean_readonly_and_offline(monkeypatch, tmp_path, fake_agy):
+    use(monkeypatch, "antigravity")
+    cmd = agent.AGY_STREAM_REAL("light", "/w")
+    assert cmd[0] == "agy" and cmd[-1] == "--print=" and cmd[cmd.index("--input-format") + 1] == "stream-json"
+    assert cmd[cmd.index("--agent") + 1] == "lean" and "--disable-slash-commands" in cmd and cmd[cmd.index("--model") + 1] == "gemini-4-hydrogen-low"
+    assert "write_file(*)" in cmd[cmd.index("--settings") + 1] and cmd[cmd.index("--add-dir") + 1] == "/w"
+
+
+def test_agy_complete_reuses_processes_counts_each_turn_and_keeps_parallel_answers_apart(client, fake_agy, monkeypatch):
+    use(monkeypatch, "antigravity")
+    from concurrent.futures import ThreadPoolExecutor
+    qs = [f"问题{i}" + (" SLOW" if i % 2 else "") for i in range(8)]
+    with ThreadPoolExecutor(4) as ex:
+        res = list(ex.map(lambda q: agent.complete("你是标注器", q, model="light", module="agypool"), qs))
+    assert [t for t, _ in res] == ["答:" + q for q in qs]
+    assert 1 <= fake_agy.starts <= 4
+    rows = db.rows("SELECT * FROM llm_usage WHERE module='agypool'")
+    assert len(rows) == 8 and {r["engine"] for r in rows} == {"antigravity"}
+    assert sum(r["input_tokens"] for r in rows) == 1000 * fake_agy.starts + 100 * (8 - fake_agy.starts)   # 每轮记增量，不重复记累计
+    assert sum(r["cache_read"] for r in rows) == 900 * (8 - fake_agy.starts)
+
+
+def test_agy_later_turns_say_the_task_is_independent_and_carry_their_own_system(client, fake_agy, monkeypatch):
+    use(monkeypatch, "antigravity")
+    first = agent.complete("系统甲", "ECHO 一", model="light", module="paper")[0]
+    second = agent.complete("系统甲", "ECHO 二", model="light", module="paper")[0]
+    assert first.startswith("系统甲") and "独立" not in first
+    assert "独立任务" in second and "系统甲" in second and second.endswith("ECHO 二") and fake_agy.starts == 1
+    other = agent.complete("系统乙", "ECHO 三", model="light", module="paper")[0]
+    assert "独立" not in other and fake_agy.starts == 2                                # 别的任务不进同一个进程
+
+
+def test_agy_pool_never_runs_more_than_max_processes(client, fake_agy, monkeypatch):
+    use(monkeypatch, "antigravity")
+    for i in range(7):
+        agent.complete(f"系统{i}", "x", model="light", module="paper")
+    assert sum(len(ws) for ws in fake_agy.idle.values()) <= agent._AgyPool.MAX_PROCS
+
+
+def test_agy_process_retires_after_max_turns_and_restarts_after_failure(client, fake_agy, monkeypatch):
+    use(monkeypatch, "antigravity")
+    monkeypatch.setattr(agent._AgyPool, "MAX_TURNS", 2)
+    for q in ("a", "b", "c"):
+        agent.complete("s", q, model="light", module="paper")
+    assert fake_agy.starts == 2
+    with pytest.raises(RuntimeError, match="boom"):
+        agent.complete("s", "FAIL", model="light", module="paper")
+    with pytest.raises(RuntimeError, match="退出"):
+        agent.complete("s", "DIE", model="light", module="paper")
+    assert agent.complete("s", "好", model="light", module="paper")[0] == "答:好"
