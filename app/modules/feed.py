@@ -1223,68 +1223,17 @@ def _still_open(x: dict) -> bool:
 
 
 MUST_HOURS = 48   # 重要事件只看最近这么久的
-MUST_N = 3        # 精选里重要事件最多占几条：S 级在前，再按时间新的在前
+MUST_N = 3        # 精选里重要事件最多占几条，新的在前
 PICKS_TOTAL = rk.PICKS_N   # 精选一共几条（5）：重要事件在前，个性化推荐补足
-MUST_TYPES = ("model", "launch")   # 雷达事件里只有模型发布、产品上线算重要信息；定价、打包、收入、融资留在雷达看
-
-
-def _radar_events(now: datetime) -> list[dict]:
-    cutoff = (now.astimezone() - timedelta(hours=MUST_HOURS)).replace(tzinfo=None).isoformat(timespec="seconds")
-    try:
-        return db.rows("SELECT e.id, e.level, e.title, e.summary, e.sources, e.date, e.created_at, c.name AS company FROM intel_event e "
-                       "JOIN intel_company c ON c.id=e.company_id WHERE e.merged_into IS NULL AND e.level IN ('S','A') AND e.created_at>=? "
-                       f"AND e.type IN ({','.join('?' * len(MUST_TYPES))}) ORDER BY e.created_at DESC", [cutoff, *MUST_TYPES])
-    except Exception as e:  # noqa: BLE001  雷达表还没建，不影响信息推荐
-        log.debug("radar events unavailable: %s", e)
-        return []
-
-
-def _bigrams(title: str) -> set[str]:
-    t = rk.norm_title(title)
-    return {t[i:i + 2] for i in range(len(t) - 1)}
 
 
 def must_see(items: list[dict], now: datetime) -> list[dict]:
-    """精选里的重要事件：近 MUST_HOURS 小时产品雷达 S/A 级的模型发布和产品上线（一件事一张卡：信息流抓到了就用分最高的那条，没抓到用雷达事件卡）、
-    官方重要发布、多来源大事件。不和个性化分数比，看过（打开原文 / 雷达里看过 / 标读完）、踩过的移出。
-    items：带 read 标记、没隐藏的全部条目（含雷达已收录的）。"""
-    by_url: dict[str, dict] = {}
-    for x in items:
-        if x["norm_url"] and (x["norm_url"] not in by_url or x["score"] > by_url[x["norm_url"]]["score"]):
-            by_url[x["norm_url"]] = x
-    read_events = _read_log.refs("intel_event")
-    taken: set[str] = set()
-    events = []
-    seen_titles: list[tuple[str, set[str]]] = []
-    for e in _radar_events(now):
-        if str(e["id"]) in read_events:
-            continue
-        grams = _bigrams(e["title"])
-        if any(c == e["company"] and len(g & grams) >= 0.6 * min(len(g), len(grams)) for c, g in seen_titles):
-            continue   # 雷达里同一件事登记了两次（如 Google / DeepMind 各一条）
-        seen_titles.append((e["company"], grams))
-        srcs = [s for s in (json.loads(e["sources"] or "[]") or []) if isinstance(s, dict)]
-        reps = [by_url[u] for u in {rk.norm_url(s.get("url") or "") for s in srcs} if u in by_url]
-        radar = {"id": e["id"], "level": e["level"], "title": e["title"], "company": e["company"]}
-        tag = f"雷达 {e['level']} 级 · {e['company']}"
-        if reps:
-            rep = max(reps, key=lambda x: x["score"])
-            if rep["id"] in taken or rep["read"] or any(r["read"] or r["feedback"].get("vote", 0) < 0 for r in reps):
-                continue
-            taken.add(rep["id"])
-            events.append((e["level"], e["created_at"], {**rep, "why": tag + " · " + rep["why"], "radar": radar}))
-        else:
-            events.append((e["level"], e["created_at"], {
-                "id": f"intel:event:{e['id']}", "source": "intel", "type": "event", "title": e["title"], "summary": e["summary"] or "",
-                "url": f"#intel/e/{e['id']}", "date": e["date"] or e["created_at"], "popularity": 0, "score": 0.0, "why": tag,
-                "feedback": {}, "also": [s.get("label") or "" for s in srcs][:4], "read": False, "deep": None, "extra": {}, "radar": radar}))
-    events.sort(key=lambda t: t[1], reverse=True)
-    events = [t for t in events if t[0] == "S"] + [t for t in events if t[0] != "S"]
-    out = [t[2] for t in events]
+    """精选里的重要事件：近 MUST_HOURS 小时的官方重要发布、多来源大事件，不和个性化分数比；看过、踩过的移出。
+    产品雷达收录的事件（S/A/B/C 级）在雷达看，不进精选。items：带 read 标记、没隐藏、雷达没收录的条目。"""
     cutoff = now - timedelta(hours=MUST_HOURS)
-    extra = []
+    out = []
     for x in items:
-        if x["id"] in taken or x["read"] or x["feedback"].get("vote", 0) < 0:
+        if x["read"] or x["feedback"].get("vote", 0) < 0:
             continue
         big = (x.get("why") or "").startswith("大事件")
         if not (x.get("pinned") or big):
@@ -1292,22 +1241,13 @@ def must_see(items: list[dict], now: datetime) -> list[dict]:
         d = rk.item_time(x, now)
         if not d or d < cutoff:
             continue
-        taken.add(x["id"])
-        extra.append((d, x if big else {**x, "why": "重要更新 · " + x["why"].replace(" · 重要更新", "")}))
-    out += [x for _, x in sorted(extra, key=lambda t: t[0], reverse=True)]
-    return out[:MUST_N]
-
-
-def _public_must(x: dict) -> dict:
-    if x["source"] == "intel":
-        return {**{k: x[k] for k in ("id", "source", "type", "title", "url", "date", "popularity", "score", "why", "feedback", "also",
-                                     "read", "deep", "summary", "extra", "radar")}, "gist": "", "source_label": "产品雷达", "must": True}
-    return {**_public(x), "radar": x.get("radar"), "must": True}
+        out.append((d, x if big else {**x, "why": "重要更新 · " + x["why"].replace(" · 重要更新", "")}))
+    return [x for _, x in sorted(out, key=lambda t: t[0], reverse=True)][:MUST_N]
 
 
 @router.get("/picks")
 def picks():
-    """页面顶部：top 今日精选（前面最多 MUST_N 条重要事件，带 radar / 重要更新标记，不和个性化分数比；其余个性化推荐补到 PICKS_TOTAL 条，
+    """页面顶部：top 今日精选（前面最多 MUST_N 条重要事件，带重要更新 / 大事件标记，不和个性化分数比；其余个性化推荐补到 PICKS_TOTAL 条，
     个性化的那几条打开页面时记下来）、waiting 深读完还没开始读、reading 读了一部分没读完、earlier 被换下但还没处理的精选。"""
     all_items = ranked(stale_ok=True)
     done = [x for x in all_items if x["deep"] and x["deep"]["status"] == "done"]
@@ -1315,7 +1255,7 @@ def picks():
     reading = sorted((x for x in done if x["deep"]["reading"]), key=lambda x: -x["deep"]["id"])
     waiting_ids = {x["id"] for x in waiting + reading}
     now = datetime.now(timezone.utc)
-    pool = [x for x in ranked(q="", stale_ok=True, events=False, radar=False) if x["id"] not in waiting_ids]
+    pool = [x for x in ranked(q="", stale_ok=True, events=False) if x["id"] not in waiting_ids]
     must = must_see(pool, now)
     must_ids = {x["id"] for x in must}
     rest = [x for x in ranked(read="unread", stale_ok=True) if x["id"] not in waiting_ids and x["id"] not in must_ids]
@@ -1327,7 +1267,7 @@ def picks():
     cutoff = _iso(now - timedelta(days=PICKS_KEEP_DAYS))
     shown = {r["item_id"]: r["last_at"] for r in db.rows("SELECT item_id, last_at FROM feed_picks WHERE last_at>=?", [cutoff])}
     earlier = sorted((x for x in rest[n:] if x["id"] in shown and _still_open(x)), key=lambda x: shown[x["id"]], reverse=True)
-    return {"top": [_public_must(x) for x in must] + [_public(x) for x in mine],
+    return {"top": [{**_public(x), "must": True} for x in must] + [_public(x) for x in mine],
             **{k: [_public(x) for x in v] for k, v in (("waiting", waiting), ("reading", reading), ("earlier", earlier))}}
 
 

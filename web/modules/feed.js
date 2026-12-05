@@ -38,8 +38,6 @@ const CSS = `
 .fd-n { font: 400 34px/1 var(--serif); color: var(--muted); text-align: center; align-self: start; padding-top: 4px; font-variant-numeric: lining-nums; }
 .fd-row.first .fd-n { color: var(--accent); }
 .fd-lv { display: inline-block; vertical-align: 2px; margin-left: 8px; font-size: 11.5px; line-height: 1; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
-.fd-lv.S { color: #fff; background: var(--accent); border-color: var(--accent); }
-.fd-lv.A { color: var(--accent); border-color: var(--accent); }
 .fd-t { font: 700 17px/1.4 var(--serif); color: var(--text); }
 .fd-t:hover { color: var(--accent); text-decoration: none; }
 .fd-best { display: inline-block; margin-left: 8px; padding: 0 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent);
@@ -340,7 +338,7 @@ export default {
     const freshNote = h('span.fd-fresh');
     let fresh = null;   // { since, added, label }
     el.append(h('style', {}, CSS), head, evoBox, kwBox, followBox, comp, intsEl, quick, readingBox, waitBox,
-      ui.section('今日精选', '重要发布在前（雷达 S/A 级的模型和产品上线、官方发布，最多 3 条）· 其余按热度 · 新鲜度 · 兴趣词 · 你的反馈 · 不含已读'), topBox, earlierBox,
+      ui.section('今日精选', '重要发布在前（官方重要发布、多来源大事件，最多 3 条；产品雷达收录的在雷达看）· 其余按热度 · 新鲜度 · 兴趣词 · 你的反馈 · 不含已读'), topBox, earlierBox,
       h('div.fd-bar', {}, [tabs, tabRefresh, freshNote, opts, kbd]), hnBar, webBar, listBox, libBox, peopleBox, sentinel);
 
     // ---------- 状态 / 刷新 ----------
@@ -703,9 +701,8 @@ export default {
       for (const e of entries) if (e.x.id === entry.x.id) { e.x.read = true; setTimeout(() => mount(e)); }
     };
     const levelTag = (x) => {
-      const lv = x.radar?.level || '';
-      const name = lv ? `雷达 ${lv} 级` : (x.why || '').startsWith('大事件') ? '大事件' : '官方发布';
-      return h('span.fd-lv' + (lv ? '.' + lv : ''), { title: lv ? `产品雷达 ${lv} 级事件` : (name === '官方发布' ? '官方重要发布' : '多个来源同时在讨论') }, name);
+      const big = (x.why || '').startsWith('大事件');
+      return h('span.fd-lv', { title: big ? '多个来源同时在讨论' : '官方重要发布' }, big ? '大事件' : '官方发布');
     };
     const readTag = (x) => x.read ? h('span.fd-readtag', {}, '已读') : null;
     // 新增 / 在榜天数：第一次收进来不到 24 小时标「新」，在榜 3 天以上标天数，长期霸榜的一眼能看出来
@@ -796,20 +793,7 @@ export default {
     function build(entry) {
       const { x, kind, i } = entry;
       let node;
-      if (kind === 'top' && x.source === 'intel') {
-        // 信息流没抓到的雷达事件：点开去雷达看解读卡，雷达里看过就从必看移出
-        const seen = () => api.post(`/api/intel/events/${x.radar.id}/read`).catch(() => {});
-        node = h('div.fd-row' + (i === 0 ? '.first' : ''), {}, [
-          h('div.fd-n', {}, String(i + 1).padStart(2, '0')),
-          h('div', { style: { minWidth: 0 } }, [
-            h('div', {}, [h('a.fd-t', { href: x.url, onclick: seen }, x.title), levelTag(x)]),
-            x.summary ? h('div.fd-sum', { title: x.summary }, x.summary) : null,
-            why(x),
-            x.also?.length ? h('div.fd-meta', {}, [h('span.muted', {}, '来源：' + x.also.filter(Boolean).join(' · '))]) : null,
-          ]),
-          h('div.fd-acts', {}, [h('button', { title: '标为已读', onclick: async () => { await seen(); loadTop(); } }, [ui.icon('check'), '读完'])]),
-        ]);
-      } else if (kind === 'top') {
+      if (kind === 'top') {
         node = h('div.fd-row' + (i === 0 ? '.first' : ''), {}, [
           h('div.fd-n', {}, String(i + 1).padStart(2, '0')),
           h('div', { style: { minWidth: 0 } }, [
