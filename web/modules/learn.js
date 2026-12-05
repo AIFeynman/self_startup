@@ -5,6 +5,7 @@
 // 按需加一节：读某一章时说「X 没懂 / 对 X 感兴趣」（或划线后点），在这一章后插一节针对性讲解 + 小测试
 import { annotate, loadRatings, starFilter, starMark } from './_annotate.js';
 import { BOOK_CSS, bookCards, renderBook, renderBookChapter } from './_book.js';
+import { CLOSEREAD_CSS, closeReadTab, renderCloseRead } from './_closeread.js';
 import { whyNotPanel } from './_whynot.js';
 const CSS = `
 .ln-opts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: -4px 0 10px; }
@@ -404,9 +405,13 @@ const page = {
     document.getElementById('learn-css')?.remove();
     let style = document.getElementById('ln-css');
     if (!style) { style = h('style', { id: 'ln-css' }); document.head.append(style); }
-    style.textContent = CSS + BOOK_CSS;
+    style.textContent = CSS + BOOK_CSS + CLOSEREAD_CSS;
     if (onAgentDone) document.removeEventListener('agent-done', onAgentDone);
-    onAgentDone = (e) => { if (e.detail?.module === 'learn' && location.hash.startsWith('#learn')) softRefresh(); };
+    onAgentDone = (e) => {
+      if (e.detail?.module !== 'learn' || !location.hash.startsWith('#learn')) return;
+      if (location.hash.startsWith('#learn/close/') && window.__crRefreshFollowups?.(e.detail)) return;
+      softRefresh();
+    };
     document.addEventListener('agent-done', onAgentDone);
 
     const [view, id] = ctx.sub;
@@ -415,8 +420,9 @@ const page = {
     const bookDeps = { back, refresh: softRefresh, watchJob };
     if (view === 'book' && id && ctx.sub[2] === 'ch' && ctx.sub[3] !== undefined) return renderBookChapter(el, ctx, +id, +ctx.sub[3], bookDeps);
     if (view === 'book' && id) return renderBook(el, ctx, +id, bookDeps);
+    if (view === 'close' && id) return renderCloseRead(el, ctx, +id, ctx.sub[2] === 'sec' && ctx.sub[3] !== undefined ? +ctx.sub[3] : null, bookDeps);
     if (view === 'item' && id) return renderItem(el, ctx, +id);
-    return renderHome(el, ctx, view === 'plans');
+    return renderHome(el, ctx, view === 'plans', view === 'closeread');
   },
 };
 export default page;
@@ -481,10 +487,11 @@ function detectIntent(text) {
 }
 
 // ---------- 总览：智能输入框 + 计划 + 条目 ----------
-async function renderHome(el, ctx, scrollToPlans) {
+async function renderHome(el, ctx, scrollToPlans, openCloseRead = false) {
   const { api, h, toast, ui, ask } = ctx;
-  const [items, plans, books, planRt] = await Promise.all([api.get('/api/learn/items'), api.get('/api/learn/plans'), api.get('/api/learn/books').catch(() => []),
-    loadRatings(api, 'learn:plan:')]);
+  const [items, plans, books, closereads, planRt] = await Promise.all([api.get('/api/learn/items'), api.get('/api/learn/plans'), api.get('/api/learn/books').catch(() => []),
+    api.get('/api/learn/closereads').catch(() => []), loadRatings(api, 'learn:plan:')]);
+  if (openCloseRead) itemKind = 'closeread';
   plans.forEach((p) => { p.stars = planRt.get(`learn:plan:${p.id}`) || 0; });
   items.forEach((it) => watchJob(ctx, it.job_id, it.status));
   plans.forEach((p) => watchJob(ctx, p.job_id, p.status));
@@ -502,6 +509,7 @@ async function renderHome(el, ctx, scrollToPlans) {
   const box = ui.composer({
     placeholder: '粘贴 arXiv / PDF / DOI / GitHub / YouTube 链接深读，或输入想系统学习的主题…', autofocus: true,
     modes: [{ id: 'auto', label: '自动' }, { id: 'item', label: '深读', placeholder: 'arXiv / PDF / DOI 链接，或 GitHub owner/repo' },
+      { id: 'closeread', label: '精读', placeholder: '粘贴文章链接、本地 PDF/TXT/MD 路径（如 file:///...），或直接粘贴文章正文…' },
       { id: 'plan', label: '学习计划', placeholder: '想系统学习的主题，例如：世界模型、RL 用于 LLM 推理' },
       { id: 'course', label: '导入课程', placeholder: '课程官网链接，例如 https://cs336.stanford.edu/' },
       { id: 'book', label: '读书', placeholder: '整本书的 PDF / TXT 链接或本机路径，例如 https://…/GEBen.pdf' },
@@ -510,6 +518,13 @@ async function renderHome(el, ctx, scrollToPlans) {
       try {
         if (intent === 'ask') { ask(text); return; }
         if (intent === 'open') { location.hash = `#learn/item/${target.existing.id}`; return; }
+        if (intent === 'closeread') {
+          const isSrc = !text.includes('\n') && (/^(https?:\/\/|file:\/\/|arxiv:|[~/]|\d{4}\.\d{4,5}(?:v\d+)?$)/i.test(text) || /\.(pdf|txt|md)$/i.test(text));
+          const r = await api.post('/api/learn/closereads', isSrc ? { source: target?.url || text } : { text });
+          toast(r.existing ? '这篇文章已在精读列表，直接打开' : '已提交精读，后台自动分段并并行生成全文翻译与解读');
+          location.hash = `#learn/close/${r.id}`;
+          return;
+        }
         if (intent === 'book') {
           const r = await api.post('/api/learn/books', { url: target?.url || text });
           toast(r.existing ? '这本书已经在书架上' : '正在下载并按目录拆章（大书约半分钟）');
@@ -572,6 +587,7 @@ async function renderHome(el, ctx, scrollToPlans) {
     const det = detectIntent(text);
     target = det;
     if (mode === 'ask') intent = 'ask';
+    else if (mode === 'closeread') intent = 'closeread';
     else if (mode === 'item') intent = 'item';
     else if (mode === 'plan') intent = 'plan';
     else if (mode === 'course') intent = 'course';
@@ -581,10 +597,11 @@ async function renderHome(el, ctx, scrollToPlans) {
     if (existing) { intent = 'open'; target = { ...det, existing }; }
     let hint;
     const bookHit = intent === 'book' && books.find((b) => b.url.trim() === (det?.url || text).trim() && b.status !== 'failed');
-    if (!text) hint = mode === 'book' ? '粘贴整本书的 PDF 链接，Enter 按目录拆章、生成全书导读，然后像读书一样一篇篇读' : mode === 'ask' ? 'Enter 发给学习 Agent' : mode === 'item' ? '粘贴链接，Enter 开始深读' : mode === 'plan' ? '输入主题，Enter 生成学习计划'
+    if (!text) hint = mode === 'closeread' ? '粘贴文章链接、本地 PDF/TXT 路径或直接粘贴正文，Enter 进入左原文右逐段翻译解读视图' : mode === 'book' ? '粘贴整本书的 PDF 链接，Enter 按目录拆章、生成全书导读，然后像读书一样一篇篇读' : mode === 'ask' ? 'Enter 发给学习 Agent' : mode === 'item' ? '粘贴链接，Enter 开始深读' : mode === 'plan' ? '输入主题，Enter 生成学习计划'
       : mode === 'course' ? '粘贴课程官网链接，Enter 导入成学习计划（按课程单元学，课件和录像整理成中文精讲）'
       : '链接 → 深读 · 主题 → 学习计划 · 问句 → 问 Agent';
     else if (intent === 'ask') hint = 'Enter → 问学习 Agent';
+    else if (intent === 'closeread') hint = `Enter → 逐段对照精读：${text.split('\n')[0].slice(0, 50)}`;
     else if (intent === 'book') hint = bookHit ? `书架上已有「${(bookHit.title || bookHit.url).slice(0, 30)}」，Enter 打开` : `Enter → 深度读书：${(det?.url || text).slice(0, 60)}`;
     else if (intent === 'course') hint = /^https?:\/\//.test(text) ? `Enter → 导入课程 ${text.slice(0, 50)} · 每周 ${opt.hours}h` : '填课程官网链接（http/https）';
     else if (intent === 'open') hint = `已深读过「${(existing.title || existing.url).slice(0, 30)}」，Enter 打开笔记`;
@@ -611,17 +628,19 @@ async function renderHome(el, ctx, scrollToPlans) {
   };
   ta.addEventListener('input', update);
   box.querySelector('.modes')?.addEventListener('click', () => setTimeout(update, 0));
-  const setMode = (id) => { const i = ['auto', 'item', 'plan', 'course', 'book', 'ask'].indexOf(id); box.querySelectorAll('.modes button')[i]?.click(); };
+  const setMode = (id) => { const i = ['auto', 'item', 'closeread', 'plan', 'course', 'book', 'ask'].indexOf(id); box.querySelectorAll('.modes button')[i]?.click(); };
 
   const plansSec = h('div', { id: 'ln-plans' });
+  const itemsSec = h('div', { id: 'ln-items' });
   const totalSteps = plans.reduce((a, p) => a + p.progress.total, 0);
   const doneSteps = plans.reduce((a, p) => a + p.progress.done, 0);
   el.append(
-    ui.pageHead('深度学习', `${items.length} 篇深读 · ${plans.length} 个学习计划 · 已完成 ${doneSteps}/${totalSteps} 步`),
+    ui.pageHead('深度学习', `${items.length} 篇深读 · ${closereads.length} 篇精读 · ${plans.length} 个学习计划 · 已完成 ${doneSteps}/${totalSteps} 步`),
     box, optsRow, editRow,
     ui.chips([
       { label: '继续上次的计划', icon: 'arrow', onClick: () => (latestPlan ? (location.hash = `#learn/plan/${latestPlan.id}`) : toast('还没有学习计划', true)) },
       { label: '深读一篇论文', icon: 'doc', onClick: () => { setMode('item'); box.focus(); } },
+      { label: '精读一篇文章', icon: 'spark', onClick: () => { itemKind = 'closeread'; setMode('closeread'); itemsSec.scrollIntoView({ block: 'start' }); } },
       { label: '给我一个学习计划', icon: 'plan', onClick: () => { setMode('plan'); box.focus(); } },
       { label: '导入名校课程', icon: 'learn', onClick: () => { setMode('course'); box.focus(); } },
       { label: '深度读一本书', icon: 'doc', onClick: () => { setMode('book'); box.focus(); } },
@@ -640,10 +659,13 @@ async function renderHome(el, ctx, scrollToPlans) {
   if (books.length) el.append(ui.section('深度读书', `${books.length} 本`), bookCards(books, ctx));
   const reading = items.filter(isReading);
   if (reading.length) el.append(ui.section(`在读 ${reading.length}`, '点开回到上次读到的位置，读到底或点「读完」后移出'), h('div.grid', {}, reading.map((it) => itemCard(it, ctx))));
-  el.append(plansSec,
-    ui.section('论文与项目深读', items.length ? `${items.length} 篇` : ''),
-    items.length ? itemList(items, ctx) : readHistory(ctx));
+  itemsSec.append(
+    ui.section('论文与项目深读', items.length || closereads.length ? `${items.length} 篇深读 · ${closereads.length} 篇精读` : ''),
+    items.length || closereads.length ? itemList(items, closereads, ctx) : readHistory(ctx),
+  );
+  el.append(plansSec, itemsSec);
   if (scrollToPlans) setTimeout(() => plansSec.scrollIntoView({ block: 'start' }), 0);
+  if (openCloseRead) setTimeout(() => itemsSec.scrollIntoView({ block: 'start' }), 0);
 }
 
 function planCard(p, ctx) {
@@ -670,23 +692,27 @@ function planCard(p, ctx) {
 const KINDS = [['', '全部'], ['paper', '论文'], ['github', '项目'], ['article', '文章'], ['video', '视频']];
 const kindOf = (it) => (BADGE[it.kind] ? it.kind : 'paper');
 let itemKind = '';
-function itemList(items, ctx) {
+function itemList(items, closereads, ctx) {
   const { h } = ctx;
   const ofKind = (k) => (k ? items.filter((it) => kindOf(it) === k) : items);
   const count = (k) => ofKind(k).length;
   const kinds = KINDS.filter(([k]) => count(k));
-  if (itemKind !== 'reads' && !kinds.some(([k]) => k === itemKind)) itemKind = '';
+  if (!['reads', 'closeread'].includes(itemKind) && !kinds.some(([k]) => k === itemKind)) itemKind = '';
   const tabs = h('div.tabs');
   const stars = h('div');
   const grid = h('div.grid');
   const body = h('div');
   let readTotal = null;
   const reads = readHistory(ctx, (n) => { readTotal = n; render(); });
+  const crPanel = closeReadTab(closereads || [], ctx);
   const render = () => {
     tabs.replaceChildren(...kinds.map(([k, name]) => h('button' + (itemKind === k ? '.active' : ''), { onclick: () => { itemKind = k; render(); } },
       [name, h('span.ln-kcount', {}, String(count(k)))])),
+    h('button' + (itemKind === 'closeread' ? '.active' : ''), { title: '输入文章：左侧原文，右侧逐段翻译、解读、背景与例子', onclick: () => { itemKind = 'closeread'; render(); } },
+      ['精读', h('span.ln-kcount', {}, String((closereads || []).length))]),
     h('button' + (itemKind === 'reads' ? '.active' : ''), { title: '推荐里打开过的文章，只点了外链的也算', onclick: () => { itemKind = 'reads'; render(); } },
       ['阅读过的', readTotal === null ? null : h('span.ln-kcount', {}, String(readTotal))]));
+    if (itemKind === 'closeread') { stars.style.display = 'none'; body.replaceChildren(crPanel); return; }
     if (itemKind === 'reads') { stars.style.display = 'none'; body.replaceChildren(reads); return; }
     stars.style.display = '';
     body.replaceChildren(grid);

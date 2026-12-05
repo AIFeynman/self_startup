@@ -37,6 +37,7 @@ from pydantic import BaseModel
 from .. import agent, db, jobs, notify, settings, tasks
 from ..db import ROOT
 from . import _book as bookparse
+from . import _closeread as closeread
 from . import _deepdive
 from . import _read_log
 from . import _reads
@@ -159,6 +160,32 @@ CREATE TABLE IF NOT EXISTS learn_book_chapters (
     updated_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_learn_book_ch ON learn_book_chapters(book_id, idx);
+CREATE TABLE IF NOT EXISTS learn_closereads (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    title       TEXT DEFAULT '',
+    source      TEXT DEFAULT '',
+    source_type TEXT DEFAULT 'text',           -- pdf / url / text
+    summary     TEXT DEFAULT '',
+    status      TEXT DEFAULT 'ingesting',      -- ingesting / ready / failed
+    error       TEXT DEFAULT '',
+    cur_sec     INTEGER DEFAULT 0,
+    created_at  TEXT,
+    updated_at  TEXT
+);
+CREATE TABLE IF NOT EXISTS learn_closeread_sections (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_id      INTEGER NOT NULL,
+    idx         INTEGER NOT NULL,
+    title       TEXT DEFAULT '',
+    paragraphs  TEXT DEFAULT '[]',             -- JSON [{idx, text}]
+    annotations TEXT DEFAULT '[]',             -- JSON [{idx, translation, explanation, background, example}]
+    status      TEXT DEFAULT '',               -- '' / generating / ready / failed
+    job_id      INTEGER,
+    error       TEXT DEFAULT '',
+    created_at  TEXT,
+    updated_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_learn_cr_sec ON learn_closeread_sections(doc_id, idx);
 """
 
 # 三轮由浅入深（新计划默认）：不同领域学法不同，每轮学什么、怎么考按学法来（细则见 skills/learn/domains/）；每轮结束都可以停
@@ -3190,6 +3217,321 @@ def book_pdf(bid: int):
     return FileResponse(p, media_type="application/pdf")
 
 
+# ---------- E. 文章精读（左栏原文 + 右栏逐段翻译 / 解读 / 背景 / 例子） ----------
+
+def _cr_dir(doc_id: int) -> Path:
+    return _out_root() / "closereads" / str(doc_id)
+
+
+def _cr_pdf_path(doc_id: int, d: dict | None = None) -> Path | None:
+    local = _cr_dir(doc_id) / "source.pdf"
+    if local.is_file():
+        return local
+    doc = d or db.row("SELECT source FROM learn_closereads WHERE id=?", [doc_id])
+    if doc and doc.get("source"):
+        p = Path(closeread.normalize_source(doc["source"])).expanduser()
+        if p.is_file() and p.suffix.lower() == ".pdf":
+            return p
+    return None
+
+
+def _cr_doc(doc_id: int) -> dict:
+    d = db.row("SELECT * FROM learn_closereads WHERE id=?", [doc_id])
+    if not d:
+        raise HTTPException(404, "精读文章不存在")
+    return d
+
+
+def _cr_sections(doc_id: int, with_body: bool = False) -> list[dict]:
+    cols = "*" if with_body else "id, doc_id, idx, title, status, job_id, error, paragraphs, annotations, updated_at"
+    rows = db.rows(f"SELECT {cols} FROM learn_closeread_sections WHERE doc_id=? ORDER BY idx", [doc_id])
+    out = []
+    for r in rows:
+        paras = _loads(r.get("paragraphs"), [])
+        annos = _loads(r.get("annotations"), [])
+        pages = sorted({int(p["page"]) for p in paras if isinstance(p, dict) and p.get("page")})
+        if with_body:
+            out.append({**r, "paragraphs": paras, "annotations": annos, "para_count": len(paras), "anno_count": len(annos), "pages": pages})
+        else:
+            out.append({
+                "id": r["id"], "doc_id": r["doc_id"], "idx": r["idx"], "title": r["title"],
+                "status": r["status"], "job_id": r["job_id"], "error": r["error"],
+                "para_count": len(paras), "anno_count": len(annos), "pages": pages, "updated_at": r["updated_at"],
+            })
+    return out
+
+
+def _cr_summary(d: dict, secs: list[dict]) -> dict:
+    pdf = _cr_pdf_path(d["id"], d)
+    return {
+        **d,
+        "has_pdf": bool(pdf),
+        "pdf_pages": closeread.pdf_page_count(pdf) if pdf else 0,
+        "sections_total": len(secs),
+        "sections_ready": sum(1 for s in secs if s["status"] == "ready"),
+        "paras_total": sum(s["para_count"] for s in secs),
+    }
+
+
+def _save_cr_sections(doc_id: int, secs: list[dict]) -> None:
+    db.execute("DELETE FROM learn_closeread_sections WHERE doc_id=?", [doc_id])
+    now = db.now()
+    for s in secs:
+        db.insert("learn_closeread_sections", {
+            "doc_id": doc_id,
+            "idx": s["idx"],
+            "title": s["title"],
+            "paragraphs": json.dumps(s["paragraphs"], ensure_ascii=False),
+            "annotations": "[]",
+            "status": "",
+            "created_at": now,
+            "updated_at": now,
+        })
+
+
+def _start_cr_section(doc_id: int, idx: int, force: bool = False) -> int | None:
+    d = _cr_doc(doc_id)
+    row = db.row("SELECT * FROM learn_closeread_sections WHERE doc_id=? AND idx=?", [doc_id, idx])
+    if not row:
+        raise HTTPException(404, "章节不存在")
+    if not force and row["status"] in ("generating", "ready"):
+        return row.get("job_id")
+    paras = _loads(row["paragraphs"], [])
+    if not paras:
+        raise HTTPException(400, "该节没有可精读的段落")
+    prompt = closeread.section_prompt(d["title"] or d["source"] or "文章", row["title"], paras, d.get("summary") or "")
+    jid = jobs.submit("learn", prompt, ref=f"learn:close:{doc_id}:sec:{idx}", tier=_tier("book") or "light")
+    db.execute(
+        "UPDATE learn_closeread_sections SET status='generating', job_id=?, error='', updated_at=? WHERE doc_id=? AND idx=?",
+        [jid, db.now(), doc_id, idx],
+    )
+    return jid
+
+
+def _ingest_closeread(doc_id: int, source: str, text: str) -> None:
+    try:
+        src_type, detected_title, raw = closeread.fetch_content(source, text, _cr_dir(doc_id))
+        pdf_file = _cr_dir(doc_id) / "source.pdf"
+        if src_type == "pdf" and pdf_file.is_file():
+            secs = closeread.parse_pdf_blocks(pdf_file)
+        else:
+            secs = closeread.parse_sections(raw, src_type)
+        if not secs:
+            raise ValueError("未能从文章中提取到有效段落")
+        d = _cr_doc(doc_id)
+        title = (d.get("title") or "").strip() or detected_title or "未命名文章"
+        _save_cr_sections(doc_id, secs)
+        db.update("learn_closereads", doc_id, {
+            "title": title, "source_type": src_type, "status": "ready", "error": "", "updated_at": db.now(),
+        })
+        # 自动把全部章节排入后台精读队列（按平台并发度自动并行生成，前端逐节自动刷新展示）
+        for s in secs:
+            if s.get("paragraphs"):
+                _start_cr_section(doc_id, s["idx"])
+    except Exception as e:  # noqa: BLE001
+        log.exception("closeread %s ingest failed", doc_id)
+        db.update("learn_closereads", doc_id, {"status": "failed", "error": str(e)[:500], "updated_at": db.now()})
+
+
+def _finish_closeread(doc_id: int, idx: int, job: dict) -> None:
+    row = db.row("SELECT * FROM learn_closeread_sections WHERE doc_id=? AND idx=?", [doc_id, idx])
+    if not row:
+        return
+    ok = job.get("status") == "done"
+    got = (extract_json(job.get("output") or "", "paragraphs") or {}) if ok else {}
+    items = got.get("paragraphs") if isinstance(got, dict) else None
+    if ok and isinstance(items, list) and items:
+        cleaned = []
+        for it in items:
+            if not isinstance(it, dict) or it.get("idx") is None:
+                continue
+            cleaned.append({
+                "idx": int(it["idx"]),
+                "translation": str(it.get("translation") or "").strip(),
+                "explanation": str(it.get("explanation") or "").strip(),
+                "background": str(it.get("background") or "").strip(),
+                "example": str(it.get("example") or "").strip(),
+            })
+        cleaned.sort(key=lambda x: x["idx"])
+        db.execute(
+            "UPDATE learn_closeread_sections SET status='ready', annotations=?, error='', updated_at=? WHERE doc_id=? AND idx=?",
+            [json.dumps(cleaned, ensure_ascii=False), db.now(), doc_id, idx],
+        )
+        d = db.row("SELECT title FROM learn_closereads WHERE id=?", [doc_id])
+        if d:
+            notify.system("精读完成", f"{(d['title'] or '')[:28]} · {row['title'][:24]}")
+    else:
+        err = (job.get("error") or "模型未返回有效逐段精读 JSON")[:300]
+        db.execute(
+            "UPDATE learn_closeread_sections SET status='failed', error=?, updated_at=? WHERE doc_id=? AND idx=?",
+            [err, db.now(), doc_id, idx],
+        )
+
+
+class CloseReadIn(BaseModel):
+    source: str = ""
+    text: str = ""
+    title: str = ""
+
+
+@router.get("/closereads")
+def list_closereads():
+    docs = db.rows("SELECT * FROM learn_closereads ORDER BY id DESC")
+    return [_cr_summary(d, _cr_sections(d["id"])) for d in docs]
+
+
+@router.post("/closereads")
+def create_closeread(body: CloseReadIn):
+    src = (body.source or "").strip()
+    txt = (body.text or "").strip()
+    if not src and not txt:
+        raise HTTPException(400, "请输入文章链接、本地文件路径或直接粘贴文章正文")
+    norm = closeread.normalize_source(src) if src else ""
+    if norm and not txt:
+        ex = db.row("SELECT * FROM learn_closereads WHERE source=? AND status!='failed' ORDER BY id DESC LIMIT 1", [norm])
+        if ex:
+            return {**_cr_summary(ex, _cr_sections(ex["id"])), "existing": True}
+    now = db.now()
+    doc_id = db.insert("learn_closereads", {
+        "title": (body.title or "").strip(),
+        "source": norm or "text",
+        "source_type": "text" if txt else ("pdf" if norm.lower().endswith(".pdf") else "url"),
+        "status": "ingesting",
+        "created_at": now,
+        "updated_at": now,
+    })
+    threading.Thread(target=_ingest_closeread, args=(doc_id, src, txt), daemon=True).start()
+    return _cr_summary(_cr_doc(doc_id), [])
+
+
+@router.get("/closereads/{doc_id}")
+def get_closeread(doc_id: int):
+    d = _cr_doc(doc_id)
+    secs = _cr_sections(doc_id)
+    return {**_cr_summary(d, secs), "sections": secs}
+
+
+def _cr_followups(doc_id: int) -> dict[str, list[dict]]:
+    """收集本篇精读关联的所有追问对话，按 'sec_idx:para_idx'（或 'sec_idx:sec'）归组，展示在对应解读卡片下方。"""
+    sessions = db.rows(
+        "SELECT id, ref, title, created_at FROM chat_sessions WHERE ref LIKE ? ORDER BY id ASC",
+        [f"learn:close:{doc_id}%"],
+    )
+    grouped: dict[str, list[dict]] = {}
+    for s in sessions:
+        ref = s["ref"] or ""
+        msgs = db.rows(
+            "SELECT role, content, created_at FROM chat_messages WHERE session_id=? AND role IN ('user','assistant') ORDER BY id ASC",
+            [s["id"]],
+        )
+        if not msgs:
+            continue
+        sec_idx, para_idx = None, None
+        if m := re.fullmatch(r"learn:close:\d+:sec:(\d+):p:(\d+)", ref):
+            sec_idx, para_idx = int(m.group(1)), int(m.group(2))
+        elif m := re.fullmatch(r"learn:close:\d+:sec:(\d+)", ref):
+            sec_idx = int(m.group(1))
+            # 兼容早期只带 sec 的会话：从首条用户消息里解析「第 P(\d+) 段」
+            first_u = next((x["content"] or "" for x in msgs if x["role"] == "user"), "")
+            if pm := re.search(r"第\s*P(\d+)\s*段", first_u):
+                para_idx = max(0, int(pm.group(1)) - 1)
+        if sec_idx is None:
+            continue
+        key = f"{sec_idx}:{para_idx}" if para_idx is not None else f"{sec_idx}:sec"
+
+        # 将连续 user/assistant 组装成问答对
+        turns: list[dict] = []
+        cur_q: dict | None = None
+        for m in msgs:
+            txt = (m["content"] or "").strip()
+            if not txt:
+                continue
+            if m["role"] == "user":
+                # 清理自动预填的「请帮我更深入讲一下… > 原文」外壳，只保留用户真正提的问题
+                cleaned = re.sub(r"^请帮我更深入讲一下[^\n]*\n+(?:>[^\n]*\n+)*", "", txt).strip()
+                if not cleaned:
+                    cleaned = "请更深入讲一下这一段"
+                cur_q = {"session_id": s["id"], "ref": ref, "question": cleaned, "answer": "", "at": m["created_at"] or ""}
+                turns.append(cur_q)
+            elif m["role"] == "assistant" and cur_q is not None:
+                cur_q["answer"] = (cur_q["answer"] + "\n\n" + txt).strip() if cur_q["answer"] else txt
+                cur_q["at"] = m["created_at"] or cur_q["at"]
+        if turns:
+            grouped.setdefault(key, []).extend(turns)
+    return grouped
+
+
+@router.get("/closereads/{doc_id}/all")
+def get_closeread_all(doc_id: int):
+    d = _cr_doc(doc_id)
+    secs = _cr_sections(doc_id, with_body=True)
+    return {**_cr_summary(d, secs), "sections": secs, "followups": _cr_followups(doc_id)}
+
+
+@router.post("/closereads/{doc_id}/generate-all")
+def generate_all_closeread(doc_id: int):
+    _cr_doc(doc_id)
+    secs = _cr_sections(doc_id)
+    started = []
+    for s in secs:
+        if s["status"] not in ("ready", "generating") and s["para_count"] > 0:
+            jid = _start_cr_section(doc_id, s["idx"], force=False)
+            if jid:
+                started.append({"idx": s["idx"], "job_id": jid})
+    return {"ok": True, "started": len(started), "jobs": started}
+
+
+@router.get("/closereads/{doc_id}/sections/{idx}")
+def get_closeread_section(doc_id: int, idx: int):
+    _cr_doc(doc_id)
+    row = db.row("SELECT * FROM learn_closeread_sections WHERE doc_id=? AND idx=?", [doc_id, idx])
+    if not row:
+        raise HTTPException(404, "章节不存在")
+    db.update("learn_closereads", doc_id, {"cur_sec": idx, "updated_at": db.now()})
+    return {
+        **row,
+        "paragraphs": _loads(row["paragraphs"], []),
+        "annotations": _loads(row["annotations"], []),
+    }
+
+
+@router.post("/closereads/{doc_id}/sections/{idx}/generate")
+def generate_closeread_section(doc_id: int, idx: int, body: dict | None = None):
+    force = bool((body or {}).get("force"))
+    jid = _start_cr_section(doc_id, idx, force=force)
+    return {"ok": True, "job_id": jid}
+
+
+@router.get("/closereads/{doc_id}/pdf")
+def closeread_pdf(doc_id: int):
+    d = _cr_doc(doc_id)
+    pdf = _cr_pdf_path(doc_id, d)
+    if not pdf:
+        raise HTTPException(404, "该精读文章没有原始 PDF 文件")
+    return FileResponse(pdf, media_type="application/pdf")
+
+
+@router.get("/closereads/{doc_id}/page/{page_num}.png")
+def closeread_pdf_page(doc_id: int, page_num: int):
+    d = _cr_doc(doc_id)
+    pdf = _cr_pdf_path(doc_id, d)
+    if not pdf:
+        raise HTTPException(404, "该精读文章没有原始 PDF 文件")
+    total = closeread.pdf_page_count(pdf)
+    if page_num < 1 or (total and page_num > total):
+        raise HTTPException(404, f"页码超出范围（1–{total}）")
+    png = closeread.render_pdf_page(pdf, page_num, _cr_dir(doc_id) / "pages")
+    return FileResponse(png, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.delete("/closereads/{doc_id}")
+def delete_closeread(doc_id: int):
+    _cr_doc(doc_id)
+    db.execute("DELETE FROM learn_closeread_sections WHERE doc_id=?", [doc_id])
+    db.execute("DELETE FROM learn_closereads WHERE id=?", [doc_id])
+    return {"ok": True}
+
+
 def on_job_done(job: dict) -> None:
     ref = job.get("ref") or ""
     if m := re.fullmatch(r"learn:item:(\d+)", ref):
@@ -3220,6 +3562,8 @@ def on_job_done(job: dict) -> None:
         _finish_qa_gen(int(m.group(1)), job)
     elif m := re.fullmatch(r"learn:book:(\d+):(toc|overview|ch:(\d+))", ref):
         _finish_book(int(m.group(1)), m.group(2), job)
+    elif m := re.fullmatch(r"learn:close:(\d+):sec:(\d+)", ref):
+        _finish_closeread(int(m.group(1)), int(m.group(2)), job)
 
 
 # ---------- C. 对话上下文 ----------
@@ -3295,6 +3639,31 @@ def agent_context(ref: str) -> str:
             return head
         return (f"正在读第 {c['idx']} 篇「{c['title']}」（PDF 第 {c['page_start'] + 1}-{c['page_end'] + 1} 页，原文 {_book_dir(bid) / 'ch' / (str(c['idx']) + '.txt')}）\n\n"
                 f"### 本篇导读\n{bookparse.guide_md(c['guide']) if c['guide'] else '（未生成）'}\n\n### 本篇原文（节选）\n{_ch_text(bid, c)[:30000]}\n\n{head}")
+    if m := re.fullmatch(r"learn:close:(\d+)(?::sec:(\d+)(?::p:(\d+))?)?", ref or ""):
+        doc_id = int(m.group(1))
+        d = db.row("SELECT * FROM learn_closereads WHERE id=?", [doc_id])
+        if not d:
+            return "精读文章不存在"
+        sec_idx = int(m.group(2)) if m.group(2) is not None else int(d.get("cur_sec") or 0)
+        para_idx = int(m.group(3)) if m.group(3) is not None else None
+        sec = db.row("SELECT * FROM learn_closeread_sections WHERE doc_id=? AND idx=?", [doc_id, sec_idx])
+        paras = _loads(sec["paragraphs"], []) if sec else []
+        annos = {a["idx"]: a for a in (_loads(sec["annotations"], []) if sec else [])}
+        if para_idx is not None:
+            focus_paras = [p for p in paras if abs(int(p["idx"]) - para_idx) <= 2]
+            excerpt = "\n\n".join(
+                f"[P{p['idx'] + 1}{' ← 当前追问段落' if int(p['idx']) == para_idx else ''}] 原文：{p['text']}\n"
+                + (f"译文：{annos[p['idx']].get('translation', '')}\n解读：{annos[p['idx']].get('explanation', '')}" if p["idx"] in annos else "")
+                for p in focus_paras
+            )
+        else:
+            excerpt = "\n\n".join(
+                f"[P{p['idx'] + 1}] 原文：{p['text']}\n"
+                + (f"译文：{annos[p['idx']].get('translation', '')}\n解读：{annos[p['idx']].get('explanation', '')}" if p["idx"] in annos else "")
+                for p in paras[:12]
+            )
+        return (f"用户正在精读文章《{d['title']}》（doc_id={doc_id}，来源：{d['source']}），当前章节：{sec['title'] if sec else '未知'}。\n"
+                f"请紧扣当前原文段落回答用户的追问，讲清来龙去脉、痛点与原理。\n\n### 当前章节内容\n{excerpt[:18000]}")
     if m := re.fullmatch(r"learn:step:(\d+)", ref or ""):
         s = db.row("SELECT * FROM learn_steps WHERE id=?", [int(m.group(1))])
         if not s:
