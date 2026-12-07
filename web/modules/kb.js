@@ -27,6 +27,7 @@ const CSS = `
 .kb-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
 .kb-topics { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
 .kb-topics .card h3 { margin: 0 0 4px; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+.kb-map { display: block; width: 100%; height: calc(100vh - 120px); min-height: 560px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); }
 .kb-cl { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .kb-cl a { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--text); font-size: 12.5px; background: var(--bg); }
 .kb-cl a:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
@@ -138,7 +139,7 @@ async function libraryStrip(body, ctx) {
 async function home(el, ctx, tab, arg = '') {
   const { api, h, ui, ask, toast } = ctx;
   const [g, st] = await Promise.all([api.get('/api/kb/graph'), api.get('/api/kb/stats')]);
-  const tabs = [['judge', '判断'], ['graph', '图谱'], ['topics', '主题'], ['stream', '最近思考'], ['papers', '论文脉络'], ['xart', 'X 长文'], ['repo', 'GitHub 项目'], ['demand', '产品需求'], ['source', '来源库']];
+  const tabs = [['judge', '判断'], ['graph', '图谱'], ['topics', '主题'], ['stream', '最近思考'], ['papers', '论文脉络'], ['map', '技术地图'], ['xart', 'X 长文'], ['repo', 'GitHub 项目'], ['demand', '产品需求'], ['source', '来源库']];
   const cur = tabs.some(([id]) => id === tab) ? tab : 'judge';
   const tabBar = h('div.tabs', { style: { marginBottom: 0 } }, tabs.map(([id, name]) =>
     h('button' + (cur === id ? '.active' : ''), { onclick: () => { location.hash = id === 'judge' ? '#kb' : '#kb/' + id; } }, name)));
@@ -171,6 +172,7 @@ async function home(el, ctx, tab, arg = '') {
   else if (cur === 'topics') topicsTab(body, ctx, g);
   else if (cur === 'stream') streamTab(body, ctx);
   else if (cur === 'papers') papers = papersTab(body, ctx, arg);
+  else if (cur === 'map') body.append(h('iframe.kb-map', { src: '/api/kb/techmap?embed=1', title: 'AI 技术总纲地图' }));
   else if (cur === 'xart') xart = xartTab(body, ctx);
   else if (cur === 'repo') repo = repoTab(body, ctx, arg);
   else if (cur === 'demand') demand = demandTab(body, ctx, arg);

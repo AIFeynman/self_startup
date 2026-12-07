@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 import httpx
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 
 import re
@@ -19,6 +19,11 @@ from . import _paper_add as paper_add, _paper_label as paper_label, _paper_maint
 TITLE = "知识库"
 ORDER = 60
 router = APIRouter()
+
+
+@router.get("/techmap")
+def techmap():
+    return FileResponse(db.ROOT / "docs/designs/2026-12-06-ai-master-map.html", media_type="text/html")
 
 
 @router.get("/search")
