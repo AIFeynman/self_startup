@@ -72,7 +72,23 @@ def test_closeread_api_and_finish_callback(client, monkeypatch):
 
     assert d["status"] == "ready"
     assert d["sections_total"] == 1
-    assert submitted and submitted[0][1] == f"learn:close:{doc_id}:sec:0"
+    refs = [s[1] for s in submitted]
+    assert f"learn:close:{doc_id}:prereqs" in refs
+    assert f"learn:close:{doc_id}:sec:0" in refs
+
+    # 模拟前置知识任务完成回调
+    prereq_payload = {
+        "overview": "总览",
+        "chapters": [{"chapter": "第 1 章", "sec_idx": 0, "pages": "p.1", "concepts": [{"name": "概念A", "what": "定义", "pain": "痛点", "how_used": "本文用法"}]}],
+    }
+    learn.on_job_done({
+        "ref": f"learn:close:{doc_id}:prereqs",
+        "status": "done",
+        "output": f"```json\n{json.dumps(prereq_payload, ensure_ascii=False)}\n```",
+    })
+    all_doc = client.get(f"/api/learn/closereads/{doc_id}/all").json()
+    assert all_doc["prereqs_status"] == "ready"
+    assert all_doc["prereqs"]["chapters"][0]["concepts"][0]["name"] == "概念A"
 
     # 模拟后台 LLM 任务完成回调
     payload = {

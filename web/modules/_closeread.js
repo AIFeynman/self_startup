@@ -61,6 +61,56 @@ export const CLOSEREAD_CSS = `
 .cr-modes button { border: 0; border-radius: 0; padding: 3px 9px; font-size: 12px; background: var(--bg); color: var(--muted); cursor: pointer; }
 .cr-modes button.on { background: var(--accent); color: #fff; font-weight: 500; }
 
+/* 前置知识与背景脉络面板（位于正文第 1 页上方，按章节顺序组织，可整块或逐概念折叠） */
+.cr-prereq { margin: 0 0 16px; background: var(--panel); border: 1.5px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  border-radius: 10px; box-shadow: 0 2px 12px rgba(0,0,0,.04); overflow: hidden; }
+.cr-prereq > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 11px 16px; background: color-mix(in srgb, var(--accent-soft) 65%, var(--panel)); user-select: none; }
+.cr-prereq > summary::-webkit-details-marker { display: none; }
+.cr-prereq > summary .chev { font-size: 12px; color: var(--accent); transition: transform .15s; }
+.cr-prereq[open] > summary .chev { transform: rotate(90deg); }
+.cr-prereq > summary b { font-family: var(--serif); font-size: 15.5px; color: var(--text); }
+.cr-prereq > summary .pl { font-size: 12px; color: var(--accent); font-weight: 500; }
+.cr-prereq[open] > summary .pl::after { content: '收起前置知识'; }
+.cr-prereq:not([open]) > summary .pl::after { content: '展开前置知识'; }
+.cr-pr-body { padding: 14px 18px 18px; }
+.cr-pr-ov { padding: 10px 14px; margin-bottom: 14px; background: var(--bg); border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0; font-size: 14px; line-height: 1.8; color: var(--text); }
+.cr-pr-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.cr-pr-tab { padding: 5px 12px; font-size: 12.5px; border-radius: 99px; border: 1px solid var(--line-2);
+  background: var(--bg); color: var(--muted); cursor: pointer; }
+.cr-pr-tab:hover { border-color: var(--accent); color: var(--accent); }
+.cr-pr-tab.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+.cr-pr-ch { margin-bottom: 16px; }
+.cr-pr-ch-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.cr-pr-ch-head h3 { margin: 0; font-family: var(--serif); font-size: 16.5px; color: var(--text); }
+.cr-pr-grid { display: flex; flex-direction: column; gap: 10px; }
+.cr-pr-item { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow: hidden; }
+.cr-pr-item > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; padding: 9px 13px;
+  font-weight: 600; font-size: 14px; color: var(--text); background: var(--panel); user-select: none; }
+.cr-pr-item > summary::-webkit-details-marker { display: none; }
+.cr-pr-item > summary:hover { background: color-mix(in srgb, var(--accent-soft) 45%, var(--panel)); }
+.cr-pr-item > summary .num { font: 700 11px var(--mono); color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 5px; flex: none; }
+.cr-pr-item > summary .cname { flex: 1; min-width: 0; }
+.cr-pr-item > summary .ctog { font-size: 11.5px; color: var(--muted); font-weight: 400; flex: none; }
+.cr-pr-item[open] > summary .ctog::after { content: '收起'; }
+.cr-pr-item:not([open]) > summary .ctog::after { content: '展开'; }
+.cr-pr-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px 14px 14px; border-top: 1px solid var(--line); }
+.cr-pr-col { padding: 11px 13px; border-radius: 7px; font-size: 13.5px; line-height: 1.8; background: var(--panel); border: 1px solid var(--line); overflow-x: auto; }
+.cr-pr-col .clbl { font-size: 12px; font-weight: 700; margin-bottom: 6px; letter-spacing: .02em; }
+.cr-pr-col.what .clbl { color: var(--text); }
+.cr-pr-col.mech { background: var(--bg); }
+.cr-pr-col.mech .clbl { color: var(--text); }
+.cr-pr-col.ex { background: color-mix(in srgb, var(--ok, #2e8b57) 7%, var(--panel)); border-color: color-mix(in srgb, var(--ok, #2e8b57) 26%, var(--line)); }
+.cr-pr-col.ex .clbl { color: var(--ok, #2e8b57); }
+.cr-pr-col.pain { background: color-mix(in srgb, var(--warn, #c90) 6%, var(--panel)); border-color: color-mix(in srgb, var(--warn, #c90) 24%, var(--line)); }
+.cr-pr-col.pain .clbl { color: var(--warn, #b7791f); }
+.cr-pr-col.how { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
+.cr-pr-col.how .clbl { color: var(--accent); }
+.cr-pr-col .md > :first-child { margin-top: 0; } .cr-pr-col .md > :last-child { margin-bottom: 0; }
+.cr-pr-col .md table { font-size: 12.5px; }
+@media (max-width: 1020px) { .cr-pr-cols { grid-template-columns: minmax(0, 1fr); } }
+
 /* 连续论文流 + 中间可左右拖拽分割线 */
 .cr-stage { position: relative; width: 100%; }
 .cr-sheet-list { display: flex; flex-direction: column; gap: 22px; }
@@ -182,6 +232,13 @@ body.cr-dragging { cursor: col-resize !important; user-select: none !important; 
 .cr-qa-item:not([open]) > summary .ql::after { content: '展开'; }
 .cr-qa-a { padding: 8px 10px 10px; border-top: 1px solid var(--line); color: var(--text); font-size: 13px; background: var(--panel); }
 .cr-qa-a .md > :first-child { margin-top: 0; } .cr-qa-a .md > :last-child { margin-bottom: 0; }
+.cr-ask-inline { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.cr-ask-inline .cr-ask-live:empty { display: none; }
+.cr-ask-row { display: flex; gap: 6px; align-items: flex-end; }
+.cr-ask-row textarea { flex: 1; min-height: 34px; max-height: 160px; resize: vertical; font: inherit; font-size: 13px; line-height: 1.5;
+  padding: 6px 9px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--bg); color: var(--text); }
+.cr-ask-row textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); }
+.cr-ask-row button { flex: none; }
 
 /* 点击论文全屏高清放大灯箱 */
 .cr-lightbox { position: fixed; inset: 0; z-index: 120; background: rgba(15, 14, 12, .84); backdrop-filter: blur(4px);
@@ -380,7 +437,7 @@ function renderFollowups(ctx, turns, onContinue, { openLast = false } = {}) {
       h('span', {}, `追问记录（${turns.length}）`),
       h('span.grow'),
       toggleAllBtn,
-      h('button.sm.ghost', { onclick: (e) => { e.preventDefault(); e.stopPropagation(); onContinue(e); } }, '继续追问 →'),
+      h('button.sm.ghost', { onclick: (e) => { e.preventDefault(); e.stopPropagation(); onContinue(e); } }, '继续追问 ↓'),
     ]),
     h('div.cr-qa-list', {}, itemEls),
   ]);
@@ -494,6 +551,19 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
   };
 
   let lastAskedKey = null;
+  const triggerPrereqsGen = async (force = false) => {
+    try {
+      await api.post(`/api/learn/closereads/${docId}/prereqs/generate`, { force });
+      toast(force ? '正在后台重新生成前置知识与背景脉络…' : '正在后台整理前置知识与背景脉络…');
+      refresh();
+    } catch (e) { toast('生成失败：' + e.message, true); }
+  };
+
+  if (doc.prereqs_status === 'generating') {
+    if (doc.prereqs_job) watchJob(ctx, doc.prereqs_job, 'running');
+    poll(`cr:pr:${docId}`, refresh, 4000);
+  }
+
   const chatDoc = (sidx = 0, prefill = '', pidx = null, sessionId = null) => {
     if (pidx !== null) lastAskedKey = `${sidx}:${pidx}`;
     openChat({
@@ -505,7 +575,83 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
     });
   };
   let followups = doc.followups || {};
-  const qaSlots = new Map(); // key -> { slot, badge, askBtn, sec, para, pg }
+  const qaSlots = new Map(); // key -> { slot, badge, askBtn, asker, sec, para, pg }
+
+  const paraIntro = (s, p, pg) => `请帮我更深入讲一下「${s.title}」第 P${p.idx + 1} 段${pg ? `（第 ${pg} 页）` : ''}：\n\n> ${p.text.slice(0, 360)}${p.text.length > 360 ? '…' : ''}\n\n`;
+  const paintSlot = (key, openLast = false) => {
+    const info = qaSlots.get(key);
+    if (!info) return;
+    const turns = followups[key] || [];
+    const box = renderFollowups(ctx, turns, () => info.asker.focus(), { openLast });
+    info.slot.replaceChildren(...(box ? [box] : []));
+    if (info.badge) {
+      info.badge.hidden = !turns.length;
+      info.badge.textContent = turns.length ? `追问 ${turns.length}` : '';
+    }
+    if (info.askBtn) info.askBtn.replaceChildren(ui.icon('chat'), turns.length ? '继续追问' : '追问');
+  };
+  const makeAsker = (key, s, p, pg) => {
+    const live = h('div.cr-ask-live');
+    const ta = h('textarea', { rows: 1, placeholder: '就这段继续追问，Enter 发送 · Shift+Enter 换行（留空直接发送＝讲深一点）' });
+    let busy = false, sid = null;
+    const sendBtn = h('button.sm.primary', {}, '发送');
+    const send = async () => {
+      if (busy) { if (sid) fetch(`/api/chat/stop/${sid}`, { method: 'POST' }).catch(() => {}); return; }
+      const q = ta.value.trim();
+      const turns = followups[key] || [];
+      sid = turns.length ? turns[turns.length - 1].session_id : null;
+      const message = sid ? (q || '请再讲深一点') : paraIntro(s, p, pg) + q;
+      busy = true; ta.value = ''; ta.disabled = true; sendBtn.textContent = '停止';
+      const body = h('div.cr-qa-a', {}, h('span.dots.muted', {}, '思考中'));
+      live.replaceChildren(h('div.cr-qa-item', {}, [
+        h('div', { style: { display: 'flex', gap: '6px', padding: '7px 10px', fontWeight: 600 } }, [h('span.qb', { style: { font: '700 10.5px var(--mono)', color: '#fff', background: 'var(--accent)', padding: '0 5px', borderRadius: '4px' } }, `问${turns.length + 1}`), h('span', { style: { whiteSpace: 'pre-wrap' } }, q || '请更深入讲一下这一段')]),
+        body,
+      ]));
+      try {
+        const r = await fetch('/api/chat/learn', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message, session_id: sid, ref: `learn:close:${docId}:sec:${s.idx}:p:${p.idx}`, engine: '', images: [] }),
+        });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || '发送失败');
+        const reader = r.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '', cur = '';
+        const texts = [];
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf('\n\n')) >= 0) {
+            const line = buf.slice(0, i); buf = buf.slice(i + 2);
+            if (!line.startsWith('data: ')) continue;
+            const ev = JSON.parse(line.slice(6));
+            if (ev.type === 'meta') sid = ev.session_id;
+            else if (ev.type === 'delta') { cur += ev.text; body.replaceChildren(ctx.md([...texts, cur].join('\n\n'))); }
+            else if (ev.type === 'text') { cur = ''; texts.push(ev.text); body.replaceChildren(ctx.md(texts.join('\n\n'))); }
+            else if (ev.type === 'done' && ev.text) body.replaceChildren(ctx.md(ev.text));
+            else if (ev.type === 'error' || ev.type === 'engine') body.append(h('div.muted', { style: { fontSize: '12px' } }, ev.text));
+          }
+        }
+        const fresh = await api.get(`/api/learn/closereads/${docId}/all`);
+        followups = fresh.followups || {};
+        live.replaceChildren();
+        paintSlot(key, true);
+      } catch (e) {
+        body.replaceChildren('出错：' + e.message);
+        if (!ta.value) ta.value = q;
+      } finally {
+        busy = false; ta.disabled = false; sendBtn.textContent = '发送';
+      }
+    };
+    sendBtn.onclick = (e) => { e.stopPropagation(); send(); };
+    ta.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    };
+    const el = h('div.cr-ask-inline', { onclick: (e) => e.stopPropagation() }, [live, h('div.cr-ask-row', {}, [ta, sendBtn])]);
+    return { el, focus: () => { ta.scrollIntoView({ behavior: 'smooth', block: 'center' }); ta.focus({ preventScroll: true }); } };
+  };
   let highlightKeyFn = null;
 
   // 追问回复结束后：原地局部更新该段追问记录（不重绘 PDF 原页、不丢失滚动位置），并自动定位高亮到刚追问的那一段
@@ -519,24 +665,7 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
       const m = (detail?.ref || '').match(/^learn:close:\d+:sec:(\d+):p:(\d+)$/);
       if (m) focusKey = `${m[1]}:${m[2]}`;
 
-      for (const [k, info] of qaSlots.entries()) {
-        const turns = followups[k] || [];
-        const sid = turns.length ? turns[turns.length - 1].session_id : null;
-        const onCont = (ev) => {
-          ev?.stopPropagation?.();
-          chatDoc(info.sec.idx, sid ? '' : `请帮我更深入讲一下「${info.sec.title}」第 P${info.para.idx + 1} 段（第 ${info.pg} 页）：\n\n> ${info.para.text.slice(0, 360)}${info.para.text.length > 360 ? '…' : ''}\n\n`, info.para.idx, sid);
-        };
-        const box = renderFollowups(ctx, turns, onCont, { openLast: k === focusKey });
-        info.slot.replaceChildren(...(box ? [box] : []));
-        if (info.badge) {
-          info.badge.hidden = !turns.length;
-          info.badge.textContent = turns.length ? `追问 ${turns.length}` : '';
-        }
-        if (info.askBtn) {
-          info.askBtn.replaceChildren(ui.icon('chat'), turns.length ? '继续追问' : '追问');
-          info.askBtn.onclick = onCont;
-        }
-      }
+      for (const k of qaSlots.keys()) paintSlot(k, k === focusKey);
 
       if (focusKey && qaSlots.has(focusKey)) {
         highlightKeyFn?.(focusKey);
@@ -641,9 +770,110 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
     );
   };
 
+  // ---------- 前置知识与背景脉络面板（位于正文第 1 页上方） ----------
+  const prData = doc.prereqs && Array.isArray(doc.prereqs.chapters) ? doc.prereqs : null;
+  const prChapters = prData?.chapters || [];
+  const prTotalConcepts = prChapters.reduce((sum, ch) => sum + (ch.concepts?.length || 0), 0);
+  let activePrTab = 0; // 0..N-1 单章，-1 全部章节
+  const prBody = h('div.cr-pr-body');
+  const prPanel = h('details.cr-prereq', prData ? {} : {}, [
+    h('summary', {}, [
+      h('span.chev', {}, '▸'),
+      h('b', {}, '前置知识与背景脉络（按章节顺序）'),
+      prData ? h('span.tag.ok', { style: { fontSize: '11px' } }, `${prChapters.length} 章 · ${prTotalConcepts} 个核心概念`)
+        : doc.prereqs_status === 'generating' ? h('span.tag.warn.dots', { style: { fontSize: '11px' } }, '后台整理中')
+          : h('span.tag.gray', { style: { fontSize: '11px' } }, '未生成'),
+      h('span.grow'),
+      doc.prereqs_status !== 'generating'
+        ? h('button.sm.ghost', { onclick: (e) => { e.preventDefault(); e.stopPropagation(); triggerPrereqsGen(!!prData); } }, prData ? '重新生成' : '生成前置知识')
+        : null,
+      h('span.pl'),
+    ]),
+    prBody,
+  ]);
+
+  const paintPrereqs = () => {
+    if (doc.prereqs_status === 'generating') {
+      prBody.replaceChildren(h('div.muted.dots', { style: { padding: '8px 0' } }, '正在深入梳理全文按章节顺序的前置知识、痛点与演进脉络…'));
+      return;
+    }
+    if (!prData) {
+      prBody.replaceChildren(h('div.muted', { style: { padding: '6px 0' } }, [
+        '尚未生成本文的前置知识与背景脉络 · ',
+        h('a', { href: '#', onclick: (e) => { e.preventDefault(); triggerPrereqsGen(false); } }, '点击立即按章节顺序生成'),
+      ]));
+      return;
+    }
+    const tabsEl = h('div.cr-pr-tabs', {}, [
+      ...prChapters.map((ch, i) => h('button.cr-pr-tab' + (activePrTab === i ? '.on' : ''), {
+        onclick: () => { activePrTab = i; paintPrereqs(); },
+      }, `${ch.chapter} (${ch.concepts?.length || 0})`)),
+      h('button.cr-pr-tab' + (activePrTab === -1 ? '.on' : ''), {
+        onclick: () => { activePrTab = -1; paintPrereqs(); },
+      }, '查看全部章节'),
+    ]);
+
+    const shownChapters = activePrTab === -1 ? prChapters : [prChapters[activePrTab]].filter(Boolean);
+    const chNodes = shownChapters.map((ch) => {
+      const jumpChapter = () => {
+        const s = secs.find((x) => x.idx === Number(ch.sec_idx));
+        const target = (s?.pages?.[0] && pageElMap.get(s.pages[0])) || secElMap.get(Number(ch.sec_idx));
+        if (target) {
+          prPanel.open = false;
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      };
+      const items = (ch.concepts || []).map((c, ci) => h('details.cr-pr-item', { open: true }, [
+        h('summary', {}, [
+          h('span.num', {}, `#${ci + 1}`),
+          h('span.cname', {}, c.name),
+          h('button.sm.ghost', {
+            title: '向右侧 Agent 深入追问这个前置概念',
+            onclick: (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              chatDoc(Number(ch.sec_idx) || 0, `关于前置知识「${c.name}」，请再结合本文帮我讲透一点：\n`);
+            },
+          }, [ui.icon('chat'), '追问']),
+          h('span.ctog'),
+        ]),
+        h('div.cr-pr-cols', {}, c.mechanism || c.example || c.pain_and_how ? [
+          c.what ? h('div.cr-pr-col.what', {}, [h('div.clbl', {}, '① 核心原理与公式'), ctx.md(c.what)]) : null,
+          c.mechanism ? h('div.cr-pr-col.mech', {}, [h('div.clbl', {}, '② 具体做法与流程'), ctx.md(c.mechanism)]) : null,
+          c.example ? h('div.cr-pr-col.ex', {}, [h('div.clbl', {}, '③ 数值算例 / 直观例子'), ctx.md(c.example)]) : null,
+          c.pain_and_how ? h('div.cr-pr-col.how', {}, [h('div.clbl', {}, '④ 痛点、相关工作 & 本文怎么改'), ctx.md(c.pain_and_how)]) : null,
+        ].filter(Boolean) : [
+          h('div.cr-pr-col.what', {}, [h('div.clbl', {}, '① 是什么 & 怎么算'), ctx.md(c.what || '')]),
+          h('div.cr-pr-col.pain', {}, [h('div.clbl', {}, '② 来龙去脉、相关工作与痛点'), ctx.md(c.pain || '')]),
+          h('div.cr-pr-col.how', {}, [h('div.clbl', {}, '③ 本文怎么改 & 读正文重点'), ctx.md(c.how_used || '')]),
+        ]),
+      ]));
+      return h('div.cr-pr-ch', {}, [
+        h('div.cr-pr-ch-head', {}, [
+          h('h3', {}, ch.chapter),
+          ch.pages ? h('span.muted', { style: { fontSize: '12px', fontFamily: 'var(--mono)' } }, ch.pages) : null,
+          h('span.grow'),
+          ch.sec_idx !== undefined ? h('button.sm.outline', { onclick: jumpChapter }, '跳到本章原文 →') : null,
+        ]),
+        h('div.cr-pr-grid', {}, items),
+      ]);
+    });
+
+    prBody.replaceChildren(
+      prData.overview ? h('div.cr-pr-ov', {}, ctx.md(prData.overview)) : null,
+      tabsEl,
+      ...chNodes,
+    );
+  };
+  paintPrereqs();
+
   wrap.append(h('div.cr-topbar', {}, [
     h('a.cr-back-btn', { href: '#learn/closeread', title: '返回精读列表' }, [ui.icon('arrow'), '精读']),
     h('div.cr-toc-wrap', {}, [tocBtn, tocPop]),
+    h('button.cr-toc-btn', {
+      title: '展开/跳转到顶部的按章节前置知识与背景脉络',
+      onclick: () => { prPanel.open = true; prPanel.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
+    }, `前置知识${prTotalConcepts ? ` (${prTotalConcepts})` : ''}`),
     h('span.cr-title-inline', { title: doc.title }, doc.title),
     h('span.cr-sep'),
     modeBar,
@@ -655,7 +885,7 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
     pendingCount > 0 ? h('button.sm.outline', { title: `还有 ${pendingCount} 节未生成精读，点击批量后台生成`, onclick: triggerGenAll }, [ui.icon('spark'), `生成全文 (${pendingCount}节)`]) : null,
     doc.has_pdf ? h('button.sm.ghost', { onclick: () => window.open(`/api/learn/closereads/${docId}/pdf`, '_blank') }, '原PDF') : null,
     h('button.sm.primary', { onclick: () => chatDoc(0) }, [ui.icon('chat'), '追问']),
-  ]));
+  ]), prPanel);
 
   const paintStage = () => {
     pageElMap.clear();
@@ -756,23 +986,20 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
               marginItems.push(banner);
             }
             const pTurns = followups[key] || [];
-            const lastSid = pTurns.length ? pTurns[pTurns.length - 1].session_id : null;
-            const askPara = (ev) => {
-              ev?.stopPropagation?.();
-              chatDoc(s.idx, lastSid ? '' : `请帮我更深入讲一下「${s.title}」第 P${p.idx + 1} 段（第 ${pg} 页）：\n\n> ${p.text.slice(0, 360)}${p.text.length > 360 ? '…' : ''}\n\n`, p.idx, lastSid);
-            };
+            const asker = makeAsker(key, s, p, pg);
+            const askPara = (ev) => { ev?.stopPropagation?.(); asker.focus(); };
             const snippet = p.text.length > 90 ? p.text.slice(0, 90) + '…' : p.text;
             const topOffset = k === 0 && marginItems.length === 0 && p.bbox && p.bbox.top > 0.14
               ? `${Math.round(Math.min(p.bbox.top * 420, 160))}px` : '0px';
             const badgeEl = h('span.tag.ok', { hidden: !pTurns.length, style: { fontSize: '10.5px', padding: '0 6px' } }, pTurns.length ? `追问 ${pTurns.length}` : '');
-            const askBtn = h('button.ghost.sm.cr-ask-btn', { title: '带着这段原文向 Agent 追问', onclick: askPara }, [ui.icon('chat'), pTurns.length ? '继续追问' : '追问']);
+            const askBtn = h('button.ghost.sm.cr-ask-btn', { title: '在这段解读下方直接追问', onclick: askPara }, [ui.icon('chat'), pTurns.length ? '继续追问' : '追问']);
             const qaBox = renderFollowups(ctx, pTurns, askPara);
             const qaSlot = h('div.cr-qa-slot', {}, qaBox ? [qaBox] : []);
             const card = h('div.cr-mcard', {
               style: { marginTop: topOffset },
               onmouseenter: () => setActive(key),
               onclick: (ev) => {
-                if (ev.target.closest('summary, a, button, .cr-qa-box')) return;
+                if (ev.target.closest('summary, a, button, .cr-qa-box, .cr-ask-inline')) return;
                 setActive(key, 'band');
               },
             }, [
@@ -789,9 +1016,10 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
               ]),
               h('div.cr-anno', {}, renderAnnoBlocks(ctx, a, s, vis, triggerSecGen)),
               qaSlot,
+              asker.el,
             ]);
             cardEls.set(key, card);
-            qaSlots.set(key, { slot: qaSlot, badge: badgeEl, askBtn, card, sec: s, para: p, pg });
+            qaSlots.set(key, { slot: qaSlot, badge: badgeEl, askBtn, asker, card, sec: s, para: p, pg });
             marginItems.push(card);
           });
         } else {
@@ -829,8 +1057,8 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
         const a = annoMap.get(Number(p.idx));
         const key = `${s.idx}:${p.idx}`;
         const pTurns = followups[key] || [];
-        const lastSid = pTurns.length ? pTurns[pTurns.length - 1].session_id : null;
-        const askPara = () => chatDoc(s.idx, lastSid ? '' : `请帮我更深入讲一下「${s.title}」第 P${p.idx + 1} 段：\n\n> ${p.text.slice(0, 360)}${p.text.length > 360 ? '…' : ''}\n\n`, p.idx, lastSid);
+        const asker = makeAsker(key, s, p, p.page || null);
+        const askPara = () => asker.focus();
         const hasMdImg = /!\[[^\]]*\]\(https?:\/\/[^)]+\)/.test(p.text);
         const origBody = hasMdImg ? ctx.md(p.text) : h('div.cr-orig-txt', {}, p.text);
         if (hasMdImg) {
@@ -839,7 +1067,7 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
             im.onclick = () => window.open(im.src, '_blank');
           });
         }
-        const askBtn = h('button.ghost.sm.cr-ask-btn', { title: '带着这一段原文向右侧 Agent 追问', onclick: askPara }, [ui.icon('chat'), pTurns.length ? '继续追问' : '追问本段']);
+        const askBtn = h('button.ghost.sm.cr-ask-btn', { title: '在这段解读下方直接追问', onclick: askPara }, [ui.icon('chat'), pTurns.length ? '继续追问' : '追问本段']);
         const origEl = h('div.cr-orig', {}, [
           h('div.cr-phead', {}, [
             h('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center' } }, [
@@ -855,8 +1083,8 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
         const divider = h('div.cr-divider', { title: '左右拖动调整原文与评论宽度', onmousedown: startResize, ontouchstart: startResize });
         const qaBox = renderFollowups(ctx, pTurns, askPara);
         const qaSlot = h('div.cr-qa-slot', {}, qaBox ? [qaBox] : []);
-        const rowEl = h('div.cr-row', {}, [origEl, divider, h('div.cr-anno', { style: { paddingLeft: '6px' } }, [...renderAnnoBlocks(ctx, a, s, vis, triggerSecGen), qaSlot])]);
-        qaSlots.set(key, { slot: qaSlot, badge: null, askBtn, card: rowEl, sec: s, para: p, pg: p.page || 1 });
+        const rowEl = h('div.cr-row', {}, [origEl, divider, h('div.cr-anno', { style: { paddingLeft: '6px' } }, [...renderAnnoBlocks(ctx, a, s, vis, triggerSecGen), qaSlot, asker.el])]);
+        qaSlots.set(key, { slot: qaSlot, badge: null, askBtn, asker, card: rowEl, sec: s, para: p, pg: p.page || 1 });
         allNodes.push(rowEl);
       }
     }

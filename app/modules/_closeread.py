@@ -503,6 +503,59 @@ def parse_pdf_blocks(pdf: Path) -> list[dict]:
     return sections
 
 
+def prereqs_prompt(doc_title: str, sections: list[dict], doc_summary: str = "") -> str:
+    """构造「按章节顺序整理的深度前置知识与背景脉络」Prompt，要求返回严格 JSON。"""
+    outline_lines = []
+    for s in sections[:45]:
+        sample = " ".join(p.get("text", "")[:220] for p in (s.get("paragraphs") or [])[:2])
+        pgs = sorted({int(p["page"]) for p in (s.get("paragraphs") or []) if p.get("page")})
+        pg_tag = f" (p.{pgs[0]}-{pgs[-1]})" if len(pgs) > 1 else (f" (p.{pgs[0]})" if pgs else "")
+        outline_lines.append(f"[sec_idx={s['idx']}] {s['title']}{pg_tag}\n  摘录：{sample[:360]}")
+    outline = "\n\n".join(outline_lines)
+    ctx_line = f"文章导读：{doc_summary}\n" if doc_summary else ""
+    return f"""你是一位一线大模型与系统架构导师。读者即将精读下面这篇文章，但文章涉及大量前置概念、相关工作与软硬件背景，直接读正文容易卡壳。
+请你**按文章的章节顺序**，系统、非常详细地整理一份「前置知识与背景脉络」，让读者先打通背景再顺畅精读全文。
+
+文章标题：{doc_title}
+{ctx_line}
+写作要求（极其重要）：
+1. **按章节大类组织**（如第 1-2 章架构、第 3 章系统与推理、第 4-5 章预/中训、第 6 章后训练 RL/蒸馏等），每个大类给出对应的 `sec_idx`（方便前端一键跳到正文该章）。
+2. **每个前置知识点必须非常详细、可自洽读懂**，必须给出**真实公式、具体做法步骤、手算数值例子**，严禁泛泛而谈：
+   - `name`：知识点名称（中英文对照，如「MHA → GQA → MQA → MSA2 与算术强度」）
+   - `what`：**核心原理与数学公式**——写出核心公式（支持 LaTeX `$...$` 与 `$$...$$`），逐一解释公式中每个符号的含义和物理意义；
+   - `mechanism`：**具体做法与完整流程（Step-by-step）**——分步骤讲清楚输入是什么、中间怎么算/怎么搬数据、输出给谁，把工程实现细节讲明白；
+   - `example`：**具体数值例子 / 手算算例**——代入真实数字（如维度、字节数、块大小、硬件带宽、分数变化）完整算一遍，或举一个极度贴切的工程场景例子，让读者立刻有直觉；
+   - `pain_and_how`：**痛点、相关工作演进 & 本文怎么改**——讲清原有/竞品做法具体卡在哪里、本文做了什么关键改动、对模型效果和效率的取舍是什么，并标注正文对应页码/公式号。
+
+只输出一个 ```json 代码块，格式严格如下：
+```json
+{{
+  "overview": "2-3句总览：读懂这篇文章需要抓住哪几条核心技术主线",
+  "chapters": [
+    {{
+      "chapter": "第 2 章 · 模型架构前置（MSA2 / 多模态 / Muon / QAT）",
+      "sec_idx": 3,
+      "pages": "p.4–11",
+      "concepts": [
+        {{
+          "name": "...",
+          "what": "...",
+          "mechanism": "...",
+          "example": "...",
+          "pain_and_how": "..."
+        }}
+      ]
+    }}
+  ]
+}}
+```
+
+以下是文章的章节结构与各节摘录：
+
+{outline}
+"""
+
+
 def section_prompt(doc_title: str, sec_title: str, paragraphs: list[dict], doc_summary: str = "") -> str:
     """构造单节逐段精读的 Prompt：强调细节拆解而非高层总结。"""
     para_lines = "\n\n".join(f"[P{p['idx']}] {p['text']}" for p in paragraphs)

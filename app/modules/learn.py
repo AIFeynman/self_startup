@@ -161,16 +161,19 @@ CREATE TABLE IF NOT EXISTS learn_book_chapters (
 );
 CREATE INDEX IF NOT EXISTS idx_learn_book_ch ON learn_book_chapters(book_id, idx);
 CREATE TABLE IF NOT EXISTS learn_closereads (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    title       TEXT DEFAULT '',
-    source      TEXT DEFAULT '',
-    source_type TEXT DEFAULT 'text',           -- pdf / url / text
-    summary     TEXT DEFAULT '',
-    status      TEXT DEFAULT 'ingesting',      -- ingesting / ready / failed
-    error       TEXT DEFAULT '',
-    cur_sec     INTEGER DEFAULT 0,
-    created_at  TEXT,
-    updated_at  TEXT
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    title          TEXT DEFAULT '',
+    source         TEXT DEFAULT '',
+    source_type    TEXT DEFAULT 'text',           -- pdf / url / text
+    summary        TEXT DEFAULT '',
+    status         TEXT DEFAULT 'ingesting',      -- ingesting / ready / failed
+    error          TEXT DEFAULT '',
+    cur_sec        INTEGER DEFAULT 0,
+    prereqs        TEXT DEFAULT '',               -- 按章节顺序整理的前置知识与背景脉络 JSON
+    prereqs_status TEXT DEFAULT '',               -- '' / generating / ready / failed
+    prereqs_job    INTEGER,
+    created_at     TEXT,
+    updated_at     TEXT
 );
 CREATE TABLE IF NOT EXISTS learn_closeread_sections (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3235,7 +3238,15 @@ def _cr_pdf_path(doc_id: int, d: dict | None = None) -> Path | None:
     return None
 
 
+def _ensure_cr_cols() -> None:
+    cols = {r["name"] for r in db.rows("PRAGMA table_info(learn_closereads)")}
+    for name, ddl in (("prereqs", "TEXT DEFAULT ''"), ("prereqs_status", "TEXT DEFAULT ''"), ("prereqs_job", "INTEGER")):
+        if name not in cols:
+            db.execute(f"ALTER TABLE learn_closereads ADD COLUMN {name} {ddl}")
+
+
 def _cr_doc(doc_id: int) -> dict:
+    _ensure_cr_cols()
     d = db.row("SELECT * FROM learn_closereads WHERE id=?", [doc_id])
     if not d:
         raise HTTPException(404, "精读文章不存在")
@@ -3308,6 +3319,34 @@ def _start_cr_section(doc_id: int, idx: int, force: bool = False) -> int | None:
     return jid
 
 
+def _start_cr_prereqs(doc_id: int, force: bool = False) -> int | None:
+    d = _cr_doc(doc_id)
+    if not force and d.get("prereqs_status") in ("generating", "ready"):
+        return d.get("prereqs_job")
+    secs = _cr_sections(doc_id, with_body=True)
+    if not secs:
+        raise HTTPException(400, "文章尚未切分出章节")
+    prompt = closeread.prereqs_prompt(d["title"] or d["source"] or "文章", secs, d.get("summary") or "")
+    jid = jobs.submit("learn", prompt, ref=f"learn:close:{doc_id}:prereqs", tier=_tier("book") or "light")
+    db.update("learn_closereads", doc_id, {"prereqs_status": "generating", "prereqs_job": jid, "updated_at": db.now()})
+    return jid
+
+
+def _finish_cr_prereqs(doc_id: int, job: dict) -> None:
+    if not db.row("SELECT id FROM learn_closereads WHERE id=?", [doc_id]):
+        return
+    ok = job.get("status") == "done"
+    got = (extract_json(job.get("output") or "", "chapters") or {}) if ok else {}
+    if ok and isinstance(got, dict) and isinstance(got.get("chapters"), list) and got["chapters"]:
+        db.update("learn_closereads", doc_id, {
+            "prereqs": json.dumps(got, ensure_ascii=False),
+            "prereqs_status": "ready",
+            "updated_at": db.now(),
+        })
+    else:
+        db.update("learn_closereads", doc_id, {"prereqs_status": "failed", "updated_at": db.now()})
+
+
 def _ingest_closeread(doc_id: int, source: str, text: str) -> None:
     try:
         src_type, detected_title, raw = closeread.fetch_content(source, text, _cr_dir(doc_id))
@@ -3324,7 +3363,8 @@ def _ingest_closeread(doc_id: int, source: str, text: str) -> None:
         db.update("learn_closereads", doc_id, {
             "title": title, "source_type": src_type, "status": "ready", "error": "", "updated_at": db.now(),
         })
-        # 自动把全部章节排入后台精读队列（按平台并发度自动并行生成，前端逐节自动刷新展示）
+        # 先启动「按章节顺序的前置知识与背景脉络」生成，再把全部章节排入后台精读队列
+        _start_cr_prereqs(doc_id)
         for s in secs:
             if s.get("paragraphs"):
                 _start_cr_section(doc_id, s["idx"])
@@ -3376,6 +3416,7 @@ class CloseReadIn(BaseModel):
 
 @router.get("/closereads")
 def list_closereads():
+    _ensure_cr_cols()
     docs = db.rows("SELECT * FROM learn_closereads ORDER BY id DESC")
     return [_cr_summary(d, _cr_sections(d["id"])) for d in docs]
 
@@ -3465,7 +3506,19 @@ def _cr_followups(doc_id: int) -> dict[str, list[dict]]:
 def get_closeread_all(doc_id: int):
     d = _cr_doc(doc_id)
     secs = _cr_sections(doc_id, with_body=True)
-    return {**_cr_summary(d, secs), "sections": secs, "followups": _cr_followups(doc_id)}
+    return {
+        **_cr_summary(d, secs),
+        "prereqs": _loads(d.get("prereqs"), None),
+        "sections": secs,
+        "followups": _cr_followups(doc_id),
+    }
+
+
+@router.post("/closereads/{doc_id}/prereqs/generate")
+def generate_closeread_prereqs(doc_id: int, body: dict | None = None):
+    force = bool((body or {}).get("force"))
+    jid = _start_cr_prereqs(doc_id, force=force)
+    return {"ok": True, "job_id": jid}
 
 
 @router.post("/closereads/{doc_id}/generate-all")
@@ -3562,6 +3615,8 @@ def on_job_done(job: dict) -> None:
         _finish_qa_gen(int(m.group(1)), job)
     elif m := re.fullmatch(r"learn:book:(\d+):(toc|overview|ch:(\d+))", ref):
         _finish_book(int(m.group(1)), m.group(2), job)
+    elif m := re.fullmatch(r"learn:close:(\d+):prereqs", ref):
+        _finish_cr_prereqs(int(m.group(1)), job)
     elif m := re.fullmatch(r"learn:close:(\d+):sec:(\d+)", ref):
         _finish_closeread(int(m.group(1)), int(m.group(2)), job)
 
