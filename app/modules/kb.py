@@ -46,7 +46,7 @@ def sync():
 
 @router.get("/stats")
 def stats():
-    docs = kb.build()
+    docs = kb.built()
     by: dict[str, int] = {}
     for d in docs:
         by[d["type"]] = by.get(d["type"], 0) + 1
@@ -134,7 +134,7 @@ def concept_edit(body: ConceptEdit):
 @router.get("/list")
 def list_docs(type: str = "", limit: int = 200):
     """按类型列出（统计卡片点击筛选用），最新的在前。"""
-    docs = [d for d in kb.build() if not type or d["type"] == type]
+    docs = [d for d in kb.built() if not type or d["type"] == type]
     docs.sort(key=lambda d: d["date"] or d["updated"] or "", reverse=True)
     return [{k: d[k] for k in ("path", "type", "title", "date", "summary")} for d in docs[:limit]]
 

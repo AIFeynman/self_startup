@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -598,6 +599,29 @@ def build() -> list[dict]:
     return docs
 
 
+_BUILT: tuple[float, list[dict]] | None = None
+_BUILT_LOCK = threading.Lock()
+BUILT_TTL = 300
+
+
+def built() -> list[dict]:
+    """build() 的缓存版，给只读的统计 / 路径查询用：sync 时刷新；超过 BUILT_TTL 先返回旧结果、后台重建。"""
+    global _BUILT
+    if _BUILT is None:
+        with _BUILT_LOCK:
+            if _BUILT is None:
+                _BUILT = (time.time(), build())
+    elif time.time() - _BUILT[0] > BUILT_TTL and _BUILT_LOCK.acquire(blocking=False):
+        def run():
+            global _BUILT
+            try:
+                _BUILT = (time.time(), build())
+            finally:
+                _BUILT_LOCK.release()
+        threading.Thread(target=run, daemon=True).start()
+    return _BUILT[1]
+
+
 def _index(docs: list[dict]) -> tuple[str, dict[str, list[dict]]]:
     counts: dict[str, int] = {}
     tags: dict[str, list[dict]] = {}
@@ -647,8 +671,10 @@ def _graph_layer(docs: list[dict]) -> tuple[dict[str, str], list[dict], int]:
 def sync(refresh_graph: bool = True) -> dict:
     """全量重建（数据量小，几百个文件毫秒级）；只写有变化的文件，删除已不存在的。
     概念层只读 LLM 缓存；有新增 / 改动的信号时在后台触发 kb_graph.refresh()（它跑完会再调 sync(refresh_graph=False)）。"""
+    global _BUILT
     with _sync_lock():
         docs = build()
+        _BUILT = (time.time(), docs)
         try:
             gfiles, gfts, stale = _graph_layer(docs)
         except Exception:  # noqa: BLE001 —— 概念层出错不影响来源层

@@ -716,7 +716,7 @@ def _sig_out(s: dict, paths: dict[str, str]) -> dict:
 
 def _paths() -> dict[str, str]:
     from . import kb
-    return {d["id"]: d["path"] for d in kb.build()}
+    return {d["id"]: d["path"] for d in kb.built()}
 
 
 def concept_json(name: str) -> dict | None:

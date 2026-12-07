@@ -138,7 +138,8 @@ async function libraryStrip(body, ctx) {
 
 async function home(el, ctx, tab, arg = '') {
   const { api, h, ui, ask, toast } = ctx;
-  const [g, st] = await Promise.all([api.get('/api/kb/graph'), api.get('/api/kb/stats')]);
+  const stP = api.get('/api/kb/stats');
+  const g = await api.get('/api/kb/graph');
   const tabs = [['judge', '判断'], ['graph', '图谱'], ['topics', '主题'], ['stream', '最近思考'], ['papers', '论文脉络'], ['map', '技术地图'], ['xart', 'X 长文'], ['repo', 'GitHub 项目'], ['demand', '产品需求'], ['source', '来源库']];
   const cur = tabs.some(([id]) => id === tab) ? tab : 'judge';
   const tabBar = h('div.tabs', { style: { marginBottom: 0 } }, tabs.map(([id, name]) =>
@@ -146,16 +147,17 @@ async function home(el, ctx, tab, arg = '') {
   const status = h('span.kb-status');
   const refreshBtn = h('button.outline', { title: '用大模型把新的判断和材料整理进概念图谱', onclick: () => runRefresh() }, [ui.icon('refresh'), '整理']);
   const results = h('div');
-  let xart = null, repo = null, papers = null, demand = null;
+  let xart = null, repo = null, papers = null, demand = null, composer, cOpts;
+  const srcCount = h('span', {}, '来源文件统计中…');
 
   el.append(
-    ui.pageHead('知识库', `${g.nodes.length} 个概念 · ${g.signals.judgment || 0} 条我写下的想法 · ${g.signals.material || 0} 份看过的材料 · 来源文件 ${st.total} 份`, [refreshBtn]),
-    ui.composer({
+    ui.pageHead('知识库', [`${g.nodes.length} 个概念 · ${g.signals.judgment || 0} 条我写下的想法 · ${g.signals.material || 0} 份看过的材料 · `, srcCount], [refreshBtn]),
+    composer = ui.composer(cOpts = {
       placeholder: '搜概念或关键词，或切到「问 Agent」用一句话问你的积累…',
       modes: [{ id: 'search', label: '搜索', placeholder: '搜概念或关键词（中文 3 个字以上更准）…' },
         { id: 'judge', label: '记判断', placeholder: '写下一个判断或预测，比如：开源 Agent 框架年底会收敛到两三家' },
         { id: 'ask', label: '问 Agent', placeholder: '比如：我之前关于 Agent 评测有哪些判断？' }],
-      hint: 'Obsidian 可直接打开 ' + st.dir,
+      hint: 'Obsidian 可直接打开知识库目录',
       onSubmit: (t, mode) => (mode === 'ask' ? ask(t) : mode === 'judge' ? addJudgment(ctx, { text: t }) : search(t)),
     }),
     results,
@@ -176,7 +178,12 @@ async function home(el, ctx, tab, arg = '') {
   else if (cur === 'xart') xart = xartTab(body, ctx);
   else if (cur === 'repo') repo = repoTab(body, ctx, arg);
   else if (cur === 'demand') demand = demandTab(body, ctx, arg);
-  else sourceTab(body, ctx, st);
+  else stP.then((st) => sourceTab(body, ctx, st));
+  stP.then((st) => {
+    srcCount.textContent = `来源文件 ${st.total} 份`;
+    cOpts.hint = 'Obsidian 可直接打开 ' + st.dir;
+    composer.querySelector('.hint').textContent = cOpts.hint;
+  });
 
   function showStatus(s, stale) {
     refreshBtn.disabled = !!s.running;
@@ -201,13 +208,13 @@ async function home(el, ctx, tab, arg = '') {
     if (cur === 'repo') { results.replaceChildren(); return (await repo).search(q); }
     if (cur === 'demand') { results.replaceChildren(); return (await demand).search(q); }
     if (cur === 'papers') { results.replaceChildren(); return (await papers).search(q); }
-    const rs = await api.get(`/api/kb/search?q=${enc(q)}&limit=30`);
+    const [rs, { names }] = await Promise.all([api.get(`/api/kb/search?q=${enc(q)}&limit=30`), stP]);
     const cs = rs.filter((d) => d.type === 'concept');
     const ds = rs.filter((d) => d.type !== 'concept');
     results.replaceChildren(
       ui.section(`「${q}」`, [`${rs.length} 条 · `, h('a', { href: `#kb/repo/${enc(q)}` }, '在 GitHub 项目里搜'), ' · ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); results.replaceChildren(); } }, '收起')]),
       cs.length ? h('div.kb-cl', { style: { marginBottom: '10px' } }, cs.map((d) => h('a', { href: cLink(d.title) }, [d.title, h('small', {}, d.summary || '')]))) : '',
-      ds.length ? h('div.card', {}, h('div.list', {}, ds.map((d) => docRow(ctx, d, st.names)))) : cs.length ? '' : ui.empty('没找到', '换个说法，或直接问 Agent'),
+      ds.length ? h('div.card', {}, h('div.list', {}, ds.map((d) => docRow(ctx, d, names)))) : cs.length ? '' : ui.empty('没找到', '换个说法，或直接问 Agent'),
     );
   }
 }
