@@ -2,6 +2,7 @@
 // 来源层是各板块同步来的 markdown 原文，可检索、可批注。
 // 另有「判断台账」：我的观点 / 预测 / 评价 / 疑问，按问题线看立场变化，到期回来复查。
 // 路由：#kb（判断）#kb/judge/<问题线> #kb/graph #kb/topics #kb/stream #kb/source #kb/xart #kb/repo/<查询> #kb/demand/<查询> #kb/papers/<主题> · #kb/c/<概念> #kb/t/<主题> #kb/doc/<路径>
+import { softBreaks } from '../api.js';
 import { annotate, loadRatings, starFilter, starMark } from './_annotate.js';
 import { whyNotSection } from './_whynot.js';
 import { papersTab } from './_papermap.js';
@@ -871,6 +872,6 @@ async function docPage(el, ctx, path) {
   });
   el.append(h('div.card', {}, [
     h('div.row.between', {}, [h('span.card-label', {}, path)]),
-    annotate(ctx, md(linked), { doc: `kb:${path}`, title: path, link: dLink(path), source: body }),
+    annotate(ctx, md(softBreaks(linked)), { doc: `kb:${path}`, title: path, link: dLink(path), source: body }),
   ]));
 }

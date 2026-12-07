@@ -105,12 +105,36 @@ export function texSpaces(text) {
     : part.split(/(\n[ \t]*\n)/).map(texBlock).join(''))).join('');
 }
 
+// 指向本地知识库 markdown 的链接（file://、绝对路径、相对 kb 的路径）→ 站内阅读页；浏览器不允许 http 页面打开 file://
+export function kbHref(href) {
+  let p = href || '';
+  try { p = decodeURI(p); } catch { /* 保持原样 */ }
+  p = p.replace(/^file:\/\//i, '');
+  const at = p.indexOf('/data/kb/');
+  if (at >= 0) p = p.slice(at + '/data/kb/'.length);
+  else if (/^[a-z][\w+.-]*:|^[#/]/i.test(p) || !/\.md$/i.test(p)) return null;
+  p = p.replace(/^\.\//, '');
+  return p ? '#kb/doc/' + encodeURIComponent(p) : null;
+}
+
+const BLOCK_LINE = /^\s*([-*+>|#]|\d+[.)]\s|```|~~~|<|$)/;
+
+// 一行一段的纯文本（抓取的正文、模型写的笔记）在 marked 里会挤成一段：相邻两行都是普通文字时补成空行分段
+export function softBreaks(text) {
+  return (text || '').split(/(```[\s\S]*?```|~~~[\s\S]*?~~~)/).map((part, i) => (i % 2 ? part
+    : part.split('\n').map((line, j, L) => (j && !BLOCK_LINE.test(line) && !BLOCK_LINE.test(L[j - 1]) ? '\n' + line : line)).join('\n'))).join('');
+}
+
 export function md(text) {
   const div = document.createElement('div');
   div.className = 'md';
   div.innerHTML = window.marked ? window.marked.parse(texSpaces(text || '')) : (text || '').replace(/</g, '&lt;').replace(/\n/g, '<br>');
-  // 站外链接新标签打开；#learn/... 这类站内链接在当前页跳转
-  div.querySelectorAll('a').forEach((a) => { if (!a.getAttribute('href')?.startsWith('#')) { a.target = '_blank'; a.rel = 'noopener'; } });
+  // 站外链接新标签打开；#learn/... 这类站内链接、知识库文件在当前页跳转
+  div.querySelectorAll('a').forEach((a) => {
+    const kb = kbHref(a.getAttribute('href'));
+    if (kb) a.setAttribute('href', kb);
+    else if (!a.getAttribute('href')?.startsWith('#')) { a.target = '_blank'; a.rel = 'noopener'; }
+  });
   return div;
 }
 
