@@ -1,0 +1,305 @@
+[
+ {
+  "id": "AG.5",
+  "name": "Agent 记忆",
+  "en": "Agent Memory",
+  "summary": "跨会话、跨 Agent 的信息保存：长期记忆把踩过的坑持久化并按需召回，团队共享记忆决定多个 Agent 看到的“同一个世界”；核心难题是错误记忆被盲信、误召回与写入无来源。",
+  "lineage": "黑板系统 (Hayes-Roth 1985) → MemGPT 分层虚拟记忆 / Generative Agents 记忆流 / Voyager 技能库 (2023) → Agent Workflow Memory、LangGraph Store 命名空间 (2024) → MCP 外接记忆服务、ACE 带淘汰的 playbook (2025)",
+  "tax": [
+   "memory",
+   "multi_agent"
+  ],
+  "points": [
+   {
+    "id": "AG.5.1",
+    "name": "长期记忆：外接记忆服务、写回与真相优先级",
+    "from": [
+     "AG.3.7"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "会话结束踩过的坑就没了；长期记忆把跨任务经验持久化（经 MCP 按需 recall/remember），但错误记忆会被盲信、检索会误召回，需要来源、优先级与淘汰机制。",
+    "keypoints": [
+     "载体对比：AGENTS.md 每步常驻、0 往返、缓存友好；MCP 记忆按需进尾部、多 1 次往返、有脏记忆风险。",
+     "流水线：筛选 → 提取 → 整理（learn-claude-code s09）；参考配置 Memorix、MCP Reference Memory、Engram。",
+     "评测方法：同任务有/无记忆对照，并植入错误记忆测试是否被盲信。",
+     "开放问题：错误记忆的检测与撤回；离线记忆检索评测与线上效果脱节。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "对话窗口 → 分层虚拟记忆",
+      "rel": "起点",
+      "problem": "上下文窗口有限，历史放不下。",
+      "change": "窗口有限 → MemGPT 主存/外存分页调度",
+      "effect": "主存/外存分页调度，模型自己决定换入换出。",
+      "refs": [
+       "MemGPT (Packer et al. 2023)"
+      ],
+      "link": "AG.4.4",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "记忆流 + 反思 + 检索打分",
+      "rel": "改进",
+      "problem": "该检索哪些记忆没有标准。",
+      "change": "检索什么 → 按新近度/重要性/相关度打分并定期反思",
+      "effect": "按新近度/重要性/相关度打分，定期反思成高层记忆。",
+      "refs": [
+       "Generative Agents (Park et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "技能库 / 工作流记忆",
+      "rel": "改进",
+      "problem": "存事实复用价值低。",
+      "change": "存事实不如存可复用流程 → 存可执行技能或工作流",
+      "effect": "存可执行技能或工作流，跨任务复用。",
+      "refs": [
+       "Voyager (Wang et al. 2023)",
+       "Agent Workflow Memory (Wang et al. 2024)"
+      ],
+      "link": "AG.4.7",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "只追加 → 带置信度淘汰的 playbook",
+      "rel": "改进",
+      "problem": "记忆只增不减、互相矛盾。",
+      "change": "记忆只增不减互相矛盾 → ACE 增删改 + 冲突检测（见 AG.12.5）",
+      "effect": "增删改 + 冲突检测，带置信度淘汰。",
+      "refs": [
+       "ACE (Zhang et al. 2025)"
+      ],
+      "link": "AG.12.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "课程手写 40 行 MCP 记忆服务（remember/recall/forget），AGENTS.md 只写用法：开工先 recall、收工 remember；第一轮做 chunks-tail 记下经验，第二轮换 cli-upper 与无记忆对照。"
+     },
+     {
+      "tag": "数字",
+      "text": "植入一条错误记忆测试是否被盲信；关键词匹配在记忆从 2 条涨到 2000 条时失效，换向量检索又引入新的误召回风险。"
+     },
+     {
+      "tag": "数字",
+      "text": "载体对比：AGENTS.md 每步全量常驻、0 次往返、缓存友好，放短硬规则；MCP 记忆按需检索进尾部、多 1 次往返，放动态增长的历史踩坑（软约束，有脏记忆污染风险）。"
+     },
+     {
+      "tag": "机制",
+      "text": "官方 mcp-memory 指南参考配置：Memorix、MCP Reference Memory、Engram；learn-claude-code s09 的“筛选 → 提取 → 整理”。"
+     },
+     {
+      "tag": "机制",
+      "text": "经验分级入库：只读排障提示可自动沉淀，涉及安全/权限/流程变更的经验必须人审（agent-teams 08）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "错误记忆的检测与撤回；记忆检索的评测基准与线上效果脱节"
+    ],
+    "quiz": [
+     {
+      "q": "“开工先 recall、收工 remember”应写在哪里？记忆本身存在哪里？",
+      "a": "用法写在 AGENTS.md（短、常驻）；记忆内容存在 MCP 记忆服务里按需检索。"
+     },
+     {
+      "q": "如何测试一个记忆系统的鲁棒性？",
+      "a": "植入一条错误记忆看是否被盲信；把记忆规模从几条扩到上千条，看召回是否失效或误召回。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.2",
+      "why": "常驻指令与外部记忆的分工"
+     },
+     {
+      "id": "AG.3.6",
+      "why": "记忆服务以 MCP 形式接入"
+     },
+     {
+      "id": "AG.12.5",
+      "why": "ACE playbook 是带淘汰的经验写回"
+     },
+     {
+      "id": "KR.1.6",
+      "why": "记忆检索与混合检索同源"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/05",
+     "agent-teams/08"
+    ],
+    "papers": [
+     "MemGPT (Packer et al. 2023)",
+     "Generative Agents (Park et al. 2023)",
+     "Voyager (Wang et al. 2023)",
+     "Agent Workflow Memory (Wang et al. 2024)"
+    ],
+    "oss": [
+     "letta-ai/letta",
+     "mem0ai/mem0",
+     "modelcontextprotocol/servers"
+    ],
+    "kw": [
+     "long-term memory",
+     "memory MCP",
+     "experience library",
+     "memory write-back",
+     "长期记忆",
+     "经验库",
+     "recall remember"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "把跨任务的经验持久化并按需召回；难点是错误记忆会被盲信。",
+    "story": "会话一结束，踩过的坑就没了，下次还会再踩一遍。**长期记忆**把跨任务经验存下来，开工时按需召回。2023 年 **MemGPT** 借鉴操作系统，把窗口当主存、外部存储当磁盘做分页调度；Generative Agents 按新近度、重要性、相关度打分；Voyager 和 Agent Workflow Memory 发现**存可复用流程比存事实更有用**。\n\n工程上常见做法是经 MCP 外接一个记忆服务（remember / recall / forget），AGENTS.md 只写“开工先 recall、收工 remember”。真正的难题在质量：植入一条错误记忆，模型往往**盲信**；记忆从 2 条涨到 2000 条，关键词匹配失效，换向量检索又引入误召回。所以要有**真相优先级**和淘汰机制，ACE 进一步做带置信度的增删改。",
+    "remember": [
+     "**真相优先级**：代码/测试 > 仓库文档 > 外部记忆，否则记忆变持久噪声源",
+     "**载体分工**：短硬规则放 AGENTS.md，动态增长的踩坑记录放 MCP 记忆",
+     "**分级入库**：排障提示可自动沉淀，涉及安全/权限/流程的经验必须人审",
+     "**规模一大检索就变**：2 条到 2000 条时关键词匹配失效，向量检索又会误召回"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.5.2",
+    "name": "团队共享记忆：共享历史 vs 消息传递 vs 黑板",
+    "from": [
+     "AG.3.8"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "多 Agent 间信息流动决定每个 Agent 看到的世界：共享完整历史越传越长且继承错误；结构化消息传递漏写即丢；黑板（命名空间存储）只要事实对下游就对，但写入需有来源与维护。",
+    "keypoints": [
+     "共享历史：全但长，继承错误；消息传递：短但易漏；黑板：一致但错则全错（FM-3.3）。",
+     "结构化汇报用 Schema 强制，减少漏写。",
+     "生产实现：PostgresStore + 向量/关键词混合检索 + 命名空间权限。",
+     "开放问题：黑板事实的冲突消解与版本合并。"
+    ],
+    "timeline": [
+     {
+      "year": "1985",
+      "title": "消息传递 → 黑板架构",
+      "rel": "起点",
+      "problem": "消息传递漏写即丢。",
+      "change": "漏写信息丢失 → 共享当前生效事实",
+      "effect": "共享“当前生效事实”的黑板，LangGraph Store 实现命名空间存储。",
+      "refs": [
+       "Blackboard systems (Hayes-Roth 1985)",
+       "LangGraph Store (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "共享对话 → 结构化汇报",
+      "rel": "改进",
+      "problem": "共享对话历史越传越长。",
+      "change": "历史膨胀 → 只传上游结果（Schema 强制）",
+      "effect": "只传上游结果，Schema 强制结构化汇报。",
+      "refs": [
+       "agent-teams 02 课"
+      ],
+      "link": "AG.10.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "LangGraph Store 命名空间：(team, facts) 当前生效事实，只允许有来源的写入；(team, lessons) 任务结束复盘经验；(agent, 名字) 个人草稿。"
+     },
+     {
+      "tag": "数字",
+      "text": "交接实验三种方式各跑 3 次：完整历史能对但 A 的错误决定（按旧库配监控）被当先例；裁剪到最近 4 条恰好把迁移通知裁掉（FM-1.4/FM-2.4）；黑板错则所有人一起错（FM-3.3）。"
+     },
+     {
+      "tag": "机制",
+      "text": "结论：问题不在模型聪不聪明，在信息有没有被保住。"
+     },
+     {
+      "tag": "机制",
+      "text": "生产：PostgresStore + 向量/关键词混合检索 + 命名空间权限；每条事实带 updated_at、TTL、版本号与冲突策略；任何子 Agent 无来源覆盖 team/facts 会把一次幻觉变成集体失忆。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "黑板事实的冲突消解与版本合并策略"
+    ],
+    "quiz": [
+     {
+      "q": "三种共享方式各自对应哪种典型失败？",
+      "a": "完整历史：错误决定被当先例；消息传递/裁剪：关键通知被漏掉；黑板：一条错误事实让所有 Agent 一起错。"
+     },
+     {
+      "q": "为什么黑板写入必须带来源？",
+      "a": "没有来源就无法追溯和撤回，一次幻觉写进 team/facts 会被所有下游当真。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.10.2",
+      "why": "子 Agent 的上下文隔离决定共享方式"
+     },
+     {
+      "id": "AG.10.8",
+      "why": "三种失败对应 MAST 的 FM-1.4 / FM-2.4 / FM-3.3"
+     },
+     {
+      "id": "AG.5.1",
+      "why": "个人长期记忆与团队共享记忆的分工"
+     },
+     {
+      "id": "AG.10.5",
+      "why": "任务看板是黑板的一种具体形态"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/08"
+    ],
+    "papers": [],
+    "oss": [
+     "langchain-ai/langgraph"
+    ],
+    "kw": [
+     "shared memory",
+     "blackboard architecture",
+     "message passing",
+     "namespace store",
+     "共享记忆",
+     "黑板"
+    ],
+    "v1": [
+     "P7.3#2"
+    ],
+    "essence": "多 Agent 怎么共享信息：共享历史、结构化消息还是黑板，决定谁看到什么。",
+    "story": "多个 Agent 协作时，**信息怎么流动**决定每个 Agent 看到的世界。三种方式各有失败模式。**共享完整历史**：信息不丢，但越传越长，而且上游的错误决定会被下游当成先例继承。**结构化消息传递**：只传上游结果，简洁，但漏写一项就丢了。**黑板**（1985 年就有的架构，今天用 LangGraph Store 实现）：大家读写同一份“当前生效事实”，只要事实对，下游就对；可一旦写错，**所有人一起错**。\n\n交接实验各跑 3 次印证了这点：完整历史把“按旧库配监控”当先例，裁剪到最近 4 条恰好裁掉迁移通知，黑板错则集体错。结论是**问题不在模型聪不聪明，而在信息有没有被保住**。生产上黑板写入必须带来源、版本和冲突策略。",
+    "remember": [
+     "**命名空间分区**：team/facts 当前事实、team/lessons 复盘经验、agent/名字 个人草稿",
+     "**无来源不许写事实**：子 Agent 覆盖 team/facts 会把一次幻觉变集体失忆",
+     "**每条事实带元数据**：updated_at、TTL、版本号与冲突策略",
+     "**裁剪最危险**：只留最近 4 条恰好裁掉迁移通知（FM-1.4/FM-2.4）"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

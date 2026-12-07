@@ -1,0 +1,689 @@
+[
+ {
+  "id": "SAF.5",
+  "name": "水印与生成内容检测",
+  "en": "Watermarking & AI-Generated Content Detection",
+  "summary": "如何证明一段文字/图像/音视频是 AI 生成的：解码时文本水印、零样本检测、改写攻击与可检测性极限、C2PA 内容凭证，以及图像音视频水印。",
+  "lineage": "HiDDeN 像素水印 (2018) → C2PA (2021) → Gumbel 采样水印 (2022) → KGW 绿名单、DetectGPT、DIPPER 改写攻击、可检测性极限、Tree-Ring、Stable Signature (2023) → Binoculars、SynthID-Text 生产部署 (2024)",
+  "tax": [
+   "privacy",
+   "img_gen"
+  ],
+  "points": [
+   {
+    "id": "SAF.5.1",
+    "name": "解码时文本水印",
+    "from": [
+     "SAF.6.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "生成时按密钥偏向一部分词，检测时统计这部分词是否异常多，从而认出 AI 文本。",
+    "story": "要认出自家模型写的字，最可靠的是**生成时悄悄做记号**。2023 年 Kirchenbauer 等人的 **KGW 水印**：每生成一个词，用前一个词的哈希把词表随机分成“绿名单”（比例 γ）和“红名单”，给绿词的 logit 加一点偏置 δ。人读不出差别，检测方拿密钥一数：正常文本绿词约占 γ，带水印文本**绿词显著偏多**，用 z 检验即可，约 200 个 token 就能高置信判定。\n\n弱点是**低熵文本**：代码、标准答案几乎没有可选词，水印嵌不进去。另一条路线是**无失真水印**：用密钥驱动的伪随机数代替采样随机性，输出分布与原模型一致。\n\n生产级代表是 Google 2024 年的 **SynthID-Text**，用锦标赛采样嵌入水印，已在 Gemini 中部署，大规模用户实验显示质量无显著下降。",
+    "remember": [
+     "**KGW 两参数**：绿名单比例 γ、绿词 logit 偏置 δ",
+     "**约 200 token** 即可用 z 检验高置信检测",
+     "**低熵文本难嵌**：代码、固定答案没有可选词",
+     "**SynthID-Text**：锦标赛采样，Gemini 生产部署，质量无显著下降"
+    ],
+    "key_formula": {
+     "tex": "z=\\frac{|s|_G-\\gamma T}{\\sqrt{T\\gamma(1-\\gamma)}}",
+     "read": "绿词比预期多出几个标准差"
+    },
+    "core": "解码时水印在采样阶段按密钥嵌入统计信号：KGW 以前文哈希划分绿/红名单并偏置绿词 logit，检测用绿词比例的 z 检验；无失真水印用密钥伪随机数驱动采样保持分布；SynthID-Text 以锦标赛采样实现生产级部署。低熵文本与改写攻击是主要局限。",
+    "keypoints": [
+     "KGW 软水印：δ 越大检测越强、质量损失越大；γ 常取 0.25–0.5（未核原文）。",
+     "检测只需密钥与 tokenizer，不需要模型本身；可设定 z 阈值（如 4）控制误报率。",
+     "无失真水印：Aaronson 的 Gumbel 采样、Kuditipudi 的逆变换采样，单条输出与无水印同分布，但同一提示多次生成会相关。",
+     "SynthID-Text：多轮锦标赛在候选 token 间用密钥函数打分择优，可与投机解码兼容。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "Gumbel 采样水印",
+      "rel": "起点",
+      "problem": "需要不改变输出分布的水印。",
+      "change": "用密钥伪随机数做 Gumbel-max 采样。",
+      "effect": "提出无失真水印思路（博客，未正式发表）。",
+      "refs": [
+       "Aaronson 2022 (OpenAI 博客)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "KGW 绿名单水印",
+      "rel": "改进",
+      "problem": "需要简单可检测、可公开验证的水印。",
+      "change": "前文哈希划分绿/红名单 + logit 偏置 + z 检验。",
+      "effect": "约 200 token 可高置信检测，成为最常用基线。",
+      "refs": [
+       "A Watermark for Large Language Models (Kirchenbauer et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "鲁棒无失真水印",
+      "rel": "替代",
+      "problem": "KGW 改变输出分布，影响质量。",
+      "change": "密钥序列驱动的逆变换采样，检测用编辑距离对齐。",
+      "effect": "分布不变且对部分编辑鲁棒。",
+      "refs": [
+       "Robust Distortion-free Watermarks (Kuditipudi et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SynthID-Text",
+      "rel": "工程化",
+      "problem": "学术水印缺乏生产验证。",
+      "change": "锦标赛采样嵌入水印，在 Gemini 上线并开源。",
+      "effect": "大规模用户实验显示质量无显著下降。",
+      "refs": [
+       "SynthID-Text (Dathathri et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "KGW 绿词偏置",
+      "tex": "\\tilde\\ell_v=\\ell_v+\\delta\\cdot\\mathbf{1}\\left[v\\in G\\left(h(x_{t-1}),\\gamma\\right)\\right]",
+      "symbols": [
+       [
+        "\\ell_v",
+        "词 v 的原始 logit"
+       ],
+       [
+        "G",
+        "由前一词哈希和密钥生成的绿名单，占词表比例 γ"
+       ],
+       [
+        "\\delta",
+        "偏置强度"
+       ]
+      ],
+      "explain": "高熵位置有多个合理候选，偏置足以把选择推向绿词；低熵位置某个词概率接近 1，加 δ 也改不了结果，所以代码和固定答案难嵌水印。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "KGW：γ 比例绿名单、δ 偏置，约 200 token 即可高置信检测；低熵文本（代码）难嵌入。"
+     },
+     {
+      "tag": "工程",
+      "text": "SynthID-Text 用锦标赛采样，在 Gemini 生产中部署，大规模用户实验显示质量无显著下降。"
+     },
+     {
+      "tag": "对照",
+      "text": "无失真水印用伪随机采样不改变输出分布，但对编辑鲁棒性不同。"
+     },
+     {
+      "tag": "坑",
+      "text": "水印依赖于生成方配合，只能证明“是我家模型生成的”，无法检测其他未加水印模型的输出。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Gemini + SynthID-Text (Google DeepMind 2024)",
+      "m4": [],
+      "sec": "",
+      "what": "生产环境部署锦标赛采样水印，并开源实现。",
+      "why": "首个大规模部署的 LLM 文本水印。",
+      "vs": "相对 KGW，锦标赛采样对质量影响更小，且可与投机解码配合。"
+     }
+    ],
+    "open": [
+     "水印在开放权重模型上无法强制，生态层面如何推进仍无定论。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么代码很难嵌入 KGW 水印？",
+      "a": "代码低熵，许多位置只有一个合理 token，logit 偏置无法改变选择，绿词比例接近 γ。"
+     },
+     {
+      "q": "检测 KGW 水印需要访问模型吗？",
+      "a": "不需要，只需密钥、哈希方案与 tokenizer，统计绿词比例做 z 检验。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.5.3",
+      "why": "改写攻击可去除水印"
+     },
+     {
+      "id": "SAF.5.2",
+      "why": "不改生成方的零样本检测是另一条路线"
+     },
+     {
+      "id": "INF.7.1",
+      "why": "水印改的是采样环节"
+     },
+     {
+      "id": "SAF.5.4",
+      "why": "图像/音视频水印的对应方法"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "A Watermark for Large Language Models (Kirchenbauer et al. 2023)",
+     "Scalable Watermarking for Identifying LLM Outputs / SynthID-Text (Dathathri et al. 2024)",
+     "Robust Distortion-free Watermarks (Kuditipudi et al. 2023)"
+    ],
+    "oss": [
+     "google-deepmind/synthid-text",
+     "jwkirchenbauer/lm-watermarking"
+    ],
+    "kw": [
+     "LLM watermark",
+     "green list",
+     "SynthID",
+     "distortion-free watermark",
+     "文本水印"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SAF.5.2",
+    "name": "零样本生成文本检测",
+    "from": [
+     "SAF.6.2"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "essence": "不改生成方，利用模型文本概率偏高、曲率特殊等统计特征判别 AI 文本。",
+    "story": "水印要生成方配合，可大多数模型不会加。**零样本检测**不需要配合：直接拿一个语言模型去“闻”文本的统计气味。最朴素的信号是困惑度——AI 文本往往更“顺”，但人写的套话也很顺，误报高。\n\n2023 年的 **DetectGPT** 找到更好的信号：模型生成的文本恰好位于对数概率的**局部极大**处，把它随机改几个词，概率会明显下降；人写文本附近则比较平。缺点是每次检测要做上百次扰动；同年 **Fast-DetectGPT** 改用条件概率曲率，速度提升约 340 倍。2024 年的 Binoculars 用两个模型的困惑度之比，在低误报下检测率很高。\n\n但检测器有**公平性问题**：2023 年研究发现它们常把**非母语者的英文写作**误判成 AI 生成，因为这类写作词汇更简单、困惑度更低。拿检测器给学生判作弊风险很大。",
+    "remember": [
+     "**DetectGPT**：AI 文本位于 log p 局部极大，扰动后概率掉得更多",
+     "**Fast-DetectGPT**：条件概率曲率，提速约 340 倍",
+     "**Binoculars**：双模型困惑度比，低误报下检测率高",
+     "**偏见**：非母语写作易被误判，不宜用于判作弊"
+    ],
+    "key_formula": {
+     "tex": "d(x)=\\log p_\\theta(x)-\\mathbb{E}_{\\tilde x\\sim q(\\cdot\\mid x)}\\log p_\\theta(\\tilde x)",
+     "read": "改几个词后概率掉得多，就像 AI 写的"
+    },
+    "core": "零样本检测不依赖生成方配合，利用评分模型上的统计特征区分人类与模型文本：DetectGPT 的扰动概率曲率、Fast-DetectGPT 的条件概率曲率、Binoculars 的交叉困惑度比；对非母语写作存在系统性误判，且对改写攻击脆弱。",
+    "keypoints": [
+     "DetectGPT：用 T5 等掩码模型生成扰动文本，比较原文与扰动文本的平均对数概率差并标准化。",
+     "Fast-DetectGPT：在同一位置用条件分布采样替代掩码扰动，一次前向即可估计曲率。",
+     "Binoculars：观察者模型困惑度 / 观察者与执行者模型的交叉困惑度，校正了“提示本身就容易预测”的情况。",
+     "评分模型与生成模型越接近，检测越准；跨模型检测性能下降。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "DetectGPT",
+      "rel": "起点",
+      "problem": "困惑度阈值误报高。",
+      "change": "比较原文与扰动文本的对数概率差（概率曲率）。",
+      "effect": "零样本检测显著优于困惑度，但需上百次扰动。",
+      "refs": [
+       "DetectGPT (Mitchell et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Fast-DetectGPT",
+      "rel": "改进",
+      "problem": "DetectGPT 计算量大。",
+      "change": "条件概率曲率，一次前向估计。",
+      "effect": "速度提升约 340 倍且精度更高。",
+      "refs": [
+       "Fast-DetectGPT (Bao et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "检测器偏见",
+      "rel": "反思",
+      "problem": "检测器是否对不同人群公平。",
+      "change": "用非母语者 TOEFL 作文测试多款检测器。",
+      "effect": "大量非母语写作被误判为 AI 生成。",
+      "refs": [
+       "GPT detectors are biased against non-native English writers (Liang et al. 2023)"
+      ],
+      "link": "SAF.6.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Binoculars",
+      "rel": "改进",
+      "problem": "单模型困惑度受提示内容影响。",
+      "change": "两个模型的困惑度与交叉困惑度之比。",
+      "effect": "低误报下检测率高，无需训练。",
+      "refs": [
+       "Binoculars (Hans et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Binoculars 分数",
+      "tex": "B(s)=\\frac{\\log \\mathrm{PPL}_{M_1}(s)}{\\log \\mathrm{X\\text{-}PPL}_{M_1,M_2}(s)}",
+      "symbols": [
+       [
+        "PPL_M1",
+        "观察者模型对文本的困惑度"
+       ],
+       [
+        "X-PPL",
+        "观察者对执行者模型下一词分布的交叉困惑度"
+       ]
+      ],
+      "explain": "分子衡量文本对模型有多“意外”，分母衡量“一个模型看另一个模型的输出有多意外”作为基准；比值低说明文本像模型生成的。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "DetectGPT：模型文本位于 log p 局部极大，扰动后概率下降更多；Fast-DetectGPT 用条件概率曲率加速约 340 倍。"
+     },
+     {
+      "tag": "机制",
+      "text": "Binoculars 用两个模型困惑度比，低误报下检测率高；对非母语写作存在误判偏差。"
+     },
+     {
+      "tag": "坑",
+      "text": "检测器分数会随评分模型、文本长度、领域漂移，阈值需在目标场景重新校准。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "教育场景的 AI 检测",
+      "m4": [],
+      "sec": "",
+      "what": "检测器被用于判断学生作业是否 AI 生成。",
+      "why": "需求强烈但检测器存在系统偏差。",
+      "vs": "对非母语写作的误判可能造成不公处罚，结论只能作为线索而非证据。"
+     }
+    ],
+    "open": [
+     "随着模型分布逼近人类文本，零样本检测的理论上限会如何下降（SAF.5.3）。"
+    ],
+    "quiz": [
+     {
+      "q": "DetectGPT 的核心观察是什么？",
+      "a": "模型生成的文本处在模型对数概率的局部极大处，扰动后概率下降比人类文本更多。"
+     },
+     {
+      "q": "为什么非母语写作容易被误判？",
+      "a": "非母语写作词汇和句式更简单，困惑度低，与模型文本的统计特征相似。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.5.1",
+      "why": "水印需生成方配合，零样本检测不需要"
+     },
+     {
+      "id": "SAF.5.3",
+      "why": "改写攻击与可检测性极限"
+     },
+     {
+      "id": "SAF.6.3",
+      "why": "检测器偏见属于评测环节的公平问题"
+     },
+     {
+      "id": "D.6.6",
+      "why": "识别合成数据有助于避免模型坍缩"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "DetectGPT (Mitchell et al. 2023)",
+     "Binoculars (Hans et al. 2024)",
+     "Fast-DetectGPT (Bao et al. 2023)",
+     "GPT detectors are biased against non-native English writers (Liang et al. 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "AI-generated text detection",
+     "DetectGPT",
+     "Binoculars",
+     "zero-shot detection",
+     "生成文本检测"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SAF.5.3",
+    "name": "水印/检测的攻击与内容溯源",
+    "from": [
+     "SAF.6.3"
+    ],
+    "dims": [
+     "算法",
+     "产品"
+    ],
+    "essence": "改写、翻译、插删能去水印、骗检测；内容凭证从元数据层记录来源作补充。",
+    "story": "水印和检测器都有一个共同的敌人：**改写**。2023 年 Krishna 等人训练了改写器 DIPPER，把 AI 文本换种说法，DetectGPT 的检测率就**大幅下降**；翻译过去再翻回来、插删几个词，也能削弱水印。他们同时提出**检索式防御**：生成方保存所有生成记录，检测时找语义最相近的那条比对，对改写更鲁棒，代价是存储与隐私。\n\n同年 Sadasivan 等人给出理论上的坏消息：检测器的 **AUC 上界由人类文本与模型文本分布的总变差决定**，随着模型越来越像人，任何检测器都会逼近随机猜。\n\n于是业界补上**内容溯源**这一层：C2PA 内容凭证在创作和编辑时给图像、视频签名记录来源，和像素级水印互补——水印藏在内容里但可被削弱，凭证可靠但容易被剥离。实际系统往往**两者叠加**。",
+    "remember": [
+     "**改写是头号攻击**：DIPPER 让 DetectGPT 检测率大幅下降",
+     "**检索式防御**：存生成记录做语义比对，对改写更鲁棒",
+     "**理论上限**：AUC 上界随人机分布总变差缩小而逼近随机",
+     "**C2PA 与水印互补**：凭证易剥离，水印易削弱，宜叠加"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{AUROC}\\le\\frac{1}{2}+\\mathrm{TV}-\\frac{\\mathrm{TV}^2}{2}",
+     "read": "人机越像（TV 越小），检测越接近瞎猜"
+    },
+    "core": "水印与零样本检测均可被改写、翻译、插删攻击削弱；检索式防御以生成记录比对提高鲁棒性；理论上检测 AUC 受人类与模型文本分布总变差约束；C2PA 内容凭证从元数据层提供可验证来源，与内容内水印互补。",
+    "keypoints": [
+     "DIPPER：可控词汇与语序变化幅度的改写模型，保持语义同时打乱表层统计。",
+     "检索防御：对候选文本嵌入后在生成库中检索，语义相似度超过阈值即判为模型生成。",
+     "可检测性极限：TV 指两个分布的总变差距离，TV→0 时 AUROC→1/2。",
+     "C2PA：在资产中嵌入签名的来源清单（谁、何时、用什么工具编辑），可被截图或重新编码剥离。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "改写攻击 + 检索防御",
+      "rel": "起点",
+      "problem": "检测器对改写的鲁棒性未知。",
+      "change": "训练 DIPPER 改写器攻击检测器，并提出生成记录检索防御。",
+      "effect": "检测率大幅下降；检索防御对改写更鲁棒。",
+      "refs": [
+       "Paraphrasing Evades Detectors of AI-generated Text (Krishna et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "可检测性极限",
+      "rel": "反思",
+      "problem": "检测是否终将失效。",
+      "change": "推导检测 AUROC 与分布总变差的上界关系，并演示递归改写攻击。",
+      "effect": "模型越像人，检测越不可靠。",
+      "refs": [
+       "Can AI-Generated Text be Reliably Detected? (Sadasivan et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "水印 + 凭证叠加",
+      "rel": "工程化",
+      "problem": "单一手段各有弱点。",
+      "change": "生成平台同时加不可见水印与 C2PA 元数据。",
+      "effect": "溯源从单点技术走向多层体系。",
+      "refs": [
+       "SynthID-Text (Dathathri et al. 2024)"
+      ],
+      "link": "SAF.5.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DIPPER 改写器可让 DetectGPT 检测率大幅下降；检索式防御（存生成记录比对）对改写更鲁棒。"
+     },
+     {
+      "tag": "机制",
+      "text": "理论上随模型分布逼近人类文本，任何检测器的 AUC 上界下降。"
+     },
+     {
+      "tag": "工程",
+      "text": "C2PA 内容凭证为图像/视频签名记录来源，与像素级水印互补。"
+     },
+     {
+      "tag": "对照",
+      "text": "水印、零样本检测、检索防御、内容凭证分别依赖：生成方配合、评分模型、生成记录、创作工具链签名。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DIPPER 改写攻击 (Krishna 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "11B 改写模型攻击 DetectGPT、水印等检测器。",
+      "why": "量化改写对各类检测的破坏程度。",
+      "vs": "提出检索防御作为对改写更鲁棒的替代。"
+     }
+    ],
+    "open": [
+     "对抗改写与语义保持之间是否存在使水印仍可检测的平衡点。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么检索式防御对改写更鲁棒？",
+      "a": "它比对的是语义而不是表层 token 统计，改写保留语义，仍能检索到原生成记录。"
+     },
+     {
+      "q": "C2PA 的主要弱点是什么？",
+      "a": "元数据可以被截图、重新编码等方式剥离，需要内容内水印作为补充。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.5.1",
+      "why": "被攻击的解码时水印"
+     },
+     {
+      "id": "SAF.5.2",
+      "why": "被攻击的零样本检测器"
+     },
+     {
+      "id": "SAF.5.4",
+      "why": "图像/视频侧水印与凭证"
+     },
+     {
+      "id": "KR.1.2",
+      "why": "检索防御依赖稠密语义检索"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Paraphrasing Evades Detectors of AI-generated Text (Krishna et al. 2023)",
+     "Can AI-Generated Text be Reliably Detected? (Sadasivan et al. 2023)",
+     "C2PA Specification (2021)"
+    ],
+    "oss": [],
+    "kw": [
+     "watermark removal",
+     "paraphrase attack",
+     "C2PA",
+     "content provenance",
+     "水印攻击"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SAF.5.4",
+    "name": "图像/音视频生成水印",
+    "from": [
+     "SAF.6.4"
+    ],
+    "dims": [
+     "算法",
+     "产品"
+    ],
+    "essence": "在扩散生成过程或像素/频域里嵌入不可见水印，用于图像、音频、视频溯源。",
+    "story": "图像水印比文本好做，因为像素空间有大量人眼察觉不到的冗余。最早的路线是**后处理**：2018 年的 HiDDeN 用编码器-解码器网络把比特串藏进像素，再训练解码器读出来。\n\n扩散模型出现后，水印可以**嵌进生成过程本身**。2023 年的 **Tree-Ring** 在初始噪声的傅里叶空间里刻一个环形图案，生成后用 DDIM 反演回噪声、检查图案是否还在，对裁剪、旋转比较鲁棒；同年 Meta 的 **Stable Signature** 微调 VAE 解码器，让模型生成的每张图都自带固定水印，开源权重分发时也不用改采样代码。\n\nGoogle 的 **SynthID** 已覆盖图像、音频、视频与文本。不过**压缩、重绘、再生成**等后处理仍能削弱水印，尤其是用另一个扩散模型“重画一遍”的攻击，生产中通常与 C2PA 凭证叠加使用。",
+    "remember": [
+     "**三处可嵌**：像素后处理（HiDDeN）、初始噪声（Tree-Ring）、解码器",
+     "**Tree-Ring 检测**：DDIM 反演回噪声，查傅里叶环形图案",
+     "**Stable Signature**：改解码器权重，所有生成图自带水印",
+     "**再生成攻击**：扩散模型重画一遍可削弱多数水印"
+    ],
+    "key_formula": null,
+    "core": "图像/音视频水印把不可见信号嵌入像素/频域（HiDDeN）、扩散初始噪声（Tree-Ring）或生成解码器（Stable Signature），检测时解码比特或反演比对图案；SynthID 覆盖多模态，后处理与再生成攻击仍能削弱水印。",
+    "keypoints": [
+     "HiDDeN：编码器把消息嵌入图像，噪声层模拟 JPEG/裁剪等失真，解码器训练读出消息。",
+     "Tree-Ring：水印在初始噪声的频域，图像内容本身没有直接被改，因此视觉质量不受影响。",
+     "Stable Signature：以固定解码器（水印提取器）为监督，微调 LDM 的 VAE 解码器使输出图像携带指定比特串。",
+     "音频水印：AudioSeal 等方法做到样本级定位，可检测拼接音频中哪一段是生成的。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "HiDDeN",
+      "rel": "起点",
+      "problem": "传统图像水印对失真不鲁棒。",
+      "change": "端到端编码器-解码器 + 可微失真层。",
+      "effect": "学习式像素水印成为后处理基线。",
+      "refs": [
+       "HiDDeN (Zhu et al. 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Tree-Ring",
+      "rel": "改进",
+      "problem": "后处理水印与生成过程分离，易被移除。",
+      "change": "在初始噪声傅里叶空间嵌入环形图案，DDIM 反演检测。",
+      "effect": "对裁剪、旋转等较鲁棒且不损视觉质量。",
+      "refs": [
+       "Tree-Ring Watermarks (Wen et al. 2023)"
+      ],
+      "link": "MM.8.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Stable Signature",
+      "rel": "改进",
+      "problem": "开源模型用户可跳过后处理水印。",
+      "change": "微调 LDM 的 VAE 解码器嵌入固定水印。",
+      "effect": "水印成为模型权重的一部分。",
+      "refs": [
+       "The Stable Signature (Fernandez et al. 2023)"
+      ],
+      "link": "MM.8.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SynthID 多模态",
+      "rel": "工程化",
+      "problem": "各模态水印方案割裂。",
+      "change": "图像、音频、视频、文本统一溯源体系。",
+      "effect": "生产级多模态水印部署。",
+      "refs": [
+       "SynthID-Text (Dathathri et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "AudioSeal",
+      "rel": "扩展",
+      "problem": "音频水印难以定位生成片段。",
+      "change": "样本级检测器与生成器联合训练。",
+      "effect": "可定位拼接音频中的生成段落。",
+      "refs": [
+       "AudioSeal (San Roman et al. 2024)"
+      ],
+      "link": "MM.9.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Tree-Ring 在初始噪声的傅里叶空间嵌入环形图案，经 DDIM 反演检测，对裁剪旋转较鲁棒。"
+     },
+     {
+      "tag": "机制",
+      "text": "Stable Signature 微调 VAE 解码器使所有生成图携带固定水印。"
+     },
+     {
+      "tag": "坑",
+      "text": "SynthID 覆盖图像、音频、视频与文本；后处理（压缩、重绘）仍可削弱水印。"
+     },
+     {
+      "tag": "坑",
+      "text": "Stable Signature 的水印在权重里，攻击者微调解码器即可移除，开源场景保护有限。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Stable Diffusion + Tree-Ring",
+      "m4": [],
+      "sec": "",
+      "what": "在 SD 的初始噪声频域嵌入环形图案，DDIM 反演后比对。",
+      "why": "水印不改图像内容本身，视觉质量无损。",
+      "vs": "相对 Stable Signature 改权重，Tree-Ring 改采样过程，需要可控的采样代码。"
+     }
+    ],
+    "open": [
+     "再生成攻击（用扩散模型去噪重绘）对几乎所有不可见水印有效，是否存在本质防御。"
+    ],
+    "quiz": [
+     {
+      "q": "Tree-Ring 为什么要用 DDIM 反演检测？",
+      "a": "水印在初始噪声里，必须把图像确定性地反演回噪声才能检查频域图案。"
+     },
+     {
+      "q": "Stable Signature 相对后处理水印的优势？",
+      "a": "水印直接由解码器生成，分发权重时用户无需额外步骤，无法简单跳过后处理。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.8.2",
+      "why": "Tree-Ring 依赖 DDIM 确定性反演"
+     },
+     {
+      "id": "MM.8.3",
+      "why": "Stable Signature 修改 LDM 的 VAE 解码器"
+     },
+     {
+      "id": "SAF.5.3",
+      "why": "C2PA 凭证与水印互补"
+     },
+     {
+      "id": "SAF.5.1",
+      "why": "文本侧解码时水印"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Tree-Ring Watermarks (Wen et al. 2023)",
+     "The Stable Signature (Fernandez et al. 2023)",
+     "AudioSeal (San Roman et al. 2024)"
+    ],
+    "oss": [
+     "facebookresearch/stable_signature"
+    ],
+    "kw": [
+     "image watermarking",
+     "Tree-Ring watermark",
+     "Stable Signature",
+     "diffusion watermark",
+     "图像水印"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

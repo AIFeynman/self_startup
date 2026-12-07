@@ -1,0 +1,1206 @@
+[
+ {
+  "id": "SYS.7",
+  "name": "集群稳定性与 Checkpoint",
+  "en": "Cluster Reliability & Checkpointing",
+  "summary": "以有效训练时间比 ETTR 为目标，把故障损失拆成发现、诊断、重启、重载四项，并用遥测、Agent 诊断、依赖图分析、快速重启、异步/分布式 checkpoint 与弹性训练逐项压缩。",
+  "lineage": "Young 最优间隔 (1974) → TorchElastic (2020) → CheckFreq (2021) → OPT-175B 日志 (2022) → Gemini 内存 Ckpt (2023) → MegaScale / Llama 3 故障统计 (2024) → ETTR (Kokolis 2025) / TorchFT (2025) → 三层遥测 + LLM Agent 诊断 + MGraph + /dev/shm 异步 Ckpt (M4 2026)",
+  "tax": [
+   "optim"
+  ],
+  "points": [
+   {
+    "id": "SYS.7.1",
+    "name": "故障损失分解 T_lost 与 ETTR 建模",
+    "from": [
+     "SYS.6.1"
+    ],
+    "dims": [
+     "工程",
+     "评测"
+    ],
+    "essence": "把每次故障损失拆成发现、诊断、重启、重载四段，每个工程手段对准一段。",
+    "story": "万卡训练一定会坏：Llama 3 用 16,384 张 H100 训 54 天，中断 **466 次**（419 次意外），约每 3 小时一次。衡量稳定性的总指标是 **ETTR**（有效训练时间比）。\n\nM4 把单次故障损失拆成四段：T_lost = **发现 + 诊断 + 重启 + 重载**，重载还包括重算上次保存到故障之间丢掉的进度（平均半个间隔）。拆开后每个工程手段都能对号入座：遥测压发现、Agent 压诊断、预编译与缓存压重启、异步 checkpoint 压重载与保存停顿。checkpoint 间隔也有最优解 Δ*≈√(2s/λ)。\n\n课程算例的结论最值得记：基线 ETTR≈0.70，三项改进叠加到 **0.92**，**单独任一项都到不了 0.9**；而且诊断一项占基线损失一半以上。",
+    "remember": [
+     "**Llama 3**：54 天 466 次中断，约每 3 小时一次",
+     "**最优间隔** Δ*≈√(2s/λ)：基线 19.4 分钟，改进后 5.6 分钟",
+     "**ETTR 0.70 → 0.92**：三项叠加才过 0.9",
+     "**常见误区**：异步保存降了 s 却不缩短间隔，收益拿不到"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{ETTR}\\approx\\frac{\\frac{\\Delta}{\\Delta+s}-\\frac{\\lambda\\Delta}{2}}{1+\\lambda F}",
+     "read": "扣掉保存停顿、丢失进度和故障停机"
+    },
+    "core": "单次故障损失 T_lost = T_detect + T_diagnose + T_restart + T_reload，ETTR（有效训练时间比）是整体指标；把每项工程手段对应到式中某一项，并用 Young 公式求最优 checkpoint 间隔。",
+    "keypoints": [
+     "T_reload 含读 checkpoint 与重算丢失进度（平均 Δ/2）。",
+     "Δ*≈√(2s/λ)：保存越便宜、故障越频繁，越该勤存。",
+     "基线中 T_diagnose 占 F 一半以上。",
+     "三项改进只有叠加才能过 0.9。"
+    ],
+    "timeline": [
+     {
+      "year": "1974",
+      "title": "Young 最优间隔",
+      "rel": "起点",
+      "problem": "checkpoint 存太勤浪费、太少丢进度。",
+      "change": "按故障率与保存代价求最优周期。",
+      "effect": "Δ*≈√(2s/λ)，Daly 2006 给出高阶修正。",
+      "refs": [
+       "Young (1974)",
+       "Daly (2006)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Llama 3 故障统计",
+      "rel": "案例",
+      "problem": "万卡规模故障频率缺公开数据。",
+      "change": "公开 54 天 466 次中断的分类统计。",
+      "effect": "证明大规模训练必须工程化容错。",
+      "refs": [
+       "The Llama 3 Herd of Models (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "ETTR 观测指标",
+      "rel": "扩展",
+      "problem": "缺统一的有效时间度量。",
+      "change": "统计大规模集群故障来源与有效时间。",
+      "effect": "ETTR 成为通用指标。",
+      "refs": [
+       "Revisiting Reliability in Large-Scale ML Research Clusters (Kokolis 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "分项施工图",
+      "rel": "案例",
+      "problem": "ETTR 只是结果，不指导工程。",
+      "change": "把 ETTR 变为对应每个工程手段的分解式。",
+      "effect": "每个优化都能量化到某一项。",
+      "refs": [
+       "MiniMax-M4 §3.2.4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "ETTR 与最优间隔",
+      "tex": "\\mathrm{ETTR}\\approx\\frac{\\frac{\\Delta}{\\Delta+s}-\\frac{\\lambda\\Delta}{2}}{1+\\lambda F},\\qquad \\Delta^{*}\\approx\\sqrt{\\frac{2s}{\\lambda}},\\qquad F=T_{\\mathrm{detect}}+T_{\\mathrm{diag}}+T_{\\mathrm{restart}}+T_{\\mathrm{read}}",
+      "symbols": [
+       [
+        "Δ",
+        "checkpoint 间隔"
+       ],
+       [
+        "s",
+        "每次保存的训练停顿"
+       ],
+       [
+        "λ",
+        "故障率"
+       ],
+       [
+        "F",
+        "每次故障的固定停机时间"
+       ]
+      ],
+      "explain": "分子第一项扣保存停顿，第二项扣平均丢失的半个间隔；分母扣故障停机。算例：s=60 s、λ=0.32/h、F=55 分钟 → Δ*≈19.4 分钟、ETTR≈0.70；F 降到 10 分钟、s=5 s → Δ*≈5.6 分钟、ETTR≈0.92。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【STAB-01】M4 式 (18) 把故障损失拆成四项；T_reload 包括读 checkpoint 和重算上次保存到故障之间丢失的进度（平均 Δ/2）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Llama 3：16,384 张 H100 预训练 54 天中断 466 次，其中 419 次意外，约 0.32 次/小时，平均每 3 小时停一次。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/13 公式：ETTR ≈ (Δ/(Δ+s) − λΔ/2)/(1+λF)，最优间隔 Δ* ≈ √(2s/λ)（Young 1974）。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/13 算例（分钟数为假设）：基线发现 5/诊断 30/重启 15/读 5 分钟、保存停顿 60 s，λ=0.32/h → Δ*≈19.4 分钟、ETTR≈0.70；三项改进叠加（1/5/3/1 分钟、停顿 5 s）→ Δ*≈5.6 分钟、ETTR≈0.92；单独任一项都到不了 0.9。"
+     },
+     {
+      "tag": "机制",
+      "text": "常见误区：异步保存降低 s 后不缩短 Δ，收益基本拿不到；基线中 T_diagnose 占 F 一半以上。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimax-m4/13 算例",
+      "m4": [
+       "STAB-01"
+      ],
+      "sec": "",
+      "what": "基线 5/30/15/5 分钟 + 60 s 停顿 → 0.70；改进 1/5/3/1 分钟 + 5 s → 0.92。",
+      "why": "分钟数为假设，用来展示各项的相对贡献。",
+      "vs": "单独任一项都到不了 0.9。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "只把保存停顿从 60 s 降到 5 s、间隔不变，ETTR 提升多少？",
+      "a": "很少：分子第一项从 0.951 到 0.996，但丢失进度和故障停机不变；必须同时把 Δ 缩到 5.6 分钟。"
+     },
+     {
+      "q": "为什么诊断是最值得优化的一项？",
+      "a": "基线中它占固定停机 F 的一半以上（30/55 分钟）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.7.2",
+      "why": "遥测压缩发现时间"
+     },
+     {
+      "id": "SYS.7.3",
+      "why": "Agent 压缩诊断时间"
+     },
+     {
+      "id": "SYS.7.5",
+      "why": "快速重启"
+     },
+     {
+      "id": "SYS.7.6",
+      "why": "异步 checkpoint 压保存停顿"
+     }
+    ],
+    "m4": [
+     "STAB-01"
+    ],
+    "courses": [
+     "minimax-m4/13"
+    ],
+    "papers": [
+     "The Llama 3 Herd of Models (2024)",
+     "Revisiting Reliability in Large-Scale ML Research Clusters (Kokolis 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "ETTR effective training time ratio",
+     "failure downtime decomposition",
+     "optimal checkpoint interval",
+     "MTTF",
+     "goodput",
+     "故障损失"
+    ],
+    "v1": [
+     "P5.3#1"
+    ]
+   },
+   {
+    "id": "SYS.7.2",
+    "name": "三层遥测：硬件层、中间件层、应用层",
+    "from": [
+     "SYS.6.2"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "硬件、通信中间件、训练应用三层都留证据，hang、慢卡、NaN 才能交叉定位。",
+    "story": "训练卡住了，是网卡坏了、NCCL 死锁了，还是代码某处同步写错了？只看一层永远说不清。M4 在三层同时采集信号：\n\n**硬件层**——故障巡检、网络诊断、高精度节点监控，尤其要抓 **fail-slow**：不崩溃但变慢的节点，它会拖慢所有人却不报错。**中间件层**——集合通信与 EP 巡检、py-spy 抓 Python 栈、GPU kernel 调试器、**Flight Recorder** 记录最近的集合通信。**应用层**——结构化日志加**全局对齐时钟**下每 rank 每个流水线操作的计时。\n\n三层证据能互相印证：应用层看到某 rank 的某个操作慢，中间件层看它卡在哪个 collective，硬件层确认是不是那台机器的网卡。这是后面 Agent 诊断和依赖图分析的原料。",
+    "remember": [
+     "**fail-slow 最难抓**：不崩只变慢，拖累全局不报错",
+     "**hang 三件套**：py-spy 抓栈 + Flight Recorder + 通信巡检",
+     "**全局对齐时钟**：跨 rank 时间线才能比较"
+    ],
+    "key_formula": null,
+    "core": "从硬件、通信中间件到训练应用三层采集信号，使 hang、慢卡、NaN 能留下可交叉验证的证据；它压缩故障发现时间，并为自动诊断和依赖图分析提供原料。",
+    "keypoints": [
+     "硬件层：故障巡检、网络诊断、高精度节点监控（含 fail-slow）。",
+     "中间件层：集合通信/EP 巡检、py-spy、GPU kernel 调试器、Flight Recorder。",
+     "应用层：结构化日志 + 全局对齐时钟下每 rank 每个流水线操作计时。",
+     "课程在 Colab 上为一次人为 hang 留下三层证据。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "NCCL/通信巡检",
+      "rel": "起点",
+      "problem": "坏链路导致训练慢或 hang。",
+      "change": "定期跑集合通信基准发现坏链路。",
+      "effect": "MegaScale 等万卡系统标配。",
+      "refs": [
+       "MegaScale (Jiang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Flight Recorder",
+      "rel": "扩展",
+      "problem": "hang 时不知卡在哪。",
+      "change": "记录最近 collective 以定位卡住的 rank。",
+      "effect": "PyTorch 内置。",
+      "refs": [
+       "PyTorch (2024)"
+      ],
+      "link": "SYS.1.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "fail-slow 检测",
+      "rel": "扩展",
+      "problem": "慢节点不崩溃，传统告警抓不到。",
+      "change": "识别不崩溃但变慢的节点。",
+      "effect": "慢卡可自动隔离。",
+      "refs": [
+       "FALCON (Wu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "三层遥测体系",
+      "rel": "案例",
+      "problem": "单层信号无法定位跨层故障。",
+      "change": "硬件/中间件/应用三层同时采集。",
+      "effect": "为 Agent 诊断与 MGraph 提供证据。",
+      "refs": [
+       "MiniMax-M4 §3.2.4 (2026)"
+      ],
+      "link": "SYS.7.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【STAB-02】硬件层：故障巡检、网络诊断、高精度节点监控（含 fail-slow 慢节点）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【STAB-02】中间件层：集合通信/EP 巡检、py-spy 抓栈、GPU kernel 调试器、PyTorch Flight Recorder。"
+     },
+     {
+      "tag": "M4",
+      "text": "【STAB-02】应用层：结构化日志 + 全局对齐时钟下每 rank 每个流水线操作计时。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/13 在 Colab 上为一次人为 hang 留下三层证据。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 训练栈",
+      "m4": [
+       "STAB-02"
+      ],
+      "sec": "3.2.4",
+      "what": "三层遥测覆盖 fail-slow、hang、NaN。",
+      "why": "万卡下任何一层缺证据都会让诊断变成猜。",
+      "vs": "多数团队只有硬件监控 + 日志。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "一个 rank 的网卡降速但没断，哪层最先发现？",
+      "a": "应用层计时会看到该 rank 通信操作变慢；硬件层的高精度监控确认 fail-slow。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.7.1",
+      "why": "遥测压缩 T_detect"
+     },
+     {
+      "id": "SYS.7.3",
+      "why": "Agent 用遥测诊断"
+     },
+     {
+      "id": "SYS.7.4",
+      "why": "MGraph 用应用层计时建图"
+     },
+     {
+      "id": "SYS.1.3",
+      "why": "单机剖析工具"
+     }
+    ],
+    "m4": [
+     "STAB-02"
+    ],
+    "courses": [
+     "minimax-m4/13"
+    ],
+    "papers": [
+     "MegaScale (Jiang 2024)"
+    ],
+    "oss": [
+     "benfred/py-spy",
+     "NVIDIA/nvidia-resiliency-ext"
+    ],
+    "kw": [
+     "training telemetry",
+     "fail-slow detection",
+     "straggler",
+     "py-spy",
+     "Flight Recorder",
+     "NCCL hang",
+     "遥测"
+    ],
+    "v1": [
+     "P5.3#2"
+    ]
+   },
+   {
+    "id": "SYS.7.3",
+    "name": "LLM Agent 自动诊断：把专家排障流程写成 skills",
+    "from": [
+     "SYS.6.3"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "essence": "专家排障流程写成 skills 交给 Agent 自主调查，压缩诊断时间。",
+    "story": "故障损失里最大的一块是**诊断**：基线算例中它占固定停机一半以上，靠值班专家半夜看日志、翻指标、在几千个 rank 里找元凶。\n\nM4 的做法是把专家的排障流程**写成可复用的 skills**，再配专用分析工具，交给 LLM Agent：它自主查指标、读日志、**跨层交叉验证**，定位慢卡、NaN、hang。在 ETTR 分解式里，Agent 只改发现与诊断两项，但这两项恰好是基线里最大的。\n\n要注意 Agent 的结论需要**确定性工具佐证**：集合通信里等待最久的 rank 往往是受害者而不是根因，光看日志容易冤枉它，需要 MGraph 这类依赖图分析来确认。",
+    "remember": [
+     "**只改两项**：Agent 压的是 T_detect 与 T_diagnose",
+     "**经验即 skills**：专家流程沉淀为工具，Agent 照着查",
+     "**要有佐证**：等得最久的 rank 常是受害者，需 MGraph 确认"
+    ],
+    "key_formula": null,
+    "core": "用 LLM Agent 调用专家诊断 skills 与专用分析工具，自主查指标、读日志、跨层交叉验证，压缩 T_diagnose；结论需 MGraph 一类确定性工具佐证。",
+    "keypoints": [
+     "传统：阈值告警 + 人工排障。",
+     "Agent + skills：专家流程沉淀为工具，自主调查。",
+     "三层遥测是 Agent 的证据来源。",
+     "防止把受害者 rank 当根因。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "规则 + 告警",
+      "rel": "起点",
+      "problem": "万卡故障排查靠人。",
+      "change": "按阈值告警，专家排障。",
+      "effect": "诊断耗时长，依赖个人经验。",
+      "refs": [
+       "MegaScale (Jiang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "LLM Agent + skills",
+      "rel": "改进",
+      "problem": "诊断占故障损失大头。",
+      "change": "专家流程沉淀为 skills，Agent 自主调查。",
+      "effect": "压缩 T_diagnose。",
+      "refs": [
+       "MiniMax-M4 §3.2.4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【STAB-03】M4 把专家诊断流程写成可复用 skills，Agent 自主查指标、看日志、跨层交叉验证定位慢卡/NaN/hang。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/13 ETTR 表：Agent 只改 F 中的 T_detect 与 T_diagnose 两项。"
+     },
+     {
+      "tag": "机制",
+      "text": "Agent 结论需要 MGraph 一类确定性工具佐证，避免把受害者 rank 当根因。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 训练栈",
+      "m4": [
+       "STAB-03"
+      ],
+      "sec": "3.2.4",
+      "what": "LLM Agent 调用诊断 skills 与专用分析工具。",
+      "why": "诊断是基线 ETTR 损失最大项。",
+      "vs": "传统 AIOps 多为规则引擎。"
+     }
+    ],
+    "open": [
+     "Agent 诊断的误判率与可审计性缺少公开评测。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 Agent 结论要用 MGraph 佐证？",
+      "a": "日志里等待最久的 rank 往往是被慢 rank 拖住的受害者，需要依赖图关键路径才能定位真正根因。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.7.2",
+      "why": "遥测是证据来源"
+     },
+     {
+      "id": "SYS.7.4",
+      "why": "MGraph 确定性佐证"
+     },
+     {
+      "id": "AG.4.7",
+      "why": "Skill 机制"
+     },
+     {
+      "id": "SYS.7.1",
+      "why": "诊断在 ETTR 中的权重"
+     }
+    ],
+    "m4": [
+     "STAB-03"
+    ],
+    "courses": [
+     "minimax-m4/13"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "LLM agent diagnosis",
+     "AIOps training cluster",
+     "root cause analysis",
+     "diagnostic skills",
+     "自动排障"
+    ],
+    "v1": [
+     "P5.3#3"
+    ]
+   },
+   {
+    "id": "SYS.7.4",
+    "name": "MGraph：全 rank 依赖图、关键路径与 what-if 回放",
+    "from": [
+     "SYS.6.4"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "把全集群操作建成依赖图，用关键路径找真凶，用 what-if 估修复收益。",
+    "story": "集合通信要等所有 rank 到齐，一张慢卡会让上千张卡一起等。看日志时“等得最久”的往往是**受害者**——它很快到了，然后一直等——而真正的元凶是那个迟到的。\n\n**MGraph** 把每个 rank 的计算、通信操作和跨 rank 依赖建成一张图：沿**关键路径**找到真正拖慢 step 的操作；再做 **what-if 回放**——把可疑操作的时延重置为健康基线，重新推演，估算能恢复多少 step 时间，修之前就知道值不值。\n\n万卡规模建图本身也贵，M4 让**结构相同的 rank 共享图模板**，只填各自的实测时延，把成本降到可以常态化运行。",
+    "remember": [
+     "**等得久 ≠ 有问题**：集合通信里等待者多是受害者",
+     "**关键路径找根因**：沿依赖图回溯拖慢 step 的操作",
+     "**what-if 回放**：先估收益再动手修",
+     "**共享图模板**：结构相同的 rank 复用，万卡可建"
+    ],
+    "key_formula": null,
+    "core": "把每个 rank 的计算/通信操作及其跨 rank 依赖建成图，用关键路径找真正拖慢 step 的操作，用 what-if 回放（把可疑操作时延重置为健康基线）估算修复收益，区分受害者与根因；结构相同的 rank 共享图模板。",
+    "keypoints": [
+     "节点 = 操作，边 = 数据或同步依赖。",
+     "关键路径 = 决定 step 时间的最长依赖链。",
+     "what-if：替换时延后重新推演 step 时间。",
+     "需要应用层全局对齐时钟的计时（SYS.7.2）。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "关键路径 + what-if",
+      "rel": "起点",
+      "problem": "分布式训练慢，根因难定位。",
+      "change": "依赖图关键路径分析 + 时延替换回放。",
+      "effect": "性能根因分析可量化。",
+      "refs": [
+       "Lin et al. (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "共享图模板",
+      "rel": "改进",
+      "problem": "万卡建图成本高。",
+      "change": "相同结构 rank 复用图，扩展到全集群。",
+      "effect": "可常态化运行。",
+      "refs": [
+       "MiniMax-M4 §3.2.4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【STAB-04】结构相同的 rank 共享图模板，降低万卡规模下的建图成本。"
+     },
+     {
+      "tag": "M4",
+      "text": "【STAB-04】what-if 回放：把可疑操作时延重置为健康基线，估算可恢复的 step 时间。"
+     },
+     {
+      "tag": "机制",
+      "text": "集合通信中最慢 rank 会让所有 rank 等待，等待时间长的 rank 往往是受害者而非根因。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 训练栈",
+      "m4": [
+       "STAB-04"
+      ],
+      "sec": "3.2.4",
+      "what": "MGraph 全 rank 依赖图执行分析器。",
+      "why": "区分受害者与根因，并量化修复收益。",
+      "vs": "人工看 trace 只能看少数 rank。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "what-if 回放显示修复某 rank 只能恢复 1% step 时间，说明什么？",
+      "a": "它不在关键路径上或不是主要瓶颈，优先级应降低。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.7.2",
+      "why": "应用层计时是建图原料"
+     },
+     {
+      "id": "SYS.7.3",
+      "why": "为 Agent 结论提供佐证"
+     },
+     {
+      "id": "SYS.1.3",
+      "why": "单机 profiler 的集群版"
+     }
+    ],
+    "m4": [
+     "STAB-04"
+    ],
+    "courses": [
+     "minimax-m4/13"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "dependency graph analysis",
+     "critical path",
+     "what-if replay",
+     "straggler root cause",
+     "MGraph",
+     "慢节点根因"
+    ],
+    "v1": [
+     "P5.3#4"
+    ]
+   },
+   {
+    "id": "SYS.7.5",
+    "name": "快速重启：预编译、共享编译缓存、page cache 预取与 warm-up",
+    "from": [
+     "SYS.6.5"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "把启动时的编译、索引、读 checkpoint、通信建链提前做好或缓存起来。",
+    "story": "故障修好后，作业重新拉起往往还要十几分钟：编译 C++ 扩展、编译 Triton kernel 并 autotune、每个进程各自读数据集索引、读几 TB 的 checkpoint、建立集合通信。这些都是**每次重启重复做的事**。\n\nM4 逐项拿掉：C++ 扩展**预编译进镜像**；Triton kernel 与 autotune 结果走**共享缓存**；数据集索引**每节点只取一次**；初始化时把 checkpoint **预取进 page cache**；启动时 warm-up 预热集合通信与 JIT。\n\n在 ETTR 分解式里，这些只动重启与重载两项，但和 Agent 诊断、异步 checkpoint 叠加，才能把 ETTR 推过 0.9。热备节点则从另一侧缩短“换机器”的时间。",
+    "remember": [
+     "**重复的事提前做**：预编译进镜像，编译结果共享缓存",
+     "**索引每节点取一次**：别让几千进程同时打存储",
+     "**checkpoint 预取 page cache**：读盘变读内存",
+     "**只动两项**：T_restart 与 T_reload"
+    ],
+    "key_formula": null,
+    "core": "压缩 T_restart 与 T_reload：把启动时的编译、数据索引、checkpoint 读取、通信建链提前或缓存——预编译进镜像、共享 Triton/autotune 缓存、每节点取一次索引、page cache 预取、集合通信与 JIT warm-up。",
+    "keypoints": [
+     "编译类：C++ 扩展、Triton kernel、Inductor 图。",
+     "IO 类：数据集索引、checkpoint 读取。",
+     "通信类：NCCL 建链与首次 collective。",
+     "热备节点缩短替换时间。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "热备节点",
+      "rel": "起点",
+      "problem": "故障机替换要等新节点拉起。",
+      "change": "提前拉起备用节点。",
+      "effect": "缩短替换时间。",
+      "refs": [
+       "MegaScale (Jiang 2024)"
+      ],
+      "link": "SYS.7.8",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "编译缓存共享",
+      "rel": "改进",
+      "problem": "每次重启重新编译 + autotune。",
+      "change": "Triton/Inductor 缓存放共享存储，C++ 扩展预编译进镜像。",
+      "effect": "重启时间大幅缩短。",
+      "refs": [
+       "MiniMax-M4 §3.2.4 (2026)"
+      ],
+      "link": "SYS.2.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【STAB-05】C++ 扩展预编译进镜像；Triton kernel 与 autotune 结果走共享缓存；每节点只取一次数据集索引。"
+     },
+     {
+      "tag": "M4",
+      "text": "【STAB-05】初始化时把 checkpoint 预取进 page cache；启动 warm-up 预热集合通信与 JIT。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/13 ETTR 表：快速恢复只动 F 里的 T_restart 与 T_reload 两项。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 训练栈",
+      "m4": [
+       "STAB-05"
+      ],
+      "sec": "3.2.4",
+      "what": "预编译、共享缓存、索引去重、page cache 预取、warm-up。",
+      "why": "重启是每次故障都要付的固定成本。",
+      "vs": "默认流程每次从头编译与读取。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "几千个进程同时读同一份数据集索引会怎样？",
+      "a": "共享存储被打爆，启动排队；每节点只取一次再本地共享。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.7.1",
+      "why": "对应 T_restart 与 T_reload"
+     },
+     {
+      "id": "SYS.2.2",
+      "why": "Triton autotune 缓存"
+     },
+     {
+      "id": "SYS.2.6",
+      "why": "Inductor 编译缓存"
+     },
+     {
+      "id": "SYS.7.6",
+      "why": "内存 checkpoint 加速重载"
+     }
+    ],
+    "m4": [
+     "STAB-05"
+    ],
+    "courses": [
+     "minimax-m4/13"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "fast restart",
+     "compilation cache",
+     "page cache prefetch",
+     "NCCL warm-up",
+     "job recovery time",
+     "快速恢复"
+    ],
+    "v1": [
+     "P5.3#5"
+    ]
+   },
+   {
+    "id": "SYS.7.6",
+    "name": "异步与内存 checkpoint：两阶段保存",
+    "from": [
+     "SYS.6.6"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "先快速拷到内存就继续训练，后台慢慢写盘；内存副本也是最快的恢复层。",
+    "story": "同步保存时几千张卡一起停下等写盘，存得越勤停得越多。**两阶段保存**把它拆开：训练只在把状态**快照到 host 内存**时短暂停顿，然后后台 worker 慢慢写持久存储（CheckFreq 2021）；Gemini（2023）把副本存到其他节点内存，故障时直接从内存恢复。\n\nM4 的实现：训练只在把参数与优化器状态拷进 **pinned /dev/shm buffer** 时停顿，再把 buffer 引用交给后台（避开跨进程共享显存的代价），这块 buffer 同时就是**节点内存 checkpoint 层**。\n\n关键认识：异步保存的收益**几乎全部来自间隔能缩短**——最优间隔从 19 分钟降到 5.6 分钟。",
+    "remember": [
+     "**两阶段**：快照到内存（停顿）→ 后台写盘（不停）",
+     "**/dev/shm pinned**：避开跨进程共享显存的代价",
+     "**收益来自缩短间隔**：Δ* 19 → 5.6 分钟",
+     "**内存副本即恢复层**：RL 中持久化后还能挂进 KV 池"
+    ],
+    "key_formula": null,
+    "core": "先把状态快速拷到 host 内存（快照），再由后台异步写持久存储，训练只在快照阶段停顿；内存副本同时作为最快的恢复层。M4 用 pinned /dev/shm buffer 避开跨进程 CUDA IPC 开销。",
+    "keypoints": [
+     "停顿 s 从“写盘时间”降到“D2H 拷贝时间”。",
+     "s 降低后必须同步缩短间隔 Δ，否则收益拿不到。",
+     "缓存元数据、跳过冗余校验、迭代式遍历 state dict。",
+     "RL 中 Forge 每迭代异步快照，持久化后 host 内存挂进 rollout KV 池（SYS.8.8）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "CheckFreq",
+      "rel": "起点",
+      "problem": "同步 checkpoint 停顿长，不敢勤存。",
+      "change": "快照 + 持久化两阶段，动态调频。",
+      "effect": "停顿大幅缩短。",
+      "refs": [
+       "CheckFreq (Mohan 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Gemini 内存 checkpoint",
+      "rel": "改进",
+      "problem": "从远端存储恢复慢。",
+      "change": "存到其他节点 CPU 内存，故障时从内存恢复。",
+      "effect": "恢复从分钟级到秒级。",
+      "refs": [
+       "GEMINI (Wang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "PyTorch DCP async_save",
+      "rel": "工程化",
+      "problem": "各家自研异步保存。",
+      "change": "官方异步分布式保存。",
+      "effect": "开箱可用。",
+      "refs": [
+       "PyTorch Distributed Checkpoint (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "/dev/shm pinned buffer",
+      "rel": "案例",
+      "problem": "expandable segments 下跨进程共享显存代价高。",
+      "change": "快照进 pinned /dev/shm，引用交后台 worker。",
+      "effect": "避开 CUDA IPC 开销，buffer 兼作内存 checkpoint 层。",
+      "refs": [
+       "MiniMax-M4 §3.2.4 (2026)"
+      ],
+      "link": "SYS.6.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【STAB-06】M4 训练只在把参数与优化器状态拷进 pinned /dev/shm buffer 时停顿，再把 buffer 引用交给后台 worker（避开 expandable segments 下跨进程共享显存的代价）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【STAB-06】该 buffer 同时是节点内存 checkpoint 层，异步刷到持久存储；缓存元数据、跳过冗余校验、迭代式遍历 state dict。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/13：仅异步 checkpoint 的收益几乎全部来自 Δ* 从 19 分钟降到 5.6 分钟。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FORGE-18】RL 中 Forge 每迭代异步快照，持久化后 host 内存挂进 rollout KV 缓存池（见 SYS.8.8）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 训练栈",
+      "m4": [
+       "STAB-06"
+      ],
+      "sec": "3.2.4",
+      "what": "训练只在拷进 /dev/shm 时停顿，buffer 同时是节点内存 checkpoint 层。",
+      "why": "保存停顿 s 是 ETTR 公式中可压缩项。",
+      "vs": "DCP async_save 用 CUDA IPC。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "只开异步保存、不改间隔，ETTR 为什么几乎不变？",
+      "a": "保存停顿原本只占分子的约 5%，真正的收益来自缩短 Δ 后减少丢失进度。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.7.1",
+      "why": "最优间隔公式"
+     },
+     {
+      "id": "SYS.6.2",
+      "why": "expandable segments 的代价"
+     },
+     {
+      "id": "SYS.8.8",
+      "why": "RL 的每迭代异步快照"
+     },
+     {
+      "id": "SYS.7.7",
+      "why": "checkpoint 格式与续训"
+     }
+    ],
+    "m4": [
+     "STAB-06"
+    ],
+    "courses": [
+     "minimax-m4/13"
+    ],
+    "papers": [
+     "CheckFreq (Mohan 2021)",
+     "GEMINI (Wang 2023)"
+    ],
+    "oss": [
+     "pytorch/pytorch",
+     "NVIDIA/nvidia-resiliency-ext"
+    ],
+    "kw": [
+     "asynchronous checkpointing",
+     "in-memory checkpoint",
+     "pinned memory /dev/shm",
+     "two-phase checkpoint",
+     "checkpoint stall",
+     "异步保存"
+    ],
+    "v1": [
+     "P5.3#6"
+    ]
+   },
+   {
+    "id": "SYS.7.7",
+    "name": "分布式 checkpoint 格式、重分片与续训排雷",
+    "from": [
+     "SYS.6.7"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "每卡存分片加全局元数据，可换并行度重载；续训要恢复全部状态并先体检。",
+    "story": "千卡训练的 checkpoint 不是一个文件，而是每个 rank 存自己的分片。早期每 rank 独立文件，换并行度就得离线转换；现在的 **PyTorch DCP、Megatron dist-ckpt** 给分片带上全局元数据，加载时可按新的 TP/PP/DP 布局**自动重分片**；ByteCheckpoint（2024）做到统一格式与跨框架重分片。\n\n续训的雷更多：必须完整恢复**优化器、调度器、数据游标与 RNG 状态**——RNG 没恢复，会重抽数据、dropout 模式也变了；续训 NaN 也常见。\n\n最隐蔽的是合并：FSDP checkpoint 合并时可能**静默产生全零层**。经验是保存合并权重后、评测或续训前，先跑约 5 秒的健康门禁，能拦下约 90% 的合并损坏与续训重抽事故。",
+    "remember": [
+     "**带元数据才能重分片**：DCP / dist-ckpt 可换并行度加载",
+     "**续训四件套**：优化器、调度器、数据游标、RNG",
+     "**全零层**：FSDP 合并可能静默损坏",
+     "**5 秒体检**：拦下约 90% 合并损坏与重抽事故"
+    ],
+    "key_formula": null,
+    "core": "分布式 checkpoint 每个 rank 存自己的分片并带全局元数据，支持换并行度重分片加载；续训需完整恢复优化器、调度器、数据游标与 RNG 状态，合并权重后先做健康门禁。",
+    "keypoints": [
+     "DCP / dist-ckpt 按 DTensor 元数据在不同 TP/PP/DP 布局间重分片。",
+     "RNG 未恢复导致数据重抽或 dropout 模式变化。",
+     "audit_checkpoint_health：约 5 秒的健康门禁。",
+     "RL 场景通用权重格式转换由 Checkpoint Service 统一处理（SYS.8.6）。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "每 rank 独立文件",
+      "rel": "起点",
+      "problem": "分布式训练需要保存分片状态。",
+      "change": "每 rank 写自己的文件。",
+      "effect": "简单，但换并行度需离线转换。",
+      "refs": [
+       "Megatron-LM (2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "DCP / dist-ckpt 重分片",
+      "rel": "改进",
+      "problem": "换并行度续训困难。",
+      "change": "带元数据的分片存储，加载时自动重分片。",
+      "effect": "弹性与续训变容易。",
+      "refs": [
+       "PyTorch DCP (2023)",
+       "Megatron-Core dist_checkpointing"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "ByteCheckpoint",
+      "rel": "改进",
+      "problem": "不同框架格式互不兼容。",
+      "change": "统一格式 + 跨框架重分片 + 高效 IO。",
+      "effect": "训练、评测、RL 共享 checkpoint。",
+      "refs": [
+       "ByteCheckpoint (Wan 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "实验",
+      "text": "efficient-post-training/13：合并 FSDP checkpoint 可能静默产生全零层；保存合并权重后、评测或续训前必须跑约 5 秒的健康门禁（audit_checkpoint_health），可拦截约 90% 的合并损坏与续训重抽事故。"
+     },
+     {
+      "tag": "M4",
+      "text": "【STAB-06】续训 NaN 与 RNG 状态是常见雷区：RNG 未恢复会导致数据重抽或 dropout 模式变化。"
+     },
+     {
+      "tag": "机制",
+      "text": "Megatron dist-ckpt、PyTorch DCP 支持按 DTensor 元数据在不同 TP/PP/DP 布局间重分片。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FORGE-07】RL 场景通用权重格式转换由 Checkpoint Service 统一处理（见 SYS.8.6）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training/13 课程",
+      "m4": [],
+      "sec": "",
+      "what": "合并 FSDP checkpoint 后跑 audit_checkpoint_health。",
+      "why": "全零层不会报错，评测时才发现，代价大。",
+      "vs": "不体检直接评测或续训。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "续训后 loss 曲线和中断前对不上、但没报错，先查什么？",
+      "a": "RNG 与数据游标是否恢复（是否重抽了数据），以及学习率调度器状态。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.3",
+      "why": "FSDP 分片"
+     },
+     {
+      "id": "SYS.7.6",
+      "why": "异步保存"
+     },
+     {
+      "id": "SYS.8.6",
+      "why": "RL 的 Checkpoint Service"
+     },
+     {
+      "id": "PO.8.1",
+      "why": "检查点平均"
+     }
+    ],
+    "m4": [
+     "STAB-06"
+    ],
+    "courses": [
+     "efficient-post-training/13",
+     "minimax-m4/13"
+    ],
+    "papers": [
+     "ByteCheckpoint (Wan 2024)"
+    ],
+    "oss": [
+     "pytorch/pytorch",
+     "NVIDIA/Megatron-LM"
+    ],
+    "kw": [
+     "distributed checkpoint",
+     "resharding",
+     "resume training RNG state",
+     "checkpoint corruption",
+     "DCP",
+     "断点续训"
+    ],
+    "v1": [
+     "P5.3#6"
+    ]
+   },
+   {
+    "id": "SYS.7.8",
+    "name": "弹性训练、热备与静默数据损坏",
+    "from": [
+     "SYS.6.9"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "节点增减后自动重组继续训；备机顶替缩短替换；静默数据损坏要专门查。",
+    "story": "故障之后最好的结局是**不停**。**弹性训练**允许节点数变化后自动重组并行组继续：TorchElastic（2020）用 rendezvous 重组后重启；Oobleck（2023）利用流水线冗余在故障时继续；**TorchFT**（2025）在 HSDP 下按副本组容错，一个副本组坏了，其他组照常训练。热备池与故障隔离则缩短“换机器”的时间。\n\n最难缠的是**静默数据损坏（SDC）**：硬件算错了却不报错，表现为 NaN 或错误梯度。M4 列出的中断来源就包括 EP 与集合通信超时、ECC 错误、数值 NaN（部分来自 SDC）。检测靠冗余计算或梯度范数校验。\n\nRL 场景里 Forge 用硬件遥测**区分瞬时崩溃与机器级故障**（ECC、NIC）：前者就地重启，后者换备机，都不重启整个作业。",
+    "remember": [
+     "**TorchFT**：HSDP 副本组级容错，一组坏了其他组不停",
+     "**SDC 不报错**：表现为 NaN 或错梯度，要冗余计算或范数校验",
+     "**分级处理**：瞬时崩溃就地重启，硬件故障换备机"
+    ],
+    "key_formula": null,
+    "core": "弹性训练允许节点数变化后自动重组并行组继续训练；热备池与故障隔离缩短替换时间；静默数据损坏（SDC）会产生 NaN 或错误梯度，需冗余计算或梯度范数校验检测。",
+    "keypoints": [
+     "TorchElastic：rendezvous 重组，节点变化后重启。",
+     "Oobleck：利用流水线冗余继续训练。",
+     "TorchFT：按副本组容错不停训。",
+     "M4 中断来源：EP/集合通信超时、ECC、NaN（部分来自 SDC）。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "TorchElastic",
+      "rel": "起点",
+      "problem": "节点变化必须人工重启作业。",
+      "change": "rendezvous 重组并行组。",
+      "effect": "自动重启，但仍需停训。",
+      "refs": [
+       "pytorch/elastic (2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Oobleck / ReCycle",
+      "rel": "改进",
+      "problem": "故障即停训。",
+      "change": "利用流水线冗余在故障时继续训练。",
+      "effect": "不停训容错。",
+      "refs": [
+       "Oobleck (Jang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SDC 检测",
+      "rel": "扩展",
+      "problem": "静默错误导致 NaN 或错误梯度。",
+      "change": "冗余计算或梯度范数校验。",
+      "effect": "Llama 3 报告中列为重要故障类。",
+      "refs": [
+       "Llama 3 (2024)",
+       "The Llama 3 Herd of Models (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "TorchFT 按副本容错",
+      "rel": "改进",
+      "problem": "单节点故障拖停全局。",
+      "change": "HSDP 副本组级容错。",
+      "effect": "不停训。",
+      "refs": [
+       "pytorch/torchft (2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "M4 列出的中断来源包括 EP 与集合通信超时、ECC 错误、数值 NaN（部分来自静默数据损坏）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FORGE-20】RL 中 Forge 用硬件遥测区分瞬时崩溃与机器级故障（ECC、NIC），硬件故障换入备机不重启作业（见 SYS.8.8）。"
+     },
+     {
+      "tag": "机制",
+      "text": "torchelastic / TorchFT 支持节点增减与按副本组容错，HSDP 下单副本组故障可不中断其他组。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 Forge（RL）",
+      "m4": [
+       "FORGE-20"
+      ],
+      "sec": "6.4.3",
+      "what": "硬件遥测区分瞬时崩溃与机器级故障，硬件故障换入备机不重启作业。",
+      "why": "RL 作业含大量有状态组件，整作业重启代价高。",
+      "vs": "预训练多用整作业从 checkpoint 重启。"
+     }
+    ],
+    "open": [
+     "SDC 的发生率随规模与芯片代际上升，低开销的在线检测方法仍不成熟。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 SDC 比崩溃更危险？",
+      "a": "崩溃会被立刻发现；SDC 静默污染梯度和权重，可能训练很久后才以 loss 异常暴露，回滚代价大。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.8.8",
+      "why": "RL 分层在线容错"
+     },
+     {
+      "id": "SYS.4.3",
+      "why": "HSDP 副本组"
+     },
+     {
+      "id": "SYS.7.2",
+      "why": "硬件层遥测"
+     },
+     {
+      "id": "PT.5.1",
+      "why": "loss spike 与 NaN 处置"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/13",
+     "minimax-m4/23"
+    ],
+    "papers": [
+     "Oobleck (Jang 2023)",
+     "The Llama 3 Herd of Models (2024)"
+    ],
+    "oss": [
+     "pytorch/torchft",
+     "NVIDIA/nvidia-resiliency-ext"
+    ],
+    "kw": [
+     "elastic training",
+     "fault tolerance",
+     "silent data corruption",
+     "hot spare nodes",
+     "TorchFT",
+     "弹性训练"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

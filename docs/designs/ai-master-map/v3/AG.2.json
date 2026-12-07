@@ -1,0 +1,484 @@
+[
+ {
+  "id": "AG.2",
+  "name": "提示、规划与反思",
+  "en": "Prompting, Planning & Reflection",
+  "summary": "不改权重地塑造 Agent 行为的三层旋钮：提示与上下文学习决定“怎么想”，计划与目标管理决定“先做什么、何时算完”，反思与 Stop 闸门决定“做错了怎么改”。",
+  "lineage": "Few-shot ICL (GPT-3 2020) → CoT / Zero-shot CoT (2022) → Self-Consistency / ToT / ReAct (2023) → Plan-and-Solve / ReWOO / LLMCompiler (2023) → Self-Refine / Reflexion / LATS (2023) → DSPy / MIPROv2 / GEPA 程序化提示优化 (2023–2025) → /plan、/goal、Ralph 循环与 Stop 钩子 (2025)",
+  "tax": [
+   "icl",
+   "planning",
+   "reasoning"
+  ],
+  "points": [
+   {
+    "id": "AG.2.1",
+    "name": "提示工程与上下文学习（ICL）",
+    "from": [
+     "AG.1.3"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "不改权重、只靠上下文里的指令、示例与推理格式引导模型：零样本/少样本（few-shot）、思维链（CoT）提示、系统提示结构化；是 Agent 行为的第一层可调旋钮。",
+    "keypoints": [
+     "ICL 三要素：指令、示例、输出格式；都不改权重，效果却随示例选择与顺序大幅波动。",
+     "CoT → Self-Consistency → ToT：单链推理 → 多链投票 → 树搜索回溯，代价是采样数倍增。",
+     "系统提示分节：稳定部分做前缀吃缓存，易变部分放后面；对照重型 harness 首步 12k–18k tokens 的上下文税。",
+     "手写提示不可复现 → DSPy 把提示当可编译参数，MIPROv2/GEPA 自动搜索指令与示例。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "GPT-3：Few-shot ICL",
+      "rel": "起点",
+      "problem": "以往每个任务都要微调。",
+      "change": "在 prompt 里放 k 个输入-输出示例，不改权重完成新任务。",
+      "effect": "少样本能力随规模涌现，开启“提示即编程”。",
+      "refs": [
+       "Language Models are Few-Shot Learners (Brown et al. 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "CoT → Self-Consistency → ToT",
+      "rel": "起点",
+      "problem": "直接给答案的提示在多步推理上错误率高。",
+      "change": "单链推理易错 → 多链投票 → 树搜索回溯；代价是采样数倍增",
+      "effect": "中间推理写出来后算术与常识推理显著提升；多采样投票、树搜索进一步提升但成本倍增。",
+      "refs": [
+       "Chain-of-Thought (Wei et al. 2022)",
+       "Self-Consistency (Wang et al. 2023)",
+       "Tree of Thoughts (Yao et al. 2023)"
+      ],
+      "link": "INF.9.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "手写提示 → 程序化提示优化",
+      "rel": "工程化",
+      "problem": "人工调 prompt 不可复现、换模型就失效。",
+      "change": "人工调 prompt 不可复现 → DSPy 把提示当可编译参数，MIPROv2/GEPA 自动搜索指令与示例",
+      "effect": "提示变成可优化对象，示例和指令由评测驱动搜索。",
+      "refs": [
+       "DSPy (Khattab et al. 2023)",
+       "MIPROv2 (Opsahl-Ong et al. 2024)",
+       "GEPA (Agrawal et al. 2025)"
+      ],
+      "link": "AG.12.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "长规则 → 分节稳定前缀 + 按需 Skill",
+      "rel": "改进",
+      "problem": "常驻长提示既贵又稀释注意力。",
+      "change": "常驻长提示既贵又稀释注意力 → 稳定分节放前缀、领域 SOP 改为按需加载 Skill",
+      "effect": "稳定分节放前缀、领域 SOP 改为按需 Skill。",
+      "refs": [
+       "Claude Skills (Anthropic 2025)",
+       "earendil-works/pi (2026)"
+      ],
+      "link": "AG.4.7",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Few-shot ICL：在 prompt 放 k 个输入-输出示例，GPT-3 (2020) 显示随规模涌现；示例选择、顺序、标签格式都会显著改变准确率。"
+     },
+     {
+      "tag": "机制",
+      "text": "CoT 提示：示例中写出中间推理（Wei 2022），或零样本加“Let's think step by step”（Kojima 2022）；Self-Consistency 多采样投票进一步提升。"
+     },
+     {
+      "tag": "数字",
+      "text": "系统提示分节（Sectioned System Prompt）：Pi 把系统提示切成稳定分节，首步约 1.5k tokens，静态部分吃满 KV/前缀缓存；对比重型 harness 35 个工具 schema + 8000 字规则首步就吃 12k–18k tokens（上下文税）。"
+     },
+     {
+      "tag": "机制",
+      "text": "MIPROv2 把“指令 × 自举 few-shot 集”当组合臂，用 UCB1 选下一组小批评测，说明 few-shot 示例本身是可搜索对象（self-evolution 04）。"
+     },
+     {
+      "tag": "数字",
+      "text": "规则写得越长越被稀释：两条有效规则夹在 20 条无关规范中，漏遵概率上升（agent-harness 03 实验）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "few-shot 示例与工具 schema 争夺同一上下文预算时如何最优分配"
+    ],
+    "quiz": [
+     {
+      "q": "为什么把领域 SOP 从系统提示挪到 Skill 里能提升遵循率？",
+      "a": "常驻长规则会稀释注意力并增加上下文税；按需加载只在相关任务出现，有效规则不再被无关规范淹没。"
+     },
+     {
+      "q": "Self-Consistency 相比单条 CoT 多花了什么、换来什么？",
+      "a": "多花 N 倍采样；换来多条推理路径投票，减少单链偶然错误。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.2",
+      "why": "常驻指令文件是系统提示的工程化载体"
+     },
+     {
+      "id": "AG.4.7",
+      "why": "Skill 把领域提示改为按需加载"
+     },
+     {
+      "id": "AG.12.4",
+      "why": "MIPROv2 / GEPA 自动优化提示与示例"
+     },
+     {
+      "id": "INF.9.1",
+      "why": "Self-Consistency 属于并行采样型推理时计算"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/01",
+     "agent-harness/03",
+     "self-evolution/04"
+    ],
+    "papers": [
+     "Language Models are Few-Shot Learners (Brown et al. 2020)",
+     "Chain-of-Thought Prompting (Wei et al. 2022)",
+     "Large Language Models are Zero-Shot Reasoners (Kojima et al. 2022)"
+    ],
+    "oss": [
+     "stanfordnlp/dspy"
+    ],
+    "kw": [
+     "in-context learning",
+     "few-shot prompting",
+     "chain-of-thought prompting",
+     "system prompt",
+     "提示工程",
+     "上下文学习"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "不改权重，只靠指令、示例和推理格式引导模型——Agent 的第一层旋钮。",
+    "story": "想让模型换个做法，最便宜的办法不是训练，而是**改上下文**：写清指令、放几个输入-输出示例（few-shot）、要求先写推理过程。GPT-3（2020）展示了少样本学习随规模涌现；2022 年 **CoT** 提示让模型写出中间步骤，零样本加一句“Let's think step by step”也有效，之后 Self-Consistency 多采样投票、ToT 树搜索继续加码。\n\n在 Agent 里，提示的难点变成**上下文预算**：规则写得越长越被稀释，两条有效规则夹在 20 条无关规范里就容易漏。Pi 把系统提示切成稳定分节，首步约 1.5k tokens 并吃满前缀缓存；领域 SOP 改成按需加载的 Skill。再往前一步，DSPy、MIPROv2、GEPA 把提示当**可搜索的参数**自动优化。",
+    "remember": [
+     "**示例很敏感**：few-shot 的选择、顺序、标签格式都会显著改变准确率",
+     "**规则越长越稀释**：有效规则夹在 20 条无关规范里，漏遵概率上升",
+     "**稳定分节吃缓存**：静态提示放前缀，Pi 首步约 1.5k tokens",
+     "**示例可搜索**：MIPROv2 把“指令 × few-shot 集”当组合臂用 UCB1 选"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.2.2",
+    "name": "计划与目标管理：plan-and-execute、/plan、/goal、Ralph",
+    "from": [
+     "AG.1.4"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "多步任务两类失败：一上来就动手方向错、做着做着目标漂移假收工。对策是先只读出计划再执行、以可验收目标驱动多轮、或每轮全新上下文靠文件接力。",
+    "keypoints": [
+     "四种跑法：直接做（易漏收尾）、/plan（只读调研→人审批→执行）、/goal（多轮到判定达标）、ralph（每轮新子 Agent 靠文件接力）。",
+     "/plan 的价值在“无副作用时对齐架构决策”；计划审阅走 user-question/ask，intent.kind=plan-review。",
+     "todo 工具把计划外化为可勾选清单，降低长上下文下的遗忘（learn-claude-code s05）。",
+     "“目标达成”交给同一模型判定会偏宽，独立判定器更准但更贵。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "ReAct 边想边做 → Plan-and-Solve / ReWOO 先规划",
+      "rel": "改进",
+      "problem": "边想边做局部贪心，容易偏航且往返 token 多。",
+      "change": "边想边做局部贪心易偏航 → 先生成完整计划再执行，减少往返 token",
+      "effect": "先生成完整计划再执行，减少往返。",
+      "refs": [
+       "Plan-and-Solve Prompting (Wang et al. 2023)",
+       "ReWOO (Xu et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "计划 DAG + 并行执行",
+      "rel": "扩展",
+      "problem": "串行计划执行慢。",
+      "change": "串行计划慢 → 把计划编译成依赖图并行调用工具",
+      "effect": "计划编译成依赖 DAG，工具调用并行执行。",
+      "refs": [
+       "LLMCompiler (Kim et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "人审计划门",
+      "rel": "工程化",
+      "problem": "自动计划可能整体方向错。",
+      "change": "自动计划可能整体方向错 → /plan 在执行前让人驳回或修改",
+      "effect": "执行前由人驳回或修改计划。",
+      "refs": [
+       "Claude Code plan mode (2025)"
+      ],
+      "link": "AG.6.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Ralph 循环：每轮清空上下文",
+      "rel": "替代",
+      "problem": "同会话 /goal 会被前序错误带偏。",
+      "change": "同会话 /goal 会被前序错误带偏 → 每轮新 Agent 只读磁盘进度文件",
+      "effect": "每轮新 Agent 只读磁盘进度文件，上下文永远干净。",
+      "refs": [
+       "Geoffrey Huntley Ralph Wiggum loop (2025)"
+      ],
+      "link": "AG.7.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "目标漂移例：要求“加 freq 子命令+补单测+写 CHANGELOG”的 15 步任务，模型花 10 步修 import 报错后上下文被日志占满，忘了 CHANGELOG 就宣布完成。"
+     },
+     {
+      "tag": "机制",
+      "text": "四种跑法：直接做（单轮，易漏收尾）；/plan（plan-mode，只读调研→人审批→执行，在无副作用时对齐架构决策）；/goal（goal-round-driver 多轮自动直到判定达标，同上下文易自我说服、易烧钱）；ralph（tool-ralph，每轮全新子 Agent 靠文件进度接力，冷启动重读代码总 token 更高）。"
+     },
+     {
+      "tag": "机制",
+      "text": "计划审阅走 user-question/ask，intent.kind=plan-review；SDK 未设 on_user_question 时计划会一直等审阅；/goal 必须配花费上限。"
+     },
+     {
+      "tag": "机制",
+      "text": "todo 工具（learn-claude-code s05）把计划外化为可勾选清单，降低长上下文下的遗忘。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "“目标达成”的判定若交给同一模型会偏宽，独立判定器的成本与准确率权衡"
+    ],
+    "quiz": [
+     {
+      "q": "/goal 和 Ralph 都是“跑到达标为止”，核心区别是什么？",
+      "a": "/goal 在同一上下文里多轮，易被前序错误带偏；Ralph 每轮全新上下文、靠磁盘进度文件接力，更清醒但冷启动 token 更多。"
+     },
+     {
+      "q": "为什么 /plan 适合对齐架构决策？",
+      "a": "计划阶段只读不写、没有副作用，人在此时纠正方向成本最低。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.2.3",
+      "why": "计划执行完后由 Stop 闸门或独立评审判定是否真完成"
+     },
+     {
+      "id": "AG.7.2",
+      "why": "Ralph 与长任务续跑都依赖磁盘状态而非会话记忆"
+     },
+     {
+      "id": "AG.10.5",
+      "why": "多 Agent 版的计划是带依赖的任务看板"
+     },
+     {
+      "id": "AG.4.4",
+      "why": "目标漂移的根源之一是压缩后约束衰减"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/08"
+    ],
+    "papers": [
+     "Plan-and-Solve Prompting (Wang et al. 2023)",
+     "ReWOO (Xu et al. 2023)",
+     "LLMCompiler (Kim et al. 2023)"
+    ],
+    "oss": [
+     "deepseek-ai/deepseek-harness"
+    ],
+    "kw": [
+     "plan-and-execute",
+     "plan mode",
+     "goal drift",
+     "Ralph loop",
+     "任务规划",
+     "目标漂移",
+     "todo list"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "先出计划再动手、以可验收目标驱动多轮，防止方向错和目标漂移。",
+    "story": "多步任务有两类典型失败：**一上来就动手、方向错**；以及**做着做着忘了目标、假收工**。一个“加子命令 + 补单测 + 写 CHANGELOG”的 15 步任务里，模型花 10 步修 import 报错，上下文被日志占满，忘了 CHANGELOG 就宣布完成。\n\n对策有三类。**先规划**：Plan-and-Solve、ReWOO（2023）先出完整计划再执行，LLMCompiler 把计划编译成依赖图并行调工具；Claude Code 的 /plan 先只读调研、人审批后再动手。**目标驱动**：/goal 多轮自动跑到判定达标，但同上下文易自我说服、易烧钱，必须配花费上限。**Ralph 循环**：每轮开全新 Agent，只读磁盘上的进度文件接力，不被前序错误带偏，代价是冷启动重读代码。",
+    "remember": [
+     "**目标漂移是常态**：长日志占满上下文后，收尾项（如 CHANGELOG）最容易被忘",
+     "**/goal 必须配花费上限**：同上下文判定达标偏宽，易自我说服、易烧钱",
+     "**Ralph 用 token 换清醒**：每轮全新上下文靠文件接力，冷启动总 token 更高",
+     "**计划审阅会卡住**：SDK 未设 on_user_question 时，plan-review 会一直等"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.2.3",
+    "name": "反思与自我纠错：Reflexion、Self-Refine 与 Stop 闸门",
+    "from": [
+     "AG.1.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "让 Agent 在失败后用语言反思改进下一次尝试；但同会话自评偏宽，可靠的反思需要外部确定性信号（测试、报错栈）作输入，或由独立评审给出。",
+    "keypoints": [
+     "Self-Refine：单轮自我批改；Reflexion：失败 → 语言反思写入情节记忆 → 同题重试。",
+     "CRITIC 等工作把工具/测试反馈作为反思输入，弥补自评偏宽。",
+     "Stop 钩子把“检查”从模型自觉变成 harness 强制（AG.6.3）。",
+     "无外部验证器的开放任务里，反思可能只是改写措辞而没有真实提升。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Self-Refine → Reflexion",
+      "rel": "改进",
+      "problem": "单轮自我修改没有记忆，下一次尝试重犯。",
+      "change": "单轮自我修改无记忆 → 跨尝试保存反思文本",
+      "effect": "跨尝试保存反思文本作为情节记忆。",
+      "refs": [
+       "Self-Refine (Madaan et al. 2023)",
+       "Reflexion (Shinn et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "反思 + 树搜索",
+      "rel": "扩展",
+      "problem": "单链反思容易陷入局部。",
+      "change": "单链反思易陷局部 → LATS 用 MCTS 结合反思与价值估计",
+      "effect": "MCTS 结合反思与价值估计做树搜索。",
+      "refs": [
+       "LATS (Zhou et al. 2023)"
+      ],
+      "link": "INF.9.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "自评 → 外部确定性反馈",
+      "rel": "反思",
+      "problem": "自评偏宽，模型倾向自圆其说。",
+      "change": "自评偏宽 → 以测试/报错作为反思输入，或换独立评审",
+      "effect": "以测试/报错为反思输入，或换独立评审。",
+      "refs": [
+       "CRITIC (Gou et al. 2023)",
+       "agent-teams 07 课"
+      ],
+      "link": "AG.10.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Reflexion：失败轨迹 → 语言反思写入情节记忆 → 同题重试，经验不跨任务持久化，适合偶发复杂题在线自纠（self-evolution 04 横评）。"
+     },
+     {
+      "tag": "数字",
+      "text": "同会话追问“你确定对了吗”，模型多顺着原推理自圆其说；Pi 课程实测同会话自查超过 90% 直接给 LGTM（pi-agent 11）。"
+     },
+     {
+      "tag": "机制",
+      "text": "把“收工前检查”从反思改成 Stop 钩子：输出 {decision: block, reason} 强制再跑一步，测试不过不许停（agent-harness 07）。"
+     },
+     {
+      "tag": "机制",
+      "text": "反思质量取决于反馈带宽：只有 0/1 结果时反思只能盲猜，带报错栈/字段 diff 的 ASI 能一次定位多个独立 bug（self-evolution 01）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "无外部验证器的开放任务中，反思是否真的提升而非仅改写措辞"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 Stop 钩子比“请检查一下你的结果”可靠？",
+      "a": "前者由 harness 执行确定性检查（测试）并强制 block；后者仍由同一模型在同一上下文自评，实测多数直接通过。"
+     },
+     {
+      "q": "同样是失败反馈，为什么带报错栈比只有 pass/fail 更有用？",
+      "a": "报错栈提供可行动的侧信息，反思能定位具体位置并一次修多个独立 bug；0/1 只能盲猜。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.6.3",
+      "why": "Stop 钩子把收工检查做成硬约束"
+     },
+     {
+      "id": "AG.10.6",
+      "why": "谁干活谁不裁决：独立评审替代自评"
+     },
+     {
+      "id": "AG.12.1",
+      "why": "带报错栈的 ASI 是反思与进化的燃料"
+     },
+     {
+      "id": "AG.12.4",
+      "why": "Reflexion 与 GEPA、ACE 等提示优化器的横评"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "self-evolution/04",
+     "agent-harness/07",
+     "pi-agent/11"
+    ],
+    "papers": [
+     "Reflexion (Shinn et al. 2023)",
+     "Self-Refine (Madaan et al. 2023)",
+     "LATS (Zhou et al. 2023)"
+    ],
+    "oss": [
+     "noahshinn/reflexion"
+    ],
+    "kw": [
+     "Reflexion",
+     "self-reflection",
+     "self-refine",
+     "verbal reinforcement",
+     "自我反思",
+     "self-correction"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "失败后用语言反思改进下一次；可靠的反思要靠外部确定性信号。",
+    "story": "人做错题会写错题本，Agent 也可以：**Reflexion**（2023）把失败轨迹写成一段语言反思，存进情节记忆，同一题重试时带上；Self-Refine 则在单轮内自己批改、自己改写。LATS 再把反思和 MCTS 树搜索结合。\n\n问题在于**自评偏宽**。同会话追问“你确定对了吗”，模型多半顺着原推理自圆其说，Pi 课程实测同会话自查超过 **90% 直接给 LGTM**。所以可靠的反思要有外部确定性信号：测试结果、报错栈、字段 diff——只有 0/1 结果时反思只能盲猜，带报错栈的反馈能一次定位多个独立 bug。\n\n工程上更硬的做法是把“收工前检查”做成 **Stop 钩子**：测试不过就输出 block，强制再跑一步；或者换一个独立评审来裁决。",
+    "remember": [
+     "**同会话自查不可信**：实测超过 90% 直接给 LGTM",
+     "**反馈带宽决定反思质量**：只有 0/1 时只能盲猜，报错栈能一次定位多个 bug",
+     "**Stop 钩子比反思硬**：输出 {decision: block} 强制再跑，测试不过不许停",
+     "**Reflexion 不跨任务**：经验只存在本题情节记忆，适合偶发复杂题在线自纠"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

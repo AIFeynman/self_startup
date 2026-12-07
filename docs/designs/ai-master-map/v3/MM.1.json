@@ -1,0 +1,1378 @@
+[
+ {
+  "id": "MM.1",
+  "name": "视觉编码与图像 token 化",
+  "en": "Visual Encoding & Image Tokenization",
+  "summary": "图像如何变成模型能读的 token 序列：切块与编码器结构、位置编码、动态分辨率、段内注意力打包，以及离散码本与连续特征两种表示；视频时间压缩归 MM.5，token 预算与剪枝归 MM.6。",
+  "lineage": "ViT 固定 224/patch16 (2021) → VQ-VAE/VQGAN 离散码本 (2017/2021) → NaViT 原生长宽比打包 (2023) → Qwen2-VL 2D RoPE+smart_resize (2024) → FSQ/连续 token+扩散头 (2023–2024) → M4 ViT-H 631M + 3D RoPE + 按数据源像素预算 (2026)",
+  "tax": [
+   "vlm",
+   "cv"
+  ],
+  "points": [
+   {
+    "id": "MM.1.1",
+    "name": "ViT patch embedding 与视觉编码器结构",
+    "from": [
+     "MM.1.1",
+     "MM.1.4"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "essence": "图切成 p×p 小块、每块线性投影成 token 再编码；块越小越细越贵。",
+    "story": "语言模型只认 token，图像得先“切成词”。**ViT（2021）**把图切成不重叠的 p×p 小块，每块展平后过同一个线性层变成 token，等价于 kernel=stride=p 的 Conv2d。块越小越细，代价按平方涨：**patch 从 32 改到 16，token ×4、注意力 ×16**。\n\n后续改进围绕“切多细、别浪费”：FlexiViT（2023）推理时按算力选 patch；Registers（2024）专设寄存器 token 存全局信息。接进 VLM 时**要传整串 patch 特征**，只给 CLIP 全局向量会丢位置和小字。\n\nM4 视觉塔沿用 **ViT-H 尺寸（32 层、宽 1280、约 631M）**，去掉 CLS 和绝对位置表，patch 输入改为两帧一组的 2×14×14 体素。",
+    "remember": [
+     "**token = 面积/p²**：224² 按 14 切得 256 个；p 减半则注意力 ×16",
+     "**VLM 要整串 patch**：只喂一个全局向量会丢掉位置和小字",
+     "**M4 ViT 约 631M**：32 层×1280 宽，FFN 占 2/3 参数；无 CLS、无绝对位置",
+     "**剪 token 别误删寄存器**：看起来像背景的高范数 token 可能存着全局信息"
+    ],
+    "key_formula": {
+     "tex": "N=\\frac{H}{p}\\cdot\\frac{W}{p}",
+     "read": "token 数 = 图面积除以每块面积"
+    },
+    "core": "图像被切成不重叠 p×p 块，每块展平（p²·3 维）后过共享线性层得到 token，与 kernel=stride=p 的 Conv2d 数值等价；之后是标准 Transformer 编码器。VLM 用的是整串 patch 特征而非 CLS。M4 的 MiniMax ViT 取 ViT-H 尺寸（32 层、d=1280、MLP 5120、16 头×80 维）约 631M，去掉 CLS 与绝对位置编码，patch 投影改为 2×14×14 时空体素的无 bias 线性层。",
+    "keypoints": [
+     "patch 尺寸是精度与成本的总开关：token 数 ∝ 1/p²，自注意力 FLOPs ∝ token 数²。",
+     "Conv2d(3,768,k=32,s=32) 与 reshape+Linear 在真实权重上数值等价——patchify 本质就是线性层。",
+     "ViT 注意力图里会出现高范数伪影 token，加几个可学习 register 吸收全局信息后注意力图更干净；剪枝时误删它们会掉点。",
+     "M4 ViT 每层 19,677,440 参数：注意力 4d²+4d、FFN 2·d·4d+5d、两个 LN 4d（d=1280）；32 层 629.7M + patch 投影 1.5M ≈ 631.2M。",
+     "去 CLS 的理由：VLM 只需要 patch 序列，CLS 与全局池化在下游没有用处。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "ViT：图像切块当词",
+      "rel": "起点",
+      "problem": "CNN 之外，能否直接用 Transformer 处理图像？",
+      "change": "把 224² 图按 16 或 14 切块，线性投影 + CLS + 可学习绝对位置表，标准 Transformer 编码。",
+      "effect": "大规模预训练下超过 CNN；ViT-H/14 约 632M，成为 CLIP 等视觉塔的标准形状。",
+      "refs": [
+       "An Image is Worth 16x16 Words: ViT (Dosovitskiy 2021)"
+      ],
+      "link": "ML.1.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "FlexiViT：可变 patch",
+      "rel": "改进",
+      "problem": "patch 尺寸训练时定死，推理无法按算力伸缩。",
+      "change": "训练时随机采样 patch 尺寸并缩放投影权重。",
+      "effect": "一个模型推理时可按预算选 patch，精度—成本可调。",
+      "refs": [
+       "FlexiViT (Beyer 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Registers：给全局信息一个位置",
+      "rel": "改进",
+      "problem": "大 ViT 的注意力图出现高范数伪影 token，挪用背景 patch 存全局信息。",
+      "change": "在序列里加若干可学习 register token，输出时丢弃。",
+      "effect": "伪影消失、密集任务提升；也提醒剪枝时别把“像背景”的 token 当冗余。",
+      "refs": [
+       "Vision Transformers Need Registers (Darcet 2024)"
+      ],
+      "link": "MM.6.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "InternViT-6B：把视觉塔做大",
+      "rel": "扩展",
+      "problem": "细粒度感知受限于视觉塔容量。",
+      "change": "把视觉编码器扩到约 60 亿参数。",
+      "effect": "提升 OCR 与细粒度理解；视觉塔与 LLM 规模配比成为设计变量。",
+      "refs": [
+       "InternVL (Chen 2024)"
+      ],
+      "link": "MM.3.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 MiniMax ViT：ViT-H 尺寸的时空编码器",
+      "rel": "案例",
+      "problem": "要让同一个编码器处理图像和视频，且支持任意分辨率。",
+      "change": "ViT-H 尺寸约 631M；GELU FFN、pre-LN、两子层线性层带 bias；无 CLS、无绝对位置；patch 投影为 1176→1280 的无 bias 线性层（两帧一组）。",
+      "effect": "位置交给 3D RoPE、时间压缩交给输入端帧对、空间压缩交给输出端 merger，编码器本身保持标准。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "MM.1.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "patch 数与注意力成本",
+      "tex": "N=\\frac{H}{p}\\cdot\\frac{W}{p},\\qquad F_{\\text{attn}}\\propto N^2 d",
+      "symbols": [
+       [
+        "H,W",
+        "输入图像高宽（像素）"
+       ],
+       [
+        "p",
+        "patch 边长"
+       ],
+       [
+        "N",
+        "视觉 token 数"
+       ],
+       [
+        "d",
+        "编码器宽度"
+       ]
+      ],
+      "explain": "224×224 按 14 切得 16×16=256 个 token；SigLIP2-B/32 固定 256² 按 32 切得 64 个 token。p 减半 N ×4，注意力 ×16——这就是高分辨率 OCR 昂贵的根源（multimodal/01）。"
+     },
+     {
+      "title": "M4 ViT 单层参数（d=1280）",
+      "tex": "P_{\\text{layer}}=\\underbrace{4d^2+4d}_{\\text{attn}}+\\underbrace{2\\cdot d\\cdot 4d+4d+d}_{\\text{FFN}}+\\underbrace{4d}_{\\text{2 LN}}=19{,}677{,}440",
+      "symbols": [
+       [
+        "d",
+        "宽度 1280，MLP 4d=5120"
+       ],
+       [
+        "4d",
+        "Q/K/V/O 四个 bias"
+       ],
+       [
+        "4d+d",
+        "FFN 两层 bias"
+       ]
+      ],
+      "explain": "32 层 629,678,080，加 patch 投影 1176×1280=1,505,280 与末端 LN 2,560，合计 631,185,920≈631.2M（末端 LN 为课程假设，minimax-m4/05）。FFN 占约 2/3，注意力约 1/3。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "224×224 按 14×14 切得 16×16=256 个 token；SigLIP2-B/32 固定 256×256、按 32 切得 8×8=64 个 token，每块 32×32×3=3072 维映射到 768 维（multimodal/01）。"
+     },
+     {
+      "tag": "数字",
+      "text": "patch 从 32 改到 16，token 数 ×4，ViT 自注意力计算量 ×16（平方关系）。"
+     },
+     {
+      "tag": "机制",
+      "text": "Conv2d(3,768,k=32,s=32) 与 reshape+Linear 在真实权重上数值等价，课里直接验证。"
+     },
+     {
+      "tag": "坑",
+      "text": "CLIP 单个全局向量直接喂 LLM 会丢空间位置与小字，VLM 必须传整串 patch 特征（multimodal/00 常见坑 1）。"
+     },
+     {
+      "tag": "对照",
+      "text": "寄存器 token：ViT 注意力图出现高范数伪影 token，加若干可学习 register 吸收全局信息，剪枝时误删会掉点（Darcet 2024）。"
+     },
+     {
+      "tag": "对照",
+      "text": "FlexiViT：训练时随机 patch 尺寸，推理按算力预算选 patch（Beyer 2023）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【MM-03】约 631M 参数，GELU FFN、pre-LN、两子层线性层都带 bias、无绝对位置编码、无 CLS token；patch 投影为无 bias 线性层。"
+     },
+     {
+      "tag": "数字",
+      "text": "解析验算：每层 19,677,440 参数，32 层 629,678,080，加 patch 投影 1176×1280=1,505,280 与末端 LN 2,560，合计 631,185,920≈631.2M（末端 LN 为课程假设）。"
+     },
+     {
+      "tag": "对照",
+      "text": "与原版 ViT-H/14（632M）区别：原版多 patch bias、CLS、257 个位置向量，patch 输入 588 维；M4 因时间维帧对输入为 1176 维。"
+     },
+     {
+      "tag": "数字",
+      "text": "FFN 占参数 2/3、注意力占 1/3。"
+     },
+     {
+      "tag": "系统",
+      "text": "M4 报告 3.2.2：ViT 与 LLM 主干解耦后仍会因分辨率/视频长度不均造成负载失衡，用 DP 级 → 图像级 LPT → token 级虚拟 ViT-CP 三级级联均衡（见 SYS.5.2）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "ViT-H/14 (2021)",
+      "m4": [],
+      "sec": "",
+      "what": "32 层、宽 1280、16 头，patch 14，含 CLS 与 257 个绝对位置向量，约 632M。",
+      "why": "分类任务需要 CLS 汇总全局；固定 224 分辨率可用学习位置表。",
+      "vs": "换分辨率要插值位置表，CLS 对 VLM 无用。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MM-03"
+      ],
+      "sec": "2.2",
+      "what": "MiniMax ViT：ViT-H 尺寸约 631M，无 CLS、无绝对位置，patch 输入 2×14×14×3=1176 维。",
+      "why": "VLM 只用 patch 序列；位置改由 3D RoPE 提供以支持任意分辨率；帧对输入让图像和视频共用一条通路。",
+      "vs": "比原版少 CLS/位置表/patch bias，多了时间维输入宽度；参数几乎相同。"
+     }
+    ],
+    "open": [
+     "高分辨率文档下 token 数与细节保真的最优折中仍靠经验调。",
+     "视觉塔规模与 LLM 规模的最优配比缺少公开 scaling 研究。"
+    ],
+    "quiz": [
+     {
+      "q": "patch 从 14 改成 7，同一张 448² 图的 token 数和 ViT 自注意力计算量各变成多少倍？",
+      "a": "token 数 (448/7)²/(448/14)² = 4 倍；自注意力 ∝ N²，约 16 倍。"
+     },
+     {
+      "q": "为什么 VLM 用 ViT 时通常去掉 CLS？",
+      "a": "LLM 需要带空间位置的整串 patch 特征来读小字和定位；CLS 只是全局汇总，对下游没用。"
+     },
+     {
+      "q": "M4 的 patch 投影输入为什么是 1176 维而不是 588 维？",
+      "a": "两帧一组：2×14×14×3=1176；单帧 14×14×3 才是 588。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.2",
+      "why": "去掉绝对位置表后，位置信息由 3D RoPE 给出"
+     },
+     {
+      "id": "MM.5.2",
+      "why": "patch 投影改成两帧一组的时空体素，在输入端压时间"
+     },
+     {
+      "id": "MM.3.4",
+      "why": "编码器输出再做 2×2 merge 才进 LLM"
+     },
+     {
+      "id": "ML.1.2",
+      "why": "ViT 在经典分类任务上的演进（DeiT/Swin）"
+     },
+     {
+      "id": "SYS.5.2",
+      "why": "ViT 训练负载随分辨率/视频长度失衡的系统侧解法"
+     }
+    ],
+    "m4": [
+     "MM-03"
+    ],
+    "courses": [
+     "multimodal/01",
+     "multimodal/00",
+     "minimax-m4/05"
+    ],
+    "papers": [
+     "ViT (Dosovitskiy 2021)",
+     "Vision Transformers Need Registers (Darcet 2024)",
+     "FlexiViT (Beyer 2023)",
+     "InternVL (Chen 2024)"
+    ],
+    "oss": [
+     "google-research/vision_transformer",
+     "huggingface/pytorch-image-models"
+    ],
+    "kw": [
+     "patch embedding",
+     "ViT patch size",
+     "图像切块",
+     "visual token count",
+     "Conv2d stride patchify",
+     "ViT-H 631M",
+     "no CLS token",
+     "视觉编码器参数量"
+    ],
+    "v1": [
+     "P1.7#3"
+    ]
+   },
+   {
+    "id": "MM.1.2",
+    "name": "视觉位置编码：绝对表 → 2D RoPE → 3D RoPE",
+    "from": [
+     "MM.1.2"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "essence": "给 patch 标 (t,h,w) 坐标，按轴旋转 q/k，任意分辨率免插值。",
+    "story": "Transformer 对顺序无感，得告诉它每个 patch 在第几行第几列、第几帧。早期 ViT/SigLIP 用**可学习绝对位置表**，表按训练网格学，**换分辨率就得插值**，像把 A4 坐标纸硬拉成海报。\n\nRoPE 把位置变成旋转角，只依赖相对偏移。Qwen2-VL（2024）在视觉塔用 2D RoPE、在 LLM 侧用 M-RoPE（时间/高/宽三段），任意长宽比免插值；VideoRoPE（2025）发现连续频段让时间轴频率偏低，改为**交错分配**。\n\nM4 把三维位置全放进编码器：每个 80 维头 **t/h/w 各 26 维旋转、2 维不转**，三轴共用 θ_j=10000^{−2j/26}，段内 t 从 0 重计；**LLM 侧回到标准 1D RoPE**。",
+    "remember": [
+     "**换分辨率不插值**：RoPE 只看相对偏移，学习位置表才需要插值",
+     "**M4 切分 80=26×3+2**：每轴维数必须是偶数，三轴共用同一套 θ_j",
+     "**位置放哪**：Qwen2-VL 在 LLM 侧用 M-RoPE；M4 只在 ViT 内 3D、LLM 侧 1D",
+     "**段内 t 从 0 重计**：跨段顺序交给解码器序列位置"
+    ],
+    "key_formula": {
+     "tex": "\\theta_j=10000^{-2j/26},\\ j=0..12;\\quad \\text{角度}=(t\\theta_j,\\,h\\theta_j,\\,w\\theta_j)",
+     "read": "三个轴各转 26 维，用同一套频率"
+    },
+    "core": "位置编码从“查表加向量”变成“按坐标旋转 q/k”：绝对位置表与训练网格绑定，换分辨率需插值；2D/3D RoPE 按轴切分 head 维度分别旋转，内积只依赖各轴相对偏移，天然支持任意分辨率与长宽比。M4 在 ViT 内对 80 维头分配 t/h/w 各 26 维、2 维不转，三轴共享频率表，解码器侧回到 1D RoPE。",
+    "keypoints": [
+     "SigLIP 的 64 个可学习绝对位置向量学到了二维距离衰减，但换分辨率必须插值位置表。",
+     "2D RoPE 行列坐标分别旋转：q·k 只依赖 (Δh,Δw)，免插值。",
+     "Qwen2-VL M-RoPE 把一条频率表切成三段给 t/h/w；M4 的 3D RoPE 三轴共用同一套 θ_j，每轴 13 对旋转。",
+     "MRoPE 连续频段分配导致长视频时间轴频率偏低，VideoRoPE / Qwen2.5-VL 改为交错分配。",
+     "M4 把空间时间信息留在编码器、LLM 侧统一 1D RoPE，简化 LM 侧位置管理（与 A.5.3 统一 1D 位置一致）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "ViT / SigLIP：可学习绝对位置表",
+      "rel": "起点",
+      "problem": "patch 序列需要位置信息。",
+      "change": "每个网格位置一个可学习向量加到 patch embedding 上。",
+      "effect": "简单有效；但与训练分辨率绑定，换分辨率要双线性插值位置表，常掉点。",
+      "refs": [
+       "ViT (Dosovitskiy 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "RoFormer：旋转位置编码",
+      "rel": "起点",
+      "problem": "绝对位置难外推，相对位置偏置实现复杂。",
+      "change": "把位置 m 编码为对 q/k 成对维度的旋转 mθ_j。",
+      "effect": "内积只依赖相对位置，成为 LLM 默认位置编码。",
+      "refs": [
+       "RoFormer (Su 2021)"
+      ],
+      "link": "A.5.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Qwen2-VL：视觉塔 2D RoPE + LLM 侧 M-RoPE",
+      "rel": "替代",
+      "problem": "动态分辨率下绝对位置表无法复用。",
+      "change": "ViT 内对行列坐标做 2D RoPE；LLM 的 RoPE 拆成时间/高/宽三段统一编码图像与视频。",
+      "effect": "任意长宽比免插值，视频帧与空间位置统一。",
+      "refs": [
+       "Qwen2-VL (Wang 2024)"
+      ],
+      "link": "MM.3.7",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "交错频率分配",
+      "rel": "改进",
+      "problem": "M-RoPE 各轴占连续频段，时间轴分到的频率偏低，长视频时间分辨不足。",
+      "change": "各轴频率交错分配。",
+      "effect": "长视频时间建模改善。",
+      "refs": [
+       "VideoRoPE (Wei 2025)",
+       "Qwen2.5-VL (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：3D RoPE 放进 ViT，LLM 侧回 1D",
+      "rel": "案例",
+      "problem": "既要编码器内时空位置，又不想让 LM 侧位置管理复杂化。",
+      "change": "每 80 维头 t/h/w 各 26 维旋转、2 维不转；θ_j=10000^{−2j/26}；静态图 t=0、视频段内 t 从 0 计；解码器全序列标准 1D RoPE。",
+      "effect": "任意分辨率免插值；跨段顺序由视觉 embedding 在 LM 序列中的位置保证。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "A.5.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "M4 3D RoPE 维度分配与频率",
+      "tex": "d_h=80=\\underbrace{26}_{t}+\\underbrace{26}_{h}+\\underbrace{26}_{w}+2,\\qquad \\theta_j=10000^{-2j/26},\\ j=0,\\dots,12",
+      "symbols": [
+       [
+        "d_h",
+        "ViT 单头维度 80"
+       ],
+       [
+        "θ_j",
+        "第 j 对维度的旋转频率"
+       ],
+       [
+        "t,h,w",
+        "压缩帧序号与 14 像素网格行列"
+       ]
+      ],
+      "explain": "每轴 26 维 = 13 对，每对按 θ_j 乘对应坐标旋转；三轴共用同一套 θ_j（与 Qwen2-VL 一条频率表切三段不同）。只依赖相对偏移，课内验算平移不变性误差在浮点量级（minimax-m4/05 A 级）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "SigLIP 用 64 个可学习绝对位置向量，学到的相似度随二维距离衰减；换分辨率必须插值位置表（multimodal/01）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【MM-05】M4 3D RoPE：每个 80 维 head 给 t/h/w 各 26 维旋转、剩 2 维不转；θ_j=10000^{−2j/26}, j=0..12；段内 t 从 0 重新计数；只依赖相对偏移，任意分辨率免插值。"
+     },
+     {
+      "tag": "机制",
+      "text": "每轴维数必须是偶数（26 成对旋转），80=26×3+2；与 Qwen2-VL M-RoPE「一条频率表切三段」不同，M4 三轴共用同一套 θ_j。"
+     },
+     {
+      "tag": "验证",
+      "text": "课内验算：3D RoPE 平移不变性误差在浮点量级（minimax-m4/05 A 级）。"
+     },
+     {
+      "tag": "对照",
+      "text": "2D RoPE（视觉塔内）：行列坐标分别旋转，免插值、支持任意长宽比（Qwen2-VL）。"
+     },
+     {
+      "tag": "对照",
+      "text": "M-RoPE（LLM 侧三路位置）：把 LLM 的 RoPE 拆成时间/高/宽三段，视频帧和空间统一编码（Qwen2-VL）。"
+     },
+     {
+      "tag": "对照",
+      "text": "交错频率分配：MRoPE 各轴占连续频段导致长视频时间轴频率偏低，交错分配各轴频率（VideoRoPE 2025、Qwen2.5-VL 2025）。"
+     },
+     {
+      "tag": "M4",
+      "text": "3D RoPE 放进 ViT、LLM 侧回到 1D：M4 在编码器做 t/h/w 各 26 维，解码器全序列标准 1D RoPE，简化 LM 侧位置管理。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Qwen2-VL",
+      "m4": [],
+      "sec": "",
+      "what": "ViT 内 2D RoPE；LLM 侧 M-RoPE 三段（t/h/w）。",
+      "why": "让 LLM 显式看到视觉 token 的时空坐标。",
+      "vs": "LLM 侧位置 id 管理复杂；连续频段分配让时间轴频率偏低。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MM-05"
+      ],
+      "sec": "2.2",
+      "what": "ViT 内 3D RoPE（26/26/26+2），LLM 侧标准 1D RoPE。",
+      "why": "时空结构在编码器里解决，LM 侧与纯文本一致，便于原生多模态联合训练。",
+      "vs": "相对 Qwen2-VL：LM 侧不再有多轴位置；跨段时间顺序只靠序列顺序与边界 token。"
+     }
+    ],
+    "open": [
+     "3D RoPE 在超长视频上的外推性尚无公开对照。",
+     "M4 未报告跨分辨率泛化数字。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么学习式绝对位置表换分辨率要插值，而 RoPE 不用？",
+      "a": "位置表按训练网格逐格学习，新网格没有对应向量；RoPE 由坐标直接算旋转角，内积只依赖相对偏移。"
+     },
+     {
+      "q": "M4 每个 80 维头为什么是 26×3+2 而不是 27×3−1？",
+      "a": "旋转按维度对进行，每轴维数必须为偶数；26 是满足 3 轴、不超过 80 的最大偶数，余 2 维不转。"
+     },
+     {
+      "q": "M4 段内 t 从 0 重计，模型怎么知道第二段在第一段之后？",
+      "a": "跨段顺序由视觉 embedding 在解码器序列中的位置（1D RoPE）与边界 token 保持。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.5.2",
+      "why": "RoPE 原理与频率 θ 的基础"
+     },
+     {
+      "id": "A.5.3",
+      "why": "LLM 侧统一 1D 位置与 partial RoPE"
+     },
+     {
+      "id": "MM.3.7",
+      "why": "解码器侧边界 token、时间戳与位置 id 布局"
+     },
+     {
+      "id": "MM.5.2",
+      "why": "视频时间位置建模的整体方案"
+     },
+     {
+      "id": "MM.1.3",
+      "why": "动态分辨率是放弃绝对位置表的直接动因"
+     }
+    ],
+    "m4": [
+     "MM-05"
+    ],
+    "courses": [
+     "minimax-m4/05",
+     "multimodal/01",
+     "multimodal/03"
+    ],
+    "papers": [
+     "RoFormer (Su 2021)",
+     "Qwen2-VL (Wang 2024)",
+     "VideoRoPE (Wei 2025)",
+     "Qwen2.5-VL (Bai 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "3D RoPE",
+     "M-RoPE",
+     "2D RoPE vision",
+     "position interpolation ViT",
+     "时空位置编码",
+     "multimodal rotary embedding"
+    ],
+    "v1": [
+     "P1.7#5"
+    ]
+   },
+   {
+    "id": "MM.1.3",
+    "name": "动态分辨率与像素预算",
+    "from": [
+     "MM.1.3"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "essence": "保长宽比、按像素上限缩放并对齐 28，token 数随面积变。",
+    "story": "早期 VLM 把图统一拉成方形：1920×1080 截图横向被压 **2.1 倍**；等比补黑边又有 **43.75% 的 token 落在黑边**；64×64 小图放大到 448² 白算 1024 个 token——像所有照片都塞进同一尺寸相框。\n\n两条解法：**AnyRes**（LLaVA-NeXT、InternVL 1.5，2024）切多块固定分辨率子图加缩略图，复用旧编码器，但会切断文字；**原生分辨率**（NaViT 2023、Qwen2-VL smart_resize 2024）保持长宽比，设像素上下限，对齐到 patch×merge 倍数，不同尺寸打包进同一 batch。\n\nM4 走后者：**按数据源设最大像素预算**，长宽对齐 **28 的倍数**（14 patch × 2×2 merge），超预算向下取整、小图不放大。",
+    "remember": [
+     "**对齐 28**：14×14 patch × 2×2 merge，一个 LM token = 28×28 像素",
+     "**超预算要向下取整**：用 round 会超出像素上限；小图不放大",
+     "**预算按任务分级**：自然图 0.5–1MP，文档 1.5–3MP；4K 原图可达 8000+ token",
+     "**AnyRes 的坑**：切块边界会割裂文字"
+    ],
+    "key_formula": {
+     "tex": "\\beta=\\sqrt{\\frac{hw}{P_{\\max}}},\\quad H'=28\\left\\lfloor\\frac{h}{28\\beta}\\right\\rfloor",
+     "read": "按面积开方缩放，再向下对齐到 28"
+    },
+    "core": "动态分辨率保留原图长宽比，在像素上下限内缩放，并把长宽对齐到 patch×merge 的倍数，使每张图的 token 数随面积变化，替代固定方形拉伸或补边。两条路线：AnyRes 切子块 + 缩略图（复用固定分辨率编码器）与原生分辨率打包（NaViT / smart_resize）。M4 按数据源设最大像素预算，对齐到 28。",
+    "keypoints": [
+     "固定方形的三种浪费：拉伸变形、补边空算、小图放大白算。",
+     "缩放比 β=√(hw/P_max)，超预算时向下取整；课内 1920×1080 在 896² 预算下得 1176×672、1008 个 LM token，失真 ≤4%。",
+     "AnyRes 切子块+缩略图复用固定编码器，代价是跨块边界割裂文字。",
+     "NaViT 把不同长度序列打包进一个 batch，训练效率与分辨率灵活兼得。",
+     "Qwen3-VL 默认 max_pixels≈16.8MP，4K 原图单张 8000+ token，必须按任务设预算（详见 MM.6.1）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "LLaVA：固定方形输入",
+      "rel": "起点",
+      "problem": "CLIP 视觉塔只接受固定分辨率。",
+      "change": "所有图 resize/pad 到 224² 或 336²。",
+      "effect": "实现最简；长图变形、补边浪费、小字看不清。",
+      "refs": [
+       "LLaVA (Liu 2023)"
+      ],
+      "link": "MM.3.3",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "NaViT：Patch n' Pack",
+      "rel": "改进",
+      "problem": "固定分辨率浪费算力且损失长宽比信息。",
+      "change": "原生长宽比切 patch，不同长度序列打包进同一 batch，用 mask 隔离。",
+      "effect": "训练效率与分辨率灵活兼得；成为原生分辨率路线的基础。",
+      "refs": [
+       "NaViT (Dehghani 2023)"
+      ],
+      "link": "MM.1.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "AnyRes 切图",
+      "rel": "替代",
+      "problem": "想要高分辨率又不想重训编码器。",
+      "change": "大图切多个固定分辨率子块 + 全局缩略图（InternVL 1.5：1–12 个 448² 子块）。",
+      "effect": "高分辨率 OCR 大幅提升；跨块文字被切断，token 数按块数跳变。",
+      "refs": [
+       "LLaVA-NeXT (Liu 2024)",
+       "InternVL 1.5 (Chen 2024)"
+      ],
+      "link": "MM.3.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Qwen2-VL smart_resize",
+      "rel": "工程化",
+      "problem": "原生分辨率需要统一的缩放与对齐规则。",
+      "change": "像素上下限 min/max_pixels + 对齐因子（patch×merge），配合 2D RoPE。",
+      "effect": "任意长宽比输入，token 数随面积连续变化。",
+      "refs": [
+       "Qwen2-VL (Wang 2024)"
+      ],
+      "link": "MM.1.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：按数据源设预算",
+      "rel": "案例",
+      "problem": "不同数据源（自然图、文档、视频帧）对分辨率需求不同。",
+      "change": "近似保持长宽比，按数据源设最大像素预算，长宽对齐 28 的倍数。",
+      "effect": "预算成为数据工程参数；具体数值未公开。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "像素预算下的缩放与对齐",
+      "tex": "\\beta=\\sqrt{\\frac{hw}{P_{\\max}}},\\qquad H'=28\\left\\lfloor\\frac{h}{28\\beta}\\right\\rfloor,\\quad W'=28\\left\\lfloor\\frac{w}{28\\beta}\\right\\rfloor,\\qquad N_{\\text{LM}}=\\frac{H'W'}{28^2}",
+      "symbols": [
+       [
+        "h,w",
+        "原图高宽"
+       ],
+       [
+        "P_max",
+        "最大像素预算"
+       ],
+       [
+        "β",
+        "等比缩放系数（只在超预算时 >1）"
+       ],
+       [
+        "N_LM",
+        "进 LLM 的视觉 token 数"
+       ]
+      ],
+      "explain": "超预算时必须向下取整，round 可能越过上限；小图（hw<P_max）不放大。1920×1080、896² 预算：得 1176×672，N_LM=42×24=1008，长宽比失真 ≤4%（minimax-m4/05）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【MM-02】M4：每图/每帧近似保持长宽比，按数据源设最大像素预算，长宽对齐 28 的倍数（14×14 patch × 2×2 merge，一个 LM token=28×28 像素）。"
+     },
+     {
+      "tag": "数字",
+      "text": "固定方形的代价：1920×1080 拉成正方形横向缩 2.1 倍；等比补黑边则 43.75% token 落在黑边；64×64 小图放大到 448² 白算 1024 token（minimax-m4/05）。"
+     },
+     {
+      "tag": "数字",
+      "text": "缩放公式 β=√(hw/P_max)，H'=28⌊h/(β·28)⌋；超预算时向下取整不能 round；小图不放大；课内 1920×1080 在 896² 预算下得 1176×672、1008 个 LM token，失真 ≤4%。"
+     },
+     {
+      "tag": "坑",
+      "text": "Qwen3-VL 默认 max_pixels≈16.8MP，4K 原图单张 8000+ token；按任务分级（自然图 0.5–1MP，文档/OCR 1.5–3MP）（multimodal/01 防坑）。"
+     },
+     {
+      "tag": "坑",
+      "text": "AnyRes（LLaVA-NeXT/InternVL）切子块+缩略图，跨块边界会割裂文字。"
+     },
+     {
+      "tag": "对照",
+      "text": "NaViT Patch n' Pack：原生长宽比切 patch，不同长度序列打包进一个 batch，训练效率与分辨率灵活兼得。"
+     },
+     {
+      "tag": "对照",
+      "text": "smart_resize + 按数据源预算：像素上下限+对齐因子（Qwen2-VL），M4 再按数据源分别设预算。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "LLaVA-NeXT / InternVL 1.5",
+      "m4": [],
+      "sec": "",
+      "what": "AnyRes：大图切多块固定分辨率子图 + 缩略图。",
+      "why": "复用已训好的固定分辨率 CLIP/InternViT。",
+      "vs": "比原生分辨率简单，但跨块割裂文字、token 数随块数跳变。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MM-02"
+      ],
+      "sec": "2.2",
+      "what": "近似保持长宽比，按数据源设最大像素预算，对齐 28。",
+      "why": "配合 3D RoPE 与 2×2 merge，任何尺寸都落在整数 LM token 网格上。",
+      "vs": "与 Qwen2-VL 同属原生分辨率路线，区别在“按数据源”设预算。"
+     }
+    ],
+    "open": [
+     "M4 未公布各数据源像素预算具体数值。",
+     "预算如何随任务自适应（先粗后细）仍是开放问题。"
+    ],
+    "quiz": [
+     {
+      "q": "1920×1080 截图强行拉成 448² 方形，横向缩放比是多少？改成等比补边，黑边占多少 token？",
+      "a": "横向 1920/448 vs 纵向 1080/448，比值约 2.1 倍失真；补边时有效区域 448×252，黑边占 1−252/448=43.75%。"
+     },
+     {
+      "q": "为什么 M4 的对齐因子是 28 而不是 14？",
+      "a": "14 是 patch，之后还要 2×2 merge，一个 LM token 覆盖 28×28 像素；不对齐 28 会出现无法成组的边缘 patch。"
+     },
+     {
+      "q": "超预算时 H' 用 round 会出什么问题？",
+      "a": "四舍五入可能让 H'W' 超过 P_max，违反预算；必须向下取整。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.6.1",
+      "why": "像素预算如何决定视觉 token 数与 OCR 精度断崖"
+     },
+     {
+      "id": "MM.1.2",
+      "why": "动态分辨率要求位置编码免插值，催生 2D/3D RoPE"
+     },
+     {
+      "id": "MM.1.4",
+      "why": "不同分辨率的图靠 varlen 打包进同一 batch"
+     },
+     {
+      "id": "MM.3.4",
+      "why": "对齐因子中的 2×2 来自 patch merger"
+     },
+     {
+      "id": "MM.3.5",
+      "why": "InternVL 的 AnyRes 动态切图"
+     }
+    ],
+    "m4": [
+     "MM-02"
+    ],
+    "courses": [
+     "minimax-m4/05",
+     "multimodal/01",
+     "multimodal/07"
+    ],
+    "papers": [
+     "NaViT (Dehghani 2023)",
+     "Qwen2-VL (Wang 2024)",
+     "LLaVA-NeXT (Liu 2024)",
+     "InternVL 1.5 (Chen 2024)"
+    ],
+    "oss": [
+     "QwenLM/Qwen2.5-VL",
+     "LLaVA-VL/LLaVA-NeXT"
+    ],
+    "kw": [
+     "dynamic resolution",
+     "native aspect ratio",
+     "smart_resize",
+     "max_pixels",
+     "AnyRes",
+     "动态分辨率",
+     "像素预算"
+    ],
+    "v1": [
+     "P1.7#2"
+    ]
+   },
+   {
+    "id": "MM.1.4",
+    "name": "视觉段内双向注意力与 varlen 打包",
+    "from": [
+     "MM.1.6"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "essence": "同段内双向注意、段间隔离；多段拼接用 varlen 免 padding。",
+    "story": "动态分辨率让一个 batch 里同时有照片、2K 文档和几帧视频，token 数差几十倍。**补 padding 成方阵**最省事，但算力浪费在空位上，像快递按最大箱子统一装。\n\nNaViT（2023）把多张图拼成一条序列，用块对角 mask 隔离；**FlashAttention-2 的 varlen 接口**按累计长度 cu_seqlens 直接切段，连 mask 都不用实例化；Qwen2.5-VL 则让多数 ViT 层用窗口注意力。\n\nM4 规定**每张图一个段**，视频按 **F_max=4 个压缩帧（≤8 个输入帧）**切段，段不跨文本/图像边界，段内跨空间跨帧全双向、段间隔离。课里的教训：**段 id 要按压缩帧算**，算错会跨段泄漏，看输出形状查不出来。",
+    "remember": [
+     "**M4 视频段**：F_max=4 个压缩帧（≤8 个输入帧），段不跨文本/图像边界",
+     "**段 id 按压缩帧算**：算错会跨段泄漏，形状检查发现不了，要用扰动实验",
+     "**varlen 收益看规模**：4K 量级段长、真 GPU 上才明显",
+     "**窗口 + 少数全局层**：Qwen2.5-VL 降高分辨率 ViT 开销的做法"
+    ],
+    "key_formula": {
+     "tex": "M_{ij}=\\begin{cases}0 & \\mathrm{seg}(i)=\\mathrm{seg}(j)\\\\ -\\infty & \\text{否则}\\end{cases}",
+     "read": "同段互相看，跨段一律屏蔽"
+    },
+    "core": "视觉编码器的注意力范围是“段”：同一图像或同一视频段内全双向注意力（跨空间、跨帧），段与段之间屏蔽。多段按变长序列拼成一条，用块对角 mask 或 varlen kernel（cu_seqlens）计算，免去 padding，使一个 batch 能混合不同分辨率与帧数。",
+    "keypoints": [
+     "padding 成方阵最朴素，算力浪费在 pad 上；打包 + 块对角 mask 把浪费降到 0。",
+     "FlashAttention varlen 按累计长度切段，等价于块对角 mask 但不实例化 mask。",
+     "M4 每段最多 F_max·(H/14)·(W/14) 个 encoder patch；段内跨帧联合注意实现 cross-frame 交互。",
+     "段 id 必须按压缩帧计算，段边界错会让视频帧跨段泄漏；课里用扰动实验验证段间影响为 0。",
+     "flex_attention / FlashAttention varlen 的收益在 4K 量级段长、真实 GPU 上才明显（minimax-m4/05 R 级）。"
+    ],
+    "timeline": [
+     {
+      "year": "—",
+      "title": "padding 成方阵",
+      "rel": "起点",
+      "problem": "不同大小的图要组 batch。",
+      "change": "统一补零到最大长度。",
+      "effect": "实现最简；算力和显存浪费在 pad 上。",
+      "refs": [],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "NaViT：打包 + attention mask",
+      "rel": "改进",
+      "problem": "padding 浪费、分辨率被迫统一。",
+      "change": "多图拼一条序列，块对角 mask 隔离。",
+      "effect": "原生分辨率训练可行，吞吐提升。",
+      "refs": [
+       "NaViT (Dehghani 2023)"
+      ],
+      "link": "MM.1.3",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "cu_seqlens varlen kernel",
+      "rel": "工程化",
+      "problem": "显式 N×N mask 本身占显存且浪费计算。",
+      "change": "FlashAttention varlen 接口直接按累计长度切段，免显式 mask。",
+      "effect": "打包注意力无额外开销，成为 VLM 训练标配。",
+      "refs": [
+       "FlashAttention-2 (Dao 2023)"
+      ],
+      "link": "SYS.3.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "窗口注意力 ViT",
+      "rel": "扩展",
+      "problem": "高分辨率图像在 ViT 内全局注意力开销按平方涨。",
+      "change": "Qwen2.5-VL ViT 多数层用窗口注意力、少数层全局。",
+      "effect": "高分辨率编码成本大降。",
+      "refs": [
+       "Qwen2.5-VL (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：段内双向 + 视频切段",
+      "rel": "案例",
+      "problem": "视频要跨帧交互，又不能让超长视频注意力无界。",
+      "change": "每图一段；视频按 F_max=4 个压缩帧切段，段不跨文本/图像边界；varlen 打包。",
+      "effect": "段内跨帧交互、段间隔离，batch 可混分辨率与帧数。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "段内双向注意力 mask 与段容量",
+      "tex": "M_{ij}=\\begin{cases}0 & \\mathrm{seg}(i)=\\mathrm{seg}(j)\\\\-\\infty & \\text{否则}\\end{cases},\\qquad N_{\\text{seg}}\\le F_{\\max}\\cdot\\frac{H}{14}\\cdot\\frac{W}{14}",
+      "symbols": [
+       [
+        "seg(i)",
+        "第 i 个 patch 所属段 id（按压缩帧计）"
+       ],
+       [
+        "F_max",
+        "每段最多压缩帧数，M4 为 4"
+       ],
+       [
+        "H,W",
+        "该段帧的统一缩放分辨率"
+       ]
+      ],
+      "explain": "与因果 mask 不同，段内是全双向的；varlen kernel 用 cu_seqlens 表达同样的块对角结构而不实例化 M。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【MM-04】视频按 F_max=4 个压缩帧（≤8 个输入帧）切段，段不跨文本/图像边界；同一 batch 混不同分辨率与帧数。"
+     },
+     {
+      "tag": "坑",
+      "text": "段 id 必须按压缩帧计算，段边界错会让视频帧跨段泄漏；只看输出形状查不出，课里用扰动实验验证段间影响为 0。"
+     },
+     {
+      "tag": "经验",
+      "text": "flex_attention / FlashAttention varlen 的收益在 4K 量级段长、真实 GPU 上才明显（minimax-m4/05 R 级）。"
+     },
+     {
+      "tag": "对照",
+      "text": "padding 成方阵：最朴素，算力浪费在 pad 上。"
+     },
+     {
+      "tag": "对照",
+      "text": "NaViT 打包 + attention mask：多图拼一条序列，mask 隔离。"
+     },
+     {
+      "tag": "对照",
+      "text": "cu_seqlens varlen kernel：FlashAttention varlen 接口直接按累计长度切段，免显式 mask（FlashAttention-2）。"
+     },
+     {
+      "tag": "对照",
+      "text": "窗口注意力 ViT：Qwen2.5-VL ViT 多数层用窗口注意力、少数层全局，降高分辨率开销。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MM-04"
+      ],
+      "sec": "2.2",
+      "what": "每图一段，视频每段 ≤4 个压缩帧；段内跨空间跨帧双向注意，varlen 打包。",
+      "why": "视频需要跨帧交互，段长上限控制注意力成本；varlen 支持动态分辨率混 batch。",
+      "vs": "相对 Qwen2.5-VL 的窗口注意力：M4 用“段”而非空间窗口来限定注意范围。"
+     }
+    ],
+    "open": [
+     "长视频段长上限 F_max 的选择依据未公开。"
+    ],
+    "quiz": [
+     {
+      "q": "M4 一段视频最多含多少个输入帧？为什么不是 4？",
+      "a": "F_max=4 指压缩帧，每个压缩帧由 2 个输入帧合成，所以最多 8 个输入帧。"
+     },
+     {
+      "q": "段 id 按输入帧而不是压缩帧计算，会出什么问题？怎么发现？",
+      "a": "段边界错位，相邻段的帧互相注意（泄漏）；输出形状不变，只能用扰动一段、看另一段输出是否变化来检测。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.3.2",
+      "why": "FlashAttention-2 varlen 接口是打包注意力的 kernel 基础"
+     },
+     {
+      "id": "PO.3.7",
+      "why": "文本 SFT 的 sequence packing 同样需要跨样本注意力隔离"
+     },
+     {
+      "id": "MM.1.3",
+      "why": "动态分辨率是需要变长打包的根源"
+     },
+     {
+      "id": "MM.5.2",
+      "why": "视频段内的帧对压缩与时间位置"
+     },
+     {
+      "id": "SYS.5.5",
+      "why": "变长样本打包后的计算均衡"
+     }
+    ],
+    "m4": [
+     "MM-04"
+    ],
+    "courses": [
+     "minimax-m4/05"
+    ],
+    "papers": [
+     "NaViT (Dehghani 2023)",
+     "FlashAttention-2 (Dao 2023)",
+     "Qwen2.5-VL (Bai 2025)"
+    ],
+    "oss": [
+     "Dao-AILab/flash-attention"
+    ],
+    "kw": [
+     "varlen attention",
+     "sequence packing vision",
+     "block-diagonal attention mask",
+     "段内双向注意力",
+     "cu_seqlens"
+    ],
+    "v1": [
+     "P1.7#4"
+    ]
+   },
+   {
+    "id": "MM.1.5",
+    "name": "离散视觉 token：VQ-VAE / VQGAN / FSQ",
+    "from": [
+     "MM.1.7"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "essence": "用码本把图像 latent 量化成离散 id，让图像能像文字一样被自回归建模。",
+    "story": "要让语言模型“说出”一张图，图就得变成有限词表里的词。**VQ-VAE（2017）**把图压成 latent 网格，每格换成码本里最近码字的编号，像把每块颜色换成色卡号；量化不可导，用**直通估计器**把梯度抄回编码器。\n\n**VQGAN（2021）**加感知损失和判别器，256² 图 16× 下采样得 256 个 token，重建清晰；但大码本会**坍塌**，大部分码字没人用，对策有 EMA、低维归一化查表。RQ-VAE 逐级量化残差；FSQ/LFQ（2023）干脆去掉码本，逐维量化，可扩到 2^18 词表。\n\n它是 Chameleon、Emu3 等统一模型和自回归生图的地基，同一思想在推荐里变成 **Semantic ID**。",
+    "remember": [
+     "**直通估计器**：量化不可导，前向用码字、反向把梯度原样抄给编码器",
+     "**VQGAN 数字**：256² 图 16× 下采样得 256 个 token，码本 1024–16384",
+     "**码本坍塌**：大码本利用率低，用 EMA、低维归一化查表或 FSQ 免码本",
+     "**离散的上限**：重建保真低于连续 latent，理解任务常掉点"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=\\|x-\\hat x\\|^2+\\|\\mathrm{sg}[z_e]-e\\|^2+\\beta\\|z_e-\\mathrm{sg}[e]\\|^2",
+     "read": "重建 + 拉码字靠近编码 + 让编码别乱跑"
+    },
+    "core": "离散视觉 tokenizer 把图像编码为 latent 网格，每个位置量化到码本中的最近码字（或逐维标量量化），存其整数 id；解码器从码字重建图像。离散化后图像可与文本共享 next-token 交叉熵与采样，是统一多模态模型与自回归图像生成的基础；代价是量化误差限制重建与理解精度。",
+    "keypoints": [
+     "VQ-VAE：最近邻量化 + 直通估计器，损失含 codebook loss + commitment loss（β≈0.25）。",
+     "VQGAN 加感知损失（LPIPS）与 patch 判别器，16× 下采样 256² 图得 256 个 token，码本 1024–16384。",
+     "码本坍塌是大码本的主要问题：EMA 更新、低维 + L2 归一化查表（ViT-VQGAN）显著提高利用率。",
+     "RQ-VAE 残差量化多层码本，同 token 数更高保真；推荐系统用同一思想构造 Semantic ID。",
+     "FSQ / LFQ 逐维标量量化，无坍塌，可扩到 2^18 大词表（MAGVIT-v2）。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "VQ-VAE",
+      "rel": "起点",
+      "problem": "VAE 的连续 latent 无法直接被自回归先验离散建模。",
+      "change": "编码器输出最近邻量化到 K 个码字，直通估计器回传梯度，加 codebook + commitment 损失。",
+      "effect": "得到离散图像 token，可用 PixelCNN 等自回归先验生成；重建偏模糊。",
+      "refs": [
+       "VQ-VAE (van den Oord 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "VQGAN：对抗 + 感知损失",
+      "rel": "改进",
+      "problem": "VQ-VAE 重建模糊，高压缩率下细节丢失。",
+      "change": "加 patch 判别器与 LPIPS 感知损失；Transformer 在码本 id 上自回归。",
+      "effect": "16× 下采样仍清晰，成为图像 tokenizer 标准。",
+      "refs": [
+       "VQGAN: Taming Transformers (Esser 2021)"
+      ],
+      "link": "MM.8.9",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "ViT-VQGAN 因子化码本",
+      "rel": "改进",
+      "problem": "码本坍塌，利用率低。",
+      "change": "在低维空间查表 + L2 归一化。",
+      "effect": "码本利用率显著提升。",
+      "refs": [
+       "ViT-VQGAN (Yu 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "RQ-VAE 残差量化",
+      "rel": "扩展",
+      "problem": "单级码本保真有限。",
+      "change": "多级码本逐级量化残差。",
+      "effect": "同 token 数更高保真；被推荐系统借用为 Semantic ID。",
+      "refs": [
+       "RQ-VAE (Lee 2022)"
+      ],
+      "link": "REC.3.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "FSQ / LFQ 免码本量化",
+      "rel": "替代",
+      "problem": "码本学习不稳、难扩大。",
+      "change": "逐维标量量化到少量取值（FSQ）或二值（LFQ），隐式码本。",
+      "effect": "无坍塌、可扩到 2^18 大词表；MAGVIT-v2 用于视频生成。",
+      "refs": [
+       "FSQ (Mentzer 2023)",
+       "MAGVIT-v2 (Yu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "VQ-VAE 损失",
+      "tex": "\\mathcal{L}=\\log p(x\\mid z_q)+\\|\\mathrm{sg}[z_e(x)]-e\\|_2^2+\\beta\\|z_e(x)-\\mathrm{sg}[e]\\|_2^2",
+      "symbols": [
+       [
+        "z_e",
+        "编码器输出"
+       ],
+       [
+        "e",
+        "最近码字，z_q=e"
+       ],
+       [
+        "sg",
+        "stop-gradient"
+       ],
+       [
+        "β",
+        "commitment 权重，约 0.25"
+       ]
+      ],
+      "explain": "第一项重建（对数似然，实践常用 L2）；第二项只更新码本，把码字拉向编码；第三项只更新编码器，防止编码输出漂离码本。量化 argmin 不可导，用直通估计把 ∂L/∂z_q 直接当作 ∂L/∂z_e。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "VQ-VAE：编码器输出最近邻量化到 K 个码字，直通估计器回传梯度，损失含 codebook loss + commitment loss（β≈0.25）。"
+     },
+     {
+      "tag": "数字",
+      "text": "VQGAN 加感知损失与 patch 判别器，16× 下采样 256² 图得 16×16=256 个 token，码本 1024–16384。"
+     },
+     {
+      "tag": "坑",
+      "text": "码本坍塌：大码本利用率低，常见对策是 EMA 更新、低维 + L2 归一化查表（ViT-VQGAN 码本利用率显著提升）。"
+     },
+     {
+      "tag": "对照",
+      "text": "RQ-VAE 残差量化多层码本，同 token 数更高保真；同一思想被推荐系统用于 Semantic ID（见 REC.3.1）。"
+     },
+     {
+      "tag": "对照",
+      "text": "FSQ / LFQ 免码本量化：逐维标量量化到少量取值，无坍塌、可扩到 2^18 大词表（FSQ、MAGVIT-v2 LFQ）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "离散 token 重建上限低于连续 latent，理解任务常掉点。"
+    ],
+    "quiz": [
+     {
+      "q": "VQ 的 argmin 不可导，梯度怎么回到编码器？",
+      "a": "直通估计：前向用量化后的 z_q，反向把对 z_q 的梯度原样当作对 z_e 的梯度。"
+     },
+     {
+      "q": "为什么 FSQ 没有码本坍塌问题？",
+      "a": "它不学习显式码本，每维固定量化到几个等距取值，所有组合构成隐式码本，不存在“学不到”的码字。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.6",
+      "why": "离散与连续视觉表示在理解/生成上的取舍"
+     },
+     {
+      "id": "MM.3.8",
+      "why": "Chameleon / Emu3 用离散视觉 token 统一理解与生成"
+     },
+     {
+      "id": "MM.8.9",
+      "why": "自回归与掩码式图像生成建立在离散 tokenizer 上"
+     },
+     {
+      "id": "REC.3.1",
+      "why": "RQ-VAE 残差量化被用作推荐的 Semantic ID"
+     },
+     {
+      "id": "MM.9.2",
+      "why": "音频侧同样用 RVQ 码本做离散 token"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "VQ-VAE (van den Oord 2017)",
+     "VQGAN (Esser 2021)",
+     "ViT-VQGAN (Yu 2022)",
+     "RQ-VAE (Lee 2022)",
+     "FSQ (Mentzer 2023)",
+     "MAGVIT-v2 (Yu 2023)"
+    ],
+    "oss": [
+     "CompVis/taming-transformers"
+    ],
+    "kw": [
+     "VQ-VAE",
+     "VQGAN",
+     "codebook collapse",
+     "FSQ",
+     "LFQ",
+     "image tokenizer",
+     "视觉码本",
+     "residual quantization"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.1.6",
+    "name": "离散 vs 连续视觉表示的取舍",
+    "from": [
+     "MM.1.8"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "essence": "理解用连续特征；统一生成在离散 token 与连续+扩散头间取舍。",
+    "story": "图像进模型有两种“货币”：**连续特征**（ViT/SigLIP 的浮点向量）保真高，做理解的 VLM 几乎都用它；**离散 token**（码本 id）能和文本共用交叉熵与采样，生成方便，但量化误差卡住理解精度。\n\n统一模型因此分路：Chameleon、Emu3（2024）**全离散**、一个损失；Janus（2024）发现理解和生成要的表示冲突，**理解用 SigLIP、生成用 VQ**，共享一个 Transformer；MAR、Transfusion（2024）证明**自回归不必离散**，连续 token 接扩散损失头即可。TokenFlow、UniTok 正尝试一个 tokenizer 兼顾语义与像素。\n\n现状：理解选连续特征（M4 也是连续视觉 embedding 与文本交错），生成两条路都在前沿。",
+    "remember": [
+     "**理解看连续**：主流 VLM（含 M4）都把连续 ViT 特征投影进 LLM",
+     "**理解与生成冲突**：Janus 用两套编码器解耦，是这一冲突的直接证据",
+     "**自回归不必离散**：MAR/Transfusion 在连续 token 上接扩散损失头",
+     "**未定论**：单一表示同时最优于理解与生成尚无证据"
+    ],
+    "key_formula": null,
+    "core": "视觉表示有连续（ViT/SigLIP 特征）与离散（VQ/FSQ token）两类。理解任务主流用连续特征经投影接 LLM；统一理解生成模型则在全离散 token（同一 next-token 损失）、理解/生成双编码器、连续 latent + 扩散头三条路线间权衡，近年尝试语义 + 像素统一 tokenizer。",
+    "keypoints": [
+     "连续特征（SigLIP/ViT）保真高、适合理解；离散 token 让图像生成与文本共用交叉熵与采样，但重建损失限制理解精度。",
+     "Janus 观察到理解与生成要求的表示冲突，用两套编码器（SigLIP 理解、VQ 生成）解耦。",
+     "MAR / Transfusion 证明自回归不必离散：连续 token 上接扩散损失头即可。",
+     "语义 + 像素统一 tokenizer（TokenFlow、UniTok）试图让一套 token 兼顾两者。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "全离散统一：Chameleon / Emu3",
+      "rel": "起点",
+      "problem": "想用一个模型、一个损失做图文理解与生成。",
+      "change": "图文全部离散 token 化，早融合 next-token 训练。",
+      "effect": "架构最统一；理解精度受量化误差限制。",
+      "refs": [
+       "Chameleon (Meta 2024)",
+       "Emu3 (BAAI 2024)"
+      ],
+      "link": "MM.3.8",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Janus：理解生成双编码器",
+      "rel": "改进",
+      "problem": "同一视觉编码器难同时满足语义理解和像素生成。",
+      "change": "理解用 SigLIP、生成用 VQ tokenizer，共享自回归 Transformer。",
+      "effect": "两边都提升，坐实了表示冲突。",
+      "refs": [
+       "Janus (Wu 2024)"
+      ],
+      "link": "MM.3.8",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "连续 token + 扩散头",
+      "rel": "替代",
+      "problem": "离散化引入量化误差。",
+      "change": "MAR 在连续 token 上用小扩散头建模每个 token 分布；Transfusion 文本 next-token、图像扩散损失共用一个 Transformer。",
+      "effect": "自回归生成去掉量化误差，质量提升。",
+      "refs": [
+       "MAR (Li 2024)",
+       "Transfusion (Zhou 2024)"
+      ],
+      "link": "MM.8.9",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "语义 + 像素统一 tokenizer",
+      "rel": "扩展",
+      "problem": "双编码器增加复杂度。",
+      "change": "同一 tokenizer 同时做语义对齐与像素重建。",
+      "effect": "初步兼顾两者，仍在验证中。",
+      "refs": [
+       "TokenFlow (2024)",
+       "UniTok (2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "连续特征（SigLIP/ViT）保真高、适合理解；离散 token 让图像生成与文本共用交叉熵与采样，但重建损失限制理解精度。"
+     },
+     {
+      "tag": "对照",
+      "text": "Janus 观察到理解与生成要求的表示冲突，用两套编码器（SigLIP 理解、VQ 生成）解耦。"
+     },
+     {
+      "tag": "对照",
+      "text": "MAR/Transfusion 证明自回归不必离散：连续 token 上接扩散损失头即可。"
+     },
+     {
+      "tag": "对照",
+      "text": "全离散统一：Chameleon/Emu3 全部 token 化，一个交叉熵。"
+     },
+     {
+      "tag": "对照",
+      "text": "语义+像素统一 tokenizer：同一 tokenizer 兼顾语义对齐与重建（UniTok 2025、TokenFlow 2024）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 属理解侧路线：连续视觉 embedding 与文本 embedding 交错进同一序列（M4 报告 2.2）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MM-01"
+      ],
+      "sec": "2.2",
+      "what": "连续视觉 embedding 经 merger 投影后与文本交错，不做图像生成。",
+      "why": "目标是理解与 Agent 能力，连续特征保真最高。",
+      "vs": "与 Chameleon/Emu3 的全离散路线相反。"
+     }
+    ],
+    "open": [
+     "是否存在同时最优于理解与生成的单一视觉表示仍无定论。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么做理解的 VLM 几乎都不用 VQ token？",
+      "a": "量化误差丢失细节（小字、纹理），重建上限低于连续特征，理解精度掉点。"
+     },
+     {
+      "q": "Transfusion 如何在一个模型里同时用两种损失？",
+      "a": "文本 token 用 next-token 交叉熵，图像 latent patch 用扩散损失，图像内部双向注意、跨模态因果。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.5",
+      "why": "离散 tokenizer 的机制与码本问题"
+     },
+     {
+      "id": "MM.3.8",
+      "why": "统一理解与生成模型的四条架构路线"
+     },
+     {
+      "id": "MM.8.9",
+      "why": "自回归图像生成中离散与连续 token 的对比"
+     },
+     {
+      "id": "MM.3.6",
+      "why": "M4 原生多模态采用连续视觉 embedding"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/00"
+    ],
+    "papers": [
+     "Janus (Wu 2024)",
+     "MAR (Li 2024)",
+     "Transfusion (Zhou 2024)",
+     "Chameleon (Meta 2024)",
+     "Emu3 (BAAI 2024)",
+     "TokenFlow (2024)",
+     "UniTok (2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "discrete vs continuous visual tokens",
+     "unified tokenizer",
+     "semantic tokenizer",
+     "离散连续视觉表示"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

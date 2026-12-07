@@ -1,0 +1,1960 @@
+[
+ {
+  "id": "PO.7",
+  "name": "知识蒸馏与多教师蒸馏",
+  "en": "Knowledge Distillation & Multi-Teacher Distillation",
+  "summary": "让学生模型学教师模型：从白盒 logit 蒸馏、序列级 / 黑盒蒸馏、推理长 CoT 蒸馏，到散度方向的选择、学生自采样的 on-policy 蒸馏（OPD）、自蒸馏与超越教师的外推，再到 M4 用多个领域专家同时当教师的 MOPD（配方、路由配比、Muon 稳定性、分阶段视界与自适应工作流）。专家怎么训归 RL.8.7，零训练的权重合并归 PO.8。",
+  "lineage": "Hinton KD (2015) → Sequence-level KD (2016) → MiniLLM 反向 KL (2023) → GKD on-policy (2024) → R1 推理蒸馏 (2025) → On-Policy Distillation (Thinking Machines 2025) → MOPD 多专家路由蒸馏 (M4 / Xiaomi 2026) → SDPO/SDFT 自蒸馏、G-OPD/ExOPD (2026)",
+  "tax": [
+   "distill"
+  ],
+  "points": [
+   {
+    "id": "PO.7.1",
+    "name": "白盒 logit 蒸馏与温度",
+    "from": [
+     "PO.7.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "学生在每个位置匹配教师的软化概率分布，学到标签里没有的暗知识。",
+    "story": "真实标签只告诉学生“答案是猫”，教师的输出分布却还说“有点像老虎、完全不像汽车”——这就是 Hinton 2015 所说的**暗知识**。白盒蒸馏让学生在每个位置去匹配教师的整个概率分布，信号比一个 one-hot 标签丰富得多。\n\n关键旋钮是**温度 T**：把 logits 除以 T 再做 softmax，T 越大分布越平，教师的“犹豫”被放大出来；由于软标签的梯度随 T 缩小，损失要**乘以 T²** 补偿，再和真实标签的交叉熵按 α 混合。白盒的前提很苛刻：**同词表、同架构家族**，教师还要一起加载进显存。学生得先有合格底座，没预训练就直接小学习率蒸馏很难收敛；跨词表则要改用最优传输对齐（ULD）或特征蒸馏。DistilBERT、MiniLM 把它用在预训练阶段和中间层。",
+    "remember": [
+     "**暗知识**：教师分布里“像谁、不像谁”的信息",
+     "**乘 T²**：补偿高温下软标签梯度变小",
+     "**白盒前提**：同词表、同架构家族，教师同时在显存",
+     "**先有底座再蒸馏**：未预训练的学生直接蒸馏难收敛"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=\\alpha T^2\\,\\mathrm{KL}(p_T^{\\tau}\\Vert p_S^{\\tau})+(1-\\alpha)\\,\\mathrm{CE}(y,p_S)",
+     "read": "学老师的软分布，也学真标签"
+    },
+    "core": "学生在每个位置匹配教师的软化概率分布（温度 T），结合真实标签交叉熵：L = α·T²·KL(p_T‖p_S) + (1−α)·CE；需同词表同架构家族，跨词表要对齐或改用特征蒸馏。",
+    "keypoints": [
+     "温度 T 放大教师的“犹豫”（暗知识），T² 补偿软标签梯度缩小；MiniMind 课手算并扫 α、T。",
+     "白盒需同词表、同架构家族，教师同时加载进显存；每个 token 都有完整分布监督。",
+     "学生未预训练 / SFT 就直接小 LR 白盒蒸馏很难收敛。",
+     "跨词表：ULD 用最优传输对齐，或改用特征蒸馏。"
+    ],
+    "timeline": [
+     {
+      "year": "2015",
+      "title": "Hinton 知识蒸馏",
+      "rel": "起点",
+      "problem": "大模型 / 集成模型部署成本高。",
+      "change": "学生用高温 softmax 匹配教师软标签，乘 T² 并与硬标签混合。",
+      "effect": "小模型逼近大模型，提出“暗知识”。",
+      "refs": [
+       "Distilling the Knowledge in a Neural Network (Hinton 2015)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2014",
+      "title": "中间特征蒸馏 FitNets",
+      "rel": "扩展",
+      "problem": "只匹配输出信息有限，深窄学生难训。",
+      "change": "让学生中间层回归教师中间层（hint）。",
+      "effect": "特征蒸馏一支的起点。",
+      "refs": [
+       "FitNets (Romero 2014)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "预训练阶段蒸馏 DistilBERT",
+      "rel": "工程化",
+      "problem": "下游逐个蒸馏成本高。",
+      "change": "在预训练阶段结合软标签、MLM 与余弦嵌入损失蒸馏。",
+      "effect": "模型小 40%、快 60%，保留约 97% 能力。",
+      "refs": [
+       "DistilBERT (Sanh 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "MiniLM：注意力蒸馏",
+      "rel": "改进",
+      "problem": "层数不同的师生难以逐层对齐。",
+      "change": "只蒸馏最后一层的自注意力分布与 value 关系。",
+      "effect": "不要求层数对应，学生结构更灵活。",
+      "refs": [
+       "MiniLM (Wang 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "跨词表蒸馏 ULD",
+      "rel": "扩展",
+      "problem": "师生词表不同时 logit 无法逐位对应。",
+      "change": "用最优传输距离比较排序后的概率分布。",
+      "effect": "不同家族模型之间也能 logit 蒸馏。",
+      "refs": [
+       "Universal Logit Distillation (Boizard 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "带温度的蒸馏损失",
+      "tex": "p^{\\tau}_i=\\frac{\\exp(z_i/T)}{\\sum_j\\exp(z_j/T)},\\qquad \\mathcal{L}=\\alpha\\,T^2\\,\\mathrm{KL}\\big(p_T^{\\tau}\\,\\Vert\\,p_S^{\\tau}\\big)+(1-\\alpha)\\,\\mathrm{CE}\\big(y,\\,p_S^{1}\\big)",
+      "symbols": [
+       [
+        "z",
+        "logits"
+       ],
+       [
+        "T",
+        "温度，T>1 软化分布"
+       ],
+       [
+        "α",
+        "软 / 硬损失权重"
+       ]
+      ],
+      "explain": "对 logits 的梯度约为 (p_S^τ − p_T^τ)/T，量级随 1/T（高温下近似 1/T²）缩小，所以乘 T² 让软损失在不同温度下保持可比的量级。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "温度 T 放大教师的“犹豫”（暗知识），T² 补偿软标签梯度缩小；MiniMind 课手算白盒蒸馏损失并扫 α、T。"
+     },
+     {
+      "tag": "机制",
+      "text": "白盒需同词表、同架构家族，且教师同时加载进显存；每个 token 都有完整分布监督。"
+     },
+     {
+      "tag": "坑",
+      "text": "学生未预训练/SFT 就直接小 LR 白盒蒸馏很难收敛；先有合格底座再蒸馏。"
+     },
+     {
+      "tag": "对照",
+      "text": "跨词表需改用离线对齐或特征蒸馏（ULD 用最优传输对齐不同词表）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMind 课程 09",
+      "m4": [],
+      "sec": "",
+      "what": "手算白盒蒸馏损失，扫描 α 与 T。",
+      "why": "看清温度如何改变监督信号的“软硬”。",
+      "vs": "黑盒蒸馏（同课）只用教师文本。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么蒸馏损失要乘 T²？",
+      "a": "软标签梯度随温度升高而缩小（约 1/T²），乘 T² 使不同温度下软损失的梯度量级可比。"
+     },
+     {
+      "q": "教师是 Qwen、学生是 Llama，能直接做白盒 logit 蒸馏吗？",
+      "a": "不能直接做，词表不同 logit 无法逐位对应；需 ULD 这类跨词表对齐，或改用黑盒 / 特征蒸馏。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.7.2",
+      "why": "不需要 logits 的序列级 / 黑盒蒸馏"
+     },
+     {
+      "id": "PO.7.4",
+      "why": "匹配分布时选正向还是反向 KL"
+     },
+     {
+      "id": "INF.3.3",
+      "why": "压缩后用蒸馏恢复能力"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/09"
+    ],
+    "papers": [
+     "Distilling the Knowledge in a Neural Network (Hinton 2015)",
+     "DistilBERT (Sanh 2019)",
+     "MiniLM (Wang 2020)",
+     "FitNets (Romero 2014)",
+     "Universal Logit Distillation (Boizard 2024)"
+    ],
+    "oss": [
+     "jingyaogong/minimind"
+    ],
+    "kw": [
+     "knowledge distillation temperature",
+     "logit distillation",
+     "soft labels",
+     "白盒蒸馏",
+     "dark knowledge"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.7.2",
+    "name": "序列级 / 黑盒蒸馏",
+    "from": [
+     "PO.7.2"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "教师生成完整回答，学生在上面做 SFT；只需教师文本，可用闭源 API。",
+    "story": "白盒蒸馏要拿到教师的完整概率分布，闭源 API 根本给不了。**序列级蒸馏**换个思路：让教师直接**写出完整回答**，学生在这些回答上做普通 SFT。Kim & Rush 2016 用教师束搜索的输出替代原标签训翻译学生，相当于让学生学教师分布里**最可能的那个答案**。今天说的“黑盒蒸馏”本质上就是这个——**对老师的回答做 SFT**，跨模型家族、闭源 API 都能用。\n\n两个改进让它更有效。一是**不只蒸馏答案，也蒸馏理由**：Distilling step-by-step 让小模型同时学答案和教师写的推理过程，用更少数据超过大模型 few-shot。二是**加过滤**：教师也会答错，用拒绝采样只留正确样本。最大的风险是教师和学生分布差太远，硬灌掉点——见 CADFT 与同源 RFT。",
+    "remember": [
+     "**黑盒蒸馏 = 对教师回答做 SFT**：闭源 API 也能用",
+     "**学众数**：序列级 KD 近似匹配教师分布的最可能输出",
+     "**连理由一起学**：step-by-step 小模型可超大模型 few-shot",
+     "**先过滤再学**：教师答错的样本要拒绝采样剔除"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\log p_S(\\hat y\\mid x),\\;\\hat y=\\arg\\max_y p_T(y\\mid x)",
+     "read": "学生直接模仿老师写出的那一份答案"
+    },
+    "core": "教师生成完整回答，学生在其上做 SFT；只需教师文本（可跨模型家族、闭源 API），配合拒绝采样剔除教师答错样本，并可同时蒸馏答案与理由。",
+    "keypoints": [
+     "序列级 KD（Kim & Rush 2016）：用教师束搜索输出替代原标签训练学生，近似匹配序列分布众数。",
+     "黑盒蒸馏本质就是对老师的回答做 SFT（MiniMind 09）。",
+     "Distilling step-by-step：同时蒸馏答案与理由，更少数据让小模型超过大模型 few-shot。",
+     "异构教师风险见 PO.3.3。"
+    ],
+    "timeline": [
+     {
+      "year": "2016",
+      "title": "序列级知识蒸馏",
+      "rel": "起点",
+      "problem": "逐 token 蒸馏无法捕捉序列级分布。",
+      "change": "用教师束搜索输出作为学生训练目标。",
+      "effect": "翻译学生大幅提升，甚至可去掉学生端束搜索。",
+      "refs": [
+       "Sequence-Level Knowledge Distillation (Kim & Rush 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "加过滤：只学对的",
+      "rel": "改进",
+      "problem": "教师输出含错误推理。",
+      "change": "只保留答对的推理（STaR / 拒绝采样）。",
+      "effect": "蒸馏数据质量提升。",
+      "refs": [
+       "STaR (Zelikman 2022)"
+      ],
+      "link": "PO.3.4",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "答案 → 理由",
+      "rel": "改进",
+      "problem": "只学答案的小模型推理弱、数据需求大。",
+      "change": "多任务同时预测答案与教师写的理由。",
+      "effect": "770M T5 用更少数据超过 540B PaLM few-shot。",
+      "refs": [
+       "Distilling Step-by-Step (Hsieh 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "序列级 KD（Kim & Rush 2016）：用教师束搜索输出替代原标签训练学生，近似匹配序列分布众数。"
+     },
+     {
+      "tag": "机制",
+      "text": "黑盒蒸馏本质就是对老师的回答做 SFT（MiniMind 09）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Distilling step-by-step：同时蒸馏答案与理由（rationale），用更少数据让小模型超过大模型 few-shot。"
+     },
+     {
+      "tag": "坑",
+      "text": "异构教师风险见 PO.3.3（CADFT/同源 RFT）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMind 课程 09",
+      "m4": [],
+      "sec": "",
+      "what": "用强模型生成回答，对小模型做 SFT 完成黑盒蒸馏。",
+      "why": "不需要教师 logits，任何 API 都可当教师。",
+      "vs": "白盒蒸馏每个位置都有完整分布监督，信息更多。"
+     }
+    ],
+    "open": [
+     "黑盒蒸馏只看到教师采样出的一条路径，丢失分布信息；与 on-policy 方法的差距如何量化"
+    ],
+    "quiz": [
+     {
+      "q": "为什么说黑盒蒸馏学到的是教师分布的“众数”？",
+      "a": "学生只在教师采样 / 束搜索出的单一回答上做最大似然，近似逼近教师最可能的输出，而非整个分布。"
+     },
+     {
+      "q": "Distilling step-by-step 比只蒸馏答案好在哪？",
+      "a": "理由提供了中间推理监督，小模型学到解题过程，数据效率更高。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.7.1",
+      "why": "白盒 logit 蒸馏的对照"
+     },
+     {
+      "id": "PO.7.3",
+      "why": "推理长 CoT 的序列级蒸馏"
+     },
+     {
+      "id": "PO.3.3",
+      "why": "异构教师数据的兼容性问题"
+     },
+     {
+      "id": "D.6.4",
+      "why": "蒸馏与拒绝采样合成推理数据"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/09"
+    ],
+    "papers": [
+     "Sequence-Level Knowledge Distillation (Kim & Rush 2016)",
+     "Distilling Step-by-Step (Hsieh 2023)",
+     "STaR (Zelikman 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "sequence-level knowledge distillation",
+     "black-box distillation",
+     "黑盒蒸馏",
+     "rationale distillation",
+     "teacher generated data"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.7.3",
+    "name": "推理蒸馏：长思维链下放小模型",
+    "from": [
+     "PO.7.3"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "用强推理模型的长思维链 SFT 小模型，常比直接在小模型上做 RL 更高效。",
+    "story": "让小模型自己通过 RL 学会长思考，又贵又不稳；更划算的办法是**直接抄大模型的思考过程**。DeepSeek-R1（2025）用约 **80 万条**样本（约 60 万推理 + 20 万非推理）SFT 出 Qwen / Llama 1.5B–70B 一整个系列，蒸馏版 32B 比在同底座上直接做大规模 RL **效果更好**——小模型自己探索的上限，不如直接学强模型找到的路径。\n\n数量也未必要多：s1 只用 **1000 条**精选推理轨迹，加上 budget forcing（想停时强行追加 “Wait” 延长思考）；LIMO 用 **817 条**就获得很强的数学推理。代价也很明确：长 CoT 蒸馏会把**过度思考**一起学来，需要后续做长度压缩；异构长 CoT 硬灌小模型的掉点问题见 PO.3.3。",
+    "remember": [
+     "**R1-Distill**：约 80 万条（60 万推理 + 20 万非推理）",
+     "**蒸馏胜过小模型直接 RL**：同底座 32B 蒸馏版更强",
+     "**少而精也行**：s1 用 1000 条、LIMO 用 817 条",
+     "**副作用**：过度思考一起学来，需后续长度压缩"
+    ],
+    "key_formula": null,
+    "core": "用强推理模型的长 CoT 轨迹 SFT 小模型，往往比在小模型上直接做 RL 更高效；数据可以是大规模（R1 约 80 万）也可以是极少量精选（s1 1000、LIMO 817），代价是继承过度思考。",
+    "keypoints": [
+     "DeepSeek-R1：约 80 万条（约 60 万推理 + 20 万非推理）SFT 蒸馏出 Qwen/Llama 1.5B–70B；蒸馏版 32B 优于同底座直接大规模 RL。",
+     "s1：1000 条精选推理轨迹 + budget forcing（追加 Wait 延长思考）。",
+     "LIMO：817 条样本即获强数学推理。",
+     "OpenThoughts 系统消融问题来源、教师选择、每题多答。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "R1-Distill 大规模蒸馏",
+      "rel": "起点",
+      "problem": "小模型直接 RL 学长思考成本高、上限低。",
+      "change": "用 R1 生成约 80 万条样本 SFT 多个尺寸的开源底座。",
+      "effect": "蒸馏版小模型推理显著提升，32B 优于同底座 RL。",
+      "refs": [
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "RL.6.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "极少量精选 s1 / LIMO",
+      "rel": "反思",
+      "problem": "推理蒸馏是否需要海量数据？",
+      "change": "s1：1000 条 + budget forcing；LIMO：817 条精选。",
+      "effect": "少量高质量轨迹即可激发底座已有的推理能力。",
+      "refs": [
+       "s1: Simple Test-Time Scaling (Muennighoff 2025)",
+       "LIMO (Ye 2025)"
+      ],
+      "link": "PO.2.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "数据配方系统化 OpenThoughts",
+      "rel": "工程化",
+      "problem": "推理蒸馏数据管线各环节贡献不清。",
+      "change": "大规模消融题源、教师、每题多答、过滤策略。",
+      "effect": "给出开源可复现的推理蒸馏数据配方。",
+      "refs": [
+       "OpenThoughts (Guha 2025)"
+      ],
+      "link": "D.6.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DeepSeek-R1 用约 80 万条样本（约 60 万推理 + 20 万非推理）SFT 蒸馏出 Qwen/Llama 1.5B–70B 系列；蒸馏版 32B 优于在同底座上直接大规模 RL。"
+     },
+     {
+      "tag": "数字",
+      "text": "s1：1000 条精选推理轨迹 + budget forcing（追加 Wait 延长思考）；LIMO：817 条样本即获强数学推理。"
+     },
+     {
+      "tag": "机制",
+      "text": "OpenThoughts 系统消融推理蒸馏数据管线（问题来源、教师选择、每题多答）。"
+     },
+     {
+      "tag": "坑",
+      "text": "异构长 CoT 硬灌小模型的掉点问题见 PO.3.3。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-R1-Distill (2025)",
+      "m4": [],
+      "sec": "",
+      "what": "R1 生成的推理与非推理数据 SFT Qwen2.5 / Llama 系列 1.5B–70B。",
+      "why": "把大模型 RL 得到的推理能力低成本下放。",
+      "vs": "与 R1-Zero 式“小模型直接 RL”相比，同等算力下更强。"
+     }
+    ],
+    "open": [
+     "长 CoT 蒸馏造成过度思考，需要后续长度压缩（RL.6.8）"
+    ],
+    "quiz": [
+     {
+      "q": "为什么在 32B 底座上直接做大规模 RL，不如蒸馏 R1 的轨迹？",
+      "a": "小模型自己探索难以发现强模型找到的推理路径；蒸馏直接给出高质量路径，学习效率更高。"
+     },
+     {
+      "q": "s1 的 budget forcing 做了什么？",
+      "a": "模型想结束思考时强行追加 “Wait”，让它继续推理，从而在测试时扩展思考长度。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.6.1",
+      "why": "o1/R1 范式：RL 习得长思维链"
+     },
+     {
+      "id": "RL.6.8",
+      "why": "过度思考与长度压缩"
+     },
+     {
+      "id": "PO.3.3",
+      "why": "异构长 CoT 的兼容性处理"
+     },
+     {
+      "id": "PO.7.5",
+      "why": "离线蒸馏之后用 OPD 进一步提升"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/07"
+    ],
+    "papers": [
+     "DeepSeek-R1 (2025)",
+     "s1: Simple Test-Time Scaling (Muennighoff 2025)",
+     "s1 (Muennighoff 2025)",
+     "LIMO (Ye 2025)",
+     "OpenThoughts (Guha 2025)"
+    ],
+    "oss": [
+     "simplescaling/s1",
+     "open-thoughts/open-thoughts",
+     "huggingface/open-r1"
+    ],
+    "kw": [
+     "reasoning distillation",
+     "long CoT distillation",
+     "R1-distill",
+     "推理蒸馏",
+     "s1 budget forcing",
+     "LIMO"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.7.4",
+    "name": "散度方向：正向 KL vs 反向 KL vs 截断反向 KL",
+    "from": [
+     "PO.7.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "正向 KL 让学生覆盖教师所有模式，反向 KL 让学生只抓主峰。",
+    "story": "蒸馏要最小化师生分布的差距，但“差距”有两个方向，结果截然不同。**正向 KL**(p_T‖q_S) 惩罚“教师有、学生没有”，学生被迫**摊薄概率去覆盖教师的每一个模式**；小学生容量不够时，就会把概率撒在模式之间的空白处，生成四不像。**反向 KL**(q_S‖p_T) 惩罚“学生有、教师没有”，学生可以**只抓住教师的主峰**、放弃次要模式——对“小学生学大教师做生成”更合适，MiniLLM（2023）用策略梯度优化它。\n\n工程上，反向 KL 每个位置要教师整行 logits（词表大小个数），可以只用**采样 token 的 log 概率差**来估计，省通信。生产 OPD 必配三件套：**Top-K 支撑 + 截断反向 KL + 特殊 token 掩码**，防止在教师几乎不给概率的长尾上爆出巨大梯度。",
+    "remember": [
+     "**正向 KL 覆盖均值**：小学生摊薄概率，生成四不像",
+     "**反向 KL 寻模**：只抓教师主峰，适合小学生做生成",
+     "**采样 token 估计**：log π_T(y_t) − log π_S(y_t) 省通信",
+     "**生产三件套**：Top-K 支撑 + 截断反向 KL + 特殊 token 掩码"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{KL}(q_S\\Vert p_T)=\\mathbb{E}_{y\\sim q_S}\\big[\\log q_S(y)-\\log p_T(y)\\big]",
+     "read": "在学生自己会说的话上，向老师看齐"
+    },
+    "core": "正向 KL(p‖q) 覆盖均值、迫使学生摊薄概率覆盖教师所有模式；反向 KL(q‖p) 寻模，允许学生只覆盖教师主峰，更适合小学生学大教师的生成任务；生产中用截断反向 KL + Top-K 支撑 + 特殊 token 掩码。",
+    "keypoints": [
+     "课程 07 第一步：散度非线性决定蒸馏生死，对比 Forward / Reverse / Truncated Reverse-KL。",
+     "反向 KL 需教师整行 logits；采样 token 估计 log π_T(y_t) − log π_S(y_t) 可省通信。",
+     "生产 OPD 必配 Top-K Support + Truncated Reverse-KL + Special-Token Masking。",
+     "GKD 广义 JSD 与 DistiLLM skew KL 在两者之间插值。"
+    ],
+    "timeline": [
+     {
+      "year": "2015",
+      "title": "正向 KL 蒸馏",
+      "rel": "起点",
+      "problem": "如何让学生匹配教师分布？",
+      "change": "最小化 KL(p_T‖p_S)（等价于软标签交叉熵）。",
+      "effect": "分类任务效果好，生成任务上小学生易“覆盖均值”。",
+      "refs": [
+       "Distilling the Knowledge in a Neural Network (Hinton 2015)"
+      ],
+      "link": "PO.7.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "正向 → 反向 KL：MiniLLM",
+      "rel": "替代",
+      "problem": "正向 KL 让小学生在教师低概率区域放质量，生成质量差。",
+      "change": "以反向 KL 为目标，用策略梯度在学生采样上优化。",
+      "effect": "生成更精确、更少胡编，长文本更好。",
+      "refs": [
+       "MiniLLM (Gu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "插值散度：GKD / DistiLLM",
+      "rel": "改进",
+      "problem": "纯正向或纯反向各有短板。",
+      "change": "GKD 用广义 JSD(β) 插值；DistiLLM 用 skew KL 并自适应 off-policy。",
+      "effect": "可按任务选择覆盖与寻模之间的折中。",
+      "refs": [
+       "GKD (Agarwal 2024)",
+       "DistiLLM (Ko 2024)"
+      ],
+      "link": "PO.7.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "截断反向 KL / Top-K 支撑",
+      "rel": "工程化",
+      "problem": "教师长尾极低概率处 log 比值爆炸，训练翻车。",
+      "change": "只在教师 Top-K 支撑集上计算，并屏蔽特殊 token。",
+      "effect": "OPD 生产稳定性显著提升。",
+      "refs": [
+       "课程 efficient-post-training/07"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "两个方向的 KL",
+      "tex": "\\underbrace{\\mathrm{KL}(p_T\\Vert q_S)=\\sum_y p_T(y)\\log\\frac{p_T(y)}{q_S(y)}}_{\\text{正向：覆盖}}\\qquad \\underbrace{\\mathrm{KL}(q_S\\Vert p_T)=\\sum_y q_S(y)\\log\\frac{q_S(y)}{p_T(y)}}_{\\text{反向：寻模}}",
+      "symbols": [
+       [
+        "p_T",
+        "教师分布"
+       ],
+       [
+        "q_S",
+        "学生分布"
+       ]
+      ],
+      "explain": "正向 KL 中 q_S(y)→0 而 p_T(y)>0 时代价无穷，学生不敢漏掉任何教师模式；反向 KL 中只要学生在 p_T 很小的地方不放质量即可，漏掉次要模式代价有限。"
+     },
+     {
+      "title": "采样 token 估计",
+      "tex": "\\mathrm{KL}(q_S\\Vert p_T)\\approx\\frac{1}{|y|}\\sum_t\\big[\\log q_S(y_t\\mid y_{<t})-\\log p_T(y_t\\mid y_{<t})\\big],\\quad y\\sim q_S",
+      "symbols": [
+       [
+        "y_t",
+        "学生自己采样出的 token"
+       ]
+      ],
+      "explain": "只需要教师对学生采样 token 的 log 概率，不必传整行 |V| 维 logits；这是 OPD 与 MOPD 能扩展到大词表、大模型的关键（PO.7.5、PO.7.8）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "课程 07 第一步：散度非线性决定蒸馏生死，对比 Forward KL / Reverse KL / Truncated Reverse-KL。"
+     },
+     {
+      "tag": "机制",
+      "text": "反向 KL 每个位置需要教师整行 logits（|V| 个数）；采样 token 估计（log π_T(y_t) − log π_S(y_t)）可省通信。"
+     },
+     {
+      "tag": "经验",
+      "text": "生产 OPD 必配 Top-K Support + Truncated Reverse-KL + Special-Token Masking 防翻车。"
+     },
+     {
+      "tag": "对照",
+      "text": "广义 JSD（GKD）与 skew KL（DistiLLM）在两者之间插值。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 07",
+      "m4": [],
+      "sec": "",
+      "what": "同一师生对比正向、反向、截断反向 KL 的蒸馏结果。",
+      "why": "直观看到散度方向决定学生是“摊薄”还是“抓主峰”。",
+      "vs": "截断反向 KL 在长尾 token 上不再出现梯度尖峰。"
+     }
+    ],
+    "open": [
+     "最优散度是否应随训练阶段或 token 类型动态切换"
+    ],
+    "quiz": [
+     {
+      "q": "教师在某位置有两个差不多可能的续写，小学生用正向 KL 和反向 KL 分别会学成什么？",
+      "a": "正向 KL 让学生两边都放概率，甚至在中间放；反向 KL 让学生选一个峰集中概率。"
+     },
+     {
+      "q": "为什么生产 OPD 要截断反向 KL？",
+      "a": "教师在长尾 token 上概率极小，log 比值极大，少数 token 会产生巨大梯度导致翻车；截断到 Top-K 支撑集可避免。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.7.5",
+      "why": "OPD 用反向 KL 在学生采样上逐 token 监督"
+     },
+     {
+      "id": "PO.7.8",
+      "why": "MOPD 只用采样 token 的 log 比值"
+     },
+     {
+      "id": "RL.3.3",
+      "why": "RL 中的 KL 估计器"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/07"
+    ],
+    "papers": [
+     "MiniLLM (Gu 2023)",
+     "GKD / On-Policy Distillation of Language Models (Agarwal 2024)",
+     "DistiLLM (Ko 2024)"
+    ],
+    "oss": [
+     "microsoft/LMOps",
+     "huggingface/trl"
+    ],
+    "kw": [
+     "reverse KL distillation",
+     "forward KL mode covering",
+     "mode seeking",
+     "反向 KL",
+     "generalized JSD",
+     "truncated reverse KL"
+    ],
+    "v1": [
+     "P3.4#9"
+    ]
+   },
+   {
+    "id": "PO.7.5",
+    "name": "On-Policy Distillation（OPD）",
+    "from": [
+     "PO.7.5"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "学生自己采样，教师逐 token 打分：兼得在策略与稠密监督。",
+    "story": "离线蒸馏有个死结：学生只见过教师写的完美前缀，自己一旦写偏，就进入从没见过的状态（暴露偏差）。RL 在学生自己的轨迹上学，能纠偏，但每条轨迹只有一个 0/1 奖励，**信号太稀**。**On-Policy Distillation** 把两者合起来：学生**自己采样**，教师在同一前缀上给每个 token 打分，用 log π_T − log π_S 当优势——像学生自己下棋，老师每一步都点评。\n\n这条线始于 GKD（2024）；Thinking Machines（2025）只用教师对采样 token 的 log 概率，约 **1/10 RL 算力**打平 RL；Qwen3 用它批量训练小模型。它还能救急：SFT 训傻的模型，以原 Instruct 为教师跑**几百步 Reverse-KL OPD** 就能捞回通用能力。",
+    "remember": [
+     "**稠密 + 在策略**：学生采样、教师逐 token 打分",
+     "**约 1/10 RL 算力**打平 RL（Thinking Machines、Qwen3）",
+     "**只要采样 token 的 logprob**：不必传全词表",
+     "**急救**：几百步 Reverse-KL OPD 救回训傻的模型"
+    ],
+    "key_formula": {
+     "tex": "A_t=\\log\\pi_T(y_t\\mid y_{<t})-\\log\\pi_S(y_t\\mid y_{<t}),\\;y\\sim\\pi_S",
+     "read": "老师比学生更看好这个词，就鼓励它"
+    },
+    "core": "学生自己采样轨迹，教师在同一前缀上给逐 token 打分（反向 KL 或采样 token 的 log-ratio 优势），兼得 RL 的在策略性与蒸馏的稠密监督，消除暴露偏差；约 1/10 RL 算力即可接近 RL 效果。",
+    "keypoints": [
+     "GKD：在学生生成序列上逐位置让学生分布贴近教师。",
+     "Thinking Machines（2025）：采样 token 的 log π_T − log π_S 作每 token 优势，约 1/10 RL 算力打平 RL。",
+     "Qwen3：strong-to-weak on-policy 蒸馏，GPU 时约为 RL 的 1/10。",
+     "失效修复：Top-K local support、Truncated Reverse-KL、special-token masking；几步 Reverse-KL 救回训傻模型（课程 07 第四步）。",
+     "量化场景 QAT-OPD：全精度模型为教师在量化学生上做 OPD。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "GKD：离线 KD → 在策略 KD",
+      "rel": "起点",
+      "problem": "离线蒸馏存在暴露偏差，学生在自生成状态上无监督。",
+      "change": "在学生生成的序列上用教师分布监督，散度可选（广义 JSD）。",
+      "effect": "摘要、翻译、推理任务上优于离线 KD。",
+      "refs": [
+       "GKD (Agarwal 2024)"
+      ],
+      "link": "PO.7.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Qwen3 strong-to-weak",
+      "rel": "工程化",
+      "problem": "小模型系列逐个 RL 成本过高。",
+      "change": "旗舰模型作为教师对小模型做 off-policy + on-policy 蒸馏。",
+      "effect": "小模型效果超过直接 RL，GPU 时约为 RL 的 1/10。",
+      "refs": [
+       "Qwen3 Technical Report (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "全词表 → 采样 token",
+      "rel": "改进",
+      "problem": "传输教师全词表分布代价高。",
+      "change": "只用教师对学生采样 token 的 logprob 构造反向 KL 优势。",
+      "effect": "约 1/10 RL 算力取得接近 RL 的效果；可用于持续学习抗遗忘。",
+      "refs": [
+       "On-Policy Distillation (Thinking Machines 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单教师 → 多专家路由",
+      "rel": "扩展",
+      "problem": "多个领域专家要合成一个模型。",
+      "change": "每个样本路由到其领域专家打分（MOPD）。",
+      "effect": "M4 将 28 个专家合一，见 PO.7.8。",
+      "refs": [
+       "MiniMax-M4 §6.3 (2026)"
+      ],
+      "link": "PO.7.8",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "OPD 的逐 token 优势与目标",
+      "tex": "A_t=\\log\\pi_T(y_t\\mid x,y_{<t})-\\log\\pi_\\theta(y_t\\mid x,y_{<t}),\\qquad \\nabla J=\\mathbb{E}_{y\\sim\\pi_\\theta}\\Big[\\sum_t \\mathrm{sg}(A_t)\\,\\nabla_\\theta\\log\\pi_\\theta(y_t\\mid x,y_{<t})\\Big]",
+      "symbols": [
+       [
+        "π_T",
+        "教师（冻结）"
+       ],
+       [
+        "π_θ",
+        "学生，同时负责采样"
+       ],
+       [
+        "sg",
+        "stop-gradient"
+       ]
+      ],
+      "explain": "把 A_t 当作 RL 里的优势，就是在最小化反向 KL 的单样本估计。每个 token 都有信号，比结果奖励稠密得多；样本来自学生自己，所以纠正的正是学生会走到的状态。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "GKD：在学生生成序列上逐位置让学生分布贴近教师；Thinking Machines（2025）用采样 token 的 log π_T − log π_S 作每 token 优势，约 1/10 RL 算力打平 RL。"
+     },
+     {
+      "tag": "数字",
+      "text": "Qwen3 用 strong-to-weak on-policy 蒸馏训练小模型，GPU 时约为 RL 的 1/10。"
+     },
+     {
+      "tag": "经验",
+      "text": "OPD 失效修复（Failure Fixes）：Top-K local support、Truncated Reverse-KL、special-token masking；课程 07 第四步演示“几步 Reverse-KL 救回训傻模型”。"
+     },
+     {
+      "tag": "工程",
+      "text": "工程：TRL GKDTrainer / AsyncDistillationTrainer 或异步 Teacher Server；跨词表需离线对齐或特征蒸馏。"
+     },
+     {
+      "tag": "对照",
+      "text": "量化场景 QAT-OPD：以全精度模型为教师在量化学生上做 OPD（课程路线阶段 4，见 INF.2.5）。"
+     },
+     {
+      "tag": "经验",
+      "text": "抗遗忘急救（PT.7.3）：以原版 Instruct 为教师，200–1000 条无标注 prompt、约 300 步 Reverse-KL OPD 即可捞回通用能力。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Qwen3 (2025)",
+      "m4": [],
+      "sec": "",
+      "what": "旗舰模型对 0.6B–14B 等小模型做 strong-to-weak 蒸馏（离线 + on-policy 两阶段）。",
+      "why": "以远低于 RL 的成本得到系列化小模型。",
+      "vs": "对比直接对小模型做 RL：效果更好、GPU 时约 1/10。"
+     },
+     {
+      "model": "efficient-post-training 课程 07",
+      "m4": [],
+      "sec": "",
+      "what": "先把模型 SFT 训傻，再以原模型为教师跑几步 Reverse-KL OPD。",
+      "why": "演示 OPD 作为遗忘急救手段。",
+      "vs": "重新 SFT 需要更多数据与时间，且未必能恢复。"
+     }
+    ],
+    "open": [
+     "教师在学生分布外状态上的校准度决定 OPD 上限，如何在线估计仍不成熟（见 PO.7.11）"
+    ],
+    "quiz": [
+     {
+      "q": "OPD 相比离线序列级蒸馏解决了什么问题？",
+      "a": "暴露偏差：学生在自己会走到的状态上得到教师监督，而不是只学教师的完美前缀。"
+     },
+     {
+      "q": "OPD 相比 RL 的信号优势在哪？",
+      "a": "RL 每条轨迹一个标量奖励；OPD 每个 token 都有教师给的 log-ratio 优势，信号稠密得多。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.3.1",
+      "why": "OPD 解决的正是 SFT 的暴露偏差"
+     },
+     {
+      "id": "PO.7.8",
+      "why": "多专家版本 MOPD"
+     },
+     {
+      "id": "PT.7.3",
+      "why": "OPD 抗遗忘急救配方"
+     },
+     {
+      "id": "INF.2.5",
+      "why": "量化后的 QAT-OPD 救场"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/07"
+    ],
+    "papers": [
+     "GKD (Agarwal 2024)",
+     "On-Policy Distillation (Thinking Machines 2025)",
+     "Qwen3 Technical Report (2025)",
+     "MiniMax-M4 §6.3 (2026)"
+    ],
+    "oss": [
+     "huggingface/trl",
+     "thinking-machines-lab/tinker-cookbook"
+    ],
+    "kw": [
+     "on-policy distillation",
+     "GKD",
+     "OPD reverse KL per-token",
+     "在线蒸馏",
+     "student-generated trajectories",
+     "exposure bias distillation"
+    ],
+    "v1": [
+     "P3.4#9"
+    ]
+   },
+   {
+    "id": "PO.7.6",
+    "name": "自蒸馏：SDPO / SDFT 与特权上下文",
+    "from": [
+     "PO.7.6"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "模型自己当老师：看着参考答案时的分布，蒸馏给看不到答案的自己。",
+    "story": "没有更强的外部教师时，模型可以**自己教自己**。诀窍是给“老师版”的自己一些**特权信息**：参考解、单测报错、安全规范。看着参考解时，模型对正确写法的概率分布会好很多；把这个分布蒸馏回**看不到特权信息的自己**，就把一个稀疏的 0/1 奖励变成了**逐 token 的稠密梯度**。这就是 2026 年的 SDPO / SDFT，适合垂直 Agent 持续学习和代码修复；由于老师和学生是同一个模型，分布差距小，还天然**抗遗忘**。\n\n它的根源很早：Born-Again Networks（2018）发现同架构的学生能超过教师；上下文蒸馏（2022）把提示里的内容蒸馏进权重。一个必踩的坑：老师的输出里常有“根据参考答案……”这类话，必须**剥离泄露话术**，否则学生学会引用一个根本不存在的参考。",
+    "remember": [
+     "**特权上下文**：老师版能看到参考解 / 报错 / 规范",
+     "**稀疏变稠密**：0/1 奖励转成逐 token 梯度",
+     "**同模型师生**：分布差距小，天然抗遗忘",
+     "**剥离泄露话术**：否则学生引用不存在的参考"
+    ],
+    "key_formula": {
+     "tex": "\\min_\\theta\\ \\mathrm{KL}\\big(\\pi_\\theta(\\cdot\\mid x)\\,\\Vert\\,\\mathrm{sg}\\,\\pi_\\theta(\\cdot\\mid x,c_{\\text{priv}})\\big)",
+     "read": "没看答案的自己，向看过答案的自己看齐"
+    },
+    "core": "模型自己当老师：在带特权信息（参考解、单测报错、规范）的上下文下给出分布，蒸馏回不带特权信息的自己，把 0/1 稀疏奖励转成逐 token 稠密梯度，并抗遗忘持续学习。",
+    "keypoints": [
+     "SDPO/SDFT（2026）：无需外部大教师，适合垂直 Agent 持续学习与代码修复。",
+     "必须从 Teacher 输出中剥离“根据参考答案”等泄露话术。",
+     "根源：Born-Again Networks（同架构学生超越教师）、context distillation（提示蒸馏进权重）。",
+     "课程 07 第三步做 SDPO/SDFT 与 G-OPD 真实多步横评。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "Born-Again Networks",
+      "rel": "起点",
+      "problem": "自蒸馏能否让同架构学生超过教师？",
+      "change": "用训练好的模型作教师，再训练同架构学生，可多代迭代。",
+      "effect": "学生普遍超过教师，揭示蒸馏的正则化作用。",
+      "refs": [
+       "Born-Again Neural Networks (Furlanello 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "上下文蒸馏",
+      "rel": "扩展",
+      "problem": "长提示 / 原则每次推理都要带上。",
+      "change": "把“带提示”时的输出蒸馏进“不带提示”的模型。",
+      "effect": "提示内容内化进权重。",
+      "refs": [
+       "Learning by Distilling Context (Snell 2022)"
+      ],
+      "link": "PO.6.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "特权上下文自蒸馏 SDPO / SDFT",
+      "rel": "改进",
+      "problem": "垂直场景缺外部强教师，RL 奖励稀疏。",
+      "change": "以“看到参考解 / 报错的自己”为教师做 on-policy 自蒸馏。",
+      "effect": "稀疏奖励变稠密信号，持续学习时遗忘更少。",
+      "refs": [
+       "SDPO / SDFT (2026)"
+      ],
+      "link": "PT.7.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "SDPO/SDFT（2026）：无需外部大教师，适合垂直 Agent 持续学习与代码修复。"
+     },
+     {
+      "tag": "坑",
+      "text": "坑：必须从 Teacher 输出中剥离“根据参考答案”等泄露话术，否则学生学会引用不存在的参考。"
+     },
+     {
+      "tag": "对照",
+      "text": "历史根源：Born-Again Networks（同架构学生超越教师）、context distillation（把提示内容蒸馏进权重）。"
+     },
+     {
+      "tag": "经验",
+      "text": "课程 07 第三步做 SDPO/SDFT 与 G-OPD 真实多步横评。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 07",
+      "m4": [],
+      "sec": "",
+      "what": "代码修复任务上，以“看到单测报错的自己”为教师做自蒸馏，与 G-OPD 横评。",
+      "why": "验证无外部教师时稀疏奖励能否变成稠密监督。",
+      "vs": "纯 RL 只有通过 / 失败信号。"
+     }
+    ],
+    "open": [
+     "SDPO / SDFT 只见课程引用（2026），未核原文实验规模",
+     "特权上下文能提供的增益上限受限于模型“看懂提示”的能力"
+    ],
+    "quiz": [
+     {
+      "q": "自蒸馏的“老师”和“学生”是同一个模型，信号从哪来？",
+      "a": "老师版在上下文中拿到参考解 / 报错等特权信息，输出分布更好；学生看不到这些信息，差距就是学习信号。"
+     },
+     {
+      "q": "为什么要剥离“根据参考答案”这类话术？",
+      "a": "学生推理时没有参考答案，学会这类话会凭空引用不存在的参考，产生幻觉。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.7.5",
+      "why": "自蒸馏是 OPD 的特例：教师 = 带特权的自己"
+     },
+     {
+      "id": "PO.6.5",
+      "why": "上下文蒸馏与审慎对齐同源"
+     },
+     {
+      "id": "PT.7.3",
+      "why": "自蒸馏用于持续学习抗遗忘"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/07"
+    ],
+    "papers": [
+     "Born-Again Neural Networks (Furlanello 2018)",
+     "Learning by Distilling Context (Snell 2022)",
+     "SDPO / SDFT (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "self-distillation",
+     "privileged information distillation",
+     "SDPO",
+     "SDFT",
+     "自蒸馏",
+     "context distillation",
+     "continual learning"
+    ],
+    "v1": [
+     "P3.4#9"
+    ]
+   },
+   {
+    "id": "PO.7.7",
+    "name": "超越教师：G-OPD / ExOPD 与 TIP",
+    "from": [
+     "PO.7.7"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "沿“教师相对底座的改进方向”继续外推，尝试越过教师上限。",
+    "story": "普通蒸馏的天花板就是教师：学生最多学到和老师一样。**G-OPD / ExOPD**（2026）的想法是：既然知道教师相对**底座**改进了什么方向，那就**沿这个方向多走一点**。具体做法是在 OPD 的优势里引入以 Base 为参照的外推系数 **λ>1**，λ=1 就是普通 OPD，λ>1 就是“比老师更像老师”。\n\n这个思想早在 2024 年就出现在权重空间：ExPO 发现沿 SFT→DPO 的权重变化方向外推，能进一步提升对齐效果。代价和风险也很直接：要多一个 Base 参照模型的前向；λ 太大会放大噪声，课程 07 观察到 **λ>1.8 易出乱码**，生产建议 **1.2–1.5** 并紧盯熵探针。v1 还同列了 TIP 等 2026 年的进阶变体。",
+    "remember": [
+     "**λ=1 是普通 OPD**，λ>1 沿改进方向外推",
+     "**生产 λ 取 1.2–1.5**；>1.8 易放大噪声出乱码",
+     "**多一次前向**：需要 Base 参照模型",
+     "**同源思想**：ExPO 在权重空间沿 SFT→DPO 方向外推"
+    ],
+    "key_formula": {
+     "tex": "A_t^{\\lambda}=\\lambda\\big(\\log\\pi_T-\\log\\pi_{\\text{base}}\\big)+\\big(\\log\\pi_{\\text{base}}-\\log\\pi_S\\big)",
+     "read": "老师比底座好多少，就让学生再多学一点"
+    },
+    "core": "在 OPD 优势中引入以 Base 为参照的外推系数 λ>1，沿“教师相对底座的改进方向”继续前进，尝试突破教师能力天花板；需额外 Base 前向，λ 过大放大噪声。",
+    "keypoints": [
+     "λ 过大（>1.8）易放大噪声导致乱码，生产建议 1.2–1.5 并紧盯熵探针（课程 07）。",
+     "需要 Base 参照模型，多一次前向。",
+     "v1 同列 TIP 等 2026 进阶变体。",
+     "权重空间同源：ExPO 沿 SFT→DPO 方向外推权重。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "ExPO：权重外推",
+      "rel": "起点",
+      "problem": "对齐训练受限于数据与算力，效果有天花板。",
+      "change": "θ = θ_DPO + α(θ_DPO − θ_SFT)，沿对齐方向外推权重。",
+      "effect": "零训练进一步提升对齐指标。",
+      "refs": [
+       "Weak-to-Strong Extrapolation / ExPO (Zheng 2024)"
+      ],
+      "link": "PO.8.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "插值 → 外推：G-OPD / ExOPD",
+      "rel": "扩展",
+      "problem": "OPD 学生上限是教师。",
+      "change": "在 token 级优势中对“教师 − 底座”方向乘 λ>1。",
+      "effect": "尝试让学生超越教师；稳定区间窄。",
+      "refs": [
+       "G-OPD / ExOPD (2026)"
+      ],
+      "link": "PO.7.5",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "外推优势（示意）",
+      "tex": "A_t^{\\lambda}=\\log\\pi_{\\text{base}}(y_t)-\\log\\pi_S(y_t)+\\lambda\\big[\\log\\pi_T(y_t)-\\log\\pi_{\\text{base}}(y_t)\\big]",
+      "symbols": [
+       [
+        "π_base",
+        "教师与学生共同的底座"
+       ],
+       [
+        "λ",
+        "外推系数，λ=1 退化为普通 OPD"
+       ]
+      ],
+      "explain": "等价于把教师换成一个“虚拟教师” π_base·(π_T/π_base)^λ。λ>1 放大教师相对底座的改进，同时也放大教师自身的噪声与错误，所以有效区间很窄。具体形式以原文为准（未核原文）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "λ 过大（>1.8）易放大噪声导致乱码，生产建议 1.2–1.5 并紧盯熵探针（课程 07）。"
+     },
+     {
+      "tag": "工程",
+      "text": "需要 Base 参照模型，计算多一次前向。"
+     },
+     {
+      "tag": "对照",
+      "text": "v1 同列 TIP 等 2026 进阶变体。"
+     },
+     {
+      "tag": "对照",
+      "text": "权重外推同源思想：ExPO 沿 SFT→DPO 方向外推权重（Model Extrapolation Expedites Alignment, Zheng 2024）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 07",
+      "m4": [],
+      "sec": "",
+      "what": "扫描 λ 观察学生效果与输出熵。",
+      "why": "找到外推的稳定区间。",
+      "vs": "λ=1（普通 OPD）最稳，λ>1.8 出现乱码。"
+     }
+    ],
+    "open": [
+     "外推稳定区间与任务、模型规模的关系未知",
+     "G-OPD / ExOPD、TIP 只见课程引用，未核原文"
+    ],
+    "quiz": [
+     {
+      "q": "λ=1 时 G-OPD 退化成什么？",
+      "a": "普通 OPD：优势就是 log π_T − log π_S。"
+     },
+     {
+      "q": "为什么 λ 过大会出乱码？",
+      "a": "外推同时放大教师相对底座的噪声与偏差，在低概率 token 上产生极端优势，破坏语言流畅性。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.7.5",
+      "why": "G-OPD 在 OPD 优势上做外推"
+     },
+     {
+      "id": "PO.8.2",
+      "why": "任务向量与权重外推的同源思想"
+     },
+     {
+      "id": "RL.3.4",
+      "why": "熵监控与熵爆炸"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/07"
+    ],
+    "papers": [
+     "Model Extrapolation Expedites Alignment / ExPO (Zheng 2024)",
+     "G-OPD / ExOPD (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "G-OPD",
+     "ExOPD",
+     "extrapolated distillation",
+     "surpass teacher",
+     "超越教师",
+     "lambda extrapolation"
+    ],
+    "v1": [
+     "P3.4#9"
+    ]
+   },
+   {
+    "id": "PO.7.8",
+    "name": "MOPD 基础配方：Δ_t、非对称裁剪与 CISPO",
+    "from": [
+     "PO.8.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "专家对学生采样的 token 打分，裁剪后的 log 比值作 CISPO 优势。",
+    "story": "M4 先并行训出 28 个领域专家，再要把它们合成一个模型。**MOPD** 的做法：学生自己 rollout，每条轨迹交给它所属领域的专家，专家在完全相同的上下文（prompt、之前输出、工具返回、环境观测）里给学生**采样出的每个 token** 打分，得到 Δ_t = log π_E − log π_roll。\n\n这个差值**只做不对称裁剪、不做归一化**：各领域差距量级本就不同，归一化会把“差很远”和“快学会”拉到同一尺度，抹掉真实信号。裁剪后直接当优势喂给 **CISPO**。整套配方不需要专家生成轨迹、不需要全词表 logits、不混结果奖励，冻结专家只做批量 prefill。Forge V2 报告：只用采样 token 就能把学生训到专家水平，超过 **97%** 的生成 token 成为有效梯度。",
+    "remember": [
+     "**Δ_t = log π_E − log π_roll**：只对学生采样的 token 打分",
+     "**只裁剪不归一化**：保留各领域真实差距",
+     "**三不要**：专家不生成、不传全词表、不混结果奖励",
+     "**>97% 生成 token 有效**：无需任务级奖励验证"
+    ],
+    "key_formula": {
+     "tex": "A_t^{(d)}=\\mathrm{clip}\\big(\\log\\pi_{E_d}(y_t)-\\log\\pi_{\\text{roll}}(y_t),\\,-c_A^-,\\,c_A^+\\big)",
+     "read": "专家比学生更看好这个词多少，截一截就是优势"
+    },
+    "core": "学生 on-policy 采样，按领域路由的冻结专家在同一上下文上对采样 token 打分，Δ_t = log π_E(y_t) − log π_roll(y_t)，不对称裁剪成优势（不归一化、不中心化）后用 CISPO 优化；无需专家 rollout、全词表 logits 或结果奖励。",
+    "keypoints": [
+     "A_t = clip(Δ_t, −c−, c+)，除裁剪外不做归一化或中心化：多教师下各领域 gap 量级不同。",
+     "专家看到同一上下文：prompt、之前输出、工具返回、环境观测；冻结专家批量 prefill 打分。",
+     "CISPO 优化：把任务优势换成 A^(d)，单侧上界截断 IS 权重、无下界。",
+     "Forge V2：采样 token 监督即可达专家水平；top-k logit 匹配、优势归一化收益有限；>97% 生成 token 为有效梯度。",
+     "课程 21 对照组：std（批内标准化）、noclip（不裁剪）、fullkl（全词表 reverse-KL，GKD 式，每步更慢）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "GKD：在策略蒸馏",
+      "rel": "起点",
+      "problem": "离线蒸馏存在暴露偏差。",
+      "change": "学生采样，教师在同一序列上监督。",
+      "effect": "确立 on-policy 蒸馏范式。",
+      "refs": [
+       "GKD (Agarwal 2024)"
+      ],
+      "link": "PO.7.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "全词表 reverse-KL → 采样 token log-ratio",
+      "rel": "改进",
+      "problem": "每步传输教师全词表分布代价高。",
+      "change": "只用教师对采样 token 的 logprob 作优势。",
+      "effect": "算力约为 RL 的 1/10。",
+      "refs": [
+       "On-Policy Distillation (Thinking Machines 2025)"
+      ],
+      "link": "PO.7.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单教师 → 领域路由多教师",
+      "rel": "扩展",
+      "problem": "28 个专家 × 词表规模的通信不可承受。",
+      "change": "每个样本只路由到其领域专家，对采样 token 打分。",
+      "effect": "异构专家合一，近零能力损失。",
+      "refs": [
+       "MiniMax-M4 §6.3.1 (2026)",
+       "MOPD (Xiaomi 2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "直接当奖励 → 不对称裁剪优势 + CISPO",
+      "rel": "改进",
+      "problem": "少数 Δ 极大的 token 主导更新。",
+      "change": "clip(Δ_t, −c−, c+) 后作为 CISPO 的优势；不归一化。",
+      "effect": "保留真实领域差距，同时限制极端 token。",
+      "refs": [
+       "MiniMax-M4 §6.3.1 (2026)",
+       "MiniMax-M1 / CISPO (2025)"
+      ],
+      "link": "RL.2.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MOPD 目标（CISPO 形式）",
+      "tex": "\\mathcal{L}_{\\text{MOPD}}(\\theta)=-\\mathbb{E}\\Big[\\frac{1}{\\sum_i|y_i|}\\sum_{i}\\sum_{t}\\mathrm{sg}\\big(\\min(r_{i,t}(\\theta),\\,c)\\big)\\,A_{i,t}^{(d)}\\,\\log\\pi_\\theta(y_{i,t}\\mid x,y_{i,<t})\\Big]",
+      "symbols": [
+       [
+        "r_{i,t}",
+        "重要性比 π_θ/π_roll"
+       ],
+       [
+        "c",
+        "IS 权重上界（只截上不截下）"
+       ],
+       [
+        "A^(d)",
+        "裁剪后的领域蒸馏优势"
+       ]
+      ],
+      "explain": "与 CISPO 做 RL 的公式完全相同，只是把任务优势换成 A^(d)。IS 权重被截断并停止梯度，梯度只经 log π_θ 流过，所有 token 都参与更新（不像 PPO clip 会丢 token）；分母按全组 token 数归一化。"
+     },
+     {
+      "title": "为什么不归一化",
+      "tex": "\\tilde A_t=\\frac{A_t-\\mu_{\\mathcal{B}}}{\\sigma_{\\mathcal{B}}}\\;\\Rightarrow\\;\\text{领域 }d_1\\text{ 的 }|\\Delta|\\approx 2\\text{ 与 }d_2\\text{ 的 }|\\Delta|\\approx 0.05\\text{ 被拉到同一尺度}",
+      "symbols": [
+       [
+        "μ_B, σ_B",
+        "批内均值与标准差"
+       ]
+      ],
+      "explain": "批内标准化在单任务 RL 里稳定训练，但在多教师蒸馏里会抹掉“这个领域还差很远”的信息，让几乎学会的领域也被大幅推动。课程 21 的 std 对照组复现了这个问题。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "A_t = clip(Δ_t, −c−, c+)，除裁剪外不做归一化或中心化：多教师下各领域 gap 量级不同，归一化会把“离专家很远”与“几乎学会”的领域拉到同尺度，抹掉真实差距。"
+     },
+     {
+      "tag": "机制",
+      "text": "专家看到同一上下文：prompt、之前输出、工具返回、环境观测；冻结专家用批量 prefill 给完成的学生轨迹打分。"
+     },
+     {
+      "tag": "机制",
+      "text": "用 CISPO 优化（把任务优势换成 A^(d)），单侧上界截断 IS 权重、无下界；不需要专家生成轨迹、不需要全词表 logits、不与结果奖励优势混合。"
+     },
+     {
+      "tag": "数字",
+      "text": "Forge V2：3T 规模下只用采样 token 监督即可把学生训到专家水平；全词表 logits 传输昂贵且不必要；top-k logit 匹配、优势归一化等 OPD 技巧消融收益有限；rollout 不需任务级奖励验证，无错误轨迹都直接进训练；>97% 生成 token 为有效梯度更新。"
+     },
+     {
+      "tag": "对照",
+      "text": "课程 21 对照组：std（批内标准化）、noclip（不裁剪）、fullkl（全词表 reverse-KL，GKD 式，每步更慢）。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4 §6.3：合一模型在低训练成本下达到专家水平，并在若干领域超过单个专家，作为下一轮迭代的更强底座。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MOPD-01",
+       "MOPD-02",
+       "FV2-08"
+      ],
+      "sec": "6.3.1",
+      "what": "28 个领域专家作为冻结教师，学生 on-policy 采样，采样 token 级 log-ratio 裁剪后用 CISPO 优化。",
+      "why": "专家只需前向 prefill，可直接在 Forge 上运行并快速接入不同 RL 配方训出的专家。",
+      "vs": "相比 GKD 式全词表 reverse-KL：通信与计算大幅减少；相比权重融合：能处理强异构专家。"
+     }
+    ],
+    "open": [
+     "裁剪上下界 c−、c+ 的取值原文未给出，如何随领域设置仍靠经验"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 MOPD 不对蒸馏优势做批内标准化？",
+      "a": "不同领域与专家的差距量级不同，标准化会把“差很远”与“几乎学会”拉到同一尺度，抹掉真实差距，浪费梯度在已学会的领域。"
+     },
+     {
+      "q": "MOPD 为什么不需要任务级奖励验证？",
+      "a": "监督来自专家对每个 token 的打分，而不是结果对错；只要轨迹执行无错误就能直接进训练。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.8.7",
+      "why": "Scale-Out：28 个领域专家怎么训"
+     },
+     {
+      "id": "RL.2.7",
+      "why": "CISPO 的截断 IS 与 token 级归一化"
+     },
+     {
+      "id": "PO.7.5",
+      "why": "单教师 OPD 是 MOPD 的基础"
+     },
+     {
+      "id": "PO.7.9",
+      "why": "专家路由与领域入口权重"
+     }
+    ],
+    "m4": [
+     "MOPD-01",
+     "MOPD-02",
+     "FV2-08"
+    ],
+    "courses": [
+     "minimax-m4/21",
+     "minimax-m4/26",
+     "efficient-post-training/07"
+    ],
+    "papers": [
+     "MiniMax-M4 Technical Report §6.3 (2026)",
+     "MiniMax-M1 / CISPO (2025)",
+     "GKD (Agarwal 2024)",
+     "On-Policy Distillation (Thinking Machines 2025)",
+     "MOPD (Xiaomi 2026)"
+    ],
+    "oss": [
+     "huggingface/trl"
+    ],
+    "kw": [
+     "MOPD multi-teacher on-policy distillation",
+     "log-ratio advantage clip",
+     "CISPO distillation",
+     "多专家蒸馏",
+     "sampled-token supervision",
+     "Scale-In"
+    ],
+    "v1": [
+     "P3.4#2",
+     "P3.4#3"
+    ]
+   },
+   {
+    "id": "PO.7.9",
+    "name": "MOPD 专家路由、有效 token 与领域入口权重",
+    "from": [
+     "PO.8.3"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "采样频率不等于训练影响力，领域权重要按四个信号设。",
+    "story": "MOPD 里每个样本只交给它的领域专家打分，每个领域被抽到的频率由**采样权重**决定，领域内不同推理力度的比例单独配置。但一个容易忽略的事实是：**被抽到的频率 ≠ 对训练的影响力**。环境失败、专家打分失败、截断、过滤都会让轨迹进不了训练；而在 token 级聚合下，**轨迹长的领域贡献更多 token**，即使条数相同。\n\n所以 M4 用四个信号设定每个领域的**入口权重**：专家在本域的提升有多大、专家的 OOD 表现、专家的 token 效率，以及**学生吸收这项能力需要多少梯度预算**——有价值但难吸收的专家多给 token，能快速迁移的专家别浪费预算。课程 21 用各专家在三个领域留出集上的跨域表现来计算入口权重；训练中再按各域**有效 token 占比**动态调整。",
+    "remember": [
+     "**每样本只路由一个专家**：其所属领域的专家",
+     "**采样频率 ≠ 影响力**：失败、截断、过滤与轨迹长度都会改变",
+     "**四信号**：本域提升、OOD、token 效率、吸收所需梯度预算",
+     "**难吸收多给 token**，快迁移的别浪费预算"
+    ],
+    "key_formula": null,
+    "core": "每个样本只路由到对应领域专家；领域采样权重决定 rollout 频率，但真正进入梯度的 token 占比受失败、截断、过滤与轨迹长度影响，需按四个信号（本域提升、OOD、token 效率、吸收所需梯度预算）设入口权重。",
+    "keypoints": [
+     "各领域内推理力度（reasoning effort）比例单独配置。",
+     "采样频率 ≠ 优化影响力：环境失败、打分失败、截断、过滤减少进入训练的轨迹；token 级聚合下长轨迹领域贡献更多 token。",
+     "四信号：专家本域提升、OOD 表现、token 效率、学生吸收该能力所需梯度预算。",
+     "课程 21 用各专家在三域留出集上的跨域（OOD）表现计算入口权重。"
+    ],
+    "timeline": [
+     {
+      "year": "2026",
+      "title": "均匀采样 → 四信号加权",
+      "rel": "改进",
+      "problem": "按条数均匀采样时，长轨迹或易失败领域的实际影响被扭曲。",
+      "change": "按专家提升、OOD、token 效率、吸收难度设定领域入口权重。",
+      "effect": "梯度预算分配到最需要的领域。",
+      "refs": [
+       "MiniMax-M4 §6.3.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "在线配比",
+      "rel": "扩展",
+      "problem": "静态权重无法适应学生在各域的进度。",
+      "change": "监控各域有效 token 占比、对专家的 gap，阶段切换时调整权重。",
+      "effect": "见 PO.7.11 自适应工作流。",
+      "refs": [
+       "MiniMax-M4 §6.3.5 (2026)"
+      ],
+      "link": "PO.7.11",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "有效 token 占比（示意）",
+      "tex": "s_d=\\frac{w_d\\cdot\\rho_d\\cdot\\bar L_d}{\\sum_{d'}w_{d'}\\cdot\\rho_{d'}\\cdot\\bar L_{d'}}",
+      "symbols": [
+       [
+        "w_d",
+        "领域 d 的采样权重"
+       ],
+       [
+        "ρ_d",
+        "轨迹留存率（未失败、未被过滤）"
+       ],
+       [
+        "L̄_d",
+        "留存轨迹平均有效 token 数"
+       ]
+      ],
+      "explain": "token 级聚合下，领域对梯度的实际份额 s_d 正比于“采样权重 × 留存率 × 平均长度”。想让某领域拿到目标份额，要反推 w_d，而不能只看采样条数。此式为示意（推算），原文只给定性描述。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "各领域内推理力度（reasoning effort）比例单独配置。"
+     },
+     {
+      "tag": "机制",
+      "text": "采样频率 ≠ 优化影响力：环境失败、打分失败、截断、过滤会减少进入训练的轨迹；token 级聚合下长轨迹领域贡献更多 token。"
+     },
+     {
+      "tag": "机制",
+      "text": "四信号：专家在本域的提升、OOD 表现、token 效率、学生吸收该能力所需梯度预算（难吸收的给更多 token，快迁移的不浪费）。"
+     },
+     {
+      "tag": "经验",
+      "text": "课程 21 用各专家在三域留出集上的跨域（OOD）表现计算入口权重。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MOPD-03",
+       "MOPD-04"
+      ],
+      "sec": "6.3.2",
+      "what": "按领域路由专家，领域入口权重由四信号决定，力度比例分域配置。",
+      "why": "28 个领域在难度、轨迹长度、token 消耗上差异巨大，需显式控制训练混合。",
+      "vs": "相比按样本条数均匀混合，避免长轨迹领域挤占梯度预算。"
+     }
+    ],
+    "open": [
+     "四信号到权重的映射仍靠经验"
+    ],
+    "quiz": [
+     {
+      "q": "两个领域采样条数相同，A 领域轨迹平均 2 万 token、B 领域 2 千 token，token 级聚合下谁影响大？",
+      "a": "A，约 10 倍有效 token；需要相应下调 A 的采样权重才能平衡。"
+     },
+     {
+      "q": "某专家能力很强但学生学得很慢，按四信号原则该怎么分配？",
+      "a": "给它更多 token 预算；难吸收但有价值的能力需要更多梯度。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.7.8",
+      "why": "MOPD 基础配方"
+     },
+     {
+      "id": "PO.7.11",
+      "why": "训练中按有效 token 占比动态调权"
+     },
+     {
+      "id": "RL.6.4",
+      "why": "推理力度档位"
+     },
+     {
+      "id": "D.4.2",
+      "why": "数据配比优化的通用方法"
+     }
+    ],
+    "m4": [
+     "MOPD-03",
+     "MOPD-04"
+    ],
+    "courses": [
+     "minimax-m4/21"
+    ],
+    "papers": [
+     "MiniMax-M4 Technical Report §6.3.2 (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "expert routing distillation",
+     "domain sampling weight",
+     "effective token ratio",
+     "有效 token 占比",
+     "领域权重"
+    ],
+    "v1": [
+     "P3.4#4",
+     "P3.4#5"
+    ]
+   },
+   {
+    "id": "PO.7.10",
+    "name": "MOPD 稳定性：Muon 动量 β 从 0.95 降到 0.80",
+    "from": [
+     "PO.8.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "MOPD 中 Muon 大动量会放大弱偏置成相干漂移，β 降到 0.80 解决。",
+    "story": "M4 的 Muon 优化器预训练默认动量 β=0.95，可在 MOPD 里它导致**早期过冲、稳态更差**：学生与专家的平均 log 比值差距停在 −0.060，而 β=0.80 能到 **−0.048**。原因在 Muon 的归一化：每步把更新的奇异值推向 1，步长固定、只剩方向。梯度可拆成“信号 + 弱系统偏置 + 噪声”，大动量把噪声压得太干净，中性方向上**持续的微弱偏置**就被 Newton-Schulz 放大成**相干漂移**。\n\n再加上 on-policy：学生在变、rollout 异步滞后，大惯性一旦冲过头，专家只给学生新访问的状态打分，几乎没有拉回的力。Muon 先 Nesterov 再正交化，当前梯度线性权重是 **1−β²**，β=0.80 时已占 36%；再降到 0.50 并无额外收益。",
+    "remember": [
+     "**gap 平台**：β=0.95 停在 −0.060，β=0.80 到 −0.048",
+     "**机理**：大 β 压低噪声，弱偏置被 NS 放大成相干漂移",
+     "**Muon 当前梯度权重 1−β²**：β=0.80 占 36%、方差能量 74%",
+     "**0.50 不更好**：与 0.80 平台相同；位移比实测 0.464×"
+    ],
+    "key_formula": {
+     "tex": "u_s=(1-\\beta^2)\\,g_s+\\beta^2 m_{s-1}",
+     "read": "先看当前梯度，再加打折后的历史"
+    },
+    "core": "MOPD 中 Muon 大动量会把弱持续偏置经 Newton-Schulz 正交化放大成相干漂移，并放大异步 rollout 滞后导致的过冲（on-policy 下难恢复）；降到 β=0.80 让当前梯度占更大权重、相邻更新更多相互抵消。",
+    "keypoints": [
+     "β=0.95 早期严重过冲、稳态上限更低；图 18 gap 平台：0.95→−0.060，0.80→−0.048，0.50≈0.80。",
+     "梯度分解 g=μ_signal+μ_bias+ξ：大 β 过度压低各向同性噪声，弱偏置在中性方向被 NS 放大。",
+     "Nesterov 先行再正交化：当前梯度线性权重 1−β²；β=0.80 占 36% 线性权重、74% 方差能量；β=0.50 方差占 96.4% 但无额外收益。",
+     "β 0.95→0.80 预测 100 步纯噪声位移比 0.466×，实测 64 个 router 层 0.464×。",
+     "大动量放大异步 rollout 滞后的过冲，on-policy 下专家只给新访问状态打分，过冲难恢复。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "Muon：正交化更新",
+      "rel": "起点",
+      "problem": "Adam 对矩阵参数逐元素缩放，忽略矩阵结构。",
+      "change": "对 Nesterov 动量做 Newton-Schulz 正交化，奇异值推向 1。",
+      "effect": "训练效率提升，成为大模型预训练候选优化器。",
+      "refs": [
+       "Muon (Jordan 2024)"
+      ],
+      "link": "PT.2.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Muon 规模化",
+      "rel": "工程化",
+      "problem": "Muon 能否用于大规模 LLM 训练？",
+      "change": "加权重衰减、按形状调整更新 RMS，分布式实现。",
+      "effect": "Moonlight 验证约 2 倍计算效率；默认 β=0.95。",
+      "refs": [
+       "Muon is Scalable for LLM Training (Moonshot 2025)"
+      ],
+      "link": "PT.2.12",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MOPD 中 β 0.95 → 0.80",
+      "rel": "改进",
+      "problem": "移动目标 + 异步滞后 + 无恢复力下，大动量导致过冲与漂移。",
+      "change": "把 Muon 动量降到 0.80。",
+      "effect": "gap 平台从 −0.060 提升到 −0.048；router 层随机游走位移降到 0.464×。",
+      "refs": [
+       "MiniMax-M4 §6.3.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Muon 的 Nesterov 先行",
+      "tex": "m_s=\\beta m_{s-1}+(1-\\beta)g_s,\\qquad u_s=(1-\\beta)g_s+\\beta m_s=(1-\\beta^2)\\,g_s+\\beta^2 m_{s-1},\\qquad \\Delta W_s=-\\eta\\,\\mathrm{NS}(u_s)",
+      "symbols": [
+       [
+        "m_s",
+        "动量"
+       ],
+       [
+        "u_s",
+        "Nesterov 调整后的待正交化矩阵"
+       ],
+       [
+        "NS",
+        "Newton-Schulz 正交化"
+       ]
+      ],
+      "explain": "当前梯度线性权重是 1−β² 而非 1−β。β=0.80 时 1−β²=0.36；把各历史梯度权重平方求和，当前步占方差能量 0.36²/(0.36²+β⁴(1−β)²/(1−β²))≈74%。普通 EMA 动量在 β=0.80 只有 20% / 36%——同一个 β，Muon 的有效记忆短得多。β=0.50 时当前步方差占 96.4%。"
+     },
+     {
+      "title": "梯度分解与漂移",
+      "tex": "g_s=\\mu^{\\text{signal}}_s+\\mu^{\\text{bias}}_s+\\xi_s",
+      "symbols": [
+       [
+        "μ_signal",
+        "随学生变化的学习信号"
+       ],
+       [
+        "μ_bias",
+        "弱的系统性算子 / 工程偏置"
+       ],
+       [
+        "ξ_s",
+        "零均值采样噪声"
+       ]
+      ],
+      "explain": "正交化固定步长后，信号质量体现在方向上。β 大时 ξ 被平均得很小，μ_bias 在本无信号的方向上占主导，被 NS 推到单位奇异值，形成每步同向的相干漂移；β 小时相邻更新相关性低、更多相互抵消，纯噪声的累积位移按预测降为 0.466×。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "β=0.95 早期严重过冲、稳态上限更低；图 18 gap 平台：0.95→−0.060，0.80→−0.048，0.50≈0.80。"
+     },
+     {
+      "tag": "机制",
+      "text": "梯度分解 g=μ_signal+μ_bias+ξ：大 β 过度压低各向同性噪声，使弱偏置在中性方向被 NS 放大。"
+     },
+     {
+      "tag": "数字",
+      "text": "Nesterov 先行再正交化：u_s=(1−β)g_s+βm_s=(1−β²)g_s+β²m_{s−1}，当前梯度线性权重 1−β²；β=0.80 时占 36% 线性权重、74% 方差能量；β=0.50 当前步方差 96.4% 但无额外收益。"
+     },
+     {
+      "tag": "数字",
+      "text": "β 0.95→0.80 预测 100 步纯噪声位移比 0.466×，实测 64 个 router 层 0.464×。"
+     },
+     {
+      "tag": "机制",
+      "text": "大动量还放大异步 rollout 滞后的过冲，且 on-policy 下过冲难恢复——专家只给学生新访问的状态打分。"
+     },
+     {
+      "tag": "经验",
+      "text": "课程 22 闭式复算 36%/74%/96.4% 并用 Qwen 投影矩阵代替 router 做蒙特卡洛；对比 EMA 动量在 β=0.80 时当前梯度只占 20% 线性权重 / 36% 方差能量。"
+     },
+     {
+      "tag": "坑",
+      "text": "降 β 不等于降学习率；工程偏置（算子精度、数值实现）在 MOPD 里比预训练更危险；位移比接近 1 的矩阵在承载信号，不是坏事（课程 22 防坑表）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MOPD-05",
+       "MOPD-06"
+      ],
+      "sec": "6.3.3",
+      "what": "MOPD 阶段把 Muon 动量从 0.95 降到 0.80。",
+      "why": "on-policy 移动目标、异步滞后、无恢复力三者叠加，需要更短的有效记忆。",
+      "vs": "预训练保留 0.95；0.50 与 0.80 平台相同，无需再降。"
+     }
+    ],
+    "open": [
+     "动量最优值是否随专家数、异步延迟变化"
+    ],
+    "quiz": [
+     {
+      "q": "同样 β=0.8，Muon 和普通 EMA 动量中当前梯度的线性权重分别是多少？",
+      "a": "Muon（Nesterov 先行）为 1−β²=36%；EMA 为 1−β=20%。"
+     },
+     {
+      "q": "为什么 SFT 中过冲问题不大，MOPD 中却难以恢复？",
+      "a": "离线 SFT 越过最优点会产生直接的回复梯度；MOPD 中专家只给学生新访问的状态打分，冲进退化区域后其他地方几乎没有纠正信号。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.2.6",
+      "why": "Muon 与 Newton-Schulz 正交化基础"
+     },
+     {
+      "id": "PT.2.12",
+      "why": "Muon 在微调 / 后训练中的使用"
+     },
+     {
+      "id": "RL.3.7",
+      "why": "异步 RL 的陈旧度控制"
+     },
+     {
+      "id": "PO.7.8",
+      "why": "MOPD 基础配方"
+     }
+    ],
+    "m4": [
+     "MOPD-05",
+     "MOPD-06"
+    ],
+    "courses": [
+     "minimax-m4/22"
+    ],
+    "papers": [
+     "MiniMax-M4 Technical Report §6.3.3 (2026)",
+     "Muon is Scalable for LLM Training (Moonshot 2025)",
+     "Muon (Jordan 2024)"
+    ],
+    "oss": [
+     "KellerJordan/Muon",
+     "MoonshotAI/Moonlight"
+    ],
+    "kw": [
+     "Muon momentum beta",
+     "Newton-Schulz drift",
+     "Nesterov momentum distillation",
+     "动量过冲",
+     "coherent drift"
+    ],
+    "v1": [
+     "P3.4#6"
+    ]
+   },
+   {
+    "id": "PO.7.11",
+    "name": "分阶段视界扩展与自适应 MOPD 工作流",
+    "from": [
+     "PO.8.5"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "先在截断前缀上蒸馏，收敛后按领域再扩长；整个 MOPD 由阶段控制器调度。",
+    "story": "长程 Agent 轨迹动辄几十上百轮，全长蒸馏又贵又不准。M4 的观察是：学生与专家的差距集中在前几步，这时学生的上下文还接近专家自己会走到的状态，专家打分很可靠；越往后，学生的小偏差逐轮累积，上下文漂出专家的分布，尾部专家 logprob 带的是**系统性偏差**而不是零均值噪声，token 级聚合下还会主导梯度。于是先在**截断前缀**上蒸馏——学生 rollout 和专家打分都截断——收敛后再按领域决定要不要扩长（专家依赖结尾的最终检查这类行为时才需要）。\n\n效果很明显：前缀阶段只用全长训练约 **10–15% 的 GPU 时**就补齐 **≥80%** 差距，40% 预算内接近或略超专家；全长从头训练用了 **2.5 倍以上**算力仍不及专家。整个 MOPD 由阶段控制器按指标切换配置，专家只做前向打分，可以**中途热替换**升级。",
+    "remember": [
+     "**差距集中在前几步**：尾部专家打分有系统偏差",
+     "**两边都截断**：学生 rollout 与专家打分同时截前缀",
+     "**10–15% GPU 时补 ≥80% 差距**；40% 预算接近专家",
+     "**专家可热替换**：只做前向打分，中途换入不用重来"
+    ],
+    "key_formula": null,
+    "core": "先在截断前缀上蒸馏（学生 rollout 与专家打分都截断），收敛后按领域决定是否扩展到长视界；整个 MOPD 由阶段控制器按 benchmark、对专家 gap、轨迹留存率、各域有效 token 占比切换配置，专家可中途热替换。",
+    "keypoints": [
+     "动机：① gap 集中在早期且专家此时校准良好；② 越往后学生上下文漂出专家分布，尾部 logprob 带系统性偏差，token 级聚合下主导梯度；③ 截断省算力。",
+     "图 19（DeepSWE v1.1、ProgramBench、AutomationBench）：前缀阶段约 10–15% GPU 时补齐 ≥80% gap；40% 预算内接近 / 略超专家；全长从头训练用超过 2.5× 算力仍在两项上低于专家。",
+     "扩展时机：专家依赖结尾结构化行为（如最终检查、验证）时按领域扩到更长视界。",
+     "自适应工作流：每阶段选学生初始化、激活专家集、数据、视界、领域权重；监控 benchmark、gap、轨迹留存率、各域有效 token 占比。",
+     "专家只做前向打分，新训或升级的专家可中途加入或替换（课程 22 第 6 步换 vs 不换对照）。"
+    ],
+    "timeline": [
+     {
+      "year": "2026",
+      "title": "全长 → 前缀优先",
+      "rel": "改进",
+      "problem": "全长蒸馏昂贵，且尾部专家打分带系统偏差。",
+      "change": "学生 rollout 与专家打分都截断到前缀，收敛后按领域扩展。",
+      "effect": "约 10–15% GPU 时补齐 ≥80% 差距。",
+      "refs": [
+       "MiniMax-M4 §6.3.4 (2026)",
+       "Wang et al. 2026（M4 原文引用）"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "固定流水线 → 阶段控制器",
+      "rel": "工程化",
+      "problem": "单一固定配置在异构领域间效率低。",
+      "change": "每阶段按监控指标刷新数据、权重、视界、优化设置与专家集合。",
+      "effect": "整合策略随学生与专家组合共同演化。",
+      "refs": [
+       "MiniMax-M4 §6.3.5 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "专家热替换",
+      "rel": "工程化",
+      "problem": "专家持续升级，重新蒸馏代价高。",
+      "change": "专家只做前向打分，可中途换入；Checkpoint Service 支持基于增量的专家热切换。",
+      "effect": "支持从 28 扩展到数百条专家赛道与多轮 RL-蒸馏迭代。",
+      "refs": [
+       "MiniMax-M4 §6.4.1 (2026)"
+      ],
+      "link": "SYS.8.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "动机：① gap 集中在早期步骤且专家此时校准良好；② 越往后学生上下文漂移出专家分布，尾部专家 logprob 带系统性偏差而非零均值噪声，token 级聚合下会主导梯度；③ 截断省算力。"
+     },
+     {
+      "tag": "数字",
+      "text": "图 19：前缀阶段约 10–15% GPU 时补齐 ≥80% gap；40% 预算内接近/略超专家；一开始就全长训练消耗超过分阶段 2.5× 的算力后，在 DeepSWE v1.1 与 ProgramBench 上仍低于专家（旧版写“2.5× 时间仍不及专家”，按原文修正）。按领域决定是否扩至 64K/128K（专家依赖结尾结构化行为如最终检查时需要）。"
+     },
+     {
+      "tag": "坑",
+      "text": "前缀长度原文未给出（旧版写“如 32K”，未核原文）；64K/128K 扩展档位亦未在 §6.3.4 原文中出现（未核原文）。"
+     },
+     {
+      "tag": "机制",
+      "text": "自适应工作流：每阶段选学生初始化、激活专家集、数据、视界、领域权重；监控 benchmark、对专家的 gap、轨迹留存率、各域有效 token 占比决定阶段切换。"
+     },
+     {
+      "tag": "经验",
+      "text": "专家只做前向打分，新训或升级的专家可中途加入或替换而不用从头重来（课程 22 第 6 步换 vs 不换对照）。"
+     },
+     {
+      "tag": "坑",
+      "text": "前缀截断要同时截断学生 rollout 与专家打分：只截损失省不了 rollout，也白生成了尾部；比较效率必须用 GPU 时间作横轴而非步数（课程 22 防坑表）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MOPD-07",
+       "MOPD-08"
+      ],
+      "sec": "6.3.4–6.3.5",
+      "what": "DeepSWE v1.1、ProgramBench、AutomationBench 上对比分阶段视界扩展与全长训练。",
+      "why": "把算力花在专家可靠、差距集中的早期步骤上。",
+      "vs": "全长从头训练多花 2.5× 以上算力仍不及专家。"
+     }
+    ],
+    "open": [
+     "专家在学生分布外的校准度如何在线估计"
+    ],
+    "quiz": [
+     {
+      "q": "为什么只截断损失、不截断 rollout，省不了多少钱？",
+      "a": "rollout 与专家 prefill 才是大头，尾部仍被完整生成和打分；必须两边同时截断才省算力。"
+     },
+     {
+      "q": "什么情况下某个领域需要扩展到更长视界？",
+      "a": "专家依赖轨迹结尾的结构化行为（如最终检查、验证），前缀阶段学不到这些行为时。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.7.9",
+      "why": "阶段切换时调整领域入口权重"
+     },
+     {
+      "id": "SYS.8.6",
+      "why": "Checkpoint Service 支撑专家热切换"
+     },
+     {
+      "id": "RL.8.5",
+      "why": "超长程片段化训练"
+     },
+     {
+      "id": "PO.7.8",
+      "why": "MOPD 基础配方"
+     }
+    ],
+    "m4": [
+     "MOPD-07",
+     "MOPD-08"
+    ],
+    "courses": [
+     "minimax-m4/22"
+    ],
+    "papers": [
+     "MiniMax-M4 Technical Report §6.3.4–6.3.5 (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "horizon curriculum distillation",
+     "truncated prefix training",
+     "adaptive MOPD workflow",
+     "视界扩展",
+     "expert hot swap"
+    ],
+    "v1": [
+     "P3.4#7",
+     "P3.4#8"
+    ]
+   }
+  ]
+ }
+]

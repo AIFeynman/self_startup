@@ -1,0 +1,1915 @@
+[
+ {
+  "id": "A.2",
+  "name": "注意力头结构与 KV 压缩",
+  "en": "Attention Head Structure & KV Compression",
+  "summary": "全注意力内部“每 token 每层存什么、存多少”的演进：从 MHA 的 2·H·d_h，到减少 KV 头（MQA/GQA）、低秩 latent（MLA）、单向量兼作 K/V（Shared-KV MQA），再到沿层维度共享（CLA/YOCO）；主线是用更少的 KV 字节和更高的 Q/KV 复用倍率 G 对抗 decode 带宽瓶颈。位置编码细节归 A.5，注意力 kernel 归 SYS.3。",
+  "lineage": "MHA (2017) → MQA (Shazeer 2019) → GQA (Ainslie 2023) → MLA 低秩 latent + 矩阵吸收 (DeepSeek-V2 2024) → 跨层 KV 共享 CLA / YOCO (2024) → 共享 K/V + VO-RoPE (DeepSeek-V4 2026) → Shared-KV MQA + Rotary-Free Value，G=128、256 元素/token/层 (MiniMax-M4 2026)",
+  "tax": [
+   "arch",
+   "long_ctx"
+  ],
+  "points": [
+   {
+    "id": "A.2.1",
+    "name": "缩放点积注意力与多头 MHA",
+    "from": [
+     "A.2.1"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "softmax(QKᵀ/√d_h)V 让每个 token 按内容相似度从全部历史里加权取信息；多头把 d 切成 H 个 d_h 维子空间并行注意，每头独立 K/V，于是每 token 每层要缓存 2·H·d_h 个元素——这正是后面所有 KV 压缩工作的出发点。",
+    "keypoints": [
+     "1/√d_h 把点积方差从 d_h 拉回 1：d_h=64 时不缩放的 logit 标准差是 8，softmax 几乎 one-hot、梯度消失。",
+     "MHA 的 KV 每 token 每层 2·H·d_h 元素，随头数线性增长；decode 每步要把全部 KV 读一遍，BF16 下算术强度只有约 1 FLOP/B，纯带宽受限。",
+     "注意力 FLOPs ≈ 4N²d（每层），投影 FLOPs ≈ 8Nd²；两者之比 N/(2d)，d=4096 时上下文超过 8K 注意力就成为大头。",
+     "因果掩码让训练一次并行算完 T 个位置，推理却只能逐 token 生成，训练/推理的瓶颈因此完全不同（训练算力、推理带宽）。",
+     "2024–2025 的改进集中在 softmax 输出端：差分注意力（两张图相减去噪）和门控注意力（逐头 sigmoid 门，消除 attention sink 与大激活）。"
+    ],
+    "timeline": [
+     {
+      "year": "2014",
+      "title": "Bahdanau 加性注意力",
+      "rel": "起点",
+      "problem": "RNN encoder-decoder 把整句压成一个定长向量，句子一长翻译质量就崩。",
+      "change": "解码每一步用一个小 MLP 给源端每个位置打分，softmax 后加权求和得到上下文向量（soft alignment）。",
+      "effect": "长句翻译明显改善，首次让模型按需从全部历史取信息；但仍依附 RNN，无法并行。",
+      "refs": [
+       "Neural Machine Translation by Jointly Learning to Align and Translate (Bahdanau 2014)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "Transformer：缩放点积 + 多头",
+      "rel": "替代",
+      "problem": "RNN 顺序依赖，训练无法沿序列并行；加性打分计算慢。",
+      "change": "去掉循环，只用 softmax(QKᵀ/√d_k)V；把 d_model=512 切成 h=8 个 d_k=64 的头并行注意，再拼接经 W^O 投影。",
+      "effect": "训练完全并行，WMT14 英德 28.4 BLEU；代价是 O(N²) 计算与每 token 每层 2·H·d_h 的 KV 缓存。",
+      "refs": [
+       "Attention Is All You Need (Vaswani 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "MQA：共享 K/V 头",
+      "rel": "改进",
+      "problem": "自回归 decode 每步要读全部头的 K/V，带宽成为瓶颈。",
+      "change": "所有 query 头共用一组 K/V。",
+      "effect": "KV 缩小 H 倍、decode 大幅提速，质量略降，开启“减少 KV 头”这条线。",
+      "refs": [
+       "Fast Transformer Decoding: One Write-Head is All You Need (Shazeer 2019)"
+      ],
+      "link": "A.2.2",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "QK-Norm",
+      "rel": "改进",
+      "problem": "logit qᵀk/√d 无上界，W_Q、W_K 范数一起增长时 softmax 饱和、loss 尖峰。",
+      "change": "对 q、k 逐头做归一化后再点积。",
+      "effect": "logit 上界只由可学习的 γ 决定；后来成为 Qwen3、minimind、M4 的标配（先 norm 再 RoPE）。",
+      "refs": [
+       "Query-Key Normalization for Transformers (Henry 2020)"
+      ],
+      "link": "A.1.3",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "FlashAttention：IO 感知实现",
+      "rel": "工程化",
+      "problem": "标准实现把 N×N score 矩阵写回 HBM，长序列时显存 O(N²)、速度被访存拖住。",
+      "change": "分块 + 在线 softmax，score 只在片上存在，数学结果不变。",
+      "effect": "注意力显存降到 O(N)，长序列训练成为可能；架构设计从此可以假设“注意力 kernel 是融合的”。",
+      "refs": [
+       "FlashAttention (Dao 2022)"
+      ],
+      "link": "SYS.3.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "差分注意力",
+      "rel": "改进",
+      "problem": "softmax 总会给无关 token 分到概率（注意力噪声），长上下文检索被稀释。",
+      "change": "每头算两张 softmax 图，用可学习 λ 相减：(softmax₁ − λ·softmax₂)V。",
+      "effect": "噪声相互抵消，长上下文检索和激活离群值都有改善；代价是每头两套 Q/K。",
+      "refs": [
+       "Differential Transformer (Ye 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "门控注意力输出",
+      "rel": "改进",
+      "problem": "softmax 必须归一化，模型只好把多余概率倒给首 token（attention sink），并伴随大激活。",
+      "change": "在 SDPA 输出后加逐头、依赖 query 的 sigmoid 门再进 W^O。",
+      "effect": "引入非线性与稀疏性，消除 attention sink 与大激活，训练更稳；Qwen3-Next 采用。",
+      "refs": [
+       "Gated Attention for Large Language Models (Qiu 2025)"
+      ],
+      "link": "A.3.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：128 头 × 256 维的宽 query 侧",
+      "rel": "案例",
+      "problem": "K/V 被压到每 token 一个 256 维向量后，表达能力只能从 query 侧补。",
+      "change": "H_q=128、d_h=256，query 总宽 32,768，是 hidden 7,168 的 4.6 倍。",
+      "effect": "注意力（含索引器）每层约 428.5M 参数，约占 66B 激活参数的 43%。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "A.2.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "缩放点积注意力（含因果掩码）",
+      "tex": "\\mathrm{Attn}(Q,K,V)=\\mathrm{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}+M\\right)V,\\qquad M_{ij}=\\begin{cases}0 & j\\le i\\\\ -\\infty & j>i\\end{cases}",
+      "symbols": [
+       [
+        "Q,K,V",
+        "N×d_k / N×d_k / N×d_v 的查询、键、值矩阵"
+       ],
+       [
+        "d_k",
+        "键维度（单头 d_h）"
+       ],
+       [
+        "M",
+        "因果掩码，屏蔽未来位置"
+       ]
+      ],
+      "explain": "每一行 i 是一个查询：先用点积度量它与每个历史 key 的相似度，softmax 变成概率，再对 value 加权平均。M 让训练时 T 个位置一次并行算完而不偷看未来（minimind/04）。推理时只有新 token 一行 query，却要读全部历史 K/V，所以训练算力受限、decode 带宽受限。"
+     },
+     {
+      "title": "为什么除以 √d_k",
+      "tex": "\\mathrm{Var}\\!\\left(q^\\top k\\right)=\\sum_{t=1}^{d_k}\\mathrm{Var}(q_tk_t)=d_k\\;\\Rightarrow\\;\\mathrm{Var}\\!\\left(\\frac{q^\\top k}{\\sqrt{d_k}}\\right)=1",
+      "symbols": [
+       [
+        "q_t,k_t",
+        "独立、均值 0、方差 1 的分量"
+       ],
+       [
+        "d_k",
+        "点积维度"
+       ]
+      ],
+      "explain": "点积是 d_k 项之和，方差随维度线性增长。d_k=64 时不缩放的 logit 标准差为 8，最大项往往比次大项高十几，softmax 接近 one-hot，梯度几乎为 0。除以 √d_k 后标准差回到 1。注意这只管初始化时刻；训练中权重范数增长导致的 logit 漂移要靠 QK-Norm（A.1.3）。"
+     },
+     {
+      "title": "多头注意力与 KV 缓存",
+      "tex": "\\mathrm{MHA}(X)=\\mathrm{Concat}(\\mathrm{head}_1,\\dots,\\mathrm{head}_H)\\,W^O,\\quad \\mathrm{head}_h=\\mathrm{Attn}(XW_h^Q,\\,XW_h^K,\\,XW_h^V),\\quad e_{KV}=2Hd_h",
+      "symbols": [
+       [
+        "H",
+        "头数"
+       ],
+       [
+        "d_h",
+        "单头维度，传统取 d/H"
+       ],
+       [
+        "W^O",
+        "输出投影，输入宽 H·d_v"
+       ],
+       [
+        "e_KV",
+        "每 token 每层缓存的元素数"
+       ]
+      ],
+      "explain": "多头让不同子空间各自学一种“查找模式”（语法依存、指代、位置邻近…），总计算量与单头宽注意力相同。代价落在缓存：每个头都有自己的 K、V。代入 M4 维度（H=128、d_h=256）若用 MHA，每 token 每层 65,536 元素，BF16 128 KiB，68 层 8.5 MiB；24 GB 只能放约 2,700 个 token。"
+     },
+     {
+      "title": "注意力 vs 投影的计算占比",
+      "tex": "F_{\\text{attn}}\\approx 4N^2d,\\qquad F_{\\text{proj}}\\approx 8Nd^2,\\qquad \\frac{F_{\\text{attn}}}{F_{\\text{proj}}}=\\frac{N}{2d}",
+      "symbols": [
+       [
+        "N",
+        "序列长度"
+       ],
+       [
+        "d",
+        "隐藏维度 = H·d_h"
+       ],
+       [
+        "F",
+        "每层前向 FLOPs（乘加计 2，非因果）"
+       ]
+      ],
+      "explain": "QKᵀ 与 PV 各 2N²d；Q/K/V/O 四个投影各 2Nd²。N=2d 时两者相等：d=4096 的模型上下文过 8K 后注意力计算就超过投影，这是长上下文需要稀疏注意力（A.3）的算力原因；而 decode 慢的原因是另一笔账——读 KV 的带宽（F.2.5）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "1/√d_h 缩放使点积方差为 1，防 softmax 过早饱和。"
+     },
+     {
+      "tag": "机制",
+      "text": "因果掩码保证自回归；训练时一次并行计算 T 个位置（minimind/04）。"
+     },
+     {
+      "tag": "数字",
+      "text": "MHA 的 KV 随头数线性增长，decode 阶段每步读取全部 KV，BF16 下每读 1 字节只做约 1 次运算，是带宽瓶颈（见 F.2.5 Roofline）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Transformer base：d_model=512、h=8、d_k=d_v=64；单头宽度 d/H 的惯例一直沿用到 Llama（d_h=128）。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4：H_q·d_h=32,768 是 hidden 7,168 的 4.6 倍，注意力加索引器每层约 428.5M、68 层 29.1B，约占激活参数 43%（minimax-m4/00）。"
+     },
+     {
+      "tag": "对照",
+      "text": "差分注意力：两组 softmax 相减消除注意力噪声（Differential Transformer, Ye 2024）。"
+     },
+     {
+      "tag": "对照",
+      "text": "门控注意力输出：SDPA 输出逐头 sigmoid 门控，消除 attention sink 与大激活（Gated Attention for LLMs, Qiu 2025）。"
+     },
+     {
+      "tag": "坑",
+      "text": "单头宽 d_h 不是越小越好：d_h 太小时每个 score 摊到的矩阵运算 2(d_k+d_v) 太少，在新 GPU 上 softmax 的 exp（SFU）先成瓶颈——M4 选 d_h=256 的理由之一（SYS.1.2）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Transformer (2017)",
+      "m4": [],
+      "sec": "",
+      "what": "6 层 encoder + 6 层 decoder，d_model=512，8 头 × 64 维；big 版 16 头、d_model=1024。",
+      "why": "多头总计算与单头相同，但能在不同子空间并行学多种对齐模式；论文消融里单头比 8 头差约 0.9 BLEU。",
+      "vs": "相对 RNN+加性注意力：去掉循环换来训练并行，代价是 O(N²) 与随头数线性增长的 KV 缓存。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "2.1",
+      "what": "Main Branch 128 个 query 头、每头 256 维，先 per-head norm 再 partial RoPE；所有头共享一个 KV 向量。",
+      "why": "KV 侧压到极致（每 token 每层 256 元素）后，用宽 query 侧补表达能力，同时让 G=128 撑起 decode 算术强度。",
+      "vs": "传统 MHA 的 query 宽度等于 hidden；M4 的 query 宽度是 hidden 的 4.6 倍，参数从 KV 侧挪到了 Q 与 W^O 侧（详见 A.2.4）。"
+     }
+    ],
+    "open": [
+     "softmax 的归一化约束带来 attention sink 与离群激活；门控、差分、去 softmax 等方案哪一种在万亿规模最稳仍无定论。",
+     "多头之间冗余度很高（大量头可剪），头数与 d_h 的最优配比缺少像 scaling law 那样的系统规律。"
+    ],
+    "quiz": [
+     {
+      "q": "训练时注意力是计算受限，decode 时是带宽受限，为什么同一个算子会有两种瓶颈？",
+      "a": "训练一次处理 N 个 query，每读一份 K/V 被 N 行复用，强度高；decode 每步只有 1 个 query（每头），每读一份 K/V 只做 O(1) 次乘加，BF16 下约 1 FLOP/B。"
+     },
+     {
+      "q": "把 d_h 从 64 加到 256 而 H 不变，KV 缓存、每个 score 的矩阵运算量分别怎么变？",
+      "a": "KV 缓存 ×4；每个 score 的矩阵运算 2(d_k+d_v) 也 ×4，而 exp 次数不变——这是 M4 用 256 维头摊薄 softmax 成本的思路。"
+     },
+     {
+      "q": "上下文从 4K 拉到 32K，d=4096 的模型里注意力与投影 FLOPs 之比从多少变成多少？",
+      "a": "N/(2d)：4K 时 0.5，32K 时 4，注意力从次要变成主导。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.2.2",
+      "why": "MHA 的 KV 随头数线性增长，直接催生共享 K/V 头的 MQA/GQA"
+     },
+     {
+      "id": "A.1.3",
+      "why": "缩放只管初始化，训练中的 logit 增长靠 QK-Norm / soft-capping 控制"
+     },
+     {
+      "id": "SYS.3.1",
+      "why": "FlashAttention 不改数学，只改 IO，让 O(N²) 注意力能在长序列上训练"
+     },
+     {
+      "id": "F.2.5",
+      "why": "decode 注意力的带宽瓶颈用 Roofline 与算术强度判断"
+     },
+     {
+      "id": "A.3.2",
+      "why": "softmax 归一化导致的 attention sink，门控注意力是一种解法"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/04",
+     "minimind/03",
+     "minimax-m4/01",
+     "minimax-m4/00"
+    ],
+    "papers": [
+     "Attention Is All You Need (Vaswani 2017)",
+     "Neural Machine Translation by Jointly Learning to Align and Translate (Bahdanau 2014)",
+     "Differential Transformer (Ye 2024)",
+     "Gated Attention for Large Language Models (Qiu 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "scaled dot-product attention",
+     "multi-head attention",
+     "MHA",
+     "多头注意力",
+     "缩放点积",
+     "因果掩码",
+     "gated attention output",
+     "differential attention"
+    ],
+    "v1": [],
+    "essence": "每个词按相关度回看所有历史词、加权取信息；多头 = 多个视角同时看。",
+    "analogy": "开卷考试：每答一题都要翻一遍整本笔记。",
+    "background": "生成每个词都要把全部历史的 K/V 读一遍；头越多、上下文越长，KV 越大越慢。",
+    "howto": [
+     {
+      "name": "打分",
+      "plain": "Q·K 点积，除以 √d 防止 softmax 只看一个"
+     },
+     {
+      "name": "取值",
+      "plain": "按 softmax 权重加总 V"
+     },
+     {
+      "name": "多头",
+      "plain": "切 H 份并行看，每头各存一份 K/V"
+     }
+    ],
+    "path": [
+     {
+      "year": "2017",
+      "title": "MHA",
+      "why": "全并行，大模型底座"
+     },
+     {
+      "year": "2019–24",
+      "title": "MQA → GQA → MLA",
+      "why": "压缩 K/V，提速推理"
+     },
+     {
+      "year": "2024–25",
+      "title": "差分 / 门控注意力",
+      "why": "治注意力乱撒和 sink"
+     }
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d}}\\right)V",
+     "read": "算相似度 → 归一成权重 → 加权平均内容"
+    },
+    "m4_plain": "128 个 query 头 × 256 维，但共用一份 K/V。",
+    "insights": [
+     {
+      "tag": "关键数字",
+      "text": "不除 √d：d=64 时 logit 标准差 8，softmax 近乎 one-hot、梯度消失"
+     },
+     {
+      "tag": "关键数字",
+      "text": "decode 时 MHA 算术强度只有约 1 FLOP/B，纯带宽受限"
+     },
+     {
+      "tag": "经验",
+      "text": "上下文超过约 2d（d=4096 时约 8K），注意力算力超过投影，成为大头"
+     },
+     {
+      "tag": "经验",
+      "text": "训练瓶颈在算力，推理瓶颈在带宽——两者优化方向不同"
+     }
+    ],
+    "story": "注意力让每个词**按相关程度回看所有历史词**：拿自己的 Query 和每个历史词的 Key 打分，softmax 成权重，再把它们的 Value 加权求和。除以 √d 是为了不让分数过大——否则 softmax 几乎只盯一个词，梯度消失。**多头**就是把向量切成几份、从多个角度同时看。\n\n代价藏在推理里：每生成一个词，都要把**全部历史的 K/V 从显存读一遍**，而且每个头各存一份。训练时瓶颈在算力，推理时瓶颈变成**带宽**——这正是后面 MQA、GQA、MLA 一路压缩 K/V 的起点。M4 走得更远：128 个头、每头 256 维，但**所有头只共用一份 K/V**。",
+    "remember": [
+     "**√d 缩放**：d=64 不缩放时 logit 标准差约 8，softmax 退化成 one-hot",
+     "**decode 是带宽活**：MHA 的算术强度只有约 1 FLOP/B",
+     "上下文超过约 **2d**（d=4096 时约 8K），注意力的计算量超过投影层"
+    ]
+   },
+   {
+    "id": "A.2.2",
+    "name": "MQA 与 GQA：共享 K/V 头",
+    "from": [
+     "A.2.2"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "MQA 让所有 query 头共享 1 组 K/V，GQA 把 H_q 个 query 头分成 H_kv 组、每组共享一组 K/V；KV 缓存缩小 G=H_q/H_kv 倍、decode 算术强度提高 G 倍，用少量质量换推理带宽，并可从 MHA checkpoint 均值池化后 uptrain 得到。",
+    "keypoints": [
+     "KV 显存 = 2·L·S·H_kv·d_h·b：只和 KV 头数有关，query 头数不进缓存账。",
+     "标准 GQA 在 BF16 下 decode 算术强度 ≈ G FLOP/B：MHA 1、GQA-8 8、MQA(64 头) 64，H100/H800 BF16 拐点约 295，所以常见 GQA 仍深陷带宽受限区。",
+     "GQA 从 MHA 均值池化 K/V 头初始化，再花原预训练约 5% 算力 uptrain，即可接近 MHA 质量、接近 MQA 速度。",
+     "8 个 KV 头成了 2023 年后的默认值：Llama 2 70B（64Q/8KV）、Llama 3 全系、Mistral 7B；Qwen3-235B-A22B 用 64Q/4KV（G=16）。",
+     "MQA 掉点主要是 KV 容量不足而非“共享”本身：M4 把 MQA 推到 G=128，但把 KV 向量加宽到 256 维、query 侧做到 128 头来补（A.2.4）。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "MHA",
+      "rel": "起点",
+      "problem": "需要多个子空间并行注意。",
+      "change": "每个头独立 K/V，H_kv=H_q。",
+      "effect": "质量基线；KV 每 token 每层 2·H·d_h，decode 带宽受限。",
+      "refs": [
+       "Attention Is All You Need (Vaswani 2017)"
+      ],
+      "link": "A.2.1",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "MQA",
+      "rel": "改进",
+      "problem": "增量解码每步都要读全部头的 K/V，内存带宽而非算力决定速度。",
+      "change": "只保留一个 K 头和一个 V 头（“one write-head”），所有 query 头共享。",
+      "effect": "KV 与 decode 读取量缩小 H 倍，增量解码显著提速；质量轻微下降，大模型训练稳定性也略差。",
+      "refs": [
+       "Fast Transformer Decoding: One Write-Head is All You Need (Shazeer 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "PaLM / StarCoder / Falcon 采用 MQA",
+      "rel": "工程化",
+      "problem": "大模型在线服务的 KV 成本。",
+      "change": "PaLM 540B 用 multi-query；StarCoder、Falcon-7B 也用 MQA。",
+      "effect": "证明 MQA 在百亿级以上可用，但质量损失与 TP 切分不便（只有 1 个 KV 头无法按头切到多卡）让后来者转向 GQA。",
+      "refs": [
+       "PaLM (Chowdhery 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "GQA + uptraining",
+      "rel": "改进",
+      "problem": "MQA 掉点；已训好的 MHA 模型想转 MQA 又不想重训。",
+      "change": "query 头分 H_kv 组，每组共享 K/V；已有 MHA checkpoint 按组均值池化 K/V 投影，再用约 5% 预训练算力 uptrain。",
+      "effect": "T5-XXL 上 GQA-8 质量接近 MHA、速度接近 MQA；H_kv 可取 TP 度的整数倍，切分友好。",
+      "refs": [
+       "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints (Ainslie 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Llama 2 70B / Mistral 7B",
+      "rel": "工程化",
+      "problem": "70B 级模型长上下文、高并发服务的 KV 显存。",
+      "change": "Llama 2 70B 64 个 query 头配 8 个 KV 头；Mistral 7B 32Q/8KV。",
+      "effect": "GQA-8 成为开源默认配置，KV 比 MHA 少 8×。",
+      "refs": [
+       "Llama 2 (Touvron 2023)",
+       "Mistral 7B (Jiang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Qwen3 / minimind 跟进",
+      "rel": "工程化",
+      "problem": "MoE 大模型的 KV 账更紧。",
+      "change": "Qwen3-235B-A22B 64Q/4KV（G=16）；minimind 8Q/4KV 搭配 QK-Norm。",
+      "effect": "G 开始从 8 往 16 走；KV 头少到 4 时 TP 只能切到 4 路，再多就要复制 KV 头。",
+      "refs": [
+       "Qwen3 Technical Report (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：G=128 的极端 MQA",
+      "rel": "案例",
+      "problem": "块稀疏注意力的 decode 强度不够、KV 仍嫌大。",
+      "change": "H_q=128 共享 1 个 KV 头，且 K=V 共用一个 256 维向量。",
+      "effect": "KV 每 token 每层 256 元素，算术强度比 G=8 高 16×；MQA 的容量问题靠宽头补。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "A.2.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "GQA 注意力",
+      "tex": "o_{h,i}=\\sum_{j\\le i}\\mathrm{softmax}_j\\!\\left(\\frac{q_{h,i}^\\top k_{g(h),j}}{\\sqrt{d_h}}\\right)v_{g(h),j},\\qquad g(h)=\\left\\lfloor \\frac{h}{G}\\right\\rfloor,\\quad G=\\frac{H_q}{H_{kv}}",
+      "symbols": [
+       [
+        "H_q",
+        "query 头数"
+       ],
+       [
+        "H_kv",
+        "KV 头数；H_kv=H_q 即 MHA，H_kv=1 即 MQA"
+       ],
+       [
+        "G",
+        "每组 query 头数（组大小）"
+       ],
+       [
+        "g(h)",
+        "第 h 个 query 头（0 起计）所在的组"
+       ]
+      ],
+      "explain": "query 仍有 H_q 个，各自算自己的注意力分布，只是同组的 G 个头去读同一份 K/V。MHA、GQA、MQA 是同一个公式在 G=1、1<G<H_q、G=H_q 三点的取值，所以它是一个可以连续调的旋钮：G 越大，KV 越省、强度越高，但每组 K/V 要同时服务的“查找模式”越多。"
+     },
+     {
+      "title": "KV 缓存显存",
+      "tex": "\\mathrm{Mem}_{KV}=2\\cdot L\\cdot S\\cdot H_{kv}\\cdot d_h\\cdot b",
+      "symbols": [
+       [
+        "L",
+        "层数"
+       ],
+       [
+        "S",
+        "上下文长度"
+       ],
+       [
+        "d_h",
+        "单头维度"
+       ],
+       [
+        "b",
+        "每元素字节，BF16=2、FP8=1"
+       ],
+       [
+        "2",
+        "K 与 V 各一份"
+       ]
+      ],
+      "explain": "Llama 2 70B：L=80、H_kv=8、d_h=128、BF16，每 token 2·80·8·128·2=327,680 B=320 KiB，4K 上下文单请求 1.25 GiB；若用 64 头 MHA 则每 token 2.5 MiB。minimind（8 层、d_h=96）32K 上下文：MHA 384 MB，GQA-4 192 MB（minimind/03）。"
+     },
+     {
+      "title": "decode 算术强度与 G",
+      "tex": "\\mathrm{AI}_{\\text{decode}}\\approx\\frac{2G\\,(d_k+d_v)}{s_{KV}}=\\frac{2G\\cdot 2d_h}{2d_h\\,b}=\\frac{2G}{b}\\;\\xrightarrow{\\ b=2\\ }\\;G",
+      "symbols": [
+       [
+        "s_KV",
+        "每个 KV token（一个 KV 头）的字节，K、V 分存时为 2d_h·b"
+       ],
+       [
+        "d_k,d_v",
+        "key、value 维度，标准注意力都等于 d_h"
+       ],
+       [
+        "G",
+        "同一份 K/V 被多少个 query 头复用"
+       ]
+      ],
+      "explain": "读一个 token 的 K/V（4d_h 字节，BF16）供 G 个头各做 q·k 与 p·v（共 4Gd_h FLOPs），强度恰好等于 G。MHA=1、GQA-8=8、MQA(64 头)=64；H100/H800 BF16 稠密峰值约 989 TFLOPS、带宽 3.35 TB/s，拐点约 295 FLOP/B，常见 GQA 离拐点差一个数量级以上。这就是 M4 要把 G 推到 128 的动机。"
+     },
+     {
+      "title": "GQA uptrain 的初始化",
+      "tex": "W^{K}_{g}\\leftarrow\\frac{1}{G}\\sum_{h\\in\\mathcal{G}_g}W^{K}_{h},\\qquad W^{V}_{g}\\leftarrow\\frac{1}{G}\\sum_{h\\in\\mathcal{G}_g}W^{V}_{h}",
+      "symbols": [
+       [
+        "𝒢_g",
+        "第 g 组包含的原 MHA 头"
+       ],
+       [
+        "W^K_h, W^V_h",
+        "原 MHA 第 h 头的 K/V 投影"
+       ]
+      ],
+      "explain": "均值池化比“只保留组内第一个头”或随机初始化保留更多信息，uptrain 收敛更快；Ainslie 2023 用原预训练约 5% 的步数即追回大部分质量。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "minimind：8 个 Q 头配 4 组 K/V，缓存减半，效果损失很小；32K 上下文单条序列 MHA 384 MB → GQA 192 MB，已是 64M 权重的 3 倍（minimind/03）。"
+     },
+     {
+      "tag": "机制",
+      "text": "GQA 从 MHA 均值池化 K/V 头初始化，再用原预训练 5% 算力 uptrain 即可接近 MHA 质量。"
+     },
+     {
+      "tag": "坑",
+      "text": "MQA 掉点通常来自 KV 容量不足（minimax-m4/01 防坑），不是共享本身；补救是加宽 d_h 或加 query 头，并且比较时要控总参数。"
+     },
+     {
+      "tag": "数字",
+      "text": "Llama 2 70B / Llama 3 全系用 GQA（8 KV 头）；Llama 2 的 7B/13B 仍是 MHA。"
+     },
+     {
+      "tag": "工程",
+      "text": "TP 切分：KV 头数最好是 TP 度的整数倍；MQA 只有 1 个 KV 头，TP=8 时每卡都要复制一份 KV，省下的显存部分被吃回去。这是工业界多选 GQA-8 而非 MQA 的现实原因。"
+     },
+     {
+      "tag": "工程",
+      "text": "GQA 省的主要是推理 KV 显存与带宽；K/V 投影参数与计算也少了，但在总参数里占比很小（minimind/03 思考题）。"
+     },
+     {
+      "tag": "实验",
+      "text": "nanolm 冒烟 val bpb：gqa 0.314、mqa 0.306（合成语料，差距小不作结论，minimax-m4/01）。"
+     },
+     {
+      "tag": "对照",
+      "text": "MQA 补容量：增大 d_h 到 256 并配 128 query 头补偿单 KV 头容量（MiniMax-M4，A.2.4）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Llama 2 70B",
+      "m4": [],
+      "sec": "",
+      "what": "80 层，64 个 query 头、8 个 KV 头（G=8），d_h=128。",
+      "why": "70B 级模型在 4K 以上上下文、高并发时 MHA 的 KV 放不下；GQA-8 让 KV 降 8× 且 8 个 KV 头正好对 TP=8 每卡一个。",
+      "vs": "同系列 7B/13B 仍用 MHA；对比 PaLM 的 MQA，GQA-8 质量更接近 MHA、TP 切分不需复制 KV。"
+     },
+     {
+      "model": "Qwen3-235B-A22B",
+      "m4": [],
+      "sec": "",
+      "what": "64 个 query 头、4 个 KV 头（G=16），配 QK-Norm。",
+      "why": "MoE 模型激活参数小、上下文长，KV 成本相对权重更突出，于是把 G 从 8 推到 16。",
+      "vs": "比 Llama 的 G=8 再省一半 KV；与 M4 的 G=128 相比仍是“少量组”路线。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MSA2-02"
+      ],
+      "sec": "2.1",
+      "what": "H_q=128、H_kv=1，G=128，K/V 还共用一个 256 维向量。",
+      "why": "§3.1：G 越大，每次 KV 读取支撑的矩阵运算越多，且能满足 MMA 行数要求（G<16 要补零）。",
+      "vs": "经典 MQA 是“又窄又共享”（d_h=64/128）；M4 是“宽而共享”，KV 头宽 256 并配 128 个 query 头补容量。"
+     }
+    ],
+    "open": [
+     "最优 G 随模型规模、上下文长度与硬件拐点变化，缺乏统一的选择准则；G 很大时 TP 切分只能复制 KV。",
+     "GQA 分组是静态、按头序号连续分的；按相似度或可学习分组能否进一步降损仍是开放问题。"
+    ],
+    "quiz": [
+     {
+      "q": "把 Llama 2 70B 从 GQA-8 改成 MQA，KV 缓存与 BF16 decode 算术强度各变多少？代价是什么？",
+      "a": "KV 再降 8×（320→40 KiB/token）；强度从 8 升到 64 FLOP/B。代价：质量下降风险，且 TP=8 时每卡要复制唯一的 KV 头。"
+     },
+     {
+      "q": "为什么 GQA 能从 MHA checkpoint 低成本转换，而不必从头训？",
+      "a": "组内 K/V 头均值池化保留了原头的平均信息，模型其余部分不变，只需约 5% 预训练算力让 query 头适应共享后的 K/V。"
+     },
+     {
+      "q": "“MQA 一定掉点”这个说法错在哪？",
+      "a": "掉点主要来自单个窄 KV 头的容量不足；加宽 d_h、增加 query 头并控参数比较，MQA 可以不掉点（M4 的设计前提）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.2.1",
+      "why": "MQA/GQA 是 MHA 公式在 KV 头数上的特例"
+     },
+     {
+      "id": "A.2.4",
+      "why": "Shared-KV MQA 把 G 推到 128 并让 K=V 共用一个向量"
+     },
+     {
+      "id": "F.2.4",
+      "why": "KV 字节账本与长上下文并发可行区"
+     },
+     {
+      "id": "F.2.5",
+      "why": "decode 算术强度 ≈ G 用 Roofline 判断是否带宽受限"
+     },
+     {
+      "id": "SYS.4.4",
+      "why": "KV 头数决定张量并行能否按头切分"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/03",
+     "minimax-m4/01"
+    ],
+    "papers": [
+     "MQA (Shazeer 2019)",
+     "GQA (Ainslie 2023)",
+     "PaLM (Chowdhery 2022)",
+     "Llama 2 (Touvron 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "multi-query attention",
+     "grouped-query attention",
+     "GQA uptraining",
+     "KV heads",
+     "分组查询注意力",
+     "多查询注意力",
+     "Q/KV 头比"
+    ],
+    "v1": [],
+    "essence": "多个 query 头共用一份 K/V，少量掉点换 KV 大幅缩小。",
+    "analogy": "全班共用一本笔记（MQA）或每组一本（GQA）。",
+    "background": "decode 计算很少，时间都花在从显存搬 K/V 上：只炒一盘菜，却要搬空整座仓库的调料。搬得少就快。",
+    "howto": [
+     {
+      "name": "MQA",
+      "plain": "所有头 1 份 K/V，KV 缩 H 倍，容量不够会掉点"
+     },
+     {
+      "name": "GQA",
+      "plain": "每组 1 份（常见 8 组），2023 年后的默认"
+     },
+     {
+      "name": "改造",
+      "plain": "MHA 同组 K/V 取平均 + 约 5% 预训练算力补训"
+     }
+    ],
+    "path": [
+     {
+      "year": "2017",
+      "title": "MHA",
+      "why": "质量好，推理慢"
+     },
+     {
+      "year": "2019",
+      "title": "MQA",
+      "why": "快但掉点"
+     },
+     {
+      "year": "2023",
+      "title": "GQA",
+      "why": "折中，Llama/Mistral 采用"
+     },
+     {
+      "year": "2026",
+      "title": "M4",
+      "why": "回到 1 份，但做宽补容量"
+     }
+    ],
+    "key_formula": {
+     "tex": "\\text{KV}=2\\,L\\,S\\,H_{kv}\\,d_h\\,b",
+     "read": "只和 KV 头数有关，与 query 头数无关"
+    },
+    "m4_plain": "128 头共用 1 份（G=128），这份做到 256 维且 K/V 共用（见 A.2.4）。",
+    "insights": [
+     {
+      "tag": "关键数字",
+      "text": "GQA-8 的 KV 是 MHA 的 1/8；Llama 2 70B 每 token 320 KiB，MHA 则 2.5 MiB"
+     },
+     {
+      "tag": "坑",
+      "text": "MQA 不便做 TP：只有 1 个 KV 头没法切到多卡；GQA 的 H_kv 最好能被 TP 度整除"
+     },
+     {
+      "tag": "经验",
+      "text": "MQA 掉点主因是单头容量不够，不是“共享”本身——M4 加宽到 256 维后 G=128 也可用"
+     },
+     {
+      "tag": "经验",
+      "text": "常见 GQA 的算术强度 ≈ G（8–16），离 H100 拐点 ~295 还差一个数量级，decode 仍受带宽限制"
+     }
+    ],
+    "story": "推理时每步只生成一个词，**计算很少，时间都花在从显存搬 K/V 上**——好比只炒一盘菜，却要把整个仓库的调料搬一遍。所以想快，就得**少存、少搬 K/V**。\n\n**MQA**（2019）让所有 query 头共用一份 K/V，KV 缩小 H 倍，但一份的容量不够，质量会掉。**GQA**（2023）折中：每组头共用一份，常见 8 组，成了 Llama、Mistral 之后的默认配置；已训好的 MHA 模型把同组 K/V 取平均，再花**约 5% 预训练算力**补训就能改过来。\n\nM4 又回到「一份」（**128 头共用 1 份**），但把这一份做宽到 256 维来补容量——说明 MQA 掉点的根源是**容量**，不是「共享」本身。",
+    "remember": [
+     "**KV 只看 KV 头数**：GQA-8 是 MHA 的 1/8；Llama 2 70B 每 token 320 KiB，若用 MHA 则是 2.5 MiB",
+     "**TP 的坑**：MQA 只有 1 个 KV 头，没法按头切到多张卡上；GQA 的 KV 头数最好能被 TP 度整除",
+     "常见 GQA 的算术强度 ≈ G（8–16），离 H100 的拐点约 295 还差一个数量级，**decode 仍然卡在带宽**"
+    ]
+   },
+   {
+    "id": "A.2.3",
+    "name": "MLA：低秩潜变量 KV 与矩阵吸收",
+    "from": [
+     "A.2.3"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "MLA 把每 token 的 K/V 联合压成一个 d_c 维 latent 来缓存，推理时把 K/V 的上投影吸收进 Q 与 O 投影，decode 就等价于 128 个头在 latent 上做“K、V 共用一份缓存”的 MQA；RoPE 与吸收不兼容，于是另设一个所有头共享的 d_R 维旋转 key。",
+    "keypoints": [
+     "DeepSeek-V2：d_c=512、d_R=64，每 token 每层缓存 576 元素，相当于只有 2.25 组的 GQA，质量却不低于 MHA。",
+     "相对 DeepSeek 67B，KV 缓存降 93.3%，最大生成吞吐 5.76×（注意比较对象是 67B 稠密模型，不是同维度 MHA）。",
+     "吸收后 decode = 1 个 576 维 KV 头被 128 个 query 头共享，K 用全部 576 维、V 只用前 512 维（不含 RoPE 部分），BF16 下强度约 242 FLOP/B。",
+     "RoPE 的位置相关旋转夹在 q 与 W^UK 之间，无法预先吸收，所以位置信息只走 64 维的解耦 RoPE 分支。",
+     "代价是工程复杂度：训练/prefill 走解压后的 MHA 形态（qk 192 维、v 128 维），decode 走吸收形态，需要 FlashMLA 这类专用 kernel。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "GQA 成为默认",
+      "rel": "起点",
+      "problem": "要省 KV 只能减少 KV 头，质量随 G 增大而下降。",
+      "change": "按组共享 K/V。",
+      "effect": "KV 降 G 倍，但再往下压就掉点。",
+      "refs": [
+       "GQA (Ainslie 2023)"
+      ],
+      "link": "A.2.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DeepSeek-V2 提出 MLA",
+      "rel": "替代",
+      "problem": "GQA 的“减少头数”在容量与 KV 之间是硬取舍。",
+      "change": "不减头，改为把 K/V 联合低秩压缩到 512 维 latent 缓存，推理时矩阵吸收；RoPE 走 64 维解耦分支；query 也低秩压缩到 1536 维以省训练激活。",
+      "effect": "每 token 每层 576 元素；相对 DeepSeek 67B KV 降 93.3%、吞吐 5.76×；消融中质量强于 MHA。",
+      "refs": [
+       "DeepSeek-V2 (2024)"
+      ],
+      "link": "",
+      "case": "DeepSeek-V2"
+     },
+     {
+      "year": "2024",
+      "title": "DeepSeek-V3 沿用并放大",
+      "rel": "工程化",
+      "problem": "671B MoE 的推理成本。",
+      "change": "保持 128 头、d_c=512、d_R=64 的 MLA 配置。",
+      "effect": "MLA 在千亿级稳定可用，成为 DeepSeek 系列标志结构。",
+      "refs": [
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "FlashMLA 开源",
+      "rel": "工程化",
+      "problem": "吸收形态的 decode（576 维 K、512 维 V、128 头共享）通用 kernel 跑不满。",
+      "change": "针对 Hopper 写专用 decode kernel，支持分页 KV。",
+      "effect": "官方称 H800 上访存受限配置约 3000 GB/s、计算受限配置约 580 TFLOPS。",
+      "refs": [
+       "deepseek-ai/FlashMLA (2025)"
+      ],
+      "link": "SYS.3.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "GQA/MHA → MLA 迁移",
+      "rel": "扩展",
+      "problem": "已有 GQA/MHA 模型想享受 MLA 的 KV 压缩，又不想从头预训练。",
+      "change": "TransMLA 证明同 KV 大小下 GQA 可表示为 MLA 并做转换；MHA2MLA 用 partial RoPE + 低秩 SVD 初始化再少量微调。",
+      "effect": "MLA 从“必须从头训”变成可后期改造的选项。",
+      "refs": [
+       "TransMLA (2025)",
+       "MHA2MLA (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Kimi K2 减半头数",
+      "rel": "工程化",
+      "problem": "MLA 吸收后每个 query 头都要和 576 维 latent 点积，长上下文推理 FLOPs 随头数线性涨。",
+      "change": "沿用 MLA 但把注意力头从 DeepSeek-V3 的 128 减到 64。",
+      "effect": "报告称 128K 序列下 128 头比 64 头推理 FLOPs 多约 83%，而损失收益有限，于是取 64 头。",
+      "refs": [
+       "Kimi K2 (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 放弃低秩吸收",
+      "rel": "反思",
+      "problem": "MLA 的 latent 576 维仍大，且训练/推理两套形态、kernel 复杂；吸收后每头点积 576 维，FLOPs 高。",
+      "change": "直接缓存一个 256 维向量同时当 K、V，RoPE 作用在其中 64 维，V 只取非旋转的 192 维。",
+      "effect": "KV 256 元素（MLA 的 1/2.25），训练与推理同一形态，无需上投影。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "A.2.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "低秩联合压缩",
+      "tex": "c^{KV}_t=W^{DKV}h_t,\\qquad k^C_{t,h}=W^{UK}_h\\,c^{KV}_t,\\qquad v^C_{t,h}=W^{UV}_h\\,c^{KV}_t",
+      "symbols": [
+       [
+        "h_t",
+        "第 t 个 token 的隐藏状态"
+       ],
+       [
+        "c^{KV}_t",
+        "d_c 维 latent，唯一需要缓存的内容部分"
+       ],
+       [
+        "W^{DKV}",
+        "下投影 d→d_c"
+       ],
+       [
+        "W^{UK}_h, W^{UV}_h",
+        "第 h 头的上投影 d_c→d_h"
+       ]
+      ],
+      "explain": "所有头的 K、V 都由同一个 latent 线性生成，本质是对 [K;V] 拼接矩阵做秩 ≤ d_c 的约束。DeepSeek-V2 取 d_c=4d_h=512，而 128 头 MHA 的 K/V 共 2·128·128=32,768 维，压缩到 1.6%。"
+     },
+     {
+      "title": "解耦 RoPE",
+      "tex": "k^R_t=\\mathrm{RoPE}\\!\\left(W^{KR}h_t\\right),\\qquad q_{t,h}=\\left[q^C_{t,h};\\,\\mathrm{RoPE}(q^R_{t,h})\\right],\\qquad k_{t,h}=\\left[k^C_{t,h};\\,k^R_t\\right]",
+      "symbols": [
+       [
+        "k^R_t",
+        "d_R=64 维、所有头共享的旋转 key，也要缓存"
+       ],
+       [
+        "q^R_{t,h}",
+        "每头的 64 维旋转 query"
+       ],
+       [
+        "[;]",
+        "拼接"
+       ]
+      ],
+      "explain": "若直接给 k^C 加 RoPE，得分变成 q^⊤ R_{j-i} W^UK c_j，旋转矩阵随 j 变化、夹在 q 和 W^UK 之间，W^UK 就不能预先并入 query。于是位置信息单走一个小分支：k^R 所有头共享（MQA 式），内容部分走 latent。每头 qk 维度 128+64=192。"
+     },
+     {
+      "title": "矩阵吸收：decode 退化为 latent 上的 MQA",
+      "tex": "q^{C\\top}_{t,h}k^C_{j,h}=\\big(W^{UK\\top}_h q^C_{t,h}\\big)^{\\!\\top}c^{KV}_j,\\qquad o_{t,h}=W^{UV}_h\\sum_{j}p_{tj,h}\\,c^{KV}_j",
+      "symbols": [
+       [
+        "W^{UK⊤}_h q^C_{t,h}",
+        "吸收后每头 query 变成 d_c 维"
+       ],
+       [
+        "p_{tj,h}",
+        "第 h 头的注意力概率"
+       ],
+       [
+        "W^{UV}_h",
+        "可进一步并入输出投影 W^O"
+       ]
+      ],
+      "explain": "吸收后每个 query 头直接与缓存的 latent（加 RoPE key 共 576 维）点积，再用同一 latent 的前 512 维做加权和——128 个头共用一份 KV，且 K、V 来自同一缓存。BF16 强度 ≈ 2·128·(576+512)/(576·2) ≈ 242 FLOP/B，与 M4 的 224 同量级；区别在每个 score 的矩阵运算是 2·1088 而非 2·448，KV 是 576 而非 256 元素。"
+     },
+     {
+      "title": "KV 账本",
+      "tex": "e_{KV}^{\\text{MLA}}=d_c+d_R=512+64=576\\;\\approx\\;\\frac{9}{2}d_h,\\qquad \\frac{e_{KV}^{\\text{MLA}}}{2d_h}=2.25\\ \\text{(equiv. GQA groups)}",
+      "symbols": [
+       [
+        "d_c",
+        "latent 维度"
+       ],
+       [
+        "d_R",
+        "解耦 RoPE key 维度"
+       ],
+       [
+        "d_h",
+        "原单头维度 128"
+       ]
+      ],
+      "explain": "576 元素相当于 2.25 个 KV 头的 GQA；BF16 下每 token 每层 1,152 B。M4 的 Shared-KV MQA 为 256 元素，比 MLA 再小 2.25×，但两者计算形态不同，不能只比大小下结论（minimax-m4/01 误区）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DeepSeek-V2：d_c=512、解耦 RoPE 维 d_R=64，每 token 每层缓存 576 元素；相对 DeepSeek 67B KV 降 93.3%，最大生成吞吐 5.76×（旧版写作“比 MHA 降 93.3%”不准确，比较对象是 DeepSeek 67B）。"
+     },
+     {
+      "tag": "机制",
+      "text": "RoPE 与低秩吸收不兼容（旋转矩阵夹在中间），因此另设共享的 RoPE key 分支。"
+     },
+     {
+      "tag": "对照",
+      "text": "与 Shared-KV MQA 的路线对比（P1.1#4）：容量、算术强度、硬件 kernel 友好度——MLA 吸收后 decode 等价于 128 头共享 576 维 KV 的 MQA，强度高；但训练/prefill 需解压，kernel 复杂（FlashMLA 专用）；Shared-KV MQA 结构更简单、直接以 256 维共享向量兼作 K/V。"
+     },
+     {
+      "tag": "对照",
+      "text": "结构同构：MLA 吸收形态里 V 取 latent 的 512 维、不含 64 维 RoPE key；M4 的 V 取 c_j 中 192 个非旋转维、不含 64 维旋转部分——两者都让 value 不带位置旋转，差别在 M4 不需要上投影。"
+     },
+     {
+      "tag": "数字",
+      "text": "MLA 的 KV 元素 d_c+d_R，列入 F.2.4 KV 账本对照（minimax-m4/00、01）；24 GB 全给 KV 时 1M 上下文 FP8 下 MLA 一个请求都放不下，MSA2 约 1.3 个（minimax-m4/01 可行区）。"
+     },
+     {
+      "tag": "工程",
+      "text": "MLA 训练与 prefill 用解压形态（每头 qk 192 维、v 128 维的 128 头 MHA），decode 用吸收形态；两套计算路径意味着两套 kernel 与数值对齐工作。"
+     },
+     {
+      "tag": "工程",
+      "text": "DeepSeek-V2 还对 query 做低秩压缩（d_c'=1536），目的是减少训练激活显存，不影响 KV 缓存。"
+     },
+     {
+      "tag": "对照",
+      "text": "GQA 转 MLA：已有 GQA 模型迁移到 MLA（TransMLA 2025、MHA2MLA 2025）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-V2",
+      "m4": [],
+      "sec": "",
+      "what": "236B 总参 / 21B 激活，60 层，128 头 × 128 维；d_c=512、d_R=64、query latent 1536。",
+      "why": "MoE 让计算变便宜后，长上下文推理成本主要是 KV；低秩压缩保留了 128 个头的表达能力。",
+      "vs": "相对 GQA：不减少头，只压缩缓存，等效 2.25 组 GQA 的 KV 却达到 MHA 以上质量。"
+     },
+     {
+      "model": "Kimi K2",
+      "m4": [],
+      "sec": "",
+      "what": "沿用 MLA，但注意力头数取 64（DeepSeek-V3 为 128）。",
+      "why": "吸收形态下推理 FLOPs 随头数线性增长，128K 长上下文时 128 头比 64 头多约 83% 推理 FLOPs，而损失收益有限。",
+      "vs": "说明 MLA 的瓶颈从 KV 字节转到了吸收后的计算量——这正是 M4 改用 256 维 Shared-KV 的另一面理由。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "2.1",
+      "what": "不用 MLA，改用 Shared-KV MQA：每 token 每层 256 维 c_j 兼作 K/V。",
+      "why": "要和块稀疏（B_k=16）与 SSD 4 KiB 页对齐配合，需要一个固定、可直接参与 MMA 的小向量；不需要上投影，训练与推理同一形态。",
+      "vs": "KV 576→256；每个 score 矩阵运算 2·1088→2·448；代价是所有头看到完全相同的 K 与 V，没有 MLA 的逐头上投影多样性（A.2.4）。"
+     }
+    ],
+    "open": [
+     "MLA 与 Shared-KV MQA 在同参数、同数据下的质量对比尚无公开的大规模消融。",
+     "latent 维度 d_c 与头数、上下文长度的最优配比，以及 MLA 与稀疏注意力 / KV 量化叠加后的收益是否可加。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 RoPE 不能直接加在 MLA 的 k^C 上？",
+      "a": "得分会变成 q^⊤R_{j-i}W^UK c_j，旋转随位置 j 变化且夹在 q 与 W^UK 之间，W^UK 无法预先吸收进 query，只能每步现解压，失去缓存 latent 的意义。"
+     },
+     {
+      "q": "MLA 的 576 元素比 M4 的 256 元素多 2.25 倍，能否据此说 M4 的注意力“更高效 2.25 倍”？",
+      "a": "不能。两者 decode 算术强度同量级（约 242 vs 224 FLOP/B），但 MLA 吸收后每个 score 的矩阵运算是 2·1088，M4 是 2·448；还要看质量与 kernel 复杂度，只能逐项比。"
+     },
+     {
+      "q": "吸收形态的 MLA 与 M4 的 Shared-KV MQA 有哪两个结构共同点？",
+      "a": "① 所有 query 头共用一份缓存（H_kv=1）；② K 与 V 来自同一个缓存向量，且 V 不含旋转部分。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.2.4",
+      "why": "Shared-KV MQA 是去掉上投影的“小 latent”版本，路线对照"
+     },
+     {
+      "id": "A.2.2",
+      "why": "MLA 等效 2.25 组 GQA 的 KV 却不减头"
+     },
+     {
+      "id": "A.5.2",
+      "why": "RoPE 与低秩吸收不交换是解耦 RoPE 的根源"
+     },
+     {
+      "id": "F.2.4",
+      "why": "MLA 的 d_c+d_R 列入 KV 字节账本对照"
+     },
+     {
+      "id": "SYS.3.2",
+      "why": "吸收形态 decode 需要专用 kernel（FlashMLA）"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/01",
+     "minimax-m4/00"
+    ],
+    "papers": [
+     "DeepSeek-V2 (2024)",
+     "DeepSeek-V3 (2024)",
+     "TransMLA (2025)",
+     "MHA2MLA (2025)",
+     "Kimi K2 (2025)"
+    ],
+    "oss": [
+     "deepseek-ai/FlashMLA",
+     "deepseek-ai/DeepSeek-V3"
+    ],
+    "kw": [
+     "multi-head latent attention",
+     "MLA",
+     "low-rank KV compression",
+     "matrix absorption",
+     "decoupled RoPE",
+     "低秩 KV",
+     "矩阵吸收",
+     "FlashMLA"
+    ],
+    "v1": [
+     "P1.1#4"
+    ],
+    "essence": "只缓存压缩后的小向量，推理时把还原矩阵并进 Q/O 投影，不用真还原。",
+    "analogy": "只存摘要卡，查的时候直接对着摘要卡查。",
+    "background": "GQA 靠减头省 KV，质量有上限；K/V 冗余大，可以低秩压缩。",
+    "howto": [
+     {
+      "name": "压缩",
+      "plain": "K、V 联合压成 512 维，每词每层只存 576 个数"
+     },
+     {
+      "name": "吸收",
+      "plain": "上投影并进 Q 和输出投影，decode 直接在小向量上算"
+     },
+     {
+      "name": "位置单独走",
+      "plain": "RoPE 无法吸收，另开 64 维共享分支"
+     }
+    ],
+    "path": [
+     {
+      "year": "2024",
+      "title": "DeepSeek-V2 MLA",
+      "why": "KV 比 GQA 小、质量不输 MHA"
+     },
+     {
+      "year": "2025",
+      "title": "FlashMLA / GQA→MLA 改造",
+      "why": "落地可用"
+     },
+     {
+      "year": "2026",
+      "title": "M4 弃用",
+      "why": "嫌两套形态复杂，改用 Shared-KV"
+     }
+    ],
+    "key_formula": {
+     "tex": "c_t=W^{D}h_t,\\quad k_t=W^{UK}c_t,\\quad v_t=W^{UV}c_t",
+     "read": "存小向量 c，用时乘矩阵还原 K、V"
+    },
+    "m4_plain": "不用 MLA：一个 256 维向量直接兼作 K/V，比 MLA 的 576 还小，训推同构。",
+    "insights": [
+     {
+      "tag": "关键数字",
+      "text": "DeepSeek-V2 每 token 每层存 576 个数（512 latent + 64 RoPE），约等于 2.25 组 GQA"
+     },
+     {
+      "tag": "坑",
+      "text": "“KV 降 93.3%”是相对 DeepSeek 67B，不是相对同尺寸 MHA"
+     },
+     {
+      "tag": "坑",
+      "text": "RoPE 夹在 q 和上投影之间，无法吸收，所以必须单开解耦 RoPE 分支"
+     },
+     {
+      "tag": "经验",
+      "text": "代价在工程：训练 / prefill 和 decode 是两套形态，需要 FlashMLA 这类专用 kernel"
+     }
+    ],
+    "story": "GQA 靠减少头数省 KV，质量有上限。MLA（DeepSeek-V2，2024）换了思路：K、V 之间冗余很大，干脆**把它们一起压成一个 512 维的小向量来存**，每个词每层只存 576 个数（另加 64 维放位置），相当于只有 2.25 组 GQA，质量却不输 MHA。\n\n关键技巧是**矩阵吸收**：还原 K、V 的矩阵可以提前乘进 Q 和输出投影，decode 时直接在小向量上算，不用真正还原——就像只存摘要卡，查的时候直接对着摘要卡查。唯一的例外是 RoPE：旋转跟位置有关，没法提前乘进去，所以**位置信息要单独开一个小分支**。\n\n代价在工程：训练和推理是两套形态，还需要 FlashMLA 这类专用 kernel。M4 因此没有用 MLA，改用更简单的 Shared-KV（256 维，比 576 还小）。",
+    "remember": [
+     "**576 = 512 latent + 64 RoPE**，约等于 2.25 组 GQA",
+     "常见误读：「KV 降 93.3%」是**相对 DeepSeek 67B**，不是相对同尺寸的 MHA",
+     "**RoPE 无法吸收**，所以必须单开解耦的位置分支"
+    ]
+   },
+   {
+    "id": "A.2.4",
+    "name": "Shared-KV MQA：单向量兼作 K 与 V",
+    "from": [
+     "A.2.4"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "128 个 query 头共享 1 个 KV 头，且 K 与 V 是同一个 256 维向量 c_j：key 用全部 256 维（其中 64 维加 RoPE），value 只取 192 个不旋转的维度；每 token 每层只缓存 256 元素（FP8 下 256 B），同时把 Q/KV 头比 G 推到 128，让 decode 算术强度提升一个数量级以上。",
+    "keypoints": [
+     "KV：每 token 每层 256 元素，比 MSA 少 4×（1,024→256）、比 MLA 少 2.25×、比同维 MHA 少 256×；FP8 下 68 层每 token 17 KiB，1M 上下文 17 GiB。",
+     "算术强度 ≈ 2G(d_k+d_v)/s_KV：BF16 下 2·128·448/512=224 FLOP/B，FP8 下 448；G=8→128 提升 16×；对 MSA v1 假设配置（G=16）提升 14×——即原文“超过一个数量级”。",
+     "value 取 192 维非旋转子空间：若 V 复用旋转后的 key，输出带绝对位置，VO-RoPE 反旋转只在精确算术下成立，BF16/FP8 存储时 outlier 配对通道在 j=i 处误差不可逆（BF16 7.6e-2 vs 1.4e-3）。",
+     "K、V 共用一个底层张量，反向先在片上合并 dK 与 dV 再做一次原子累加，原子流量降到 d_k/(d_k+d_v)=256/448≈57%。",
+     "高 G 让计算密度沿 query 头维获得、与块大小解耦，这是 MSA2 能把选块从 B_k=128 细化到 16、且 16×256×1 B 恰好对齐 4 KiB SSD 页的前提。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "MQA：一个 KV 头",
+      "rel": "起点",
+      "problem": "decode 每步读全部头的 K/V，带宽受限。",
+      "change": "所有 query 头共享一组 K、V（仍分开存）。",
+      "effect": "KV 降 H 倍；单个窄 KV 头容量不足导致掉点，工业界退回 GQA-8。",
+      "refs": [
+       "Fast Transformer Decoding: One Write-Head is All You Need (Shazeer 2019)"
+      ],
+      "link": "A.2.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MLA 吸收形态：K、V 出自同一缓存",
+      "rel": "改进",
+      "problem": "减少头数掉点。",
+      "change": "缓存一个 576 维 latent，吸收后 128 个头共享它，K 用全部 576 维、V 用其中 512 维（不含 RoPE 部分）。",
+      "effect": "首次在大规模上实现“一份缓存同时当 K 和 V、且 V 不带旋转”；代价是训练/推理两套形态与上投影。",
+      "refs": [
+       "DeepSeek-V2 (2024)"
+      ],
+      "link": "A.2.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "VO-RoPE",
+      "rel": "扩展",
+      "problem": "若 value 直接复用带 RoPE 的 key，注意力输出 Σ p_ij R_j c_j 带的是绝对位置 j。",
+      "change": "输出端对旋转子空间再乘 R_i^{-1}，把 R_j 换成相对的 R_{j-i}，让 value 也携带相对位置。",
+      "effect": "精确算术下等价、不增 KV；但需要一次额外反旋转，且对存储精度敏感。",
+      "refs": [
+       "VO-RoPE (Su 2025)"
+      ],
+      "link": "A.5.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "DeepSeek-V4：共享 KV + VO-RoPE",
+      "rel": "工程化",
+      "problem": "要让 key/value 共用缓存且 value 带位置。",
+      "change": "value 复用旋转后的 key，输出旋转子空间做逆旋转（VO-RoPE）。",
+      "effect": "M4 报告指出该抵消只在精确算术下成立，BF16/FP8 中间存储会留下不可逆舍入误差。",
+      "refs": [
+       "DeepSeek-V4 (2026)"
+      ],
+      "link": "A.5.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MSA：大块维持强度",
+      "rel": "扩展",
+      "problem": "块稀疏注意力每个 query 只读 2,048 个 token，KV 复用少，tile 填不满。",
+      "change": "Index Branch 选块 + Main Branch 精确 softmax，用 B_k=128、k=16 的大块让一个块填满计算 tile。",
+      "effect": "强度靠块大小维持；想抓 1 个关键 token 就要连带读 127 个无关 token，KV 每 token 每层约 1,024 元素（由“4×”反推）。",
+      "refs": [
+       "MSA (Lai 2026a)"
+      ],
+      "link": "A.3.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 / MSA2：Shared-KV MQA + Rotary-Free Value",
+      "rel": "案例",
+      "problem": "MSA 的 KV 容量、kernel 算术强度与长上下文索引三重瓶颈；共享 KV 下 VO-RoPE 的低精度陷阱。",
+      "change": "H_q=128 共享 1 个 256 维 c_j 兼作 K/V；partial RoPE 只转 64 维；v_j 只取 192 维非旋转子空间；c_j 以 FP8 E4M3 存。",
+      "effect": "KV 比 MSA 降 4×，强度提升 >10×，块细化到 B_k=16；kernel 相对 MSA：BF16 前向 3.98×、反向 1.54×、FP8 prefill 4.48×、FP8 decode 8.00×。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)",
+       "MSA2 (Lai 2026b)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Shared-KV MQA 的 key / value 构造（§2.1 式 1–2）",
+      "tex": "c_j=\\begin{bmatrix}c^R_j\\\\ c^N_j\\end{bmatrix},\\quad k_j=\\begin{bmatrix}R_j\\,c^R_j\\\\ c^N_j\\end{bmatrix}\\in\\mathbb{R}^{256},\\quad v_j=c^N_j\\in\\mathbb{R}^{192},\\quad o_{h,i}=\\sum_{j\\in\\mathcal{S}_i}\\mathrm{softmax}_j\\!\\left(\\frac{\\langle q_{h,i},k_j\\rangle}{\\sqrt{d_h}}\\right)v_j",
+      "symbols": [
+       [
+        "c_j",
+        "第 j 个 token 每层唯一缓存的向量，d_h=256"
+       ],
+       [
+        "c^R_j",
+        "前 d_R=64 维，加 RoPE"
+       ],
+       [
+        "c^N_j",
+        "其余 192 维，不旋转"
+       ],
+       [
+        "R_j",
+        "位置 j 的旋转矩阵"
+       ],
+       [
+        "q_{h,i}",
+        "第 h 个 query 头（共 128 个），先 per-head norm 再 partial RoPE"
+       ],
+       [
+        "𝒮_i",
+        "Index Branch 选中的 k=128 个块内、j≤i 的 token"
+       ]
+      ],
+      "explain": "缓存里只有 c_j（e_KV=d_h=256）。打分时 query 与完整 256 维 key 点积：64 维旋转部分负责相对位置，192 维内容部分负责语义；加权求和时 value 直接切出 192 维 c^N_j，全程无逆旋转。v 取多少维只影响 W_O 输入宽度（128×192=24,576），不影响缓存。128 个头输出拼接后投影回 hidden 7,168。"
+     },
+     {
+      "title": "value 为何不旋转：VO-RoPE vs Rotary-Free",
+      "tex": "o^{\\text{VO}}_i=R_i^{-1}\\,\\mathrm{fl}\\!\\Big(\\sum_j p_{ij}\\,\\mathrm{fl}(R_jc_j)\\Big)\\xrightarrow{\\text{exact}}\\sum_j p_{ij}R_{j-i}c_j,\\qquad o^{\\text{free}}_i=\\sum_j p_{ij}\\,c^N_j",
+      "symbols": [
+       [
+        "fl(·)",
+        "存成 BF16/FP8 再读回的舍入"
+       ],
+       [
+        "R_i^{-1}",
+        "VO-RoPE 在输出端的逆旋转"
+       ],
+       [
+        "p_ij",
+        "注意力概率"
+       ]
+      ],
+      "explain": "若 v=R_jc_j，输出带绝对位置 j；VO-RoPE 乘 R_i^{-1} 变回相对位置。问题在 fl：某旋转对里 x_a=A 是 outlier（如 100）、配对 x_b 只有 O(1)，旋转后两分量都是 A 量级，各带约 Aε 误差；逆旋转把 x_b 拉回小值，误差却留下，相对误差 ≈ Aε/|x_b|。j=i 时精确结果没有混合，最糟；反向 dV_j 结构镜像，尾部 token 只有少数 query 看得到、j=i 项占主导，所以尾部 dV 误差最大。FP8 例：(100, 0.1) 转 π/4 得 (70.6, 70.8)，E4M3 都舍成 72，转回得 (101.8, 0)，0.1 被抹成 0。Rotary-free 让 outlier 误差只留在自己通道。"
+     },
+     {
+      "title": "decode 算术强度（§3.1）",
+      "tex": "\\frac{F_{\\text{MMA}}}{\\text{IO}}=\\frac{2H_qNkB_k(d_k+d_v)}{H_qN(s_Q+s_O)+H_{kv}NkB_k\\,s_{KV}}\\approx\\frac{2G\\,(d_k+d_v)}{s_{KV}}",
+      "symbols": [
+       [
+        "G",
+        "H_q/H_kv=128"
+       ],
+       [
+        "d_k,d_v",
+        "256 / 192"
+       ],
+       [
+        "s_KV",
+        "每个选中 token 的 KV 字节：共享向量 BF16 512 B、FP8 256 B"
+       ],
+       [
+        "kB_k",
+        "每个 query 读的 token 数 = 128×16 = 2,048"
+       ],
+       [
+        "s_Q,s_O",
+        "每个 query / 输出向量字节"
+       ]
+      ],
+      "explain": "KV 读取占主导时 N、k、B_k 都约掉，强度只取决于 G、维度与精度。BF16：2·128·448/512=224；FP8：448。同维度但 G=8 时为 14，提升 16×。按课程 04 对 MSA v1 的假设配置（H_q=64、H_kv=4、d=128、K/V 分存，G=16）：2·16·256/512=16（BF16），M4 为其 14×——对应原文“over an order of magnitude”。把 q、o 流量也算上，T=2048、G=128 时精确值约 202。共享 KV 还让 MLA 式“读两份”变“读一份”：同 H_kv=1，普通 MQA 存 512 元素，Shared-KV 存 256。"
+     },
+     {
+      "title": "反向原子累加流量（§3.1 式 17）",
+      "tex": "\\text{IO}^{\\text{sep}}_{\\text{atomic}}=8H_{kv}NT(d_k+d_v)\\;\\longrightarrow\\;\\text{IO}^{\\text{shared}}_{\\text{atomic}}=8H_{kv}NTd_k,\\qquad \\frac{d_k}{d_k+d_v}=\\frac{256}{448}\\approx 0.57",
+      "symbols": [
+       [
+        "T",
+        "kB_k，每个 query 选中的 token 数"
+       ],
+       [
+        "8",
+        "FP32 原子读-改-写：读 4 B + 写 4 B"
+       ],
+       [
+        "N",
+        "序列长度"
+       ]
+      ],
+      "explain": "M4 反向用 Q-outer/KV-inner：Q、dO 复用、dQ 片上累加，但不同 query tile 会写同一 KV 位置，dK、dV 必须全局原子累加，其逻辑流量是内层 K/V 读取的 4 倍。K、V 共用一个底层张量后，kernel 先在寄存器里把 dV 加进 dK 的后 192 个非旋转维，再对 256 维发一次原子写。单 query 位置：分存 8·2048·448≈7 MiB，共享 8·2048·256=4 MiB。这项收益只在反向出现。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【MSA2-02】Shared-KV MQA：Hq=128 共享 1 个 KV 头，每 token 每层只存单个 256 维共享向量 c_j 同时当 K/V；KV 比 MSA 降 4×（256 vs 1,024 元素），算术强度提升 >10×，摊薄 softmax 与反向原子流量（P1.1#1）。"
+     },
+     {
+      "tag": "数字",
+      "text": "KV 账本（H_q=128、d_h=256，每 token 每层元素）：MHA 65,536、GQA（8 KV 头）4,096、MQA（K/V 分存）512、MLA 576、MSA 1,024（按原文 4× 反推，原文未给 MSA 配置）、MSA2 256（minimax-m4/01）。"
+     },
+     {
+      "tag": "数字",
+      "text": "FP8 存储：c_j 以 FP8 E4M3 存，每 token 每层 256 B，68 层 17 KiB/token；24 GB 全给 KV 能放约 138 万 token，同预算 MHA（BF16）只能放约 2,700 个；Index Branch 还要存压缩 index key，约多 12.5%（minimax-m4/00、01）。"
+     },
+     {
+      "tag": "数字",
+      "text": "强度近似 2G(d_k+d_v)/s_KV：G=8→128 时 14→224 FLOP/B（16×）（minimax-m4/01）；FP8 下 G=128 为 448。"
+     },
+     {
+      "tag": "机制",
+      "text": "MMA 形状：同一 KV 头的 query 头沿 score 矩阵行维打包复用同一份 KV；G<16 时行数要补零到 MMA 最小行数，补出来的行白算，所以 G=128 同时提高 KV 复用与 MMA tile 利用率（§3.1，SYS-01）。"
+     },
+     {
+      "tag": "机制",
+      "text": "head_dim=256 的理由（§3.1）：矩阵单元吞吐增速快于 SFU exp，每个 score 摊到的矩阵运算 2(d_k+d_v)=896 越大越不怕 softmax 瓶颈；但反向要在片上同时放操作数、中间结果和梯度累加器，d_h 再大会迫使 tile 变小，256 是折中。"
+     },
+     {
+      "tag": "机制",
+      "text": "value 取 192 维非旋转子空间：保留 256 维完整 key、不增加共享 KV 大小、不需要逆旋转；代价是 value 少 64 维（W_O 输入 128×192），且 value 不带相对位置信息（MSA2-03，详见 A.5.3）。"
+     },
+     {
+      "tag": "实验",
+      "text": "课程实测（A=100 outlier、T=256）：j=i 配对通道误差 BF16 约 7.6e-2 vs rotary-free 1.4e-3；FP8 约 0.97 vs 2.2e-2；最后一个 token 的 dV BF16 约 8e-2 vs 1e-3；FP32 下两者都在 1e-6 以下，看不出问题（minimax-m4/01）。"
+     },
+     {
+      "tag": "工程",
+      "text": "Shared KV 用单一底层张量：片上先合并 K 与 V 两份梯度再做一次原子累加，原子流量从 8H_kvNT(d_k+d_v) 降到 8H_kvNTd_k（§3.1 SYS-04，SYS.3.5）。"
+     },
+     {
+      "tag": "数字",
+      "text": "论文 §3.1：MSA2 相对 MSA BF16 前向 3.98×、反向 1.54×、FP8 prefill 4.48×、decode 8.00×（只计注意力 kernel，不含 indexer 与 TopK；课程标注本规模不可测）。按课程 04 的 MSA v1 假设配置，decode 字节少 4×、FLOPs 多 3.5×，访存受限上界约 14×，实测 8.00× 说明 decode 并非纯访存受限。"
+     },
+     {
+      "tag": "对照",
+      "text": "容量补偿：d_h=256 + 128 heads；比较时要控参数（课程用 FFN 宽度补齐）。nanolm 正式规模每层注意力参数 GQA 655,360 vs Shared-KV 983,040，多出 32.8 万由 FFN 每层缩窄约 213 维抵消。"
+     },
+     {
+      "tag": "实验",
+      "text": "冒烟 val bpb：gqa 0.314、mqa 0.306、skv_free 0.310、skv_vo_rope 0.320（合成语料差距小，minimax-m4/01）。"
+     },
+     {
+      "tag": "机制",
+      "text": "Shared-KV 让算术强度沿 query-head 维解耦于块大小，是 MSA2 细粒度块稀疏（B_k=16、k=128，预算仍 2,048 token）的前提（A.3.6）；16 token×256 维×8 bit=4 KiB 恰好一个 SSD 页，无读放大（INF.5.5）。"
+     },
+     {
+      "tag": "坑",
+      "text": "只比较“KV 头数”会漏掉 K/V 是否共享：同样 H_kv=1，MQA 存 512、MSA2 存 256；把 MLA 的 576 与 256 直接比大小也不对，计算形态不同。"
+     },
+     {
+      "tag": "坑",
+      "text": "用未融合实现测强度会掩盖收益：score 矩阵写回显存的流量 G·T·4 字节随 G 增大，G 越大反而越吃亏；高强度也不等于脱离带宽受限（L4 上 G=128 仍在斜坡段）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MSA2-02"
+      ],
+      "sec": "2.1",
+      "what": "全部 68 层的 MSA2 Main Branch：H_q=128、H_kv=1、d_h=256；c_j 前 64 维加 RoPE（与 Index Branch 共享 YaRN 缩放频率），后 192 维不旋转；key=[R_jc^R_j; c^N_j] 256 维，value=c^N_j 192 维；query 先 per-head norm 再 partial RoPE；c_j 以 FP8 E4M3 存，每 token 每层 256 B。",
+      "why": "三重约束：① KV 容量——1M 上下文 + 国产卡 HBM 只有 GB300 一半，需要每 token 极小的 KV；② 算术强度——稀疏后每 query 只读 2,048 token，复用只能来自 query 头维，G=128 既提强度又满足 MMA 行数；③ 低精度——KV 存 FP8、训练 BF16，VO-RoPE 的逆旋转在 j=i 与尾部 dV 上误差不可逆，所以 value 只取非旋转的 192 维（MSA2-03 归 A.5.3）。",
+      "vs": "相对 MSA：KV 1,024→256（4×），强度 >10×，选块 B_k 128→16；相对 MLA：不需要上投影/吸收，训练推理同一形态，KV 576→256，但所有头看到完全相同的 K/V；相对 DeepSeek-V4：同为共享 K/V，但不用 VO-RoPE 逆旋转，换取低精度下的数值正确，代价是 value 少 64 维且不带位置。"
+     }
+    ],
+    "open": [
+     "K=V 共享对需要分离「寻址」与「内容」的任务（如精确复制）的容量影响缺乏大规模消融。",
+     "报告未给出 Shared-KV MQA 与 GQA / MLA 在同规模同数据下的质量对比；课程 T 级实验差距在噪声内。",
+     "value 不带位置信息是否在需要精确相对位置的输出（如计数、对齐）上有损，rotary-free 与 VO-RoPE+高精度中间存储的折中尚未量化。",
+     "G=128 只有一个 KV 头，TP 无法按 KV 头切分，M4 推理改用 QK GEMM 沿输出维切、O GEMM 沿输入维切的 TP 融合（SYS.4.9）——更通用的切分方案仍在探索。"
+    ],
+    "quiz": [
+     {
+      "q": "M4 的 v_j 为什么只取 192 维非旋转子空间，而不是像 VO-RoPE 那样用全部 256 维再反旋转？",
+      "a": "VO-RoPE 的抵消只在精确算术下成立；c_j 以 BF16/FP8 存储时，旋转把 outlier 混进配对通道，逆旋转无法消掉舍入误差，j=i 与尾部 token 的 dV 尤甚。只取非旋转维就不需要逆旋转，key 仍是完整 256 维，KV 大小不变。"
+     },
+     {
+      "q": "同样 H_kv=1，为什么普通 MQA 每 token 存 512 元素，Shared-KV MQA 只存 256？这对算术强度意味着什么？",
+      "a": "普通 MQA 的 K、V 分开存（2d_h），Shared-KV 一个向量两用（d_h）。s_KV 减半，强度 2G(d_k+d_v)/s_KV 翻倍；反向还能合并 dK/dV 原子写。"
+     },
+     {
+      "q": "从 GQA-8 到 G=128，BF16 下近似强度从多少到多少？为什么这能让 B_k 从 128 缩到 16？",
+      "a": "14→224 FLOP/B（16×）。强度不再靠单个大块填满 tile，而由 128 个 query 头沿行维复用同一 KV 提供；稀疏 gather 再把多个 16-token 小块拼成大计算 tile。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.5.3",
+      "why": "partial RoPE 与 Rotary-Free Value / VO-RoPE 低精度陷阱的完整推导"
+     },
+     {
+      "id": "A.3.6",
+      "why": "高 G 与块大小解耦，才有 B_k=16、k=128 的细粒度块稀疏"
+     },
+     {
+      "id": "SYS.3.4",
+      "why": "G=128 行维打包与 head_dim=256 的前向 kernel 实现"
+     },
+     {
+      "id": "SYS.3.5",
+      "why": "Q-outer 反向与共享 KV 的原子合并"
+     },
+     {
+      "id": "INF.5.5",
+      "why": "16×256×FP8=4 KiB 对齐 SSD 页的 MFlashKV"
+     }
+    ],
+    "m4": [
+     "MSA2-02"
+    ],
+    "courses": [
+     "minimax-m4/01",
+     "minimax-m4/00",
+     "minimax-m4/04"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)",
+     "MSA2 (Lai 2026b)",
+     "MSA (Lai 2026a)",
+     "Fast Transformer Decoding: One Write-Head is All You Need (Shazeer 2019)",
+     "VO-RoPE (Su 2025)",
+     "DeepSeek-V4 (2026)"
+    ],
+    "oss": [
+     "MiniMax-AI/MSA"
+    ],
+    "kw": [
+     "shared-KV MQA",
+     "key-value sharing",
+     "single KV head 256 dim",
+     "arithmetic intensity query heads",
+     "rotary-free value",
+     "共享 KV",
+     "Q/KV 头比 G=128",
+     "MSA2"
+    ],
+    "v1": [
+     "P1.1#1"
+    ],
+    "essence": "128 头共用 1 个 256 维向量，它同时当 K 和 V；每词每层只存 256 个数。",
+    "analogy": "一本笔记既当目录（K）又当正文（V），只有目录的一小块标了页码（RoPE）。",
+    "background": "1M 上下文 + 国产卡显存/带宽只有 GB300 一半，KV 必须极小；稀疏注意力只读 2048 词，靠多头复用才能喂饱算力。",
+    "howto": [
+     {
+      "name": "G=128",
+      "plain": "搬一次 KV 供 128 头用，算术强度提升 >10×"
+     },
+     {
+      "name": "K/V 同源",
+      "plain": "K 用全部 256 维，V 取 192 维，KV 比 MSA 小 4×"
+     },
+     {
+      "name": "V 不带位置",
+      "plain": "RoPE 只转 64 维；V 用不旋转的 192 维，避开低精度下“转回来”的误差"
+     }
+    ],
+    "path": [
+     {
+      "year": "2019",
+      "title": "MQA",
+      "why": "一份 K/V，容量不够"
+     },
+     {
+      "year": "2024",
+      "title": "MLA",
+      "why": "一份缓存出 K、V"
+     },
+     {
+      "year": "2025–26",
+      "title": "VO-RoPE",
+      "why": "V 带位置，但低精度有误差"
+     },
+     {
+      "year": "2026",
+      "title": "M4",
+      "why": "V 不带位置，躲开误差"
+     }
+    ],
+    "key_formula": {
+     "tex": "\\text{强度}\\approx\\frac{2G\\,(d_k+d_v)}{s_{KV}}",
+     "read": "强度主要看 G：8→128 提升 16×（BF16 约 224 FLOP/B）"
+    },
+    "m4_plain": "68 层全用；FP8 存，每词每层 256 B；FP8 decode kernel 比 MSA 快 8×；选块粒度因此能从 128 细到 16。",
+    "insights": [
+     {
+      "tag": "关键数字",
+      "text": "FP8 下每 token 每层 256 B，68 层每 token 17 KiB，1M 上下文约 17 GiB"
+     },
+     {
+      "tag": "坑",
+      "text": "低精度下“先旋转、再转回来”（VO-RoPE）误差不可逆，j=i 和尾部 token 的 dV 最严重"
+     },
+     {
+      "tag": "经验",
+      "text": "算术强度只取决于 G、维度和精度，与块大小无关，所以块能细到 B_k=16"
+     },
+     {
+      "tag": "经验",
+      "text": "16 个 token × 256 B 正好 4 KiB，对齐 SSD 页，为 MFlashKV 卸载铺路"
+     },
+     {
+      "tag": "工程",
+      "text": "K、V 共用一个张量，反向先在片上合并 dK、dV，再原子写一次，原子流量降到 57%"
+     }
+    ],
+    "story": "M4 要支持 **1M 上下文**，而国产卡的显存和带宽只有 GB300 的一半，KV 必须极小；稀疏注意力每次只读 2048 个词，K/V 被复用的次数少，算力喂不饱。M4 的解法是：**128 个 query 头共用一个 256 维向量，而且这个向量同时当 K 和 V**——每个词每层只存 256 个数，比前代 MSA 小 4 倍。\n\n复用来自头数：搬一次 KV 供 128 个头算，**算术强度提升 10 倍以上**，而且和块大小无关，所以选块粒度能从 128 个词细化到 16 个词（16 × 256 B 正好是 4 KiB，对齐 SSD 页）。\n\n最巧的是位置：K 用全部 256 维（只有 64 维加了 RoPE），**V 只取没旋转的 192 维**。如果 V 也带旋转，就得像 VO-RoPE 那样「转回来」，在 FP8/BF16 下会留下不可逆的误差；不旋转，这个问题就不存在。",
+    "remember": [
+     "**每词每层 256 B**（FP8），68 层每词 17 KiB，1M 上下文约 17 GiB",
+     "**V 不旋转的原因**：低精度下「旋转再转回」误差不可逆，自己看自己（j=i）和尾部 token 的 dV 最严重",
+     "**强度 ≈ 2G(d_k+d_v)/s_KV**，只取决于 G、维度和精度：G 从 8 提到 128，强度提升 16 倍",
+     "反向时 K、V 是同一个张量，先在片上合并 dK、dV 再原子写一次，原子流量降到 57%"
+    ]
+   },
+   {
+    "id": "A.2.5",
+    "name": "跨层 KV 共享与结构性复用",
+    "from": [
+     "A.2.6"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "让相邻层或上半网络共享同一份 KV，沿深度方向再压缩缓存：CLA 每 r 层共用一份 KV，YOCO 只在中间层生成一份全局 KV 供上半网络交叉注意力复用；与层内共享（MQA/GQA）正交、可叠加。",
+    "keypoints": [
+     "层内共享省的是“头”这一维，跨层共享省的是“层”这一维，二者相乘：CLA2 + MQA 在 MQA 基础上再减半 KV，困惑度损失很小。",
+     "YOCO 把 KV 从 L 份降到约 1 份全局 KV + 下半网络的常数窗口缓存，长上下文下约 L 倍节省，且 prefill 可在生成全局 KV 后提前退出。",
+     "Character.AI 组合 MQA + 局部/全局层混合 + 相邻 2–3 层共享 KV，总 KV 压缩超过 20×；Gemma 3n 让上层直接复用中间层的局部与全局 KV，加速 prefill。",
+     "代价：共享层的 K/V 不再针对本层表征，深层需要的“新查找模式”受限；通常需要从头训练或较长继续训练。",
+     "M4 没有跨层共享 KV（每层已只有 256 元素），但 Indexer Lookahead 让第 n 层复用第 n−2 层的残差来选块——跨层复用的是“计算”而不是 KV。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "层内共享（MQA）",
+      "rel": "起点",
+      "problem": "KV 随头数线性增长。",
+      "change": "同一层的头共享 K/V。",
+      "effect": "压缩“头”维度，但每层仍各存一份 KV，KV 随层数 L 线性增长。",
+      "refs": [
+       "Fast Transformer Decoding: One Write-Head is All You Need (Shazeer 2019)"
+      ],
+      "link": "A.2.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "CLA：跨层注意力",
+      "rel": "改进",
+      "problem": "MQA 之后再压 KV，层内已无可省。",
+      "change": "每 r 层只有第一层计算并缓存 K/V，其余层复用（CLA2 即 r=2）。",
+      "effect": "在 MQA 基础上 KV 再减半，1B/3B 规模困惑度损失很小，得到更好的显存–精度帕累托前沿。",
+      "refs": [
+       "Reducing Transformer KV Cache Size with Cross-Layer Attention (Brandon 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "YOCO：只缓存一次",
+      "rel": "替代",
+      "problem": "CLA 只能省常数倍，长上下文下 L 份 KV 仍是主要开销。",
+      "change": "decoder-decoder：下半 self-decoder 用滑窗等高效注意力并产出一份全局 KV，上半 cross-decoder 全部对这份 KV 做交叉注意力。",
+      "effect": "全局 KV 只存一份，约 L 倍节省；prefill 生成全局 KV 后即可提前退出，长上下文首 token 延迟大降。",
+      "refs": [
+       "You Only Cache Once (Sun 2024)"
+      ],
+      "link": "A.3.1",
+      "case": "YOCO"
+     },
+     {
+      "year": "2024",
+      "title": "LCKV：只缓存顶层",
+      "rel": "扩展",
+      "problem": "能否把共享推到极端。",
+      "change": "所有层都只注意顶层的 KV，只计算并缓存这一份（少数层保留自身 KV 作 warmup）。",
+      "effect": "KV 大幅压缩、吞吐显著提升；训练时顶层 KV 依赖整网，需要并行化近似训练。",
+      "refs": [
+       "Layer-Condensed KV Cache for Efficient Inference of LLMs (Wu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Character.AI 推理栈",
+      "rel": "工程化",
+      "problem": "海量对话的服务成本。",
+      "change": "MQA + 大部分层滑窗局部注意力（每 6 层 1 层全局）+ 相邻 2–3 层共享 KV + int8 KV。",
+      "effect": "KV 总体压缩超过 20×，使大批量服务可行。",
+      "refs": [
+       "Optimizing AI Inference at Character.AI (2024)"
+      ],
+      "link": "A.3.1",
+      "case": "Character.AI"
+     },
+     {
+      "year": "2024",
+      "title": "MiniCache：免训练跨层合并",
+      "rel": "扩展",
+      "problem": "跨层共享通常要重训。",
+      "change": "推理期把中深层相邻层的 KV 按方向插值合并，差异大的 token 保留原值。",
+      "effect": "无需训练即可沿深度压缩 KV，可与量化叠加。",
+      "refs": [
+       "MiniCache (Liu 2024)"
+      ],
+      "link": "INF.5.7",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Gemma 3n：KV Cache Sharing",
+      "rel": "工程化",
+      "problem": "端侧长 prompt 的 prefill 延迟。",
+      "change": "中间层的局部与全局注意力 KV 直接共享给上层所有层。",
+      "effect": "长输入首 token 延迟约减半（官方称 prefill 提速约 2×）。",
+      "refs": [
+       "Gemma 3n (Google 2025)"
+      ],
+      "link": "",
+      "case": "Gemma 3n"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "CLA 的 KV 账本",
+      "tex": "\\mathrm{Mem}_{KV}^{\\text{CLA}}=\\frac{L}{r}\\cdot S\\cdot 2H_{kv}d_h\\cdot b,\\qquad (K,V)^{(\\ell)}=(K,V)^{\\left(r\\lfloor \\ell/r\\rfloor\\right)}",
+      "symbols": [
+       [
+        "r",
+        "共享因子：每 r 层共用一份 KV"
+       ],
+       [
+        "ℓ",
+        "层号（0 起计）"
+       ],
+       [
+        "L,S,b",
+        "层数、上下文、每元素字节"
+       ]
+      ],
+      "explain": "层内（H_kv）与跨层（L/r）两个维度可以相乘。例：32 层、MQA（H_kv=1）、d_h=128、BF16，每 token KV 16 KiB；CLA2 后 8 KiB。只有每组第一层算 K/V 投影，其余层省掉 K/V 投影参数与计算。"
+     },
+     {
+      "title": "YOCO 的 KV 账本",
+      "tex": "\\mathrm{Mem}^{\\text{YOCO}}\\approx\\underbrace{S\\cdot e_{KV}b}_{\\text{global KV, once}}+\\underbrace{\\tfrac{L}{2}\\cdot W\\cdot e_{KV}b}_{\\text{SWA self-decoder}}\\quad\\text{vs}\\quad \\mathrm{Mem}^{\\text{Transformer}}=L\\cdot S\\cdot e_{KV}b",
+      "symbols": [
+       [
+        "W",
+        "下半网络滑窗大小（常数）"
+       ],
+       [
+        "e_KV",
+        "每 token 每层 KV 元素"
+       ],
+       [
+        "L",
+        "总层数，一半做 self-decoder、一半做 cross-decoder"
+       ]
+      ],
+      "explain": "S 远大于 W 时 YOCO 约省 L 倍。例：L=32、W=4K、S=1M：YOCO ≈ S+16·4K≈1.06S，Transformer 为 32S，约 30×。prefill 时上半网络不需要算前缀，只要下半网络跑完得到全局 KV 就能开始生成。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "CLA：每 2 层共享 KV，在 MQA 基础上再减半 KV，困惑度损失很小。"
+     },
+     {
+      "tag": "机制",
+      "text": "YOCO：下半网络用高效自注意力生成一份全局 KV，上半网络全部做交叉注意力复用，prefill 可提前退出。"
+     },
+     {
+      "tag": "工程",
+      "text": "Gemma 3n / Character.AI 实践：本地层与全局层分别跨层共享 KV。"
+     },
+     {
+      "tag": "对照",
+      "text": "与层内共享正交：MQA/GQA 压“头”维度，CLA/YOCO 压“层”维度，MLA/Shared-KV 压“每头宽度与 K/V 冗余”，三者可叠加；稀疏注意力（A.3）则压“每步读多少 token”。"
+     },
+     {
+      "tag": "坑",
+      "text": "跨层共享的 KV 是某一层的表征，深层若需要新的查找模式只能靠 query 侧适配；多数方法需从头训练，MiniCache 这类免训练合并只在中深层相邻层相似度高时成立。"
+     },
+     {
+      "tag": "对照",
+      "text": "M4 未采用跨层 KV 共享：每层只存 256 元素且每层的 Index Branch 选块不同；它的跨层复用发生在 Indexer Lookahead——第 n 层的选块在第 n−2 层的残差上算，用来重叠通信与预取（A.3.10）。"
+     },
+     {
+      "tag": "对照",
+      "text": "结构性复用的另一维是“序列间”：前缀缓存（RadixAttention）与 M4 Forge 的 Tree-MSA 前缀树训练让共享前缀只存一次算一次（INF.5.3、SYS.9.2）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Character.AI",
+      "m4": [],
+      "sec": "",
+      "what": "MQA；大部分层为滑窗局部注意力，约每 6 层 1 层全局；相邻 2–3 层共享 KV；KV int8 存储。",
+      "why": "对话服务以 decode 为主，KV 大小直接决定可服务的 batch；多种压缩维度相乘才能把 KV 压到可接受。",
+      "vs": "相对单纯 GQA：叠加层维度共享与局部注意力，KV 总压缩超过 20×。"
+     },
+     {
+      "model": "Gemma 3n",
+      "m4": [],
+      "sec": "",
+      "what": "中间层产生的局部与全局注意力 KV 直接共享给其上所有层。",
+      "why": "端侧设备内存与算力都紧，长 prompt 的 prefill 是延迟大头。",
+      "vs": "相对 YOCO：思路相近（上层复用中层 KV），落在端侧多模态模型上，主要收益在首 token 延迟。"
+     }
+    ],
+    "open": [
+     "跨层共享与稀疏注意力的结合：若每层选块不同，共享 KV 的层能否共享选块结果、Indexer 是否也能跨层复用。",
+     "大规模（百亿以上）与长上下文下跨层共享的质量代价缺少系统消融，最优共享模式（相邻 vs 远距、局部层 vs 全局层）尚无定论。"
+    ],
+    "quiz": [
+     {
+      "q": "32 层 MQA 模型加上 CLA2，再换成 YOCO（W=4K），1M 上下文下 KV 各是原 MQA 的多少？",
+      "a": "CLA2 为 1/2；YOCO 约 (S+16·4K)/(32S)≈1/30。"
+     },
+     {
+      "q": "为什么 YOCO 的 prefill 能提前退出，而 CLA 不能？",
+      "a": "YOCO 的上半网络只读下半网络产出的全局 KV，前缀 token 不需要过上半网络；CLA 每组首层仍需逐层计算，前缀必须走完全网。"
+     },
+     {
+      "q": "M4 为什么没有跨层共享 KV？它在哪里做了“跨层复用”？",
+      "a": "每层 KV 已只有 256 元素且各层选块不同，跨层共享收益小、风险大；它在 Indexer Lookahead 里复用第 n−2 层残差提前选块，以重叠通信与 KV 预取。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.2.2",
+      "why": "层内共享（头维度）与跨层共享（层维度）可相乘"
+     },
+     {
+      "id": "A.3.1",
+      "why": "YOCO、Character.AI 都把滑窗局部注意力与共享全局 KV 组合"
+     },
+     {
+      "id": "A.3.10",
+      "why": "M4 的 Indexer Lookahead 是跨层复用计算而非 KV"
+     },
+     {
+      "id": "INF.5.7",
+      "why": "免训练的 KV 压缩与驱逐（含 MiniCache 式跨层合并）"
+     },
+     {
+      "id": "F.2.4",
+      "why": "跨层共享直接改变 KV 字节账本中的层数因子"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Reducing Transformer KV Cache Size with Cross-Layer Attention (Brandon 2024)",
+     "You Only Cache Once (Sun 2024)",
+     "Layer-Condensed KV Cache for Efficient Inference of LLMs (Wu 2024)",
+     "MiniCache (Liu 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "cross-layer KV sharing",
+     "CLA",
+     "YOCO",
+     "跨层 KV 共享",
+     "KV cache reduction depth",
+     "decoder-decoder",
+     "KV cache sharing"
+    ],
+    "v1": [],
+    "essence": "相邻层也共享 K/V，从“层”这一维再压缩。",
+    "analogy": "同组共用笔记之外，楼上楼下几个班也共用。",
+    "background": "头已压到 1 份，几十层仍各存一份；相邻层 K/V 很像。",
+    "howto": [
+     {
+      "name": "CLA",
+      "plain": "每 2–3 层共用一份，再省 1/2–2/3"
+     },
+     {
+      "name": "YOCO",
+      "plain": "下半网络出一份全局 KV，上半全复用，约 L 倍节省"
+     },
+     {
+      "name": "MiniCache",
+      "plain": "免训练合并相邻层，省得少些"
+     }
+    ],
+    "path": [
+     {
+      "year": "2019",
+      "title": "MQA",
+      "why": "省“头”"
+     },
+     {
+      "year": "2024",
+      "title": "CLA / YOCO",
+      "why": "省“层”"
+     },
+     {
+      "year": "2025",
+      "title": "Gemma 3n",
+      "why": "端侧落地"
+     }
+    ],
+    "key_formula": {
+     "tex": "\\text{KV}_{\\text{CLA}}=\\text{KV}_{\\text{GQA}}/r",
+     "read": "每 r 层共一份，与 GQA 的倍数相乘"
+    },
+    "m4_plain": "不跨层共享 KV；跨层复用的是选块计算（第 n 层用第 n−2 层结果，Indexer Lookahead）。",
+    "insights": [
+     {
+      "tag": "关键数字",
+      "text": "CLA2 + MQA：在 MQA 基础上 KV 再减半，困惑度损失很小"
+     },
+     {
+      "tag": "关键数字",
+      "text": "Character.AI：MQA + 局部/全局层混合 + 跨层共享，KV 总共压缩超过 20 倍（未核原文）"
+     },
+     {
+      "tag": "坑",
+      "text": "共享层的 K/V 不是为本层定制的，深层需要新查找模式时受限；通常要从头训或长时间继续训"
+     },
+     {
+      "tag": "经验",
+      "text": "层内共享和跨层共享可以相乘；KV 已经很小时（如 M4），跨层共享收益有限"
+     }
+    ],
+    "story": "MQA/GQA 省的是「头」这一维，但每一层仍各存一份 KV，几十层叠起来依然很大。相邻层的 K/V 其实很像，于是可以**在「层」这一维再共享一次**，两种节省还能**相乘**。\n\n**CLA**（2024）让每 2–3 层共用一份，在 MQA 基础上再省一半到三分之二，质量损失很小；**YOCO** 更激进，下半个网络算出一份全局 KV，上半个网络全部复用，KV 从 L 份降到约 1 份。代价是共享来的 K/V 不是为本层量身定做的，通常要**从头训练或长时间继续训练**。\n\nM4 没有跨层共享 KV（每层只剩 256 个数，再省收益很小），但它跨层复用了**计算**：第 n 层直接用第 n−2 层的结果提前决定读哪些块（Indexer Lookahead）。",
+    "remember": [
+     "**头 × 层两维相乘**：CLA2 + MQA 在 MQA 基础上 KV 再减半",
+     "共享层的 K/V 不是为本层定制的：**通常要重训**，免训练合并（MiniCache）省得少",
+     "KV 已经很小时（如 M4），跨层共享的收益有限"
+    ]
+   }
+  ]
+ }
+]

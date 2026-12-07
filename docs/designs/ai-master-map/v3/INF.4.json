@@ -1,0 +1,1152 @@
+[
+ {
+  "id": "INF.4",
+  "name": "推理引擎与请求调度",
+  "en": "Inference Engines & Request Scheduling",
+  "summary": "把模型变成服务：引擎选型（vLLM/SGLang/TensorRT-LLM/llama.cpp）、迭代级 continuous batching 与抢占、chunked prefill 混批、多租户 Multi-LoRA、以 TTFT/TPOT/goodput 为核心的 SLA 账本、端侧本地推理，以及模型格式与 OpenAI 兼容接口。KV 管理归 INF.5，PD/AF 分离归 INF.6。",
+  "lineage": "静态 batch (FasterTransformer) → Orca 迭代级调度 (2022) → vLLM PagedAttention (2023) → llama.cpp/GGUF 端侧 (2023) → Punica/S-LoRA 多 LoRA (2023) → SGLang RadixAttention (2024) → Sarathi-Serve chunked prefill (2024) → DistServe goodput (2024) → Llumnix 跨实例迁移 (2024) → Dynamo/Mooncake 分布式调度 (2024–2025)",
+  "tax": [
+   "serving"
+  ],
+  "points": [
+   {
+    "id": "INF.4.1",
+    "name": "主流推理引擎对比：vLLM / SGLang / TensorRT-LLM / LMDeploy",
+    "from": [
+     "INF.5.1"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "生产推理引擎在 KV 管理、调度、kernel 与结构化输出上各有侧重：vLLM 以 PagedAttention + continuous batching 做通用高并发，SGLang 以 RadixAttention 前缀复用擅长多轮与 Agent，TensorRT-LLM 编译式追求峰值吞吐；选型决定 TTFT/TPOT 与运维成本。",
+    "keypoints": [
+     "vLLM：分页 KV + continuous batching + APC，模型覆盖最广，Linux+CUDA 高并发 API 首选。",
+     "SGLang：Radix 树 token 级前缀复用 + 压缩 FSM 结构化输出 + 前端 DSL，多轮对话与 Agentic RL rollout 首选。",
+     "TensorRT-LLM：NVIDIA 编译式引擎，in-flight batching + FP8/NVFP4 kernel，峰值吞吐高但构建与升级成本高；LMDeploy、TGI 各有生态位。",
+     "都能起 OpenAI 兼容服务，换引擎主要换启动命令与量化格式。"
+    ],
+    "timeline": [
+     {
+      "year": "2021–2023",
+      "title": "FasterTransformer → TensorRT-LLM",
+      "rel": "工程化",
+      "problem": "静态 batch，手写插件难维护。",
+      "change": "in-flight batching + 插件化 kernel + 编译优化。",
+      "effect": "NVIDIA 硬件上峰值吞吐领先。",
+      "refs": [
+       "NVIDIA/TensorRT-LLM"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "HF generate → vLLM",
+      "rel": "替代",
+      "problem": "KV 碎片化浪费 60–80% 显存。",
+      "change": "分页 KV + 迭代级调度。",
+      "effect": "吞吐提升 2–4×，成为开源服务事实标准。",
+      "refs": [
+       "vLLM PagedAttention (Kwon 2023)"
+      ],
+      "link": "INF.5.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "vLLM → SGLang",
+      "rel": "改进",
+      "problem": "前缀复用粒度粗、前端调度弱。",
+      "change": "Radix 树 + 缓存感知调度 + 前端 DSL。",
+      "effect": "多轮、few-shot、Agent 场景吞吐显著更高。",
+      "refs": [
+       "SGLang (Zheng 2024)"
+      ],
+      "link": "INF.5.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "引擎走向分布式编排",
+      "rel": "扩展",
+      "problem": "单实例引擎无法管理跨节点 KV 与 PD 分离。",
+      "change": "Dynamo、llm-d、Mooncake 在引擎之上做 KV 感知路由与 PD 编排。",
+      "effect": "引擎变成可插拔的执行层。",
+      "refs": [
+       "ai-dynamo/dynamo"
+      ],
+      "link": "INF.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "vLLM：PagedAttention 分页管理 KV + continuous batching，Linux+CUDA，高并发 API 首选（minimind/15 表）。"
+     },
+     {
+      "tag": "对照",
+      "text": "SGLang：RadixAttention 前缀树 KV 复用 + 高效结构化输出，适合多轮对话与 Agentic RL rollout。"
+     },
+     {
+      "tag": "对照",
+      "text": "TensorRT-LLM：NVIDIA 编译式引擎，in-flight batching + FP8/NVFP4 kernel，峰值吞吐高但构建与升级成本高。"
+     },
+     {
+      "tag": "实践",
+      "text": "都能起 OpenAI 兼容服务，如 vllm serve <path> --model-impl transformers --served-model-name minimind --port 8998（minimind/15）。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.4#4】生产 Serving 选型：vLLM (PagedAttention+APC) vs SGLang (RadixAttention 多轮/Agent 复用)。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Agentic RL rollout 引擎",
+      "m4": [],
+      "sec": "",
+      "what": "多数 RL 框架（slime、verl、AReaL）用 SGLang 或 vLLM 做 rollout。",
+      "why": "多轮 Agent 轨迹共享长前缀，Radix 复用与权重热更新是刚需。",
+      "vs": "相对 TensorRT-LLM：权重每步更新，编译式引擎的构建成本不可接受。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "什么场景下 SGLang 比 vLLM 优势最大？",
+      "a": "多轮对话、few-shot、Agent 工具调用、树状 Best-of-N 等前缀高度重复且不按 16-token 块对齐的场景。"
+     },
+     {
+      "q": "为什么 RL rollout 很少用 TensorRT-LLM？",
+      "a": "策略权重每步更新，编译式引擎重建引擎代价高；vLLM/SGLang 支持在线加载新权重。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.5.2",
+      "why": "PagedAttention 是 vLLM 的核心"
+     },
+     {
+      "id": "INF.5.3",
+      "why": "RadixAttention 是 SGLang 的核心"
+     },
+     {
+      "id": "SYS.8.1",
+      "why": "RL 框架普遍以 vLLM/SGLang 为 rollout 引擎"
+     },
+     {
+      "id": "INF.4.7",
+      "why": "OpenAI 兼容接口是引擎的统一出口"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/15",
+     "efficient-post-training/17"
+    ],
+    "papers": [
+     "vLLM PagedAttention (Kwon 2023)",
+     "SGLang (Zheng 2024)"
+    ],
+    "oss": [
+     "vllm-project/vllm",
+     "sgl-project/sglang",
+     "NVIDIA/TensorRT-LLM",
+     "InternLM/lmdeploy",
+     "huggingface/text-generation-inference",
+     "ai-dynamo/dynamo"
+    ],
+    "kw": [
+     "vLLM",
+     "SGLang",
+     "TensorRT-LLM",
+     "LMDeploy",
+     "inference engine",
+     "推理引擎选型"
+    ],
+    "v1": [
+     "P6.4#4"
+    ],
+    "essence": "按 KV 管理、调度与 kernel 特长选引擎，决定时延与运维成本。",
+    "story": "推理引擎负责把一堆并发请求高效塞进 GPU。2023 年之前用 HF generate 跑服务，KV 显存浪费 60–80%；**vLLM** 用分页管理 KV 加迭代级调度，吞吐提升 2–4×，成了开源事实标准。\n\n三家各有专长，像**不同类型的餐厅**：vLLM 是**综合大食堂**，模型全、并发高；**SGLang** 擅长回头客，Radix 树精确复用多轮对话和 Agent 的共享前缀，还带高效结构化输出，RL rollout 多用它；**TensorRT-LLM** 是编译式精品店，FP8/NVFP4 kernel 峰值吞吐最高，但构建和升级麻烦，权重每步都变的 RL 不适用。\n\n2025 年后，Dynamo、Mooncake 等在引擎之上做**跨节点 KV 路由与 PD 编排**，引擎正变成可插拔的执行层。",
+    "remember": [
+     "**vLLM 通用、SGLang 擅长共享前缀**：多轮/Agent/RL rollout 优先 SGLang",
+     "**TRT-LLM 峰值最高但难改**：权重频繁更新的场景不适用",
+     "**都兼容 OpenAI 接口**：换引擎主要换启动命令和量化格式"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.4.2",
+    "name": "Continuous Batching 与迭代级调度",
+    "from": [
+     "INF.5.2"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "core": "以每个 decode 迭代为粒度动态加入新请求、移出已完成请求，不再等一个 batch 里最长的请求跑完；调度器同时管理 KV 显存预算，不够时抢占低优先级请求。",
+    "keypoints": [
+     "静态 batch 的浪费：短请求生成完仍占着位置，等最长请求结束才能换人。",
+     "Orca 的选择性批处理：线性层把所有请求的 token 拼成一个大矩阵乘，注意力按请求分开算（各自 KV 长度不同）。",
+     "prefill 计算受限、decode 访存受限：decode 每步只算 1 个 token，batch 越大越能摊薄权重读取。",
+     "显存不足时抢占：swap 到 CPU 或丢掉 KV 稍后重算（recompute）；进一步有公平调度与跨实例迁移。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "静态 batch → 迭代级",
+      "rel": "起点",
+      "problem": "短请求被长请求拖住。",
+      "change": "每个迭代重组 batch，选择性批处理。",
+      "effect": "吞吐数量级提升（相对 FasterTransformer 静态 batch）。",
+      "refs": [
+       "Orca (Yu 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "与分页 KV 结合",
+      "rel": "工程化",
+      "problem": "动态 batch 下 KV 预分配碎片严重。",
+      "change": "PagedAttention 按需分配 KV 块，抢占时整块 swap/丢弃。",
+      "effect": "continuous batching 成所有引擎默认。",
+      "refs": [
+       "vLLM PagedAttention (Kwon 2023)"
+      ],
+      "link": "INF.5.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FCFS → 抢占/公平调度",
+      "rel": "改进",
+      "problem": "长请求饿死短请求，多租户不公平。",
+      "change": "优先级、虚拟 token 计数的公平调度（VTC）。",
+      "effect": "多租户间服务量可控。",
+      "refs": [
+       "Fairness in Serving LLMs (Sheng 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "单实例 → 跨实例迁移",
+      "rel": "扩展",
+      "problem": "实例间负载不均、碎片。",
+      "change": "实时迁移请求与 KV 到其他实例。",
+      "effect": "尾延迟与碎片显著下降。",
+      "refs": [
+       "Llumnix (Sun 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "decode 批量摊薄权重读取",
+      "tex": "I_{\\text{decode}}\\approx\\frac{2PB}{\\beta P}=\\frac{2B}{\\beta}\\ \\ \\text{FLOP/B}",
+      "symbols": [
+       [
+        "P",
+        "参数量"
+       ],
+       [
+        "B",
+        "batch 中同时 decode 的请求数"
+       ],
+       [
+        "β",
+        "每参数字节数（BF16 为 2）"
+       ]
+      ],
+      "explain": "每步每个请求每参数做 2 次乘加，但权重只需读一次；BF16 下算术强度约等于 B。B 小时远低于 GPU 屋脊点（H100 约数百），所以 continuous batching 把尽量多的请求凑进同一步是 decode 吞吐的第一杠杆。注意力部分各读各的 KV，不能被摊薄。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Orca 提出迭代级调度 + 选择性批处理（注意力按请求分开、线性层合并）。"
+     },
+     {
+      "tag": "机制",
+      "text": "调度器需同时考虑 KV 显存预算：显存不足时抢占（swap 或 recompute）低优先级请求。"
+     },
+     {
+      "tag": "机制",
+      "text": "prefill 计算受限、decode 访存受限：decode 阶段 KV 缓存使每步只算 1 个 token，瓶颈从算力转到 HBM 带宽（minimind/15 思考题）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "vLLM 调度器",
+      "m4": [],
+      "sec": "",
+      "what": "每步按 token budget 选择运行中/等待中请求，KV 块不足时按优先级抢占。",
+      "why": "让 batch 尽量满又不 OOM。",
+      "vs": "相对 TensorRT-LLM in-flight batching：思路相同，vLLM 与分页 KV 耦合更紧。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "continuous batching 为什么能提升 decode 吞吐？",
+      "a": "decode 是带宽受限，权重每步读一次；把更多请求放进同一步，同样的权重读取服务更多 token，且完成的请求立即让位。"
+     },
+     {
+      "q": "recompute 抢占和 swap 抢占怎么选？",
+      "a": "KV 很长或 PCIe 带宽紧张时 swap 成本高，丢掉 KV 稍后重做 prefill 更划算；短上下文 swap 更省算力。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.5",
+      "why": "prefill 计算受限、decode 带宽受限的 Roofline 判断"
+     },
+     {
+      "id": "INF.5.2",
+      "why": "分页 KV 让动态 batch 的显存管理可行"
+     },
+     {
+      "id": "INF.4.3",
+      "why": "chunked prefill 解决 prefill 插入 batch 造成的卡顿"
+     },
+     {
+      "id": "SYS.8.5",
+      "why": "RL rollout 中的部分 rollout 与快车道也是调度问题"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/15",
+     "efficient-post-training/17"
+    ],
+    "papers": [
+     "Orca (Yu 2022)",
+     "Llumnix (Sun 2024)",
+     "Fairness in Serving LLMs (Sheng 2024)"
+    ],
+    "oss": [
+     "vllm-project/vllm",
+     "AlibabaPAI/llumnix"
+    ],
+    "kw": [
+     "continuous batching",
+     "iteration-level scheduling",
+     "in-flight batching",
+     "preemption",
+     "连续批处理"
+    ],
+    "v1": [],
+    "essence": "每个 decode 步动态进出请求，不让短请求陪长请求等。",
+    "story": "静态 batch 像**整团出发的旅行团**：最慢的人没回来，整车人都得等，早结束的请求白占着座位。2022 年 **Orca** 改成**迭代级调度**：每生成一个 token 就重新组一次 batch，做完的立刻下车，新请求马上上车。线性层把所有请求拼成一个大矩阵乘，注意力则按请求分开算。\n\n为什么这么有效？decode 每步只算 1 个 token，瓶颈在**读权重的带宽**；同一步塞进越多请求，同样一次权重读取服务越多 token，算术强度约等于 batch 大小。2023 年 vLLM 把它和**分页 KV** 绑在一起，显存不够时按优先级**抢占**——换出到 CPU 或丢掉 KV 稍后重算。之后又有公平调度和 Llumnix 的跨实例迁移。",
+    "remember": [
+     "**迭代级调度**：每步重组 batch，完成即退出、新请求即加入",
+     "**decode 靠 batch 摊薄权重**：BF16 下算术强度约等于 batch 大小",
+     "**显存不足就抢占**：swap 到 CPU 或丢 KV 重算"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.4.3",
+    "name": "Chunked Prefill 与 PD 混部",
+    "from": [
+     "INF.5.3"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "把长 prompt 的 prefill 切成固定大小的小片，与正在 decode 的请求混在同一个 batch 里跑，避免一个长 prompt 独占一步、让同卡所有 decode 用户集体卡顿；是 1–4 卡规模不做 PD 分离时的标准配置。",
+    "keypoints": [
+     "症状：一个 8K prefill 进来，同卡正在 decode 的 30 个用户集体卡顿约 200ms，TPOT 出现尖峰。",
+     "做法：按 token budget 切片（如 512 token），每步 = 若干 decode token + 一片 prefill，prefill 的计算填满 decode 留下的算力空隙。",
+     "权衡：chunk 越小 TPOT 越稳，但 prefill 效率下降（每片都要重读之前的 KV、kernel 更碎）、TTFT 变长。",
+     "高并发下混部仍互相干扰，就要物理拆分做 PD 分离（INF.6.1）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "prefill 优先调度",
+      "rel": "起点",
+      "problem": "新请求 TTFT 要低。",
+      "change": "vLLM 早期策略：有新请求就先跑完它的 prefill。",
+      "effect": "TTFT 好，但 decode 被打断出现 TPOT 尖峰。",
+      "refs": [
+       "vLLM PagedAttention (Kwon 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "prefill 优先 → decode 优先",
+      "rel": "改进",
+      "problem": "prefill 抢占造成 TPOT 尖峰。",
+      "change": "stall-free 混批：切片 prefill 与 decode 同批，按 token budget 控制每步时长。",
+      "effect": "TPOT 平稳，同时利用 decode 剩余算力。",
+      "refs": [
+       "Sarathi-Serve (Agrawal 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "混部 → PD 分离",
+      "rel": "替代",
+      "problem": "高并发下混部仍互相干扰。",
+      "change": "prefill 与 decode 放不同实例（INF.6.1）。",
+      "effect": "各自独立扩缩、独立并行策略。",
+      "refs": [
+       "DistServe (Zhong 2024)"
+      ],
+      "link": "INF.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "EPT-17：一个 8K prefill 进来，同卡正在 decode 的 30 个用户会集体卡顿约 200ms；1–4 卡的轻量方案是开 chunked prefill，切成 512-token 小片。"
+     },
+     {
+      "tag": "机制",
+      "text": "chunk 越小 TPOT 越稳但 prefill 效率下降，需按 token budget 调。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.4#2】Chunked Prefill 是多租户 Serving 的基础配置之一。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Sarathi-Serve (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "按 token budget 构造混合 batch：所有 decode + 一片 prefill。",
+      "why": "decode 是带宽受限，算力有空闲；用 prefill 片把算力填满且不拉长单步时间。",
+      "vs": "相对 prefill 优先：TTFT 稍升，TPOT 尖峰消失，goodput 更高。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 chunked prefill 能“免费”利用算力？",
+      "a": "decode 步带宽受限、算力空闲；同一步加入一片计算密集的 prefill，几乎不增加该步时长。"
+     },
+     {
+      "q": "chunk 是不是越小越好？",
+      "a": "不是。太小时 prefill 片 kernel 效率低、要多次读之前的 KV，TTFT 变长；按 TPOT SLO 选 token budget。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.6.1",
+      "why": "高并发下的物理拆分方案"
+     },
+     {
+      "id": "INF.4.2",
+      "why": "chunked prefill 建立在迭代级调度之上"
+     },
+     {
+      "id": "INF.4.5",
+      "why": "TTFT 与 TPOT 的取舍由 SLA 决定"
+     },
+     {
+      "id": "F.2.5",
+      "why": "prefill/decode 的瓶颈差异"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/17"
+    ],
+    "papers": [
+     "Sarathi-Serve (Agrawal 2024)",
+     "DistServe (Zhong 2024)"
+    ],
+    "oss": [
+     "vllm-project/vllm"
+    ],
+    "kw": [
+     "chunked prefill",
+     "stall-free batching",
+     "Sarathi-Serve",
+     "prefill decode interference",
+     "分块预填充"
+    ],
+    "v1": [
+     "P6.4#2"
+    ],
+    "essence": "把长 prompt 切片与 decode 混批，避免长请求让所有人卡顿。",
+    "story": "同卡 30 个用户正在流畅生成，突然来了一个 8K 长 prompt，它的 prefill 独占一整步，所有人集体卡顿约 200ms，像**高速上插进一辆慢吞吞的大货车**。\n\n2024 年 **Sarathi-Serve** 的办法是 **chunked prefill**：把长 prompt 切成 512 token 左右的小片，每一步跑全部 decode 加一片 prefill。decode 卡在带宽、算力有空闲，正好让 prefill 片把算力填满，**单步时长几乎不变**，TPOT 尖峰消失。\n\n代价是 chunk 越小 prefill 越碎、TTFT 越长，要按 **token budget** 调。它是 1–4 卡多租户服务的基础配置；并发再高仍压不住干扰，就该做 **PD 分离**。",
+    "remember": [
+     "**症状**：8K prefill 让同卡 30 个 decode 用户卡顿约 200ms",
+     "**切 512-token 小片混批**：用 decode 的空闲算力消化 prefill",
+     "**chunk 越小 TPOT 越稳、TTFT 越长**：按 token budget 权衡"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.4.4",
+    "name": "多租户 Multi-LoRA Serving",
+    "from": [
+     "INF.5.5"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "底座权重只存一份，同一张卡同时挂几十到上千个租户的 LoRA 适配器，同一个 batch 内不同请求走不同 LoRA，靠专门的分段 GEMM kernel 与统一显存池实现。",
+    "keypoints": [
+     "每个租户一份完整模型，显存随租户数线性增长；LoRA 只有底座的千分之几，共享底座后成本骤降。",
+     "Punica 的 SGMV（分段聚集矩阵-向量乘）kernel：一个 batch 里按请求所属 LoRA 分段计算增量 xAB，底座部分照常合并。",
+     "S-LoRA 统一分页管理 LoRA 权重与 KV cache，适配器按需从 CPU 换入，支持数千适配器。",
+     "与结构化输出、chunked prefill 并列为多租户服务的关键配置。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "每租户一份模型 → 共享底座",
+      "rel": "起点",
+      "problem": "显存线性增长。",
+      "change": "共享底座 + SGMV 分段 GEMM，同 batch 混合多个 LoRA。",
+      "effect": "显存节省约 10×（EPT-17 口径），吞吐接近单模型。",
+      "refs": [
+       "Punica (Chen 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "统一分页",
+      "rel": "改进",
+      "problem": "LoRA 与 KV 争显存、碎片化。",
+      "change": "统一分页池管理 LoRA 权重与 KV，异构秩批处理。",
+      "effect": "单卡支持数千适配器。",
+      "refs": [
+       "S-LoRA (Sheng 2023)"
+      ],
+      "link": "INF.5.2",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "引擎原生支持",
+      "rel": "工程化",
+      "problem": "研究原型难运维。",
+      "change": "vLLM/SGLang 内置 Multi-LoRA、动态加载/卸载适配器。",
+      "effect": "成为多租户微调服务标配。",
+      "refs": [
+       "vllm-project/vllm"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Multi-LoRA 批内计算",
+      "tex": "y_i=x_iW_0+x_iA_{k(i)}B_{k(i)},\\qquad k(i)\\in\\{1,\\dots,K\\}",
+      "symbols": [
+       [
+        "W_0",
+        "共享底座权重"
+       ],
+       [
+        "A_k,B_k",
+        "第 k 个租户的 LoRA 低秩矩阵"
+       ],
+       [
+        "k(i)",
+        "请求 i 所属租户"
+       ]
+      ],
+      "explain": "底座部分对整个 batch 做一次大 GEMM；增量部分按租户分段，SGMV kernel 一次处理多个小矩阵乘，避免逐租户启动 kernel。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Punica 的 SGMV kernel 让一个 batch 内不同请求使用不同 LoRA；EPT-17 称显存节省约 10×。"
+     },
+     {
+      "tag": "机制",
+      "text": "S-LoRA 统一分页管理 LoRA 权重与 KV cache，支持数千适配器。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.4#2】Multi-LoRA Serving 与结构化输出、chunked prefill 并列为多租户关键配置。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "S-LoRA (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "LoRA 权重与 KV 进同一个分页池，适配器常驻 CPU 按需换入 GPU。",
+      "why": "租户数远多于 GPU 能常驻的适配器数，需要按需调度。",
+      "vs": "相对 Punica：在适配器规模上更进一步，代价是换入延迟。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么不同 LoRA 的请求能放进同一个 batch？",
+      "a": "底座权重相同，可合并成一次大 GEMM；只有低秩增量部分按租户分段算，代价很小。"
+     },
+     {
+      "q": "Multi-LoRA 的主要隐患是什么？",
+      "a": "适配器换入换出带来首包延迟；热门与冷门租户争显存，需要分页与优先级管理。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.4.7",
+      "why": "多 adapter 工程与 PEFT 选型是多租户服务的上游"
+     },
+     {
+      "id": "INF.5.2",
+      "why": "统一分页思想来自 PagedAttention"
+     },
+     {
+      "id": "INF.4.5",
+      "why": "多租户需要按租户做 SLA 记账"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/17"
+    ],
+    "papers": [
+     "Punica (Chen 2023)",
+     "S-LoRA (Sheng 2023)"
+    ],
+    "oss": [
+     "S-LoRA/S-LoRA",
+     "punica-ai/punica",
+     "vllm-project/vllm"
+    ],
+    "kw": [
+     "multi-LoRA serving",
+     "Punica SGMV",
+     "S-LoRA",
+     "multi-tenant inference",
+     "多租户 LoRA"
+    ],
+    "v1": [
+     "P6.4#2"
+    ],
+    "essence": "一份底座权重同时服务成百上千个租户的 LoRA 适配器。",
+    "story": "给每个客户微调一个模型很容易，**给每个客户部署一份完整模型**就贵了：显存随客户数线性增长。LoRA 适配器只有底座的千分之几，于是有了 **Multi-LoRA Serving**：底座只存一份，像**一个厨房按不同口味加不同酱料**。\n\n2023 年 Punica 写了 SGMV kernel，同一个 batch 里底座部分合并成一次大矩阵乘，各租户的低秩增量分段计算，EPT-17 口径显存节省约 **10×**；同年 **S-LoRA** 把 LoRA 权重和 KV cache 放进同一个分页池，适配器常驻 CPU、按需换入，单卡支持数千个。如今 vLLM、SGLang 都原生支持动态加载适配器。\n\n要注意**冷门适配器换入的首包延迟**，以及热门租户挤占显存，需要分页与优先级配合。",
+    "remember": [
+     "**共享底座 + 分段 GEMM**：同 batch 混合不同 LoRA，显存省约 10×",
+     "**统一分页池**：S-LoRA 让 LoRA 与 KV 共用显存，支持数千适配器",
+     "**冷适配器有首包延迟**：换入换出需要优先级管理"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.4.5",
+    "name": "Serving SLA 账本：TTFT / TPOT / Goodput / 成本",
+    "from": [
+     "INF.5.6"
+    ],
+    "dims": [
+     "工程",
+     "评测",
+     "产品"
+    ],
+    "core": "衡量线上推理服务的一套账：首 token 时延 TTFT、每输出 token 时延 TPOT（ITL）、P99、QPS 与每百万 token 成本；用同时满足 TTFT 与 TPOT SLO 的吞吐（goodput）做容量规划，而不是原始吞吐。",
+    "keypoints": [
+     "TTFT 主要由排队 + prefill 决定，TPOT 由 decode 步长决定；两者受 batch 大小反向牵制。",
+     "goodput = 同时满足 TTFT 与 TPOT SLO 的请求吞吐，高吞吐但大量违约的配置 goodput 很低。",
+     "后训练项目在线上判失败常因服务指标：TTFT 飙到 3 秒、TPOT 卡顿、JSON 2% 解析失败。",
+     "成本跃迁来自组合拳：蒸馏小模型 + 量化 + 投机解码 + 快慢路由 + 前缀缓存，而非单点优化。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "吞吐为王",
+      "rel": "起点",
+      "problem": "早期评测只看 tokens/s。",
+      "change": "离线压测最大吞吐。",
+      "effect": "掩盖了尾延迟与 SLO 违约。",
+      "refs": [
+       "vLLM PagedAttention (Kwon 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "吞吐 → goodput",
+      "rel": "改进",
+      "problem": "高吞吐但 SLO 违约。",
+      "change": "以达标吞吐为目标，分别搜索 P、D 配置。",
+      "effect": "同 SLO 下可服务请求率显著提升。",
+      "refs": [
+       "DistServe (Zhong 2024)"
+      ],
+      "link": "INF.6.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "压测 → 仿真容量规划",
+      "rel": "工程化",
+      "problem": "真机扫配置昂贵。",
+      "change": "模拟器按算子级性能剖析预测各配置的时延与吞吐。",
+      "effect": "配置搜索从 GPU 小时降到 CPU 分钟。",
+      "refs": [
+       "Vidur (Agrawal 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "端到端时延与 goodput",
+      "tex": "T_{\\text{e2e}}=\\mathrm{TTFT}+(n_{\\text{out}}-1)\\cdot\\mathrm{TPOT},\\qquad \\mathrm{goodput}=\\frac{\\#\\{\\text{TTFT}\\le S_1\\wedge\\text{TPOT}\\le S_2\\}}{\\Delta t}",
+      "symbols": [
+       [
+        "n_out",
+        "输出 token 数"
+       ],
+       [
+        "S_1,S_2",
+        "TTFT 与 TPOT 的 SLO 阈值"
+       ],
+       [
+        "Δt",
+        "统计窗口"
+       ]
+      ],
+      "explain": "长输出任务（长 CoT）的体验主要看 TPOT，长输入短输出（RAG）主要看 TTFT；goodput 只数两项都达标的请求，直接对应“能服务多少真实用户”。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "经验",
+      "text": "EPT-17 开篇：TTFT 飙到 3 秒、TPOT 卡顿或 JSON 2% 解析失败都会让后训练项目在线上判失败。"
+     },
+     {
+      "tag": "机制",
+      "text": "goodput = 同时满足 TTFT 与 TPOT SLO 的请求吞吐，比原始吞吐更能反映可用容量。"
+     },
+     {
+      "tag": "实践",
+      "text": "EPT-17 Capstone 账本：从“32B 全量思考裸奔”到“OPD 蒸馏 8B + NVFP4/QAT-OPD + EAGLE-3/DFlash + 快慢路由 + RadixCache”看端到端成本跃迁。"
+     },
+     {
+      "tag": "实践",
+      "text": "Runbook：线上 TTFT 高 / TPOT 尖峰 / JSON 偶发报错 → 查前缀未复用、PD 混部阻塞、无语法约束。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.4#4】SLA 账本维度：TTFT / TPOT / QPS / 每百万 Token 成本。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT-17 Capstone",
+      "m4": [],
+      "sec": "",
+      "what": "同一业务从 32B 全量思考逐步叠加蒸馏、量化、投机解码、路由与前缀缓存，逐项记账。",
+      "why": "让每一项优化的成本与 SLO 贡献可见，避免只追单点指标。",
+      "vs": "相对只看 tokens/s：账本同时记 TTFT、TPOT、JSON 合法率与每百万 token 成本。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么不能只用吞吐做容量规划？",
+      "a": "吞吐最大的配置通常 batch 很大，TTFT 与 TPOT 超标；违约请求对用户等于不可用，goodput 才是可用容量。"
+     },
+     {
+      "q": "线上 TTFT 突然变高，首先查什么？",
+      "a": "前缀是否失效（如 system prompt 里放了动态时间戳）、prefill 是否排队或被混部阻塞。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.6.1",
+      "why": "DistServe 以 goodput 为目标做 PD 分离"
+     },
+     {
+      "id": "INF.5.3",
+      "why": "前缀命中率直接决定 TTFT"
+     },
+     {
+      "id": "INF.7.2",
+      "why": "结构化输出解决 JSON 偶发解析失败"
+     },
+     {
+      "id": "INF.9.3",
+      "why": "快慢思考路由是成本账本的大头"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/17"
+    ],
+    "papers": [
+     "Vidur (Agrawal 2024)",
+     "DistServe (Zhong 2024)"
+    ],
+    "oss": [
+     "microsoft/vidur"
+    ],
+    "kw": [
+     "TTFT",
+     "TPOT",
+     "goodput",
+     "SLO-aware serving",
+     "capacity planning LLM",
+     "推理成本"
+    ],
+    "v1": [
+     "P6.4#4"
+    ],
+    "essence": "用 TTFT、TPOT 与达标吞吐 goodput 给推理服务记账、做容量规划。",
+    "story": "模型上线后，用户不关心 tokens/s，只关心**多久出第一个字**（TTFT）和**后面吐字顺不顺**（TPOT）。TTFT 由排队加 prefill 决定，TPOT 由 decode 步长决定，两者都被 batch 大小反向牵制。后训练项目在线上翻车，常常是 TTFT 飙到 3 秒、TPOT 卡顿或 2% 的 JSON 解析失败。\n\n2024 年 DistServe 提出 **goodput**：只数两项都达标的请求，像**外卖平台只算准时送达的单**，比原始吞吐更能反映真实容量；Vidur 用模拟器替代真机扫配置。\n\n降本靠**组合拳**而非单点：EPT-17 的账本从 32B 全量思考，一路叠加 **蒸馏 8B、NVFP4、投机解码、快慢路由、前缀缓存**，逐项记录成本与 SLO。",
+    "remember": [
+     "**TTFT 看排队+prefill，TPOT 看 decode 步长**：都受 batch 大小牵制",
+     "**用 goodput 做容量规划**：只数 TTFT 和 TPOT 都达标的请求",
+     "**降本靠组合**：蒸馏+量化+投机+路由+前缀缓存逐项记账"
+    ],
+    "key_formula": {
+     "tex": "T_{\\text{e2e}}=\\mathrm{TTFT}+(n_{\\text{out}}-1)\\,\\mathrm{TPOT}",
+     "read": "总时延 = 首字等待 + 逐字生成"
+    }
+   },
+   {
+    "id": "INF.4.6",
+    "name": "端侧与本地推理：llama.cpp / Ollama / MLC / MNN",
+    "from": [
+     "INF.5.7"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "core": "在 CPU、Mac Metal、手机 NPU 上运行量化模型：零依赖、低内存、离线可用；瓶颈是内存带宽与容量，所以重度依赖量化、稀疏与闪存加载。",
+    "keypoints": [
+     "llama.cpp：纯 C/C++ + Metal/CUDA/Vulkan 手写量化算子，GGUF 格式支持 Q4/Q8 等；Ollama 在其上加模型仓库与本地 HTTP API（默认端口 11434，OpenAI 兼容）。",
+     "MLC-LLM 用 TVM 编译生成多硬件 kernel；MNN、ExecuTorch 面向移动端。",
+     "端侧 decode 速度 ≈ 内存带宽 / 模型字节数：同样的模型，量化比特数直接决定 tokens/s。",
+     "放不下时靠稀疏 + 闪存：PowerInfer-2、LLM in a flash 突破 DRAM 限制；MobileLLM 从架构上为小模型优化（深而窄、共享 embedding）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "服务端引擎 → 端侧 C++ 引擎",
+      "rel": "起点",
+      "problem": "Python/CUDA 依赖重，个人电脑跑不了。",
+      "change": "零依赖 C++ + 多后端 + 自研量化格式。",
+      "effect": "MacBook 上跑 7B–70B 量化模型成为日常。",
+      "refs": [
+       "ggml-org/llama.cpp (2023)"
+      ],
+      "link": "INF.1.8",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "编译式端侧",
+      "rel": "改进",
+      "problem": "手写 kernel 难覆盖多硬件。",
+      "change": "TVM 编译生成 CUDA/Metal/Vulkan/WebGPU kernel。",
+      "effect": "同一模型部署到浏览器、手机、GPU。",
+      "refs": [
+       "MLC-LLM (2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "手机 NPU 与闪存",
+      "rel": "扩展",
+      "problem": "手机内存不足。",
+      "change": "神经元级卸载与 NPU 计算。",
+      "effect": "手机上运行数十 B 级模型。",
+      "refs": [
+       "PowerInfer-2 (Xue 2024)"
+      ],
+      "link": "INF.3.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "端侧专用小模型架构",
+      "rel": "扩展",
+      "problem": "直接缩小服务端架构效率低。",
+      "change": "深而窄、embedding 共享、分组注意力。",
+      "effect": "百 M 级模型在手机上效果明显提升。",
+      "refs": [
+       "MobileLLM (Liu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "端侧 decode 速度上限",
+      "tex": "\\text{tok/s}\\lesssim\\frac{\\text{内存带宽}}{\\text{每 token 读取字节}}\\approx\\frac{BW}{P_{\\text{act}}\\cdot b/8}",
+      "symbols": [
+       [
+        "BW",
+        "内存带宽（如 M 系列 Mac 约 100–800 GB/s）"
+       ],
+       [
+        "P_act",
+        "每 token 激活参数量"
+       ],
+       [
+        "b",
+        "权重比特数"
+       ]
+      ],
+      "explain": "batch=1 时每个 token 都要把激活权重读一遍；7B 模型 4-bit 约 3.5 GB，100 GB/s 带宽下上限约 28 tok/s（推算）。所以端侧第一优化永远是减比特、减激活参数（MoE）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "llama.cpp：纯 C/C++ + Metal/CUDA 手写量化算子，GGUF 格式支持 Q4/Q8；Ollama 基于 llama.cpp 加模型仓库与本地 HTTP API（默认端口 11434，OpenAI 兼容）。"
+     },
+     {
+      "tag": "实践",
+      "text": "minimind/15 演示转 GGUF、llama-cli 运行、ollama create/run，以及 ollama run jingyaogong/minimind-3。"
+     },
+     {
+      "tag": "机制",
+      "text": "端侧瓶颈是内存带宽与容量：PowerInfer-2、LLM in a flash 通过稀疏+闪存加载突破 DRAM 限制。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Ollama + MiniMind (minimind/15)",
+      "m4": [],
+      "sec": "",
+      "what": "自训的 MiniMind 转 GGUF 后 ollama create 注册、ollama run 对话，也可直接拉取 jingyaogong/minimind-3。",
+      "why": "展示从训练到本地可用的最短链路。",
+      "vs": "相对 vLLM 服务：单用户、零依赖、离线，但并发与吞吐低。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "同一台 Mac 上 Q4 比 Q8 快多少？为什么？",
+      "a": "约快一倍：端侧 batch=1 decode 带宽受限，tokens/s 近似与权重字节数成反比。"
+     },
+     {
+      "q": "为什么 MoE 模型在端侧有吸引力也有麻烦？",
+      "a": "激活参数少，读取字节少、速度快；但总参数大，内存容量放不下，需要闪存/CPU 卸载。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.1.8",
+      "why": "GGUF 是端侧的分发格式"
+     },
+     {
+      "id": "INF.3.4",
+      "why": "上下文稀疏与冷热神经元突破端侧内存"
+     },
+     {
+      "id": "INF.1.2",
+      "why": "K-quants/i-quants 等极低比特格式"
+     },
+     {
+      "id": "F.2.5",
+      "why": "batch=1 decode 的带宽上限"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/15"
+    ],
+    "papers": [
+     "PowerInfer-2 (Xue 2024)",
+     "MobileLLM (Liu 2024)"
+    ],
+    "oss": [
+     "ggml-org/llama.cpp",
+     "ollama/ollama",
+     "mlc-ai/mlc-llm",
+     "alibaba/MNN",
+     "pytorch/executorch"
+    ],
+    "kw": [
+     "llama.cpp",
+     "Ollama",
+     "on-device LLM inference",
+     "edge deployment",
+     "MLC-LLM",
+     "端侧推理"
+    ],
+    "v1": [],
+    "essence": "在 CPU、Mac、手机上离线跑量化模型，速度由内存带宽决定。",
+    "story": "把大模型搬到电脑或手机上，最大的敌人是**内存**：单用户逐字生成时，每个 token 都要把权重读一遍，速度上限约等于**内存带宽 ÷ 模型字节数**，就像**水管粗细决定出水量**。\n\n2023 年 **llama.cpp** 用纯 C++ 加手写量化 kernel 打开局面；Ollama 在它之上加了模型仓库和本地 API（端口 11434，兼容 OpenAI），MiniMind 转 GGUF 后一条 ollama run 就能对话。MLC-LLM 走编译路线，MNN、ExecuTorch 面向移动端。\n\n放不下就靠 PowerInfer-2、LLM in a flash 的稀疏激活 + 闪存按需加载。端侧优化的第一原则永远是**减少每 token 读取的字节**。",
+    "remember": [
+     "**速度≈带宽÷模型字节**：Q4 比 Q8 约快一倍",
+     "**Ollama = llama.cpp + 仓库 + API**：默认端口 11434，兼容 OpenAI",
+     "**放不下靠稀疏+闪存**：PowerInfer-2、LLM in a flash"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.4.7",
+    "name": "模型格式与 OpenAI 兼容接口",
+    "from": [
+     "INF.5.8"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "core": "自研模型要进入生态，需要两步：把权重转成生态认识的标准架构与格式（如对齐到 Qwen3 结构的 safetensors），再以 OpenAI Chat Completions 协议暴露服务，任意客户端、Agent 框架与评测工具即可直接接入。",
+    "keypoints": [
+     "自定义模型类 + trust_remote_code 生态工具多半不认；把权重装进 Qwen3ForCausalLM 等标准类（MoE 用 Qwen3MoeForCausalLM），vLLM、SGLang、llama.cpp、lm_eval 全部直接可用。",
+     "转换时用 strict=True 校验结构对齐，防止静默丢参数。",
+     "长度外推配置随格式走：YaRN 在 transformers 中通过 config.json 的 rope_scaling 开启（factor=16、original_max_position_embeddings=2048）。",
+     "Chat Completions 是无状态协议，思考内容靠扩展字段（如 reasoning_content），原生支持 tool_calls；有状态的 Responses 类接口在服务端保存会话。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "OpenAI 兼容成事实标准",
+      "rel": "起点",
+      "problem": "每个引擎一套 API，客户端难切换。",
+      "change": "vLLM、TGI、Ollama 等都实现 /v1/chat/completions。",
+      "effect": "客户端、Agent 框架、评测工具一次接入处处可用。",
+      "refs": [
+       "vllm-project/vllm"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "自定义类 + trust_remote_code → 标准架构换壳",
+      "rel": "工程化",
+      "problem": "生态工具不认自定义结构。",
+      "change": "对齐到 Qwen3 等标准结构，权重换壳。",
+      "effect": "零代码接入 vLLM/SGLang/llama.cpp/lm_eval。",
+      "refs": [
+       "minimind/15"
+      ],
+      "link": "INF.4.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Chat Completions → Responses 类有状态接口",
+      "rel": "扩展",
+      "problem": "多轮需重复传历史，推理内容难以跨轮保留。",
+      "change": "服务端保存状态与推理项，客户端只传增量。",
+      "effect": "长 Agent 会话的带宽与缓存命中改善。",
+      "refs": [
+       "OpenAI Responses API (2025)"
+      ],
+      "link": "AG.4.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "实践",
+      "text": "minimind/15：convert_torch2transformers 把权重装进 Qwen3ForCausalLM（MoE 装 Qwen3MoeForCausalLM），即可被 vLLM、SGLang、llama.cpp、lm_eval 直接使用；strict=True 校验结构对齐。"
+     },
+     {
+      "tag": "数字",
+      "text": "YaRN 在 transformers 中通过 config.json 的 rope_scaling 开启，与 minimind 自身 inference_rope_scaling=True 的 4096-token logits 差仅 1e-3 量级（fp16 存盘舍入）；代码 factor=16、original_max_position_embeddings=2048。"
+     },
+     {
+      "tag": "机制",
+      "text": "OpenAI Chat Completions 是无状态协议，思考内容靠扩展字段如 reasoning_content，原生支持 tool_calls。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMind 换壳 Qwen3 (minimind/15)",
+      "m4": [],
+      "sec": "",
+      "what": "把 MiniMind 权重按名字映射进 Qwen3ForCausalLM，并写 rope_scaling 开 YaRN。",
+      "why": "结构本就与 Qwen3 一致，换壳后零改动接入全部生态。",
+      "vs": "相对 trust_remote_code：不依赖自定义代码，安全且引擎原生优化可用。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么转换后 logits 与原实现差 1e-3 量级而不是 0？",
+      "a": "存盘时 fp16 舍入，两边数值实现顺序也略有不同；量级在 1e-3 说明结构与 RoPE 缩放已对齐。"
+     },
+     {
+      "q": "无状态 Chat Completions 对长 Agent 会话有什么代价？",
+      "a": "每轮都要重传完整历史，带宽与 prefill 开销增加，依赖服务端前缀缓存才能不重复计算。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.4.1",
+      "why": "引擎通过 OpenAI 兼容接口暴露服务"
+     },
+     {
+      "id": "A.5.5",
+      "why": "YaRN 等长度外推的原理"
+     },
+     {
+      "id": "AG.3.1",
+      "why": "tool_calls 是工具调用协议的载体"
+     },
+     {
+      "id": "INF.1.8",
+      "why": "量化格式是模型格式的另一维"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/15"
+    ],
+    "papers": [
+     "OpenAI Responses API (2025)"
+    ],
+    "oss": [
+     "huggingface/transformers",
+     "vllm-project/vllm"
+    ],
+    "kw": [
+     "OpenAI compatible API",
+     "model format conversion",
+     "safetensors",
+     "rope_scaling YaRN config",
+     "模型格式转换"
+    ],
+    "v1": [],
+    "essence": "权重换成标准架构格式，再用 OpenAI 兼容协议对外服务。",
+    "story": "自训模型要被别人用起来，得过两道门。第一道是**格式**：自定义类加 trust_remote_code，多数工具不认；MiniMind 的做法是**换壳**，把权重装进结构一致的 Qwen3ForCausalLM，strict=True 确认不丢参数，vLLM、SGLang、llama.cpp、lm_eval 就都能用。长度外推写进 config.json 的 rope_scaling，转换前后 logits 只差 1e-3 量级。\n\n第二道是**接口**：**OpenAI Chat Completions** 已是事实标准，像**统一的电源插座**，客户端和评测工具插上就能用；它无状态，思考放扩展字段，原生支持 tool_calls。2025 年起的 Responses 类**有状态接口**让长 Agent 不必每轮重传历史。",
+    "remember": [
+     "**换壳到标准架构**：装进 Qwen3ForCausalLM，生态工具零改动可用",
+     "**strict=True 校验**：防止转换时静默丢参数",
+     "**Chat Completions 无状态**：思考走扩展字段，长会话靠前缀缓存"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

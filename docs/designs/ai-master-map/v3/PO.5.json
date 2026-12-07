@@ -1,0 +1,1410 @@
+[
+ {
+  "id": "PO.5",
+  "name": "偏好优化",
+  "en": "Preference Optimization",
+  "summary": "用“哪个回答更好”的信号训练模型：RLHF 的奖励模型与 KL 约束目标，DPO 把它化成分类损失，以及 DPO 家族针对失效模式（概率双降、错标噪声、长度刷分、非成对数据）的改进、迭代 / 在线版本与“穷人版 RL”飞轮；PPO / GRPO 优化细节归 RL 支柱，AI 反馈与宪法类方法归 PO.6。",
+  "lineage": "RLHF + RM (Christiano 2017 / InstructGPT 2022) → DPO (2023) → IPO / KTO / ORPO / SimPO / DPO+NLL (2023–2024) → Online / Iterative DPO、Self-Rewarding (2024) → Best-of-N → Verifier → SimPO/RFT 飞轮",
+  "tax": [
+   "pref_opt"
+  ],
+  "points": [
+   {
+    "id": "PO.5.1",
+    "name": "RLHF 流程与奖励模型概览",
+    "from": [
+     "PO.5.1"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "人类偏好对 → 奖励模型 → 带 KL 约束的在线策略优化。",
+    "story": "“好回答”很难写成规则，但人很容易判断两个回答哪个更好。RLHF 就利用这一点：先让人对同一 prompt 的多个回答**排序**（InstructGPT 每题 4–9 个），用 **Bradley-Terry 模型**训一个奖励模型（RM），学会给回答打分；再用 RL 让策略最大化 RM 分数，同时加 **KL 惩罚**拴住它别离参考模型太远。\n\n难点在于 RM 只是人类偏好的**代理**。Gao 2022 发现：持续优化代理 RM，它的分数一路上涨，而真实偏好分数**先升后降**——这就是奖励过优化，最优点与 KL 距离呈规律关系。缓解办法有 RM 集成 / 权重平均（WARM），或者干脆绕过 RM：DPO 把 RM 隐式化。本条只讲流程与 RM，PPO / GRPO 的优化细节见 RL 支柱。",
+    "remember": [
+     "**BT 模型**：P(赢)=σ(r_w − r_l)，排序对训练 RM",
+     "**InstructGPT 标注**：每题 4–9 个回答排序，组成 C(K,2) 对",
+     "**过优化**：代理 RM 分数涨，真实分数先升后降",
+     "**KL 是缰绳**：β·KL(π‖π_ref) 防止策略跑远"
+    ],
+    "key_formula": {
+     "tex": "\\max_\\pi\\ \\mathbb{E}[r(x,y)]-\\beta\\,\\mathrm{KL}(\\pi\\Vert\\pi_{\\text{ref}})",
+     "read": "多拿奖励，但别离原模型太远"
+    },
+    "core": "人类偏好对 → Bradley-Terry 奖励模型 → 带 KL 惩罚的在线策略优化；RM 是人类偏好的代理，持续优化会出现奖励过优化，KL 约束、RM 集成或去 RM（DPO）是三类应对。",
+    "keypoints": [
+     "BT：P(y_w≻y_l)=σ(r(x,y_w)−r(x,y_l))，RM 用对数似然训练；InstructGPT 每 prompt 标 4–9 个回答排序，组成 C(K,2) 对。",
+     "目标：max E[r(x,y)] − β·KL(π‖π_ref)。",
+     "Reward over-optimization：代理 RM 持续上涨而 gold RM 先升后降，最优点与 KL 距离有规律（Gao 2022）。",
+     "WARM：权重平均多个 RM 提升鲁棒性。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "Deep RL from Human Preferences",
+      "rel": "起点",
+      "problem": "复杂行为难以手写奖励函数。",
+      "change": "人类比较两段轨迹，学习奖励模型再做 RL。",
+      "effect": "约 1 小时人类反馈即可学会 Atari / 模拟机器人任务。",
+      "refs": [
+       "Deep RL from Human Preferences (Christiano 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "InstructGPT：RLHF 用于语言模型",
+      "rel": "扩展",
+      "problem": "语言模型不听指令、输出有害。",
+      "change": "SFT → 排序数据训 RM → PPO（带 KL）。",
+      "effect": "确立 LLM 后训练标准流程。",
+      "refs": [
+       "InstructGPT (Ouyang 2022)"
+      ],
+      "link": "RL.2.1",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "奖励过优化规律",
+      "rel": "反思",
+      "problem": "优化代理 RM 能走多远？",
+      "change": "用 gold RM 标注合成偏好，测量代理分数与真实分数随 KL 的变化。",
+      "effect": "真实分数先升后降，给出与 KL 距离相关的经验规律。",
+      "refs": [
+       "Scaling Laws for Reward Model Overoptimization (Gao 2022)"
+      ],
+      "link": "RL.5.7",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "人类反馈 → AI 反馈",
+      "rel": "替代",
+      "problem": "人类标注贵且慢。",
+      "change": "用 LLM 标注偏好（RLAIF）。",
+      "effect": "成本大降，效果相当，见 PO.6.2。",
+      "refs": [
+       "RLAIF (Lee 2023)"
+      ],
+      "link": "PO.6.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "去 RM：DPO",
+      "rel": "替代",
+      "problem": "RM + PPO 流程重、不稳定。",
+      "change": "从 KL 约束目标的闭式解把 RM 隐式化。",
+      "effect": "只需成对数据与参考模型，见 PO.5.2。",
+      "refs": [
+       "DPO (Rafailov 2023)"
+      ],
+      "link": "PO.5.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "WARM：RM 权重平均",
+      "rel": "改进",
+      "problem": "单个 RM 易被策略钻空子。",
+      "change": "对多个微调 RM 做权重平均。",
+      "effect": "提升 RM 鲁棒性，缓解 reward hacking。",
+      "refs": [
+       "WARM (Ramé 2024)"
+      ],
+      "link": "PO.8.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Bradley-Terry 奖励模型",
+      "tex": "P(y_w\\succ y_l\\mid x)=\\sigma\\big(r_\\phi(x,y_w)-r_\\phi(x,y_l)\\big),\\qquad \\mathcal{L}_{\\text{RM}}=-\\mathbb{E}\\big[\\log\\sigma\\big(r_\\phi(x,y_w)-r_\\phi(x,y_l)\\big)\\big]",
+      "symbols": [
+       [
+        "y_w, y_l",
+        "被偏好 / 不被偏好的回答"
+       ],
+       [
+        "r_φ",
+        "奖励模型输出的标量分数"
+       ]
+      ],
+      "explain": "只关心分数差，所以 RM 的绝对值没有意义、只能比较。K 个回答排序可展开成 C(K,2) 对，InstructGPT 把同一 prompt 的所有对放进同一 batch 以防过拟合。"
+     },
+     {
+      "title": "KL 约束的 RLHF 目标",
+      "tex": "\\max_{\\pi_\\theta}\\ \\mathbb{E}_{x,\\,y\\sim\\pi_\\theta}\\big[r_\\phi(x,y)\\big]-\\beta\\,\\mathrm{KL}\\big(\\pi_\\theta(\\cdot\\mid x)\\,\\Vert\\,\\pi_{\\text{ref}}(\\cdot\\mid x)\\big)",
+      "symbols": [
+       [
+        "π_ref",
+        "SFT 模型，作为参考"
+       ],
+       [
+        "β",
+        "KL 系数"
+       ]
+      ],
+      "explain": "KL 项一方面防止策略找到 RM 的漏洞（过优化），另一方面保住语言流畅度。这个目标有闭式最优解 π* ∝ π_ref·exp(r/β)，DPO 正是从这里推出来的。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "BT 模型：P(y_w≻y_l)=σ(r(x,y_w)−r(x,y_l))，RM 用对数似然训练；InstructGPT 每个 prompt 标 4–9 个回答排序，组成 C(K,2) 对。"
+     },
+     {
+      "tag": "机制",
+      "text": "目标：max E[r(x,y)] − β·KL(π‖π_ref)，KL 防止策略偏离参考模型过远。"
+     },
+     {
+      "tag": "数字",
+      "text": "Reward over-optimization：代理 RM 分数持续上涨而真实（gold RM）分数先升后降，最优点与 KL 距离呈规律关系（Gao 2022）。"
+     },
+     {
+      "tag": "对照",
+      "text": "RM 集成/权重平均（WARM）可缓解奖励欺骗。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "InstructGPT (2022)",
+      "m4": [],
+      "sec": "",
+      "what": "约 33k prompt 的排序数据训 6B RM，PPO 优化 1.3B–175B 策略。",
+      "why": "把人类偏好转成可优化的标量奖励。",
+      "vs": "相比只做 SFT，人评胜率大幅提高；代价是四个模型同时在显存（策略、参考、RM、价值）。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 RM 的绝对分数没有意义？",
+      "a": "BT 损失只依赖分数差，给所有回答加同一常数损失不变；RM 只能用来比较。"
+     },
+     {
+      "q": "训练中 RM 分数持续上涨，但人评开始变差，这是什么现象？怎么缓解？",
+      "a": "奖励过优化；加大 KL 系数、提前停止、用 RM 集成 / WARM，或换可验证奖励。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.5.2",
+      "why": "DPO 从同一个 KL 约束目标推出"
+     },
+     {
+      "id": "RL.2.1",
+      "why": "PPO-RLHF 四模型范式的优化细节"
+     },
+     {
+      "id": "RL.5.2",
+      "why": "结果奖励模型 ORM 的训练"
+     },
+     {
+      "id": "RL.5.7",
+      "why": "奖励欺骗的机理与护栏"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/08",
+     "minimind/10"
+    ],
+    "papers": [
+     "Deep RL from Human Preferences (Christiano 2017)",
+     "InstructGPT (Ouyang 2022)",
+     "Scaling Laws for Reward Model Overoptimization (Gao 2022)",
+     "WARM (Ramé 2024)",
+     "RLAIF (Lee 2023)",
+     "DPO (Rafailov 2023)"
+    ],
+    "oss": [
+     "huggingface/trl",
+     "OpenRLHF/OpenRLHF"
+    ],
+    "kw": [
+     "RLHF pipeline",
+     "Bradley-Terry reward model",
+     "reward overoptimization",
+     "KL penalty",
+     "奖励模型",
+     "人类反馈"
+    ],
+    "v1": [
+     "P3.3#2"
+    ]
+   },
+   {
+    "id": "PO.5.2",
+    "name": "DPO：从 RLHF 目标推出的分类损失",
+    "from": [
+     "PO.5.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "把奖励写成策略与参考模型的对数比，RLHF 变成成对分类损失。",
+    "story": "RLHF 要训 RM、跑 PPO、同时放四个模型，又重又不稳。**DPO**（2023）发现一个数学捷径：KL 约束 RLHF 的最优策略有闭式解，反过来可以把奖励写成 **β·log(π_θ/π_ref)**——奖励就藏在策略自己身上。把它代入 Bradley-Terry 模型，整个 RLHF 变成一个**只需成对数据和参考模型的分类损失**，不用 RM，不用在线 rollout。\n\nβ 控制能偏离参考模型多远，常用 0.1。实践要点：学习率比 SFT 小 1–2 个数量级（**1e-7 到 5e-7**），一般只跑 1 个 epoch，不要因为 loss 没降到 0 就加轮数；它的定位是低成本的风格 / 安全 / 格式对齐；数据是**离线**的，策略漂移后无法像 PPO / GRPO 那样实时纠偏。",
+    "remember": [
+     "**隐式奖励**：r = β·log(π_θ/π_ref)，不需要 RM",
+     "**β 常用 0.1**：越小越敢偏离参考模型",
+     "**LR 1e-7~5e-7、1 个 epoch**：别因 loss 没到 0 加轮数",
+     "**离线不纠偏**：分布漂移后要重新采样（迭代 DPO）"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\log\\sigma\\Big(\\beta\\log\\tfrac{\\pi_\\theta(y_w)}{\\pi_{\\text{ref}}(y_w)}-\\beta\\log\\tfrac{\\pi_\\theta(y_l)}{\\pi_{\\text{ref}}(y_l)}\\Big)",
+     "read": "好回答比参考涨得多、坏回答涨得少"
+    },
+    "core": "利用 KL 约束 RL 的闭式最优解把奖励写成 β·log(π_θ/π_ref)，代入 BT 模型得到只需成对数据与参考模型的分类损失，免去 RM 与在线 rollout；代价是离线、无法在分布漂移后自我纠偏。",
+    "keypoints": [
+     "L_DPO = −log σ(β[log π_θ(y_w|x)/π_ref(y_w|x) − log π_θ(y_l|x)/π_ref(y_l|x)])。",
+     "β 小允许大偏离、β 大贴近 π_ref，常用 0.1；MiniMind 课手算一次 DPO 损失并扫 β。",
+     "LR 比 SFT 小 1–2 个数量级（1e-7~5e-7），一般 1 个 epoch。",
+     "训前测隐式奖励差（模型原本偏好哪个），训后看是否学进去。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "DPO",
+      "rel": "起点",
+      "problem": "RLHF 需要 RM + PPO，工程复杂、训练不稳。",
+      "change": "由最优策略闭式解反推隐式奖励，得到成对分类损失。",
+      "effect": "只需成对数据，迅速成为开源对齐主流（Zephyr、Tulu 等）。",
+      "refs": [
+       "DPO (Rafailov 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "有界损失抗噪 IPO",
+      "rel": "改进",
+      "problem": "DPO 在确定性偏好下把 margin 推向无穷、过拟合。",
+      "change": "平方损失回归到固定 margin。",
+      "effect": "对错标更鲁棒，见 PO.5.4。",
+      "refs": [
+       "IPO (Azar 2023)"
+      ],
+      "link": "PO.5.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "加 NLL 防概率双降",
+      "rel": "改进",
+      "problem": "chosen 与 rejected 概率一起下降。",
+      "change": "在 chosen 上加 NLL（DPO+NLL / RPO）。",
+      "effect": "拉住 chosen 的绝对似然，见 PO.5.3。",
+      "refs": [
+       "Iterative Reasoning Preference Optimization (Pang 2024)"
+      ],
+      "link": "PO.5.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "去参考模型",
+      "rel": "改进",
+      "problem": "参考模型多占一份显存与前向。",
+      "change": "SimPO 用长度归一化 logp；ORPO 把 SFT 与对齐合一。",
+      "effect": "省显存并抑制长度刷分，见 PO.5.5。",
+      "refs": [
+       "SimPO (Meng 2024)",
+       "ORPO (Hong 2024)"
+      ],
+      "link": "PO.5.5",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "从最优策略到隐式奖励",
+      "tex": "\\pi^*(y\\mid x)=\\frac{1}{Z(x)}\\pi_{\\text{ref}}(y\\mid x)\\,e^{r(x,y)/\\beta}\\;\\Rightarrow\\;r(x,y)=\\beta\\log\\frac{\\pi^*(y\\mid x)}{\\pi_{\\text{ref}}(y\\mid x)}+\\beta\\log Z(x)",
+      "symbols": [
+       [
+        "Z(x)",
+        "配分函数，只依赖 x"
+       ],
+       [
+        "β",
+        "KL 系数"
+       ]
+      ],
+      "explain": "把 r 代入 BT 模型时，同一个 x 的 β log Z(x) 在 y_w 与 y_l 之间相减抵消，于是不需要算 Z，也不需要显式 RM。"
+     },
+     {
+      "title": "DPO 损失",
+      "tex": "\\mathcal{L}_{\\text{DPO}}=-\\mathbb{E}\\Big[\\log\\sigma\\Big(\\beta\\log\\frac{\\pi_\\theta(y_w\\mid x)}{\\pi_{\\text{ref}}(y_w\\mid x)}-\\beta\\log\\frac{\\pi_\\theta(y_l\\mid x)}{\\pi_{\\text{ref}}(y_l\\mid x)}\\Big)\\Big]",
+      "symbols": [
+       [
+        "π_ref",
+        "冻结的参考模型（通常是 SFT 模型）"
+       ],
+       [
+        "y_w, y_l",
+        "chosen / rejected"
+       ]
+      ],
+      "explain": "梯度会提高 y_w 相对参考的概率、降低 y_l 的，并按“当前排错的程度”σ(−margin) 加权。注意它只约束相对差，不保证 y_w 的绝对概率上升（PO.5.3）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "L_DPO = −log σ(β[log π_θ(y_w|x)/π_ref(y_w|x) − log π_θ(y_l|x)/π_ref(y_l|x)])。"
+     },
+     {
+      "tag": "数字",
+      "text": "β 控制偏离参考模型的力度：β 小允许大偏离，β 大则贴近 π_ref；常用 0.1。MiniMind 课手算一次 DPO 损失并扫 β。"
+     },
+     {
+      "tag": "数字",
+      "text": "学习率比 SFT 小 1–2 个数量级（1e-7 到 5e-7），一般只跑 1 个 epoch；不要看 loss 未到 0 就加轮数。"
+     },
+     {
+      "tag": "对照",
+      "text": "定位：低成本风格/安全/格式偏好对齐；off-policy 静态数据，分布漂移后无法像 PPO/GRPO 那样实时纠偏。"
+     },
+     {
+      "tag": "经验",
+      "text": "训前先测模型本身偏好哪个回答（隐式奖励差），训后看偏好是否学进去。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMind 课程 10",
+      "m4": [],
+      "sec": "",
+      "what": "手算一次 DPO 损失并扫描 β 观察偏离程度。",
+      "why": "把公式与代码一一对上。",
+      "vs": "与 PPO 相比，不需要 RM 与 rollout，单卡即可完成。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "DPO 推导中配分函数 Z(x) 为什么可以忽略？",
+      "a": "它只依赖 x，代入 BT 模型时在 chosen 与 rejected 之间相减抵消。"
+     },
+     {
+      "q": "DPO 训练 3 个 epoch 后 loss 很低但生成质量下降，原因与对策？",
+      "a": "过拟合离线偏好对、偏离参考过远；DPO 一般只训 1 个 epoch，用很小 LR，并监控 chosen 奖励与长度。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.5.1",
+      "why": "DPO 从 RLHF 的 KL 约束目标推出"
+     },
+     {
+      "id": "PO.5.3",
+      "why": "DPO 的主要失效模式"
+     },
+     {
+      "id": "PO.5.7",
+      "why": "离线 DPO 的迭代 / 在线版本"
+     },
+     {
+      "id": "RL.2.1",
+      "why": "在线 PPO 的对照"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/10",
+     "efficient-post-training/08"
+    ],
+    "papers": [
+     "DPO (Rafailov 2023)",
+     "IPO (Azar 2023)",
+     "SimPO (Meng 2024)",
+     "ORPO (Hong 2024)",
+     "Iterative Reasoning Preference Optimization (Pang 2024)"
+    ],
+    "oss": [
+     "huggingface/trl",
+     "eric-mitchell/direct-preference-optimization"
+    ],
+    "kw": [
+     "DPO direct preference optimization",
+     "implicit reward",
+     "DPO beta",
+     "成对偏好",
+     "reference model",
+     "offline preference"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.5.3",
+    "name": "DPO 失效模式：Likelihood Displacement 与 DPO+NLL",
+    "from": [
+     "PO.5.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "DPO 只拉开相对差，好坏回答概率常一起降；加 NLL 拉住好回答。",
+    "story": "DPO 只要求“好回答比坏回答相对涨得多”，并不要求好回答的概率真的上升。于是常见一种诡异现象：**chosen 和 rejected 的概率同时下降**，只是 rejected 降得更多；被挤走的概率质量流向了训练集之外的回答，这叫 **Likelihood Displacement**。表现是训练日志里 **rewards/chosen 持续走负**。\n\nchosen 与 rejected 只差几个 token（编辑距离小）时最容易发生，因为两者梯度高度相似、相互抵消。修法很直接：在 chosen 上**加一项 NLL**（DPO+NLL / RPO），把好回答的绝对似然拉住（nll_alpha 0.1–0.2），或降低学习率；DPOP（Smaug）则加惩罚项，保证 chosen 的对数概率不低于参考模型。",
+    "remember": [
+     "**症状**：rewards/chosen 持续走负 = 概率双降",
+     "**高发**：chosen 与 rejected 只差几个 token 时",
+     "**修法**：加 NLL（nll_alpha 0.1–0.2）或降 LR",
+     "**DPOP**：惩罚 chosen 低于参考模型的概率"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=\\mathcal{L}_{\\text{DPO}}-\\alpha\\,\\frac{\\log\\pi_\\theta(y_w\\mid x)}{|y_w|}",
+     "read": "DPO 之外再把好回答的似然往上拉"
+    },
+    "core": "DPO 只优化 chosen/rejected 的相对差，常见二者概率同时下降，概率质量被挤到分布外回答（Likelihood Displacement）；在 chosen 上加 NLL 正则或 DPOP 惩罚可拉住绝对似然。",
+    "keypoints": [
+     "症状：rewards/chosen 持续走负；处理：nll_alpha=0.1–0.2 或降 LR。",
+     "chosen 与 rejected 编辑距离小时更易发生概率双降。",
+     "DPOP（Smaug）保证 chosen 对数概率不低于参考模型。",
+     "Razin 2024 用嵌入相似度（CHES）解释位移并过滤高 CHES 样本。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "DPO+NLL / RPO",
+      "rel": "改进",
+      "problem": "推理偏好对上 DPO 使 chosen 概率下降，准确率不升反降。",
+      "change": "在 chosen 上加长度归一化 NLL，迭代训练。",
+      "effect": "数学推理上迭代偏好优化稳定提升。",
+      "refs": [
+       "Iterative Reasoning Preference Optimization (Pang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DPOP（Smaug）",
+      "rel": "改进",
+      "problem": "编辑距离小的偏好对上 chosen 概率下降。",
+      "change": "加惩罚项 max(0, log π_ref(y_w) − log π_θ(y_w))。",
+      "effect": "Smaug 系列在 Open LLM Leaderboard 上领先。",
+      "refs": [
+       "Smaug / DPOP (Pal 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "位移机理分析",
+      "rel": "反思",
+      "problem": "为什么 chosen 概率会下降？",
+      "change": "分析 chosen/rejected 隐藏嵌入相似度（CHES）与位移的关系。",
+      "effect": "高相似对导致位移，过滤这类样本即可缓解，甚至可能造成无意的去对齐。",
+      "refs": [
+       "Unintentional Unalignment: Likelihood Displacement (Razin 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "DPOP 惩罚项",
+      "tex": "\\mathcal{L}_{\\text{DPOP}}=-\\log\\sigma\\Big(\\beta\\Big[\\log\\frac{\\pi_\\theta(y_w)}{\\pi_{\\text{ref}}(y_w)}-\\log\\frac{\\pi_\\theta(y_l)}{\\pi_{\\text{ref}}(y_l)}-\\lambda\\max\\Big(0,\\log\\frac{\\pi_{\\text{ref}}(y_w)}{\\pi_\\theta(y_w)}\\Big)\\Big]\\Big)",
+      "symbols": [
+       [
+        "λ",
+        "惩罚强度"
+       ],
+       [
+        "max(0,·)",
+        "只在 chosen 概率低于参考时生效"
+       ]
+      ],
+      "explain": "当 π_θ(y_w) ≥ π_ref(y_w) 时与 DPO 相同；一旦 chosen 概率跌破参考，惩罚项开始压低 margin，迫使模型先把 chosen 拉回来。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "症状：rewards/chosen 曲线持续走负即 Likelihood Displacement；处理：加大 NLL 权重（nll_alpha=0.1–0.2）或降 LR。"
+     },
+     {
+      "tag": "机制",
+      "text": "chosen 与 rejected 编辑距离小（只差几个 token）时更易出现概率双降。"
+     },
+     {
+      "tag": "对照",
+      "text": "DPOP（Smaug）加惩罚项保证 chosen 对数概率不低于参考模型。"
+     },
+     {
+      "tag": "机制",
+      "text": "机理分析：用 token 嵌入相似度解释位移并过滤高 CHES 样本（Unintentional Unalignment, Razin 2024）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 08",
+      "m4": [],
+      "sec": "",
+      "what": "在真实偏好数据上监控 rewards/chosen，对比 DPO 与 DPO+NLL。",
+      "why": "把“概率双降”从日志中识别出来并修复。",
+      "vs": "DPO+NLL 下 chosen 奖励不再持续为负。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "DPO 训练中 margin 一直增大，但 rewards/chosen 越来越负，说明什么？",
+      "a": "两个回答的概率都在降，只是 rejected 降得更快；概率质量流向了分布外回答（Likelihood Displacement）。"
+     },
+     {
+      "q": "为什么 chosen 和 rejected 只差几个 token 时更容易出问题？",
+      "a": "二者大部分 token 相同，梯度方向高度相似、相互抵消，只剩少量差异 token 被推动，整体概率容易一起下降。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.5.2",
+      "why": "DPO 损失只约束相对差"
+     },
+     {
+      "id": "PO.5.5",
+      "why": "ORPO 同样把 NLL 写进目标"
+     },
+     {
+      "id": "PO.5.8",
+      "why": "监控 chosen 奖励与 KL 的超参陷阱"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/08"
+    ],
+    "papers": [
+     "Smaug / DPOP (Pal 2024)",
+     "Unintentional Unalignment: Likelihood Displacement (Razin 2024)",
+     "Unintentional Unalignment (Razin 2024)",
+     "Iterative Reasoning Preference Optimization (Pang 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "likelihood displacement",
+     "DPO NLL regularization",
+     "RPO",
+     "DPOP",
+     "chosen reward decrease",
+     "概率双降"
+    ],
+    "v1": [
+     "P3.3#1"
+    ]
+   },
+   {
+    "id": "PO.5.4",
+    "name": "IPO 与噪声鲁棒偏好优化",
+    "from": [
+     "PO.5.4"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "IPO 用平方损失把 margin 拉到固定值，不无限推大，对错标更鲁棒。",
+    "story": "DPO 的 logistic 损失有个隐患：当偏好是确定的（训练集里 y_w 总是赢），最优解要把 margin **推向无穷**，模型会一直把 rejected 往下压，最终过拟合。偏好数据又常有错标——众包或自动标注 **10%–20% 标反**很常见，DPO 会把这些错标也学到极致。\n\n**IPO**（2023）把损失换成平方：让 log-ratio 差回归到一个**固定目标 1/(2β)**，到了就不再推。这个“有界谷底”让顽固的错标样本自动被忽略，而不是被死记。课程 08 用 15% 错标噪声加啰嗦负样本做横评，推荐在错标 10%–20% 时用 IPO（β=0.1）。另一条路是显式建模翻转概率 ε 做标签平滑（cDPO / robust DPO）。工业经验：**不要追求 100% 训练胜率**。",
+    "remember": [
+     "**DPO 推 margin 到无穷**：确定性偏好下易过拟合",
+     "**IPO 回归固定 margin**：目标 1/(2β)，有界谷底",
+     "**错标 10%–20% 用 IPO**：β=0.1",
+     "**别追 100% 胜率**：有界损失自动忽略顽固错标"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}_{\\text{IPO}}=\\Big(h-\\frac{1}{2\\beta}\\Big)^2",
+     "read": "差距拉到够用就停，不往死里推"
+    },
+    "core": "IPO 用平方损失把 log-ratio 差 h 回归到固定目标 1/(2β)，有界谷底不会无限推大 margin，对 10%–20% 错标噪声更鲁棒；标签平滑类（cDPO / robust DPO）显式建模翻转概率。",
+    "keypoints": [
+     "L_IPO = (h − 1/(2β))²，h 为 DPO 中的 log-ratio 差；DPO 在确定性偏好下把 margin 推向无穷。",
+     "错标 10%–20% 时推荐 IPO（β=0.1）；课程 08 用 15% 错标 + 啰嗦负样本横评。",
+     "不要追求 100% 训练胜率。",
+     "cDPO / robust DPO 显式建模标签翻转概率 ε。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "IPO / ΨPO",
+      "rel": "起点",
+      "problem": "DPO 与 RLHF 都隐含 BT 假设，确定性偏好下过拟合。",
+      "change": "提出统一框架 ΨPO，取恒等映射得到平方损失 IPO。",
+      "effect": "有界目标、无需 BT 假设，对过拟合更稳。",
+      "refs": [
+       "IPO / ΨPO (Azar 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "标签平滑 / 鲁棒 DPO",
+      "rel": "改进",
+      "problem": "偏好标签有随机翻转噪声。",
+      "change": "以翻转概率 ε 修正损失（cDPO、Provably Robust DPO）。",
+      "effect": "在已知噪声率下有理论保证。",
+      "refs": [
+       "Provably Robust DPO (Chowdhury 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "IPO 损失",
+      "tex": "h_\\theta=\\log\\frac{\\pi_\\theta(y_w\\mid x)}{\\pi_{\\text{ref}}(y_w\\mid x)}-\\log\\frac{\\pi_\\theta(y_l\\mid x)}{\\pi_{\\text{ref}}(y_l\\mid x)},\\qquad \\mathcal{L}_{\\text{IPO}}=\\mathbb{E}\\Big[\\Big(h_\\theta-\\frac{1}{2\\beta}\\Big)^2\\Big]",
+      "symbols": [
+       [
+        "h_θ",
+        "chosen 与 rejected 的 log-ratio 差"
+       ],
+       [
+        "1/(2β)",
+        "目标 margin"
+       ]
+      ],
+      "explain": "DPO 的 −log σ(βh) 随 h 增大单调减小、永不为零，所以一直推；IPO 在 h=1/(2β) 处取最小值，超过反而受罚。β 越小目标 margin 越大，允许偏离参考越多。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "L_IPO = (h − 1/(2β))²，h 为 DPO 中的 log-ratio 差；DPO 在确定性偏好下会把 margin 推向无穷导致过拟合。"
+     },
+     {
+      "tag": "数字",
+      "text": "众包/自动标注偏好错标 10%–20% 时推荐 IPO（beta=0.1）；课程 08 用 15% 错标噪声 + 啰嗦负样本做横评。"
+     },
+     {
+      "tag": "经验",
+      "text": "工业界不要追求 100% 训练胜率，IPO 的有界谷底自动忽略顽固错标样本。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 08",
+      "m4": [],
+      "sec": "",
+      "what": "在偏好数据中注入 15% 错标与啰嗦负样本，横评 DPO / IPO / SimPO / KTO。",
+      "why": "检验各方法对现实噪声的鲁棒性。",
+      "vs": "DPO 把错标样本也学到高 margin，IPO 不会。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么说 DPO 在确定性偏好下会过拟合？",
+      "a": "−log σ(βh) 只有在 h→∞ 时才为零，梯度始终推动 margin 增大，直至偏离参考模型很远。"
+     },
+     {
+      "q": "IPO 中 β 从 0.1 调到 0.5，目标 margin 怎么变？",
+      "a": "1/(2β) 从 5 变为 1，目标更小，模型更贴近参考模型。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.5.2",
+      "why": "IPO 针对 DPO 的过拟合问题"
+     },
+     {
+      "id": "PO.6.2",
+      "why": "AI 标注偏好的噪声来源"
+     },
+     {
+      "id": "EV.4.2",
+      "why": "判官与金标准一致率衡量标注质量"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/08"
+    ],
+    "papers": [
+     "A General Theoretical Paradigm to Understand Learning from Human Preferences / IPO (Azar 2023)",
+     "Provably Robust DPO (Chowdhury 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "IPO identity preference optimization",
+     "label noise preference",
+     "robust DPO",
+     "错标噪声",
+     "conservative DPO"
+    ],
+    "v1": [
+     "P3.3#1"
+    ]
+   },
+   {
+    "id": "PO.5.5",
+    "name": "无参考模型方法：SimPO 与 ORPO",
+    "from": [
+     "PO.5.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "SimPO 用平均 logp 当奖励；ORPO 把 SFT 与偏好合成一步。",
+    "story": "DPO 需要一个冻结的参考模型，多占一份显存、多一次前向，还有个副作用：用整句 log 概率当奖励，长回答天然占便宜，模型学会**啰嗦刷分**。\n\nSimPO（2024）一次解决两件事：奖励改成**按长度归一化的平均 log 概率**，再要求 chosen 比 rejected 至少高出一个 **margin γ**，完全不需要参考模型。γ 推荐 0.5–1.0；过大时模型会学会用**极短的敷衍句**骗出高平均 logp。ORPO 走另一条路：在 SFT 的 NLL 之上加一项赔率比惩罚，SFT 和偏好对齐**一步完成**，同样不需要参考模型。评测这类方法时要用**长度控制胜率**（LC AlpacaEval），否则分不清是质量好还是写得长。",
+    "remember": [
+     "**SimPO 奖励**：(β/|y|)·log π，长度归一化去长度偏置",
+     "**γ 取 0.5–1.0**：过大会学会极短敷衍句",
+     "**ORPO**：NLL + 赔率比惩罚，SFT 与对齐一步完成",
+     "**评测看 LC 胜率**：排除写得长带来的虚高"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\log\\sigma\\Big(\\tfrac{\\beta}{|y_w|}\\log\\pi(y_w)-\\tfrac{\\beta}{|y_l|}\\log\\pi(y_l)-\\gamma\\Big)",
+     "read": "比平均每词的把握，还要赢出一个余量"
+    },
+    "core": "SimPO 用长度归一化平均 logp 作隐式奖励并加目标 margin γ，去掉参考模型、抑制长度刷分；ORPO 把 SFT NLL 与赔率比惩罚合成单阶段目标；评测需配长度控制胜率。",
+    "keypoints": [
+     "SimPO：r = (β/|y|)·log π(y|x)，L = −log σ(r_w − r_l − γ)；gamma 推荐 0.5–1.0。",
+     "长度归一化治 DPO 的长度偏好（啰嗦负样本问题）。",
+     "ORPO：L = L_NLL + λ·(−log σ(log odds(y_w) − log odds(y_l)))，无参考模型。",
+     "LC AlpacaEval 用回归修正长度偏置。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "ORPO：单阶段 SFT+对齐",
+      "rel": "替代",
+      "problem": "SFT 与偏好优化两阶段，且需参考模型。",
+      "change": "NLL 加赔率比惩罚，一步训练。",
+      "effect": "省掉一个阶段与参考模型。",
+      "refs": [
+       "ORPO (Hong 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SimPO：长度归一化 + margin",
+      "rel": "改进",
+      "problem": "DPO 依赖参考模型，且奖励偏好长回答。",
+      "change": "平均 logp 作奖励 + 目标 margin γ。",
+      "effect": "AlpacaEval 2 / Arena-Hard 上优于 DPO，显存更省。",
+      "refs": [
+       "SimPO (Meng 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "长度控制评测",
+      "rel": "工程化",
+      "problem": "judge 偏好长回答，胜率被长度污染。",
+      "change": "LC AlpacaEval 用回归去除长度对胜率的影响。",
+      "effect": "偏好优化方法的比较更可信。",
+      "refs": [
+       "Length-Controlled AlpacaEval (Dubois 2024)"
+      ],
+      "link": "EV.4.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "ORPO 目标",
+      "tex": "\\mathcal{L}_{\\text{ORPO}}=\\mathcal{L}_{\\text{NLL}}(y_w)-\\lambda\\log\\sigma\\Big(\\log\\frac{\\text{odds}_\\theta(y_w\\mid x)}{\\text{odds}_\\theta(y_l\\mid x)}\\Big),\\qquad \\text{odds}_\\theta(y\\mid x)=\\frac{P_\\theta(y\\mid x)}{1-P_\\theta(y\\mid x)}",
+      "symbols": [
+       [
+        "P_θ(y|x)",
+        "长度归一化的序列概率"
+       ],
+       [
+        "λ",
+        "偏好项权重"
+       ]
+      ],
+      "explain": "NLL 负责学会 chosen，赔率比项负责把 rejected 压下去；两者在同一步完成，不需要参考模型。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "SimPO：r = (β/|y|)·log π(y|x)，L = −log σ(r_w − r_l − γ)；推荐 gamma=0.5–1.0，γ 过大模型学会用极短敷衍句骗高平均 logp。"
+     },
+     {
+      "tag": "机制",
+      "text": "长度归一化治 DPO 的长度偏好（啰嗦负样本问题）。"
+     },
+     {
+      "tag": "机制",
+      "text": "ORPO：L = L_NLL + λ·(−log σ(log odds(y_w) − log odds(y_l)))，SFT 与对齐一步完成，无参考模型。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 08",
+      "m4": [],
+      "sec": "",
+      "what": "含啰嗦负样本的偏好数据上对比 DPO 与 SimPO 的平均回答长度。",
+      "why": "验证长度归一化能否抑制长度刷分。",
+      "vs": "DPO 训后回答变长，SimPO 基本不变；γ 过大时出现极短回答。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "SimPO 把 γ 调到 3 后，模型开始输出一句话的敷衍回答，为什么？",
+      "a": "平均 logp 对短句更容易做高；过大的 margin 迫使模型寻找能拉开平均 logp 的捷径，短句最省事。"
+     },
+     {
+      "q": "ORPO 和 DPO 在流程上最大的区别？",
+      "a": "ORPO 不需要先单独 SFT、也不需要参考模型，把 SFT 与偏好对齐合成一个目标一步训练。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.5.2",
+      "why": "SimPO / ORPO 都是对 DPO 的改造"
+     },
+     {
+      "id": "EV.4.4",
+      "why": "judge 的冗长偏差与长度控制"
+     },
+     {
+      "id": "PO.5.8",
+      "why": "长度刷分的监控与控制"
+     },
+     {
+      "id": "PO.5.7",
+      "why": "迭代 SimPO 是穷人版 RL 的常用算法"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/08"
+    ],
+    "papers": [
+     "SimPO (Meng 2024)",
+     "ORPO (Hong 2024)",
+     "Length-Controlled AlpacaEval (Dubois 2024)"
+    ],
+    "oss": [
+     "princeton-nlp/SimPO",
+     "xfactlab/orpo"
+    ],
+    "kw": [
+     "SimPO length normalized",
+     "ORPO odds ratio",
+     "reference-free preference",
+     "长度偏置",
+     "length exploitation"
+    ],
+    "v1": [
+     "P3.3#1"
+    ]
+   },
+   {
+    "id": "PO.5.6",
+    "name": "KTO：非成对点赞/点踩信号",
+    "from": [
+     "PO.5.6"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "只需单条回答的好/坏标签，不要成对偏好，直接吃线上点赞点踩。",
+    "story": "成对偏好数据要同一 prompt 下两个回答并排比较，线上很难自然产生；而**点赞 / 点踩**这种单条反馈到处都是。**KTO**（2024）借用卡尼曼-特沃斯基的前景理论：人对“得”和“失”的感受不对称，且相对于一个参考点。于是它对每条回答单独计算效用，好回答往上推、坏回答往下压，**不需要配对**。参考点用批内 KL 估计，正负两侧的损失各自饱和，不会无限推。\n\n关键超参是正负样本的权重：课程推荐 **lambda_u（好）=1.33、lambda_d（坏）=1.0**。线上点踩往往远多于点赞，必须**按实际正负比例动态调 λ**，否则全量点踩会把模型压得“不敢说话”。BCO 是同一思路的另一种实现：把二值反馈当二分类来训隐式奖励。",
+    "remember": [
+     "**不要配对**：单条 👍/👎 即可训练",
+     "**前景理论**：相对参考点，得失不对称、损失饱和",
+     "**权重**：lambda_u=1.33、lambda_d=1.0（课程推荐）",
+     "**按正负比例调 λ**：点踩太多会把模型压哑"
+    ],
+    "key_formula": {
+     "tex": "v(x,y)=\\begin{cases}\\lambda_U\\,\\sigma(\\beta(r_\\theta-z_0)) & y\\text{ 好}\\\\ \\lambda_D\\,\\sigma(\\beta(z_0-r_\\theta)) & y\\text{ 坏}\\end{cases}",
+     "read": "好回答高于参考点得分，坏回答低于参考点得分"
+    },
+    "core": "基于前景理论的人类感知效用，只需单条回答的好 / 坏标签，不需要成对偏好；参考点用批内 KL 估计，正负损失分别饱和，适合线上 👍/👎 日志，需按实际正负比例调权重。",
+    "keypoints": [
+     "lambda_u（desirable）=1.33、lambda_d（undesirable）=1.0（课程推荐），按线上正负比例动态调。",
+     "参考点 z_0 用批内 KL 估计，损失对正负样本分别饱和。",
+     "BCO 把二值反馈当二分类训练隐式奖励。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "KTO：成对 → 非成对",
+      "rel": "起点",
+      "problem": "成对偏好难以从线上自然获得。",
+      "change": "用前景理论效用对单条回答优化，只需二值标签。",
+      "effect": "在多个规模上效果与 DPO 相当，且能直接用不平衡的二值数据。",
+      "refs": [
+       "KTO (Ethayarajh 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "BCO：二值反馈统一",
+      "rel": "改进",
+      "problem": "KTO 的参考点估计依赖批内 KL。",
+      "change": "把好 / 坏当二分类，训练隐式奖励分类器。",
+      "effect": "二值反馈下更稳定。",
+      "refs": [
+       "BCO (Jung 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "KTO 损失",
+      "tex": "r_\\theta=\\log\\frac{\\pi_\\theta(y\\mid x)}{\\pi_{\\text{ref}}(y\\mid x)},\\quad z_0=\\mathrm{KL}(\\pi_\\theta\\Vert\\pi_{\\text{ref}}),\\quad \\mathcal{L}_{\\text{KTO}}=\\mathbb{E}\\big[\\lambda_y-v(x,y)\\big]",
+      "symbols": [
+       [
+        "z_0",
+        "参考点，用批内不匹配样本估计的 KL，不回传梯度"
+       ],
+       [
+        "λ_U, λ_D",
+        "好 / 坏样本权重"
+       ],
+       [
+        "v",
+        "前景理论效用（见上方关键公式）"
+       ]
+      ],
+      "explain": "好样本只有当 r_θ 超过参考点才有收益，坏样本只有低于参考点才有收益；σ 使收益饱和，不会无限推动。λ_D·n_D 与 λ_U·n_U 的比例决定正负两侧的总体话语权。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "超参：lambda_u（desirable）=1.33、lambda_d（undesirable）=1.0（课程推荐），需按线上实际正负样本比例动态调 λ_D/λ_U，避免全量点踩把模型压哑。"
+     },
+     {
+      "tag": "机制",
+      "text": "参考点用批内 KL 估计，损失对正负样本分别饱和。"
+     },
+     {
+      "tag": "对照",
+      "text": "BCO 用二分类训练隐式奖励，统一处理二值反馈。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 08",
+      "m4": [],
+      "sec": "",
+      "what": "用含 15% 错标与啰嗦负样本的数据横评 KTO 与成对方法。",
+      "why": "检验只用二值标签时能保住多少对齐效果。",
+      "vs": "KTO 不需要配对，数据利用更灵活。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "线上日志里点踩是点赞的 5 倍，直接用默认 λ 训练 KTO 会怎样？",
+      "a": "负样本主导梯度，模型倾向保守、简短甚至拒答；应调高 λ_U 或降低 λ_D 平衡两侧总权重。"
+     },
+     {
+      "q": "KTO 相比 DPO 在数据上的最大优势？",
+      "a": "不需要同一 prompt 下的成对比较，单条好 / 坏标签即可，能直接使用线上反馈。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.5.2",
+      "why": "KTO 是 DPO 家族的非成对版本"
+     },
+     {
+      "id": "EV.7.5",
+      "why": "线上评估与反馈采集"
+     },
+     {
+      "id": "PO.5.8",
+      "why": "偏好优化的过优化监控"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/08"
+    ],
+    "papers": [
+     "KTO (Ethayarajh 2024)",
+     "BCO (Jung 2024)"
+    ],
+    "oss": [
+     "ContextualAI/HALOs",
+     "huggingface/trl"
+    ],
+    "kw": [
+     "KTO Kahneman-Tversky",
+     "unpaired preference",
+     "thumbs up down feedback",
+     "非成对偏好",
+     "prospect theory"
+    ],
+    "v1": [
+     "P3.3#1"
+    ]
+   },
+   {
+    "id": "PO.5.7",
+    "name": "在线/迭代 DPO 与“穷人版 RL”飞轮",
+    "from": [
+     "PO.5.7"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "每轮用新模型重新采样构造偏好对，离线 DPO 变近似 on-policy。",
+    "story": "离线 DPO 的数据是旧模型产生的，模型一变就过时。解法是**迭代**：每轮用当前模型重新采样，构造新的偏好对再优化，就近似变成了 on-policy。小团队据此搭出“**穷人版 RL**”飞轮：每题采 N 条 → 单测 / 规则 / Rubric 打分 → 最高分当 chosen、最低分当 rejected（或只留正确解做 RFT）→ SimPO / DPO → **用新权重重新采样**。v1 的经验是这样能拿到约 **80% 的 RL 收益**，而免去在线 RL 集群。\n\n第 1 轮提分最猛，通常 **2–3 轮**就到性价比拐点（课程 08）。偏好信号也可全自动：OAIF 由 LLM 在线标注，Self-Rewarding 让模型自己当 judge。隐患是多轮之后数据多样性下降，奖励被 judge 的偏置**锁死**。",
+    "remember": [
+     "**飞轮**：Best-of-N → 验证器/Rubric → 正负对 → SimPO/RFT → 重采样",
+     "**必须用新权重重采样**：否则不是 on-policy",
+     "**约 80% RL 收益**；2–3 轮到性价比拐点",
+     "**隐患**：多轮后多样性下降、被 judge 偏置锁死"
+    ],
+    "key_formula": null,
+    "core": "用当前模型重新采样构造偏好对再优化，把离线 DPO 变成近似 on-policy；小团队用 Best-of-N → Verifier/Rubric 筛正负对 → Iterative RFT/SimPO 拿到大部分 RL 收益；偏好信号可来自 LLM 在线标注或模型自评。",
+    "keypoints": [
+     "飞轮：采样 N 条 → 单测 / 规则 / Rubric 打分 → 最高分 chosen、最低分 rejected（或只留正确解 RFT）→ SimPO/DPO → 新权重重采样。",
+     "每轮必须用新权重重采样；第 1 轮提分最猛，2–3 轮触及拐点（课程 08）。",
+     "v1 结论：Iterative RFT/SimPO 约拿到 80% 的 RL 收益。",
+     "Self-Rewarding 迭代 3 轮持续提升；OAIF 每步在线采两条由 LLM 标注，优于离线 DPO。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "拒绝采样微调飞轮",
+      "rel": "起点",
+      "problem": "在线 RL 基础设施昂贵。",
+      "change": "RAFT / ReST-EM：采样 → 奖励过滤 → SFT，迭代。",
+      "effect": "免 rollout 集群拿到可观收益。",
+      "refs": [
+       "RAFT (Dong 2023)",
+       "ReST-EM (Singh 2023)"
+      ],
+      "link": "PO.3.4",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "RSO：统计拒绝采样",
+      "rel": "改进",
+      "problem": "偏好对不是从最优策略采样，存在分布偏差。",
+      "change": "用拒绝采样从估计的最优策略分布中抽样构造偏好对。",
+      "effect": "离线偏好优化更接近理论目标。",
+      "refs": [
+       "RSO (Liu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "离线 → 迭代 DPO",
+      "rel": "改进",
+      "problem": "离线偏好数据随策略更新而过时。",
+      "change": "每轮用新模型采样并构造偏好对（Llama 3、迭代 RPO）。",
+      "effect": "持续提升，成为大厂标准做法。",
+      "refs": [
+       "Iterative Reasoning Preference Optimization (Pang 2024)",
+       "Llama 3 (2024)"
+      ],
+      "link": "PO.1.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "在线 AI 反馈 OAIF",
+      "rel": "改进",
+      "problem": "迭代粒度仍太粗。",
+      "change": "每个训练步在线采两条回答，由 LLM 标注偏好。",
+      "effect": "在线 DPO 优于离线 DPO。",
+      "refs": [
+       "Direct Language Model Alignment from Online AI Feedback (Guo 2024)"
+      ],
+      "link": "PO.6.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Self-Rewarding",
+      "rel": "扩展",
+      "problem": "外部 judge 限制了上限。",
+      "change": "模型自己当 judge 给自己的回答打分构造偏好。",
+      "effect": "Llama 2 70B 迭代 3 轮持续提升。",
+      "refs": [
+       "Self-Rewarding Language Models (Yuan 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "飞轮：每题采样 N 条 → 单测/规则/Rubric 打分 → 最高分作 chosen、最低分作 rejected（或只留正确解做 RFT）→ SimPO/DPO → 用新权重重新采样。"
+     },
+     {
+      "tag": "经验",
+      "text": "每轮必须用新权重重新采样才算 on-policy；第 1 轮提分最猛，通常 2–3 轮触及性价比拐点（课程 08）。"
+     },
+     {
+      "tag": "数字",
+      "text": "v1 结论：Iterative RFT/SimPO 可拿到约 80% 的 RL 收益，免去在线 RL 集群。"
+     },
+     {
+      "tag": "机制",
+      "text": "Self-Rewarding：模型自己当 judge 给自己的回答打分构造偏好对，迭代 3 轮持续提升。"
+     },
+     {
+      "tag": "对照",
+      "text": "Online DPO（OAIF）：每步在线采两条回答由 LLM 标注偏好，优于离线 DPO。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 08",
+      "m4": [],
+      "sec": "",
+      "what": "Best-of-N + 验证器构造偏好对，迭代 SimPO 多轮，记录每轮增益。",
+      "why": "量化“穷人版 RL”每轮的边际收益。",
+      "vs": "第 1 轮增益最大，2–3 轮后趋平。"
+     }
+    ],
+    "open": [
+     "迭代 DPO 在多轮后偏好数据多样性下降、奖励被 judge 偏置锁死"
+    ],
+    "quiz": [
+     {
+      "q": "迭代 DPO 第二轮继续用第一轮采样的数据训练，问题在哪？",
+      "a": "数据来自旧策略，不再 on-policy，等于重复训练离线数据，失去迭代纠偏的意义。"
+     },
+     {
+      "q": "飞轮中验证器给所有 N 条回答都打了满分，这道题怎么处理？",
+      "a": "没有正负对比，构造不出偏好对；可丢弃，或只作 RFT 正样本，并考虑换更难的题。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.3.4",
+      "why": "RFT：只保留正确样本的 SFT 版本"
+     },
+     {
+      "id": "INF.9.1",
+      "why": "Best-of-N 与 Verifier 重排"
+     },
+     {
+      "id": "RL.5.5",
+      "why": "Rubric 奖励与 judge 校准"
+     },
+     {
+      "id": "PO.1.2",
+      "why": "穷人版 RL 的成本定位"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/08"
+    ],
+    "papers": [
+     "Self-Rewarding Language Models (Yuan 2024)",
+     "Iterative Reasoning Preference Optimization (Pang 2024)",
+     "RAFT (Dong 2023)",
+     "ReST-EM (Singh 2023)",
+     "Llama 3 (2024)",
+     "Direct Language Model Alignment from Online AI Feedback (Guo 2024)",
+     "RSO (Liu 2023)"
+    ],
+    "oss": [
+     "huggingface/trl",
+     "RLHFlow/Online-RLHF"
+    ],
+    "kw": [
+     "iterative DPO",
+     "online DPO",
+     "best-of-N rejection sampling",
+     "穷人版 RL",
+     "self-rewarding",
+     "verifier preference pairs"
+    ],
+    "v1": [
+     "P3.3#3"
+    ]
+   },
+   {
+    "id": "PO.5.8",
+    "name": "偏好优化超参陷阱与过优化控制",
+    "from": [
+     "PO.5.8"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "偏好优化对学习率调度和 KL 强度极敏感，要盯奖励、长度、KL 三条曲线。",
+    "story": "偏好优化的学习率小（DPO 量级 **1e-7~5e-7**），调度稍有不慎就白跑：**Cosine 过早衰减到 0**，后半程学习率几乎为零，等于没训（课程 08 第四步对照）。另一类风险是**过优化**：优化太狠时，模型学会钻偏好信号的空子，最常见的就是**长度刷分**——越写越长，judge 越喜欢。\n\n所以训练时要同时盯三条曲线：chosen / rejected 的隐式奖励、**平均回答长度**、KL(π‖π_ref)。长度持续上涨就是刷分信号，可以加大 β / KL 约束，或用 R-DPO 加显式长度惩罚。评测也要防被骗：用**长度控制胜率**或多个 judge 投票，避免 judge 本身偏好长回答。",
+    "remember": [
+     "**DPO LR 1e-7~5e-7**；Cosine 别过早衰减到 0",
+     "**三条曲线**：chosen/rejected 奖励、平均长度、KL",
+     "**长度持续上涨 = 刷分**：加大 β 或长度惩罚（R-DPO）",
+     "**评测用 LC 胜率 / 多 judge**：防 judge 偏好长回答"
+    ],
+    "key_formula": null,
+    "core": "偏好优化对学习率调度和 KL 强度很敏感：过早衰减到 0 会让后半程白跑，过强优化则触发奖励过优化与长度刷分；监控 chosen/rejected 奖励、平均长度、KL，并用长度控制评测。",
+    "keypoints": [
+     "切忌 Cosine 过早衰减到 0；课程 08 第四步对照不同调度；DPO LR 1e-7~5e-7。",
+     "过优化监控：chosen/rejected 奖励、平均回答长度、KL(π‖π_ref)。",
+     "长度持续上涨提示长度刷分；R-DPO 显式长度惩罚。",
+     "评测用长度控制胜率或多 judge。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "KL 约束与过优化规律",
+      "rel": "起点",
+      "problem": "优化代理奖励到什么程度会适得其反？",
+      "change": "测量真实奖励随 KL 距离的变化。",
+      "effect": "给出“先升后降”的规律，KL 是控制过优化的主旋钮。",
+      "refs": [
+       "Scaling Laws for Reward Model Overoptimization (Gao 2022)"
+      ],
+      "link": "PO.5.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "R-DPO：长度正则",
+      "rel": "改进",
+      "problem": "DPO 训练后回答越来越长。",
+      "change": "在 DPO 中加入显式长度差惩罚。",
+      "effect": "在保持质量的同时控制长度增长。",
+      "refs": [
+       "Disentangling Length from Quality in DPO / R-DPO (Park 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "长度控制评测",
+      "rel": "工程化",
+      "problem": "胜率被长度污染，看不出真实质量。",
+      "change": "LC AlpacaEval、多 judge 投票。",
+      "effect": "评测与训练两侧都防长度刷分。",
+      "refs": [
+       "Length-Controlled AlpacaEval (Dubois 2024)"
+      ],
+      "link": "EV.4.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "R-DPO 长度正则",
+      "tex": "\\mathcal{L}_{\\text{R-DPO}}=-\\log\\sigma\\Big(\\beta\\log\\frac{\\pi_\\theta(y_w)}{\\pi_{\\text{ref}}(y_w)}-\\beta\\log\\frac{\\pi_\\theta(y_l)}{\\pi_{\\text{ref}}(y_l)}-\\alpha\\big(|y_w|-|y_l|\\big)\\Big)",
+      "symbols": [
+       [
+        "α",
+        "长度惩罚系数"
+       ],
+       [
+        "|y|",
+        "回答长度（token 数）"
+       ]
+      ],
+      "explain": "chosen 比 rejected 长时，margin 被扣掉 α·长度差，模型不能再靠“写得长”赢得偏好。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "LR 陷阱：切忌 Cosine 过早衰减到 0，课程 08 第四步对照不同调度；DPO LR 量级 1e-7~5e-7。"
+     },
+     {
+      "tag": "经验",
+      "text": "过优化监控：盯 chosen/rejected 奖励、平均回答长度、KL(π‖π_ref)；长度持续上涨提示长度刷分。"
+     },
+     {
+      "tag": "经验",
+      "text": "评测用长度控制胜率或多 judge，避免 judge 偏好长回答。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进：KL 约束（β 或 KL 系数控制偏离，Gao 2022）；长度正则（R-DPO 显式长度惩罚，Park 2024）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 08",
+      "m4": [],
+      "sec": "",
+      "what": "同一 DPO 配置下对比常数、线性、过早衰减的 Cosine 三种调度。",
+      "why": "直观看到调度对最终偏好学习程度的影响。",
+      "vs": "过早衰减的 Cosine 后半程几乎不更新。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "DPO 训练中平均回答长度从 200 涨到 600 token，judge 胜率也在涨，该高兴吗？",
+      "a": "不一定，很可能是长度刷分；用长度控制胜率复核，必要时加大 β 或加长度惩罚。"
+     },
+     {
+      "q": "为什么偏好优化对“Cosine 过早衰减”特别敏感？",
+      "a": "基础学习率本就极小（1e-7 量级），衰减后几乎为零，后半程完全学不动。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.5.1",
+      "why": "奖励过优化的规律"
+     },
+     {
+      "id": "PO.5.5",
+      "why": "SimPO 用长度归一化抑制刷分"
+     },
+     {
+      "id": "EV.4.4",
+      "why": "judge 的冗长偏差"
+     },
+     {
+      "id": "RL.3.3",
+      "why": "RL 中 KL 的估计与放置"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/08"
+    ],
+    "papers": [
+     "Scaling Laws for Reward Model Overoptimization (Gao 2022)",
+     "R-DPO (Park 2024)",
+     "Length-Controlled AlpacaEval (Dubois 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "preference optimization learning rate",
+     "reward hacking length",
+     "over-optimization KL",
+     "cosine decay trap",
+     "偏好过优化"
+    ],
+    "v1": [
+     "P3.3#2"
+    ]
+   }
+  ]
+ }
+]

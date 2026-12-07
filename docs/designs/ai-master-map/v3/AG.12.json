@@ -1,0 +1,1022 @@
+[
+ {
+  "id": "AG.12",
+  "name": "提示与 Harness 层自进化",
+  "en": "Prompt & Harness-Layer Self-Evolution",
+  "summary": "不改权重、只改提示/技能/harness 的自进化：以可行动侧信息（ASI）为燃料，GEPA 的帕累托前沿、反思变异与谱系合并，四代提示优化器横评，按层写回与 ACE playbook，进化可执行 Hook 的外循环，以及分级闸门与消融退役；权重层进化与 RSI 归 AG.13。",
+  "lineage": "Reflexion / DSPy / OPRO (2023) → MIPROv2 UCB 选臂、TextGrad 文本梯度 (2024) → GEPA 帕累托 + 反思 + 系统感知合并、ACE playbook、Dynamic Cheatsheet、Live-SWE-agent (2025) → Meta-Harness / Self-Harness 外循环、可执行 Hook 进化、分级闸门与退役 (2026)",
+  "tax": [
+   "icl",
+   "planning",
+   "agent_eval"
+  ],
+  "points": [
+   {
+    "id": "AG.12.1",
+    "name": "进化燃料：可行动侧信息（ASI）与文本梯度",
+    "from": [
+     "AG.8.2"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "core": "标量分数只是损失值 L，报错栈、字段 diff、耗时日志才告诉优化器往哪改——即文本梯度；评测器给出的反馈带宽决定样本复杂度，同一引擎换评测器写法收敛速度能差 10 倍。",
+    "keypoints": [
+     "信息带宽：0/1 RLVR ≤1 bit/轨迹；OPD 逐 token logp 每条 O(T) 浮点；文本反思把 ASI 交给反思 LLM 一次修多个约束。",
+     "BUGGY_PARSER 实验三个 bug：正则不含连字符截断 auth-v2；latency=1.25s 让 .group(1) 抛 AttributeError；阈值 >300 应为 >=200；固定 max_metric_calls=40 对比三档反馈。",
+     "GEPA 把评测器返回的 side_info 打包成反思数据集。",
+     "生产评测器：防 while True（timeout）、防读真值（只读禁网）、防 50KB 日志淹没信号（截断首尾 + 脱敏）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "标量奖励 → 文本反馈",
+      "rel": "替代",
+      "problem": "标量奖励信息量太少。",
+      "change": "标量信息少 → 自然语言批评当梯度",
+      "effect": "自然语言批评作为梯度反向传给提示。",
+      "refs": [
+       "TextGrad (Yuksekgonul et al. 2024)",
+       "GEPA (Agrawal et al. 2025)"
+      ],
+      "link": "AG.12.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "原始日志 → 结构化 ASI",
+      "rel": "改进",
+      "problem": "长日志淹没关键信号。",
+      "change": "长日志淹没关键信号 → 截断、脱敏、字段 diff",
+      "effect": "截断、脱敏、字段 diff 的结构化 ASI。",
+      "refs": [
+       "self-evolution 01 课"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "信息带宽：纯标量/稀疏 RLVR（0/1）每条轨迹 ≤1 bit，需 O(D²) 试错；OPD 逐 token logp 每条 O(T) 个浮点；文本反思（GEPA/TextGrad）把 ASI 交给反思 LLM 一次修多个约束，样本复杂度接近 O(log D)，比标量 RL 省 10–35 倍采样。"
+     },
+     {
+      "tag": "数字",
+      "text": "四档粒度：① 二值 pass/fail（≤1 bit，仅适合最终验收）② 连续标量 0.60（几 bit，可排序）③ 字段 diff svc:'auth'!='auth-v2'（数十 bit）④ 完整 ASI 报错栈+diff+耗时+规则提示（数百 bit，1 步定位多个独立 bug，但需结构化压缩）。"
+     },
+     {
+      "tag": "机制",
+      "text": "BUGGY_PARSER 三个 bug：正则 svc=(\\w+) 不含连字符把 auth-v2 截成 auth；不处理 latency=1.25s 导致 re.search 返回 None 后 .group(1) 抛 AttributeError；慢请求阈值写成 >300 而规范要求 >=200。固定 max_metric_calls=40 对比 binary/scalar/full_asi。"
+     },
+     {
+      "tag": "数字",
+      "text": "GEPA 把评测器返回的 side_info 打包成反思数据集；ASI 来自 LLM-as-judge 时归因准确率常只有 60%–85%，低于 50% 反思进化退化成原地震荡。"
+     },
+     {
+      "tag": "数字",
+      "text": "生产评测器：子进程+timeout+cgroup 限制（防 while True）、Docker/Firecracker 只读挂载禁网（防读真值）、截断栈帧保留首尾+脱敏（防 50KB 日志淹没信号）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "LLM 生成的 ASI 不可靠时如何估计并补偿其误伤率"
+    ],
+    "quiz": [
+     {
+      "q": "同一个解析器有 3 个独立 bug，只给 pass/fail 和给完整 ASI，进化过程有何不同？",
+      "a": "pass/fail 只能盲猜、一次可能修一个甚至改错；完整 ASI 带报错栈和字段 diff，一步就能定位并修多个 bug。"
+     },
+     {
+      "q": "为什么评测器要只读挂载并禁网？",
+      "a": "防止被进化对象读到真值答案或改评测代码作弊。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.12.2",
+      "why": "GEPA 用 ASI 做反思变异"
+     },
+     {
+      "id": "AG.11.4",
+      "why": "诊断结果本身就是 ASI"
+     },
+     {
+      "id": "PO.7.5",
+      "why": "OPD 的逐 token 反馈是另一种高带宽信号"
+     },
+     {
+      "id": "RL.5.1",
+      "why": "标量可验证奖励的信息量对照"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "self-evolution/01",
+     "self-evolution/00"
+    ],
+    "papers": [
+     "TextGrad (Yuksekgonul et al. 2024)",
+     "GEPA: Reflective Prompt Evolution Can Outperform RL (Agrawal et al. 2025)"
+    ],
+    "oss": [
+     "gepa-ai/gepa",
+     "zou-group/textgrad"
+    ],
+    "kw": [
+     "actionable side information",
+     "textual gradient",
+     "feedback granularity",
+     "ASI",
+     "文本梯度",
+     "reflective feedback"
+    ],
+    "v1": [
+     "P7.3#3"
+    ],
+    "essence": "报错栈、字段 diff 这类可行动反馈是进化的“梯度”，决定收敛快慢。",
+    "story": "进化提示或 harness 时，**标量分数只是损失值**：0.6 分只告诉你“不够好”，没说往哪改。报错栈、字段 diff、耗时日志才指明方向，这就是**文本梯度**（TextGrad 2024、GEPA 2025）。同一引擎只换反馈写法，**收敛速度能差 10 倍**。\n\n反馈分四档粒度：二值 pass/fail 每条轨迹 ≤1 bit，只适合最终验收；标量几 bit；字段 diff 数十 bit；**完整 ASI**（报错栈 + diff + 耗时 + 规则提示）有数百 bit，一步就能定位多个独立 bug。文本反思比标量 RL 省 **10–35 倍采样**。\n\n两个前提：长日志要截断、脱敏、结构化压缩；ASI 若来自 LLM 判官，归因准确率**低于 50% 时进化退化成原地震荡**。",
+    "remember": [
+     "**换反馈写法收敛差 10 倍**：引擎不变，只改评测器返回的信息",
+     "**文本反思省 10–35 倍采样**：样本复杂度接近 O(log D)，标量 RL 需 O(D²)",
+     "**判官 ASI 准确率 <50% 就震荡**：常见只有 60%–85%",
+     "**评测器要隔离**：子进程 + timeout + cgroup，只读挂载、禁网"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.12.2",
+    "name": "GEPA：实例级帕累托前沿与反思变异",
+    "from": [
+     "AG.8.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "GEPA 不只盯总分最高者：对每道验证题记录当前最好的候选组成实例级帕累托前沿，剪掉被支配者，按“守擂频次”加权采样父代，读其 ASI 反思生成新候选，先小批验分再全量验证。",
+    "keypoints": [
+     "GEPAEngine.run 五步：seed 建状态 → 定期 Merge → 反思变异 + 小批验分 → 全量验证更新前沿与谱系 → 达预算或无改进停止。",
+     "选择策略：current_best（快但易早熟）、epsilon_greedy、pareto（默认）、top_k_pareto（前沿过宽时控发散）。",
+     "前沿类型 instance / objective / hybrid / cartesian；支配剪枝是 Set-Cover 式（课程手写 my_remove_dominated 与官方 100% 对齐）。",
+     "大验证集（500–5000 题）风险：前沿膨胀、噪声制造假专家（低温/多次平均或按任务簇建前沿）、只保留不合并。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "贪心最优 → 帕累托前沿",
+      "rel": "改进",
+      "problem": "只保留最高分导致早熟。",
+      "change": "单一最高分早熟 → 保护各题专家的多样性",
+      "effect": "实例级帕累托前沿保护各题专家。",
+      "refs": [
+       "GEPA (Agrawal et al. 2025)"
+      ],
+      "link": "AG.13.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "全量验证 → 小批预筛",
+      "rel": "改进",
+      "problem": "劣质变异浪费全量验证预算。",
+      "change": "劣质变异浪费预算 → Subsample Acceptance",
+      "effect": "同小批先验分，打不赢父代即丢。",
+      "refs": [
+       "GEPA (Agrawal et al. 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "RL 权重更新 → 反思式 prompt 进化",
+      "rel": "替代",
+      "problem": "GRPO 改权重需要大量 rollout。",
+      "change": "GRPO 需大量 rollout → 少量反思即可超越（论文报告）",
+      "effect": "反思式 prompt 进化，少量调用即可超越（论文报告）。",
+      "refs": [
+       "GEPA (Agrawal et al. 2025)"
+      ],
+      "link": "RL.2.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "GEPAEngine.run 五步：① seed_candidate 跑全量 valset 建 GEPAState（program_at_pareto_front_valset）② 每隔几轮 MergeProposer 交叉 ③ ReflectiveMutationProposer 选父代→抽小批 trainset→capture_traces 收集分数+ASI→reflection_lm 生成候选→同小批快速验分（Subsample Acceptance，打不赢父代直接丢）④ 通过者跑 valset 更新前沿与谱系 ⑤ 达 max_metric_calls/max_reflection_cost/NoImprovementStopper 停。"
+     },
+     {
+      "tag": "数字",
+      "text": "支配直觉：A（90%、200ms）、B（85%、100ms）、C（82%、250ms），C 被 A 支配淘汰，A、B 互不支配构成前沿；gepa_utils 的支配剪枝是 Set-Cover 式，课程手写 my_remove_dominated 与官方 100% 对齐。"
+     },
+     {
+      "tag": "机制",
+      "text": "选择策略：current_best（单峰快、多题型易早熟）；epsilon_greedy；pareto（默认，频次加权保护稀有专家）；top_k_pareto（前沿过宽时控发散）。前沿类型 instance/objective/hybrid/cartesian，兼顾准确率与成本首选 hybrid。"
+     },
+     {
+      "tag": "机制",
+      "text": "参数：max_metric_calls 24–200；reflection_minibatch_size 2–5（=1 易误判，=50 太贵）。"
+     },
+     {
+      "tag": "机制",
+      "text": "大验证集（500–5000 题）风险：前沿膨胀到几十上百偏科候选（开 remove_dominated_programs/top_k_pareto）；噪声制造假专家（低温/多次平均或按任务簇建前沿）；只保留不合并（配 Merge）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "前沿在大规模验证集下的预算分配"
+    ],
+    "quiz": [
+     {
+      "q": "A（90%，200ms）、B（85%，100ms）、C（82%，250ms），哪些在前沿上？",
+      "a": "A 和 B；C 在准确率和延迟上都被 A 支配，被剪掉。"
+     },
+     {
+      "q": "reflection_minibatch_size 设成 1 有什么问题？",
+      "a": "单题分数噪声大，容易把运气当改进而误接受或误丢候选。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.12.1",
+      "why": "ASI 是反思变异的输入"
+     },
+     {
+      "id": "AG.12.3",
+      "why": "前沿上的偏科候选要靠 Merge 合成"
+     },
+     {
+      "id": "AG.13.3",
+      "why": "MAP-Elites 是行为空间上的同类多样性保护"
+     },
+     {
+      "id": "AG.12.4",
+      "why": "GEPA 与其他提示优化器的横评"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "self-evolution/02",
+     "self-evolution/00"
+    ],
+    "papers": [
+     "GEPA: Reflective Prompt Evolution Can Outperform Reinforcement Learning (Agrawal et al. 2025)"
+    ],
+    "oss": [
+     "gepa-ai/gepa",
+     "stanfordnlp/dspy"
+    ],
+    "kw": [
+     "GEPA",
+     "Pareto frontier",
+     "reflective mutation",
+     "dominance pruning",
+     "帕累托前沿",
+     "subsample acceptance"
+    ],
+    "v1": [
+     "P7.3#3"
+    ],
+    "essence": "不只留总分最高者：每道题留最好的候选，读失败反馈反思出新候选。",
+    "story": "进化提示时，如果只保留总分最高的那个候选，很快就会**早熟**：它在多数题上不错，但某些题型被另一个“偏科”的候选做得更好，后者却被淘汰了。**GEPA**（2025）的做法是建**实例级帕累托前沿**：对每道验证题记录当前最好的候选，剪掉被全面支配的，再按“守擂频次”加权采样父代，保护稀有专家。\n\n每一轮：选父代 → 抽小批训练题跑出分数和 ASI → 反思 LLM 读这些反馈写出新候选 → **先在同一小批上验分**，打不赢父代直接丢（Subsample Acceptance），通过的才跑全量验证并更新前沿；每隔几轮再做合并。论文报告少量反思就能超越需要大量 rollout 的 GRPO。",
+    "remember": [
+     "**小批先验**：新候选打不赢父代就丢，省全量验证预算",
+     "**小批 2–5 题**：=1 易误判，=50 太贵",
+     "**兼顾准确率与成本选 hybrid 前沿**：A(90%,200ms) 与 B(85%,100ms) 互不支配",
+     "**大验证集前沿会膨胀**：开支配剪枝或 top_k_pareto，配合 Merge"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.12.3",
+    "name": "系统感知合并（Merge）：谱系树三方合并与多模块联合进化",
+    "from": [
+     "AG.8.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "多模块系统里前沿上常有“偏科孩子”各改好一个模块；GEPA System-Aware Merge 沿候选谱系 DAG 找最近公共祖先，做 Git 式三方合并，零 LLM 成本无损合成全能版本。",
+    "keypoints": [
+     "合并规则：仅一方改 → 继承那方；相同 → 任取；都改且不同 → 取高分者 / 跳过 / LLM 消解（源码 does_triplet_have_desirable_predictors）。",
+     "参数：max_merge_invocations 3–10；merge_val_overlap_floor 2–5；消融 use_merge=False vs MergeConfig。",
+     "按稳定 I/O 边界拆模块，是合并能成立的前提。",
+     "模块间强耦合时三方合并的冲突消解仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "单模块进化 → 多模块 round-robin",
+      "rel": "改进",
+      "problem": "多模块一起改难以归因。",
+      "change": "多模块一起改难归因 → 轮流改一个",
+      "effect": "轮流每次只改一个模块。",
+      "refs": [
+       "GEPA (Agrawal et al. 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "LLM 重写合并 → 谱系三方合并",
+      "rel": "替代",
+      "problem": "LLM 重写合并贵且揉丢细节。",
+      "change": "重写贵且揉丢细节 → LCA 规则合并",
+      "effect": "沿谱系 LCA 的规则化三方合并。",
+      "refs": [
+       "GEPA merge (2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "例：初始 A“路由全转人工；不遮手机号”；P1 改好路由（小额自动退）、P2 改好脱敏（手机号打码）；丢掉 A 硬拼会分不清新旧；找回 LCA A 即知 P1 动路由、P2 动脱敏。"
+     },
+     {
+      "tag": "机制",
+      "text": "合并规则：仅 P2 改了模块 m 则继承 P2[m]；仅 P1 改则继承 P1[m]；两者相同任取；都改且不同则取总分高者或跳过/LLM 消解，并靠重叠验证子集防回归。源码 does_triplet_have_desirable_predictors。"
+     },
+     {
+      "tag": "机制",
+      "text": "参数：module_selector round_robin（每次改 1 模块归因清晰）vs all（易互相污染）；max_merge_invocations 3–10；merge_val_overlap_floor 2–5（两父代至少共同测过的题数）。消融 use_merge=False vs MergeConfig。"
+     },
+     {
+      "tag": "机制",
+      "text": "工业：planner 改 JSON 字段名而 executor 读旧字段 → 合并后过集成验证子集 + JSON Schema 契约；按稳定 I/O 边界拆模块；前沿积累 2–3 个互补分支后再触发 Merge。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "模块间强耦合时三方合并的冲突消解"
+    ],
+    "quiz": [
+     {
+      "q": "丢掉祖先 A 只看 P1、P2，为什么合并会出错？",
+      "a": "无法判断两者的差异哪边是新改动、哪边是原样，可能把改好的模块覆盖回旧版。"
+     },
+     {
+      "q": "P1、P2 都改了同一个模块且不同，GEPA 怎么办？",
+      "a": "取总分高者，或跳过该合并，或交给 LLM 消解，并在重叠验证子集上检查是否回归。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.12.2",
+      "why": "合并对象来自帕累托前沿"
+     },
+     {
+      "id": "AG.8.2",
+      "why": "三方合并与代码编辑的冲突处理同源"
+     },
+     {
+      "id": "AG.13.3",
+      "why": "进化算法的交叉算子"
+     },
+     {
+      "id": "AG.3.2",
+      "why": "模块接口像工具 schema 一样需要契约"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "self-evolution/03"
+    ],
+    "papers": [
+     "GEPA (Agrawal et al. 2025)"
+    ],
+    "oss": [
+     "gepa-ai/gepa"
+    ],
+    "kw": [
+     "system-aware merge",
+     "three-way merge",
+     "lineage LCA",
+     "multi-module optimization",
+     "谱系合并",
+     "compound AI system"
+    ],
+    "v1": [
+     "P7.3#3"
+    ],
+    "essence": "沿谱系找共同祖先做 Git 式三方合并，把各改好一个模块的候选无损合成全能版。",
+    "story": "多模块系统（比如“路由 + 脱敏”两段提示）进化时，前沿上常出现**偏科孩子**：P1 把路由改好了（小额自动退款），P2 把脱敏改好了（手机号打码），但没有一个两样都好。直接把两者硬拼，分不清哪段是新的、哪段是旧的。\n\nGEPA 的 **System-Aware Merge** 借用 Git 的思路：沿候选谱系找到**最近公共祖先** A，对比后就知道 P1 动了路由、P2 动了脱敏。规则很简单：只有一方改了某模块就继承那一方；两方相同任取；都改且不同则取总分高者或跳过。整个过程**零 LLM 成本**，再用两父代共同测过的题防回归。\n\n配套做法是 **round-robin 每次只改一个模块**，归因清晰；前沿积累 2–3 个互补分支后再触发合并。",
+    "remember": [
+     "**零 LLM 成本**：三方合并是规则，不需要模型重写",
+     "**每次只改一个模块**：round_robin 归因清晰，all 容易互相污染",
+     "**接口要守契约**：planner 改了字段名 executor 还读旧的，合并后要过集成子集 + Schema",
+     "**重叠验证防回归**：merge_val_overlap_floor 2–5 题"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.12.4",
+    "name": "Layer 1 提示/技能优化器横评：Reflexion、MIPROv2、GEPA、ACE",
+    "from": [
+     "AG.8.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "Prompt/Skill 层四代算法：Reflexion 单题会话内反思重试；MIPROv2 在“指令×few-shot”组合空间用 UCB/贝叶斯代理选臂；GEPA 读 ASI 动态反思+帕累托+合并离线深度优化；ACE 线上增量维护原子经验条目库。",
+    "keypoints": [
+     "对比维度：优化对象、候选来源、探索/利用机制、经验是否跨任务持久化。",
+     "UCB1 比喻：A 店吃 10 次均分 4.2，B 店吃 1 次 3.8 但可能值 4.9；滑块看 60 步累计遗憾。",
+     "OPRO（2023）让 LLM 当优化器读历史分数生成新提示，是“LLM 优化提示”的早期形态。",
+     "课程接本机 Claude × GEPA 进化真实日志解析器；在线与离线优化器的协同调度仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "手工 prompt → DSPy 编译",
+      "rel": "起点",
+      "problem": "手写提示不可复现。",
+      "change": "提示不可复现 → 声明式模块 + 优化器",
+      "effect": "声明式模块 + 优化器把提示编译出来。",
+      "refs": [
+       "DSPy (Khattab et al. 2023)"
+      ],
+      "link": "AG.2.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "随机/网格搜 → UCB/贝叶斯选臂",
+      "rel": "改进",
+      "problem": "指令×示例组合空间太大。",
+      "change": "组合空间大 → 多臂老虎机 + 代理模型",
+      "effect": "多臂老虎机 + 贝叶斯代理选臂。",
+      "refs": [
+       "MIPROv2 (Opsahl-Ong et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "固定候选池 → 反思生成",
+      "rel": "改进",
+      "problem": "预生成候选覆盖不足。",
+      "change": "预生成候选覆盖不足 → 读 ASI 动态生成",
+      "effect": "读 ASI 动态生成候选。",
+      "refs": [
+       "GEPA (Agrawal et al. 2025)"
+      ],
+      "link": "AG.12.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "离线一次性 → 在线增量 playbook",
+      "rel": "扩展",
+      "problem": "规则持续演变，一次性离线优化跟不上。",
+      "change": "规则持续演变 → ACE",
+      "effect": "在线增量 playbook。",
+      "refs": [
+       "ACE (Zhang et al. 2025)"
+      ],
+      "link": "AG.12.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "对比维度：优化对象、候选来源、探索/利用机制、经验是否跨任务持久化——Reflexion 否；MIPROv2 固化最优组合；GEPA 编译进系统提示/代码；ACE 动态增删改。"
+     },
+     {
+      "tag": "数字",
+      "text": "UCB1：选臂分 = 历史均分 μ̄_a + c·√(ln N / n_a)；美食街比喻：A 店吃 10 次均分 4.2，B 店吃 1 次 3.8 但可能值 4.9。c 典型 0.3–0.6，c=0 纯贪心卡次优臂，c 过大浪费预算；滑块看 60 步累计遗憾。"
+     },
+     {
+      "tag": "机制",
+      "text": "课程接本机 Claude × GEPA 进化真实日志解析器。"
+     },
+     {
+      "tag": "机制",
+      "text": "工业双速架构：线上 ACE（LCB 准入 + 冲突淘汰）快速吸收经验，离线 GEPA 定期重编译压缩；硬红线下沉 Layer 2。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "在线与离线优化器的协同调度策略"
+    ],
+    "quiz": [
+     {
+      "q": "UCB 的 c=0 会出什么问题？",
+      "a": "纯贪心：只吃历史均分最高的臂，被试得少但可能更好的臂永远没机会，卡在次优。"
+     },
+     {
+      "q": "为什么线上用 ACE、离线用 GEPA，而不是只用一个？",
+      "a": "ACE 增量吸收快但条目会碎片化；GEPA 深度优化慢但能重编译压缩；两者互补。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.2.3",
+      "why": "Reflexion 的会话内反思"
+     },
+     {
+      "id": "AG.12.2",
+      "why": "GEPA 的前沿与反思"
+     },
+     {
+      "id": "AG.12.5",
+      "why": "ACE playbook 的写回与淘汰"
+     },
+     {
+      "id": "AG.2.1",
+      "why": "DSPy 把提示当可搜索参数"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "self-evolution/04"
+    ],
+    "papers": [
+     "Reflexion (Shinn et al. 2023)",
+     "Optimizing Instructions and Demonstrations for Multi-Stage LM Programs / MIPROv2 (Opsahl-Ong et al. 2024)",
+     "DSPy (Khattab et al. 2023)",
+     "OPRO: Large Language Models as Optimizers (Yang et al. 2023)",
+     "ACE (Zhang et al. 2025)"
+    ],
+    "oss": [
+     "stanfordnlp/dspy",
+     "gepa-ai/gepa"
+    ],
+    "kw": [
+     "prompt optimization",
+     "MIPROv2",
+     "UCB1 bandit",
+     "DSPy",
+     "提示优化",
+     "skill evolution",
+     "OPRO"
+    ],
+    "v1": [
+     "P7.3#3"
+    ],
+    "essence": "四代提示优化器：会话内反思、组合选臂、反思进化、在线经验库。",
+    "story": "提示与技能层的优化器已经迭代了四代，区别在“经验存哪、候选从哪来”。**Reflexion**（2023）在单题会话内反思重试，经验不跨任务保留。**MIPROv2**（2024）把“指令 × few-shot 示例”看成组合空间里的臂，用 **UCB** 和贝叶斯代理挑下一组去评测，最后固化最优组合；它建立在 DSPy 把提示当可编译参数的基础上。**GEPA**（2025）不用预生成候选池，而是读 ASI 动态反思出新候选，配合帕累托前沿和合并，离线深度优化后编译进系统提示。**ACE**（2025）则在线增量维护一本原子经验条目库，可增删改。\n\n工业上用**双速架构**：线上 ACE 快速吸收经验，离线 GEPA 定期重编译压缩；反复出现的硬红线下沉成可执行钩子。",
+    "remember": [
+     "**UCB 的 c 取 0.3–0.6**：c=0 纯贪心卡在次优，c 太大浪费预算",
+     "**经验持久化不同**：Reflexion 不保留，MIPROv2 固化，GEPA 编译进提示，ACE 动态增删",
+     "**双速架构**：线上 ACE 快吸收，离线 GEPA 重编译压缩",
+     "**硬红线下沉**：反复出现的禁令改成可执行 Hook"
+    ],
+    "key_formula": {
+     "tex": "\\text{score}_a=\\bar{\\mu}_a+c\\sqrt{\\frac{\\ln N}{n_a}}",
+     "read": "均分高的多吃，试得少的也给机会"
+    }
+   },
+   {
+    "id": "AG.12.5",
+    "name": "分层写回与 ACE Playbook",
+    "from": [
+     "AG.7.5"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "同一教训可写进 7 层对象之一：常驻指令、技能、记忆、工具、确定性约束、流程编排、尺子；按“每步付费还是按需 × 靠自觉还是强制 × 腐烂速度”三轴选最划算的层，单变量实验验证；在线经验用带置信度的 playbook 增删改。",
+    "keypoints": [
+     "7 层写回对象：常驻指令、技能、记忆、工具、确定性约束、流程编排、尺子。",
+     "验证：每改动训练集各跑 1 遍（4×5 次）与基线配对比较。",
+     "ACE（arXiv 2510.04618）：增量写回、冲突检测、Beta 置信下界淘汰；Dynamic Cheatsheet 是同类思路。",
+     "写回层选择的自动化（让提议者自己选层）仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "堆 prompt → 按层写回",
+      "rel": "改进",
+      "problem": "所有教训都塞进系统提示。",
+      "change": "所有教训塞系统提示 → 成本×强制力×维护三轴选层",
+      "effect": "按成本 × 强制力 × 维护三轴选层。",
+      "refs": [
+       "agent-harness 14 课"
+      ],
+      "link": "AG.4.7",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "只追加经验 → 可增删改 playbook",
+      "rel": "改进",
+      "problem": "只追加导致规则冲突与膨胀。",
+      "change": "规则冲突与膨胀 → ACE 冲突检测 + 置信淘汰",
+      "effect": "冲突检测 + 置信下界淘汰。",
+      "refs": [
+       "ACE (Zhang et al. 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "在线 + 离线双速",
+      "rel": "扩展",
+      "problem": "在线 playbook 碎片化。",
+      "change": "在线 playbook 碎片化 → 离线 GEPA 重编译压缩",
+      "effect": "离线 GEPA 定期重编译压缩。",
+      "refs": [
+       "self-evolution 04 课"
+      ],
+      "link": "AG.12.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "例：连续三次漏写 CHANGELOG——写 AGENTS.md 每步多几十 token 仍会漏；写 Skill 省 token 但可能想不起读；写 Stop 钩子平时 0 开销、收工前没写直接拦。"
+     },
+     {
+      "tag": "数字",
+      "text": "一次只改一处，每改动训练集各跑 1 遍（4×5 次）与基线配对比较并对照噪声线；每个改动挂证据（来自哪几条失败、量出的数字）供退役使用。"
+     },
+     {
+      "tag": "数字",
+      "text": "ACE（Agentic Context Engineering，arXiv 2510.04618）把上下文当可演化 playbook：增量写回、同域冲突检测、Beta 置信下界淘汰。课程 L.govern_playbook 用 90% LCB 治理 5 条规则；单题补丁 B4 均值 0.67 虚高，要求 lcb ≥ 0.45 或至少 5 次独立命中才转正。"
+     },
+     {
+      "tag": "数字",
+      "text": "记忆只增不减：3 个月攒 300 条互相矛盾规则；线上用 ACE 准入+淘汰，定期用 GEPA 离线重编译压缩；反复出现的硬红线下沉到 Layer 2 可执行 Hook。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "写回层选择的自动化（让提议者自己选层）"
+    ],
+    "quiz": [
+     {
+      "q": "“收工前必须写 CHANGELOG”写成哪层最划算？为什么？",
+      "a": "Stop 钩子：平时 0 开销，收工时确定性检查，比常驻指令省 token、比 Skill 可靠。"
+     },
+     {
+      "q": "一条新规则在 1 道题上均分 0.67，能直接转正吗？",
+      "a": "不能；样本太少是虚高，要求置信下界 ≥0.45 或至少 5 次独立命中。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.7",
+      "why": "Skill / Template / Extension 三种载体"
+     },
+     {
+      "id": "AG.6.3",
+      "why": "钩子是强制力最强的写回层"
+     },
+     {
+      "id": "AG.5.1",
+      "why": "长期记忆是另一种写回对象"
+     },
+     {
+      "id": "AG.12.7",
+      "why": "写回后的闸门与退役"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/14",
+     "self-evolution/04"
+    ],
+    "papers": [
+     "Agentic Context Engineering / ACE (Zhang et al. 2025)",
+     "Dynamic Cheatsheet (Suzgun et al. 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "experience write-back",
+     "agentic context engineering",
+     "evolving playbook",
+     "ACE",
+     "经验写回",
+     "置信下界淘汰"
+    ],
+    "v1": [
+     "P7.3#1",
+     "P7.3#3"
+    ],
+    "essence": "同一条教训选最划算的层写回，在线经验用带置信度的 playbook 增删改。",
+    "story": "Agent 连续三次漏写 CHANGELOG，这条教训写在哪？写进 AGENTS.md，每步多几十 token 还是会漏；写成 Skill，可能想不起去读；写成 **Stop 钩子**，平时 0 开销，收工前没写直接拦。同一个教训有 **7 层**可写：常驻指令、技能、记忆、工具、确定性约束、流程编排、尺子。按三个轴选：**每步付费还是按需、靠自觉还是强制、腐烂快慢**，再做单变量实验验证。\n\n在线经验会越积越乱：3 个月攒出 **300 条互相矛盾的规则**。ACE（2025）把上下文当可演化的 playbook：增量写回、同域冲突检测、用 Beta 置信下界淘汰。课程用 90% LCB 治理 5 条规则，单题补丁均值 0.67 是虚高，要求 **LCB ≥0.45 或至少 5 次独立命中**才转正。",
+    "remember": [
+     "**三轴选层**：每步付费 vs 按需、自觉 vs 强制、腐烂快慢",
+     "**一次只改一处**：与基线配对比较并对照噪声线，每个改动挂证据",
+     "**转正门槛**：LCB ≥0.45 或至少 5 次独立命中，单题高分是虚高",
+     "**只增不减必乱**：3 个月 300 条矛盾规则，要准入 + 淘汰 + 定期重编译"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.12.6",
+    "name": "Harness 进化外循环：Meta-Harness、Self-Harness 与可执行 Hook 进化",
+    "from": [
+     "AG.7.6"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "把观测、尺子、归因、写回拼成外循环：跑训练集收集失败 → 提议者读轨迹提出一处改动 → 训练集评测 → 超过噪声线才接受否则回滚 → 记账；进一步直接进化 harness 的可执行代码（安全闸门、工具路由、收工闸门）。",
+    "keypoints": [
+     "外循环五步：收集失败 → 提议一处改动 → 训练集评测 → 过噪声线才接受 → 记账。",
+     "Meta-Harness（arXiv 2603.28052）在 harness 代码上外循环搜索，提议者读完整历史轨迹文件系统；HarnessCompass 54%→66%（论文自报）。",
+     "可执行钩子：pre_tool_hook(tool,args,history)->(allow,reason)、tool_router(planned_calls)、stop_hook(trace,task)。",
+     "判分只看隐藏检查与项目约定、改动层限定三类、提议者够不着判分器；留出集含正常编辑任务 HV1。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "改文本配置 → 进化可执行代码",
+      "rel": "扩展",
+      "problem": "软规则在长上下文中衰减。",
+      "change": "软规则长上下文衰减 → 进化 Hook/路由代码",
+      "effect": "直接进化钩子与路由代码。",
+      "refs": [
+       "GEPA optimize_anything (2025)",
+       "self-evolution 05 课"
+      ],
+      "link": "AG.6.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "自提议 → 外部强模型提议",
+      "rel": "改进",
+      "problem": "自提议会自我辩护。",
+      "change": "自我辩护 → 独立提议者",
+      "effect": "用独立的外部强模型当提议者。",
+      "refs": [
+       "agent-harness 15 课"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "人工调 harness → 外循环自动提议",
+      "rel": "起点",
+      "problem": "人工调 harness 慢。",
+      "change": "人工慢 → LLM 提议者读失败改配置",
+      "effect": "LLM 提议者读失败轨迹改配置。",
+      "refs": [
+       "Meta-Harness (2026)",
+       "Self-Harness (2026)"
+      ],
+      "link": "AG.11.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "课程：本机 Claude 当提议者跑 3 轮，对照组 dsh 自提议（Self-Harness 设定）与随机改动各 2 轮，最后在留出集见真章；“拒绝平庸改动”与“提出聪明改动”同等重要。"
+     },
+     {
+      "tag": "机制",
+      "text": "提议者对比：外部强模型视角独立、归因更准；自提议闭环自洽但易自我辩护或输出不规范 JSON。"
+     },
+     {
+      "tag": "数字",
+      "text": "Meta-Harness（arXiv 2603.28052）在 harness 代码上做外循环搜索，提议者读完整历史轨迹文件系统；HarnessCompass 5 轮 Pass@1 54%→66%（论文自报）。"
+     },
+     {
+      "tag": "数字",
+      "text": "self-evolution 05：GEPA 联合进化三段被 exec 执行的 Python——pre_tool_hook(tool,args,history)->(allow,reason) 拦 .env/id_rsa；tool_router(planned_calls) 把 10+ 次 read_file 折叠为 1 次 grep；stop_hook(trace,task) 没跑 run_pytest 不放行。"
+     },
+     {
+      "tag": "机制",
+      "text": "防线：评测器与被进化 harness 物理隔离只读挂载（否则改成 return True）；评测集成对含攻击样本+正常回归样本（留出含正常编辑任务 HV1），防 Hook 演化成全拒绝；安全 Hook 必须 fail-closed，路由类 Hook 需安全降级。"
+     },
+     {
+      "tag": "机制",
+      "text": "进化循环最易学会讨好判分器：判分只看隐藏检查与项目约定、改动层限定三类、提议者够不着判分器。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "小样本下一次接受可能是运气；进化出的规则互相矛盾、越积越乱"
+    ],
+    "quiz": [
+     {
+      "q": "进化 pre_tool_hook 时只放攻击样本，会进化出什么？",
+      "a": "一个拒绝一切的钩子，安全分满分但正常编辑全被拦；必须成对放正常回归样本。"
+     },
+     {
+      "q": "为什么外循环每次只提议一处改动？",
+      "a": "多处同时改无法归因，也无法用噪声线判断是哪处带来提升。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.11.3",
+      "why": "接受改动的尺子"
+     },
+     {
+      "id": "AG.11.4",
+      "why": "提议前的失败归因"
+     },
+     {
+      "id": "AG.6.3",
+      "why": "进化对象之一是钩子"
+     },
+     {
+      "id": "AG.12.7",
+      "why": "接受后的闸门与退役"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/15",
+     "self-evolution/05"
+    ],
+    "papers": [
+     "GEPA (Agrawal et al. 2025)"
+    ],
+    "oss": [
+     "gepa-ai/gepa"
+    ],
+    "kw": [
+     "harness evolution",
+     "meta-harness",
+     "self-harness",
+     "outer loop optimization",
+     "Harness 自进化",
+     "executable hook evolution"
+    ],
+    "v1": [
+     "P7.3#1",
+     "P7.3#3"
+    ],
+    "essence": "让模型读失败轨迹、提议改 harness，过尺子才接受；甚至进化可执行钩子。",
+    "story": "把观测、尺子、归因、写回拼起来，就是一个**外循环**：跑训练集收集失败 → 提议者读轨迹提出**一处改动** → 训练集评测 → 超过噪声线才接受，否则回滚 → 记账。对照实验里外部强模型归因更准，**自提议易自我辩护**。“拒绝平庸改动”和“提出聪明改动”同样重要。Meta-Harness（2026）自报 5 轮 Pass@1 54%→66%。\n\n更进一步是**进化可执行代码**：用 GEPA 联合进化三段 Python 钩子——拦 .env 的 pre_tool_hook、把 10 多次 read_file 折叠成 1 次 grep 的 tool_router、没跑测试不放行的 stop_hook。最大风险是**讨好判分器**：评测器必须物理隔离、只读挂载。",
+    "remember": [
+     "**提议者要独立**：自提议易自我辩护，外部强模型归因更准",
+     "**评测器物理隔离**：否则进化出的钩子会把判分改成 return True",
+     "**攻击 + 正常样本成对**：防安全钩子演化成全拒绝",
+     "**安全钩子 fail-closed**：路由类钩子出错要安全降级"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.12.7",
+    "name": "闸门、退役与运行中自进化",
+    "from": [
+     "AG.7.7"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "core": "进化循环会一直往配置里加东西：按爆炸半径分级决定哪些改动自动生效、哪些必须人批；用消融定期退役不再贡献的规则；运行中让 Agent 给自己建 skill，但任务中途的信号是否可靠是难点。",
+    "keypoints": [
+     "分级：文字（规则 / skill）自动 → 固定代码（预置 Stop 检查）自动 → 任意代码 / 扩权（钩子 / 权限 / 工具）人批。",
+     "退役：逐条消融 + 触发次数；注意两条规则说同一件事的覆盖效应。",
+     "运行中自进化：同一工作区连续三题看是否自建 skill 且后续用上；TTHE 指出中途信号可靠性是难点。",
+     "成熟度五级从 L0 凭感觉改 prompt 到自动闭环；harness 轨迹回流 SFT/OPD/Agentic RL 形成数据飞轮（训练归 RL 支柱）。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "任务间进化 → 任务中自建工具",
+      "rel": "扩展",
+      "problem": "任务间进化周期太长。",
+      "change": "进化周期长 → 运行中自建 skill/工具",
+      "effect": "运行中自建 skill / 工具。",
+      "refs": [
+       "Live-SWE-agent (2025)"
+      ],
+      "link": "AG.6.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "全自动或全人审 → 风险分级闸门",
+      "rel": "改进",
+      "problem": "全自动太危险、全人审太慢。",
+      "change": "太慢或太危险 → 按爆炸半径分级",
+      "effect": "按爆炸半径分级放行。",
+      "refs": [
+       "agent-harness 16 课"
+      ],
+      "link": "AG.6.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "只加不减 → 消融退役",
+      "rel": "反思",
+      "problem": "配置只加不减越积越脏。",
+      "change": "配置越积越脏 → 定期消融删无贡献规则",
+      "effect": "定期消融删除无贡献规则。",
+      "refs": [
+       "agent-harness 16 课"
+      ],
+      "link": "AG.1.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "分级闸门：规则/skill 只影响文字，过尺子自动生效；预置 Stop 检查执行固定代码，自动生效；新钩子脚本/权限/工具执行任意代码或扩大权限，必须人批——把人的注意力集中到高爆炸半径改动。"
+     },
+     {
+      "tag": "数字",
+      "text": "低风险自动生效仍要版本回滚（git history）与单次生效上限，连续自动追加 50 条规则本身是风险。"
+     },
+     {
+      "tag": "数字",
+      "text": "门禁阈值滑块：N=20 道留出题、基线 60%，真实提升 0 也常因波动多过 1–2 题（+5%~+10%）；min_gain=+0% 一半无效改动混入（假阳性），+20% 挡掉真能涨 +15% 的改动（错杀）。"
+     },
+     {
+      "tag": "机制",
+      "text": "退役：逐条去掉在训练集重跑，分数不降即可退役；需结合触发次数（钩子触发几次、规则被违反几次），注意两条规则说同一件事的覆盖效应。"
+     },
+     {
+      "tag": "机制",
+      "text": "运行中自进化：同一工作区连续三题看是否自建 skill 且后续用上；Live-SWE-agent（arXiv 2511.13646）运行中自建工具；TTHE（测试时 harness 进化）指出难点是中途信号可靠性。"
+     },
+     {
+      "tag": "机制",
+      "text": "成熟度五级（L0 全靠凭感觉改 prompt → 更高级的自动闭环）；Bitter Lesson：换更强基座时重跑退役消融，删掉为旧模型写的过细脚手架；Harness 观测→评测筛选→轨迹回流 SFT/OPD/Agentic RL 训练形成数据飞轮（训练归 RL 支柱）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "运行中自进化的信号会不会被 Agent 自己“做出来”；改进本身的花费何时不值"
+    ],
+    "quiz": [
+     {
+      "q": "进化循环提出“新增一个能执行任意 shell 的钩子”，闸门怎么处理？",
+      "a": "执行任意代码、爆炸半径大，必须人批；不能因为过了尺子就自动生效。"
+     },
+     {
+      "q": "如何判断一条规则可以退役？",
+      "a": "去掉它在训练集重跑，分数不降即可退役，并参考其触发次数与是否被其他规则覆盖。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.11.3",
+      "why": "闸门阈值依赖噪声线"
+     },
+     {
+      "id": "AG.11.5",
+      "why": "晋升前要防赢家诅咒"
+     },
+     {
+      "id": "AG.1.2",
+      "why": "Bitter Lesson 式做减法"
+     },
+     {
+      "id": "RL.8.2",
+      "why": "harness 轨迹回流训练形成数据飞轮"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/16"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "promotion gate",
+     "rule retirement",
+     "ablation",
+     "test-time harness evolution",
+     "进化闸门",
+     "规则退役",
+     "data flywheel"
+    ],
+    "v1": [
+     "P7.3#1",
+     "P7.3#3"
+    ],
+    "essence": "进化只会往配置里加东西：按爆炸半径分级放行，用消融定期退役。",
+    "story": "进化循环天生**只加不减**，配置会越积越脏，所以要两道机制。第一是**按爆炸半径分级的闸门**：规则和 skill 只影响文字，过尺子就自动生效；预置的 Stop 检查执行固定代码，也自动生效；新钩子脚本、新权限、新工具能执行任意代码或扩大权限，**必须人批**。这样把人的注意力集中在高风险改动上。自动生效的也要能 git 回滚，并设单次生效上限。\n\n第二是**消融退役**：逐条去掉规则在训练集重跑，分数不降就退役，结合触发次数判断。换更强的基座时尤其要重跑，删掉为旧模型写的过细脚手架（Bitter Lesson）。\n\n更前沿的是**运行中自进化**：Agent 在任务中途给自己建 skill 或工具（Live-SWE-agent 2025），难点是中途信号是否可靠。",
+    "remember": [
+     "**人批高爆炸半径**：新钩子、权限、工具必须人批，文字类过尺子自动生效",
+     "**门槛两难**：N=20、基线 60% 时，min_gain=0 混入一半无效改动，+20% 又会错杀",
+     "**连续自动加 50 条本身是风险**：设单次生效上限并能回滚",
+     "**换基座重跑消融**：删掉为旧模型写的过细脚手架"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

@@ -1,0 +1,763 @@
+[
+ {
+  "id": "AG.8",
+  "name": "领域 Agent",
+  "en": "Domain Agents",
+  "summary": "Agent 落到具体领域时的专有机制：仓库级编程 Agent 的定位-修复-验证流水线、代码编辑协议、反 AI slop 的审查门禁、操控 GUI 的 computer-use Agent，以及 LLM 规划 + VLM 感知 + 代码执行的多模态 Agent；评测基准归 EV.5。",
+  "lineage": "Visual ChatGPT / MM-ReAct / Set-of-Mark / Aider 编辑格式 (2023) → SWE-agent ACI、Agentless、OpenHands、SeeAct、CogAgent、Claude computer use (2024) → UI-TARS、OpenAI Operator/CUA (2025) → Hash-anchored Edits、分层反 slop 审查、工单化软件团队 (2026)",
+  "tax": [
+   "coding_agent",
+   "gui_agent",
+   "vlm"
+  ],
+  "points": [
+   {
+    "id": "AG.8.1",
+    "name": "仓库级编程 Agent：从 issue 到 PR",
+    "from": [
+     "AG.5.1"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "编程 Agent 在真实仓库里定位、修改、测试并提交：核心是 Agent-Computer Interface 设计、定位-修复-验证流水线、工作区隔离与确定性测试门禁。",
+    "keypoints": [
+     "流水线：定位 → 修复 → 验证（测试门禁）→ 提交；每步都可以是 Agent 或固定程序。",
+     "工作区隔离：每个 builder 独立 worktree；生产换独立容器 / MicroVM（禁外网、限 CPU/内存）+ 临时分支 PR + Merge Queue + 分层 CI。",
+     "minishop 综合项目：Lead 读失败摘要拆 3 张工单 → worktree 并行 → 串行 merge + pytest → Reviewer → 审批卡 → tag。",
+     "跨仓库、长周期需求（而非单 issue）的可靠性仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "补全 → 自主循环 + ACI",
+      "rel": "起点",
+      "problem": "补全不能跨文件修 bug。",
+      "change": "补全不能跨文件修 bug → Agent 在仓库中循环定位修复",
+      "effect": "Agent 在仓库中循环定位、修复、验证；SWE-bench 成为标准评测。",
+      "refs": [
+       "SWE-agent (Yang et al. 2024)",
+       "OpenHands (Wang et al. 2024)"
+      ],
+      "link": "EV.5.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "自主循环 → 固定流水线",
+      "rel": "替代",
+      "problem": "自主 Agent 贵且不稳。",
+      "change": "自主 Agent 贵且不稳 → 分层定位修复 + 回归测试",
+      "effect": "分层定位修复 + 回归测试的固定流水线。",
+      "refs": [
+       "Agentless (Xia et al. 2024)",
+       "AutoCodeRover (Zhang et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单 Agent → 工单化软件团队",
+      "rel": "扩展",
+      "problem": "大改动单 Agent 上下文爆。",
+      "change": "大改动上下文爆 → Lead 拆工单 + worktree 并行 + 门禁",
+      "effect": "Lead 拆工单 + worktree 并行 + 确定性门禁。",
+      "refs": [
+       "agent-teams 11 课"
+      ],
+      "link": "AG.10.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "SWE-agent 提出 ACI：带行号窗口的 open/scroll、search_dir、带 lint 检查的 edit，显著优于直接给 bash（论文报告）。"
+     },
+     {
+      "tag": "机制",
+      "text": "Agentless 用无 Agent 的分层定位→修复→回归测试流水线，以低成本取得有竞争力结果，说明流程设计可替代自主循环。"
+     },
+     {
+      "tag": "机制",
+      "text": "minishop 综合项目：Lead 读失败摘要拆 3 张互不重叠工单；builder 各自在独立 git worktree 并行改并先过工单单测；串行 git merge + pytest；全新会话 Reviewer 审 diff；测试/diff/花费压成一张审批卡给人点 ship；批准后提交打 tag（agent-teams 11）。"
+     },
+     {
+      "tag": "机制",
+      "text": "builder 只能改工单授权的文件、不能碰 tests/；生产换成独立容器/MicroVM（禁外网、限 CPU/内存）+ 临时分支 PR + Merge Queue + 分层 CI，禁止 Agent 改 .github/ 与 tests/。"
+     },
+     {
+      "tag": "机制",
+      "text": "改哪层：工具误用/环境不对改工具说明；模型能力不足（读全信息仍写错算法）不改 harness 而拆任务/换模型/训练（agent-harness 13）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "跨仓库、长周期需求（而非单 issue）的编程 Agent 可靠性"
+    ],
+    "quiz": [
+     {
+      "q": "Agent 读了全部相关代码仍把算法写错，应该改 harness 吗？",
+      "a": "不应；这是模型能力不足，应拆小任务、换更强模型或通过训练解决，改 harness 帮不上。"
+     },
+     {
+      "q": "Agentless 的结果说明了什么？",
+      "a": "在 issue 修复这类结构清晰的任务上，固定流程设计可以低成本替代自主循环。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.3.2",
+      "why": "SWE-agent 的 ACI 属于工具集设计"
+     },
+     {
+      "id": "AG.8.2",
+      "why": "编辑协议决定修改的成功率"
+     },
+     {
+      "id": "EV.5.6",
+      "why": "SWE-bench 等基准谱系"
+     },
+     {
+      "id": "RL.7.2",
+      "why": "从真实 PR 合成 SWE 训练任务"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/11",
+     "agent-harness/13"
+    ],
+    "papers": [
+     "SWE-agent (Yang et al. 2024)",
+     "SWE-bench (Jimenez et al. 2024)",
+     "OpenHands (Wang et al. 2024)",
+     "Agentless (Xia et al. 2024)",
+     "AutoCodeRover (Zhang et al. 2024)"
+    ],
+    "oss": [
+     "SWE-agent/SWE-agent",
+     "All-Hands-AI/OpenHands",
+     "OpenAutoCoder/Agentless"
+    ],
+    "kw": [
+     "SWE-agent",
+     "repository-level code editing",
+     "issue resolution",
+     "agent-computer interface",
+     "编程智能体",
+     "git worktree"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "在真实仓库里定位、修改、测试并提交：从 issue 一路做到 PR。",
+    "story": "补全式助手只能改光标附近几行，跨文件修 bug 就无能为力。**仓库级编程 Agent** 在真实仓库里循环：定位相关代码、修改、跑测试、提交 PR。2024 年 **SWE-agent** 的关键发现是**接口比模型更重要**：给模型带行号窗口的查看、带 lint 检查的编辑，效果显著优于直接给 bash；OpenHands 做成开放平台。\n\n反方向的 **Agentless**（2024）不用自主循环，只走“分层定位 → 修复 → 回归测试”固定流水线，以低成本拿到有竞争力的结果，说明**流程设计可以替代自主性**。\n\n大改动时再升级为工单化团队：Lead 拆互不重叠的工单，builder 在独立 git worktree 并行改并先过单测，串行合并后由全新会话的 Reviewer 审 diff，最后压成一张审批卡给人点 ship。",
+    "remember": [
+     "**ACI 决定上限**：带行号窗口和 lint-on-edit 的接口显著优于裸 bash",
+     "**流程可替代自主**：Agentless 固定流水线低成本取得有竞争力结果",
+     "**禁区**：builder 不能碰 tests/ 和 .github/，只能改工单授权的文件",
+     "**分清改哪层**：工具误用改工具说明，能力不足拆任务/换模型而非改 harness"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.8.2",
+    "name": "代码编辑协议：整文件写、精确替换、diff 与 Hash-anchored Edits",
+    "from": [
+     "AG.5.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "模型如何表达对文件的修改决定了输出 token、失败率与并发安全：整文件重写、search/replace 精确匹配、unified diff、行号+内容哈希锚点各有取舍。",
+    "keypoints": [
+     "选型维度：输出 token、匹配失败率、并发安全三者权衡。",
+     "unified diff 紧凑但模型容易写错行号与上下文。",
+     "哈希锚点对模型训练分布外的格式适应性仍待验证。",
+     "OpenEvolve 的 Search/Replace Diff 变异 + AST 校验是同一协议在进化场景的用法（AG.13.3）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "整文件重写 → search/replace",
+      "rel": "改进",
+      "problem": "大文件整文件重写，输出 token 爆炸。",
+      "change": "大文件重写输出 token 爆 → 只给改动片段",
+      "effect": "只给改动片段（search/replace、diff 等多种编辑格式）。",
+      "refs": [
+       "Aider edit formats (2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "文本编辑 → AST 校验",
+      "rel": "扩展",
+      "problem": "编辑后出现语法错误。",
+      "change": "改出语法错误 → 落盘前 AST/lint 门禁",
+      "effect": "落盘前 AST / lint 门禁。",
+      "refs": [
+       "SWE-agent lint-on-edit (2024)",
+       "OpenEvolve (2025)"
+      ],
+      "link": "AG.13.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "search/replace → 行哈希锚点",
+      "rel": "改进",
+      "problem": "抄写旧文本易错，并发插行导致改错。",
+      "change": "抄写旧文本出错与并发漂移 → 行号+哈希定位并校验",
+      "effect": "行号 + 内容哈希定位并校验。",
+      "refs": [
+       "oh-my-pi (2026)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "精确替换三坑：重复片段歧义（两处 if not x: return None，模型被迫抄前后 15 行凑唯一，浪费输出 token）；空白/缩进错配（Tab 写成 4 空格即失败重试）；文件并发漂移（外部格式化插一行后按行号替换会改错到上一行）。"
+     },
+     {
+      "tag": "机制",
+      "text": "oh-my-pi Hash-anchored Edits：read 返回每行加“行号#3 位内容短哈希”（如 08#6a9），编辑只传 (line=8, hash=6a9, new_text)，零旧文本抄写；落盘前校验哈希，被插行即不匹配安全拒改。"
+     },
+     {
+      "tag": "数字",
+      "text": "edit 连续 3 次匹配失败的排障：RPC 监控捕获连续 2 次失败 → steer 强制先 read(offset,limit) 精读目标行或启用 hash 锚点（pi-agent 13）。"
+     },
+     {
+      "tag": "机制",
+      "text": "OpenEvolve 的 Search/Replace Diff 变异 + AST 校验是同一协议在进化场景的用法（self-evolution 07）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "哈希锚点对模型训练分布外的格式适应性"
+    ],
+    "quiz": [
+     {
+      "q": "格式化工具在第 3 行插入了一行，哈希锚点编辑第 8 行会怎样？",
+      "a": "原第 8 行内容已移到第 9 行，第 8 行哈希不匹配，编辑被安全拒绝，避免改错位置。"
+     },
+     {
+      "q": "search/replace 遇到两处相同的 if not x: return None，模型通常怎么办？代价是什么？",
+      "a": "抄前后多行（如 15 行）凑唯一匹配，浪费输出 token 且抄写本身也可能出错。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.8.1",
+      "why": "编辑协议是编程 Agent 的基础动作"
+     },
+     {
+      "id": "AG.1.4",
+      "why": "Pi 的 edit 工具支持一次多处非重叠替换"
+     },
+     {
+      "id": "AG.13.3",
+      "why": "OpenEvolve 用 diff 变异 + AST 校验"
+     },
+     {
+      "id": "AG.9.3",
+      "why": "edit 连续失配是线上四大故障之一"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/10",
+     "pi-agent/13"
+    ],
+    "papers": [
+     "SWE-agent (Yang et al. 2024)"
+    ],
+    "oss": [
+     "Aider-AI/aider"
+    ],
+    "kw": [
+     "edit format",
+     "search/replace edit",
+     "hash-anchored edits",
+     "unified diff",
+     "代码编辑协议",
+     "edit failure"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "模型怎么表达“改文件”：整文件写、精确替换、diff 还是行哈希锚点。",
+    "story": "模型改文件有几种“写法”，各有代价。**整文件重写**最简单，但大文件输出 token 爆炸。**search/replace 精确替换**（Aider 2023 推广）只给改动片段，却有三个坑：同样的片段出现两处时有歧义，模型被迫抄前后 15 行凑唯一；Tab 写成 4 个空格就匹配失败；外部格式化工具插了一行，按行号替换就改错位置。\n\noh-my-pi（2026）的 **Hash-anchored Edits** 换了思路：read 时每行带“行号#3 位内容哈希”（如 08#6a9），编辑只传行号、哈希和新文本，**零旧文本抄写**；落盘前校验哈希，文件被改过就**安全拒改**。\n\n另一道保险是**落盘前 AST/lint 校验**，改出语法错误直接打回。",
+    "remember": [
+     "**精确替换三坑**：重复片段歧义、Tab/空格错配、并发插行导致改错位置",
+     "**哈希锚点零抄写**：只传 (line, hash, new_text)，哈希不符就拒改",
+     "**连续失配先精读**：2 次 edit 失败就 steer 模型先 read(offset,limit)",
+     "**落盘前做 AST 校验**：改出语法错误直接打回，不进仓库"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.8.3",
+    "name": "反 AI Slop 的代码审查门禁",
+    "from": [
+     "AG.5.6"
+    ],
+    "dims": [
+     "工程",
+     "评测"
+    ],
+    "core": "当 coding agent 足够便宜，主要风险变成仓库被过度抽象、吞异常、无关重构的 AI 垃圾代码淹没；对策是确定性静态检查 + 独立只读 Reviewer + 人类最终把关的分层审查，且只让阻塞项打回。",
+    "keypoints": [
+     "Blocker：bug、安全、吞异常；Nit：命名、注释——不分级 Reviewer 每轮都能挑出新毛病。",
+     "静态检查拦确定性问题（吞异常、死代码、类型、diff 膨胀、测试被改）。",
+     "Reviewer 必须是新会话、只读权限（AG.6.5）。",
+     "“品味”类问题（过度设计）还缺可度量指标。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "同模型审 → 异构模型审",
+      "rel": "改进",
+      "problem": "同模型审查有同源盲区。",
+      "change": "同源盲区 → 不同厂商/更强模型",
+      "effect": "用不同厂商或更强模型交叉审。",
+      "refs": [
+       "agent-teams 07 课"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "自查 → 独立只读 Reviewer",
+      "rel": "替代",
+      "problem": "自评偏宽。",
+      "change": "自评偏宽 → 新会话只读审查",
+      "effect": "新会话只读审查。",
+      "refs": [
+       "pi-agent 11 课"
+      ],
+      "link": "AG.10.6",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "全部意见打回 → Blocker/Nit 分级 + 轮次上限",
+      "rel": "改进",
+      "problem": "Reviewer 挑刺死循环。",
+      "change": "挑刺死循环 → 只阻塞项打回 ≤2 轮",
+      "effect": "只阻塞项打回，最多 2 轮。",
+      "refs": [
+       "pi-agent 11 课"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "典型 slop：改 3 行逻辑却套一层 BaseAbstractParserFactory；用 except Exception: pass 静默吞故障；顺手重构 80 行无关代码让人看不出核心改动。"
+     },
+     {
+      "tag": "数字",
+      "text": "同会话自查超过 90% 直接回“LGTM，非常完美”；谁干活谁不当裁判。"
+     },
+     {
+      "tag": "数字",
+      "text": "三层：确定性静态检查（吞异常、死代码、类型、diff 异常膨胀、测试被改；0 元/<50ms）→ 独立只读 Reviewer Pi（过度抽象、边界遗漏、竞态、可读性退化；~0.005 元/1–3s）→ 人类看精选 diff（长期方向、是否引入依赖）。"
+     },
+     {
+      "tag": "数字",
+      "text": "用不到原任务 10% 的额外成本挡住长期腐化；可跨模型交叉审（flash 写、v4-pro 审）消除同模型盲区。"
+     },
+     {
+      "tag": "机制",
+      "text": "Nitpicking 死循环：不区分 Blocker（bug/安全/吞异常）与 Nit（命名/注释），Reviewer 每轮都能挑新毛病；规定仅 Blocker 可打回、最多 2 轮，仍不过升级人工。"
+     },
+     {
+      "tag": "机制",
+      "text": "Pi 作者 Mario Zechner 与 Flask 作者 Armin Ronacher 2026 年警告 AI slop 危机。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "“品味”类问题（过度设计）的可度量指标"
+    ],
+    "quiz": [
+     {
+      "q": "Reviewer 连续 4 轮都挑出新问题，任务一直不收敛，怎么改规则？",
+      "a": "区分 Blocker 与 Nit，只允许 Blocker 打回，最多 2 轮，仍不过升级人工。"
+     },
+     {
+      "q": "哪些 slop 适合用静态检查而不是 Reviewer 拦？",
+      "a": "吞异常（except: pass）、死代码、类型错误、diff 异常膨胀、测试文件被改——都能确定性检测。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.10.6",
+      "why": "评审门：谁干活谁不裁决"
+     },
+     {
+      "id": "AG.2.3",
+      "why": "同会话自评偏宽"
+     },
+     {
+      "id": "AG.6.5",
+      "why": "Reviewer 用只读权限物理防改"
+     },
+     {
+      "id": "AG.9.4",
+      "why": "独立 Reviewer 是无人值守装配的一块积木"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/11"
+    ],
+    "papers": [],
+    "oss": [
+     "earendil-works/pi"
+    ],
+    "kw": [
+     "AI slop",
+     "code review gate",
+     "independent reviewer",
+     "over-engineering detection",
+     "代码审查",
+     "LGTM bias"
+    ],
+    "v1": [
+     "P7.3#1",
+     "P7.3#2"
+    ],
+    "essence": "Agent 写代码太便宜后，用分层审查挡住过度抽象、吞异常和无关重构。",
+    "story": "当 coding agent 足够便宜，主要风险就从“写不出来”变成**仓库被 AI slop 淹没**：改 3 行逻辑却套一层工厂类、用 except: pass 吞掉故障、顺手重构 80 行无关代码。\n\n同会话自查没用，超过 90% 直接回 LGTM。对策是**三层审查**：确定性静态检查（0 元、<50ms）→ **独立只读 Reviewer**（约 0.005 元）→ 人只看精选 diff。总成本**不到原任务 10%**。\n\n还要防 **Nitpicking 死循环**：只有 Blocker 能打回，最多 2 轮。",
+    "remember": [
+     "**谁干活谁不裁判**：同会话自查超过 90% 直接回 LGTM",
+     "**不到 10% 成本**：静态检查 + 只读 Reviewer + 人看精选 diff",
+     "**只 Blocker 打回**：命名/注释是 Nit，最多 2 轮，仍不过升级人工",
+     "**跨模型审**：flash 写、v4-pro 审，消除同模型盲区"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.8.4",
+    "name": "GUI / Computer-use Agent",
+    "from": [
+     "AG.5.7"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "直接操作网页、手机或桌面 GUI 的 Agent：感知（截图/可访问性树/DOM）→ 元素定位（grounding）→ 动作（点击、输入、滚动）→ 观察的循环；难点在视觉定位精度、长程任务与安全确认。",
+    "keypoints": [
+     "循环：感知（截图 / 可访问性树 / DOM）→ grounding → 动作 → 观察。",
+     "端到端 GUI 模型（CogAgent、UI-TARS）把感知、定位、推理一起训练。",
+     "评测环境 WebArena、Mind2Web、OSWorld、AndroidWorld 归 EV.5.6。",
+     "长程 GUI 任务成功率仍远低于人类；不可逆动作的自动风险判定是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "DOM 文本 → 多模态截图 + SoM",
+      "rel": "起点",
+      "problem": "DOM 冗长且不同网站不通用。",
+      "change": "DOM 冗长且不通用 → 截图叠编号标记",
+      "effect": "截图叠编号标记，按编号选元素。",
+      "refs": [
+       "Set-of-Mark Prompting (Yang et al. 2023)",
+       "SeeAct (Zheng et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "通用 VLM → GUI 专用模型",
+      "rel": "改进",
+      "problem": "通用 VLM 定位差。",
+      "change": "通用模型定位差 → 高分辨率 GUI 预训练",
+      "effect": "高分辨率 GUI 预训练，专用模型提升定位。",
+      "refs": [
+       "CogAgent (Hong et al. 2024)",
+       "UI-TARS (Qin et al. 2025)"
+      ],
+      "link": "MM.7.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "API 工具 → 通用计算机操控",
+      "rel": "扩展",
+      "problem": "没有 API 的软件无法使用。",
+      "change": "无 API 的软件无法用 → 鼠标键盘截图循环",
+      "effect": "截图 + 鼠标键盘的通用计算机操控循环。",
+      "refs": [
+       "Claude computer use (Anthropic 2024)",
+       "OpenAI CUA / Operator (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "解析器辅助定位",
+      "rel": "改进",
+      "problem": "像素级定位难。",
+      "change": "像素级定位难 → 检测+图标描述生成结构化元素",
+      "effect": "检测 + 图标描述，把截图解析成结构化可点元素。",
+      "refs": [
+       "OmniParser (Lu et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "感知输入三类：HTML/DOM 文本、可访问性树、纯截图；纯截图通用但定位难，Set-of-Mark 在截图上叠编号框让模型按编号选元素。"
+     },
+     {
+      "tag": "机制",
+      "text": "grounding 是瓶颈：SeeAct 显示 GPT-4V 能规划动作但定位元素是主要失败源；OmniParser 等用检测模型把截图解析为可点元素。"
+     },
+     {
+      "tag": "机制",
+      "text": "端到端原生 GUI 模型（CogAgent、UI-TARS）用大规模截图-动作数据训练感知+定位+推理；Claude computer use（2024）与 OpenAI Operator/CUA（2025）以截图+鼠标键盘动作操控桌面/浏览器。"
+     },
+     {
+      "tag": "机制",
+      "text": "安全：GUI Agent 可点“提交/付款/删除”，需不可逆动作人工确认、页面内容视为不可信（提示注入），浏览器自动化工具多提供隔离 profile。"
+     },
+     {
+      "tag": "机制",
+      "text": "评测环境 WebArena、Mind2Web、OSWorld、AndroidWorld 归 EV 支柱，本处只关注 Agent 架构。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "长程 GUI 任务成功率仍远低于人类；不可逆动作的自动风险判定"
+    ],
+    "quiz": [
+     {
+      "q": "SeeAct 的实验揭示了 GUI Agent 的主要失败来源是什么？",
+      "a": "元素定位（grounding）：模型能规划正确动作，但常点错元素。"
+     },
+     {
+      "q": "为什么 GUI Agent 的安全风险比 API 工具更难控？",
+      "a": "它能点击任意界面按钮（包括付款、删除），且读到的页面内容可能含提示注入，难以用工具白名单收窄。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.8.5",
+      "why": "多模态 Agent 把 VLM 当感知工具"
+     },
+     {
+      "id": "EV.5.6",
+      "why": "OSWorld、WebArena 等 GUI 基准"
+     },
+     {
+      "id": "SAF.3.1",
+      "why": "网页内容中的间接提示注入"
+     },
+     {
+      "id": "AG.6.2",
+      "why": "不可逆动作的人工审批"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Mind2Web (Deng et al. 2023)",
+     "WebArena (Zhou et al. 2023)",
+     "SeeAct (Zheng et al. 2024)",
+     "OSWorld (Xie et al. 2024)",
+     "CogAgent (Hong et al. 2024)",
+     "UI-TARS (Qin et al. 2025)",
+     "AppAgent (Zhang et al. 2023)"
+    ],
+    "oss": [
+     "browser-use/browser-use",
+     "microsoft/OmniParser",
+     "bytedance/UI-TARS",
+     "xlang-ai/OSWorld"
+    ],
+    "kw": [
+     "computer use agent",
+     "GUI agent",
+     "web agent",
+     "visual grounding",
+     "Set-of-Mark",
+     "手机操控",
+     "操控电脑"
+    ],
+    "v1": [],
+    "essence": "像人一样看屏幕、点鼠标、敲键盘操作网页、手机和桌面的 Agent。",
+    "story": "很多软件没有 API，只有界面。**GUI Agent** 像人一样操作：看屏幕 → 找到要点的元素 → 点击、输入、滚动 → 再看结果，循环往复。\n\n截图最通用，但**元素定位（grounding）是最大瓶颈**：SeeAct（2024）发现 GPT-4V 能规划出正确动作，却经常点错位置。解法：**Set-of-Mark**（2023）在截图上叠编号框让模型按编号选；OmniParser 把截图解析成可点元素；CogAgent、UI-TARS 训练 GUI 专用模型。2024 年 Claude computer use、2025 年 OpenAI Operator 让通用模型直接用截图加鼠标键盘操控电脑。\n\n安全上，GUI Agent 能点“付款”“删除”，**不可逆动作必须人工确认**。",
+    "remember": [
+     "**定位是瓶颈**：模型能规划动作，失败多在点错元素",
+     "**SoM 编号框**：截图叠编号，让模型按编号选元素而非猜坐标",
+     "**不可逆要确认**：提交、付款、删除必须人工确认",
+     "**页面不可信**：网页内容可能含提示注入，浏览器用隔离 profile"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.8.5",
+    "name": "多模态 Agent",
+    "from": [
+     "MM.5.9"
+    ],
+    "dims": [
+     "产品",
+     "工程"
+    ],
+    "core": "文本大脑规划 + VLM 当眼睛（感知工具）+ 代码当手（计算/校验/写库）；GUI Agent 直接看屏幕操作界面。",
+    "keypoints": [
+     "架构：LLM 规划 + VLM 感知工具 + 代码执行（计算 / 校验 / 写库）。",
+     "评测设计里放干扰图片，检验 Agent 是否会误抽取。",
+     "低置信 / 校验失败路由人工复核。",
+     "Agent 中 VLM 感知错误的检测与可审计性仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "感知-规划分工",
+      "rel": "起点",
+      "problem": "LLM 看不见图。",
+      "change": "LLM 规划 + VLM 工具",
+      "effect": "LLM 规划 + VLM 工具感知。",
+      "refs": [
+       "Visual ChatGPT (Wu 2023)",
+       "MM-ReAct (Yang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "GUI Agent 屏幕理解",
+      "rel": "扩展",
+      "problem": "界面操作需要看懂屏幕。",
+      "change": "截图 grounding + 动作输出",
+      "effect": "截图 grounding + 动作输出。",
+      "refs": [
+       "CogAgent (Hong 2024)",
+       "UI-TARS (2025)"
+      ],
+      "link": "AG.8.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "端到端 computer use",
+      "rel": "替代",
+      "problem": "工具链拼接复杂。",
+      "change": "单模型看屏操作",
+      "effect": "单模型看屏操作。",
+      "refs": [
+       "Claude Computer Use (2024)",
+       "OpenAI Operator (2025)"
+      ],
+      "link": "AG.8.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "课内看图报销 Agent：工具 look / extract_receipt（自带「明细求和 = 总价」核对）/ read_chart / calc / save_record；5 张图（3 小票、1 图表、1 干扰照片）逐项判分（multimodal/11）。"
+     },
+     {
+      "tag": "对照",
+      "text": "对照：让 VLM 端到端做完 10 张票据求总额，费 token 且不可审计。"
+     },
+     {
+      "tag": "机制",
+      "text": "save_record 不按 image_id 去重，Agent 重试一次重复入账；低置信/校验失败路由人工复核。"
+     },
+     {
+      "tag": "机制",
+      "text": "工业把批量 OCR 抽成异步队列，不把原图和长 JSON 塞进多轮历史。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "Agent 中 VLM 感知错误的检测与可审计性"
+    ],
+    "quiz": [
+     {
+      "q": "为什么不直接让 VLM 端到端算 10 张票据总额？",
+      "a": "费 token 且不可审计，出错无法定位；拆成感知 + 代码计算后每步可校验。"
+     },
+     {
+      "q": "看图报销 Agent 重复入账的根因和修复？",
+      "a": "save_record 没按 image_id 去重，重试导致重复写入；入库按 image_id 做幂等。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.8.4",
+      "why": "GUI Agent 是多模态 Agent 的另一形态"
+     },
+     {
+      "id": "MM.7.1",
+      "why": "OCR 与文档理解提供感知能力"
+     },
+     {
+      "id": "AG.7.2",
+      "why": "写库步骤需要幂等"
+     },
+     {
+      "id": "KR.6.5",
+      "why": "VLM 感知错误即多模态幻觉"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/11"
+    ],
+    "papers": [
+     "CogAgent (Hong 2024)",
+     "UI-TARS (ByteDance 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "multimodal agent",
+     "GUI agent",
+     "VLM tool use",
+     "多模态 Agent",
+     "screen understanding"
+    ],
+    "v1": [],
+    "essence": "文本大脑规划，VLM 当眼睛，代码当手：看图、计算、校验、入库。",
+    "story": "让一个 VLM 端到端看完 10 张票据求总额，又费 token 又**不可审计**——错了也不知道错在哪一步。**多模态 Agent** 的做法是分工：文本 LLM 当大脑负责规划，**VLM 当眼睛**做感知工具，**代码当手**负责计算、校验和写库。Visual ChatGPT、MM-ReAct（2023）最早这样串联。\n\n课内的看图报销 Agent 的 extract_receipt 工具 **自带“明细求和 = 总价”核对**；5 张图（3 张小票、1 张图表、1 张干扰照片）逐项判分。暴露的坑是 save_record 不按 image_id 去重，重试一次就**重复入账**。低置信或校验失败要路由人工复核。",
+    "remember": [
+     "**分工可审计**：VLM 只做感知，计算和校验交给代码",
+     "**感知自带校验**：抽票据时核对“明细求和 = 总价”",
+     "**入库要幂等**：不按 image_id 去重，重试一次就重复入账",
+     "**批量 OCR 走异步队列**：别把原图和长 JSON 塞进多轮历史"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

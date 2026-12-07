@@ -1,0 +1,1174 @@
+[
+ {
+  "id": "F.1",
+  "name": "Tokenizer 与词表工程",
+  "en": "Tokenization & Vocabulary Engineering",
+  "summary": "文本怎么变成 token：子词切分算法、词表大小权衡、扩词表与特殊 token、数字/代码/多语言切分，以及训推模板逐 token ID 对齐。",
+  "lineage": "WordPiece (2012/2016) → BPE for NMT (Sennrich 2016) → Unigram LM / SentencePiece (Kudo 2018) → Byte-level BPE (GPT-2 2019) → 大词表 128K–200K (Llama 3 / GPT-4o 2024) → 无分词字节模型 (ByT5 2021, MEGABYTE 2023, BLT 2024)",
+  "tax": [
+   "tokenizer"
+  ],
+  "points": [
+   {
+    "id": "F.1.1",
+    "name": "BPE 合并算法与从零训练分词器",
+    "from": [
+     "F.1.1"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "BPE 从字符/字节出发，反复把语料中频次最高的相邻对合并成新 token，直到词表达到目标大小；编码时按合并顺序贪心应用。切分边界由预分词正则先定，合并规则本身与下游模型损失无关。",
+    "keypoints": [
+     "训练循环：统计相邻对频次 → 合并最高频对 → 更新语料 → 重复，合并次数 = 目标词表 − 基础符号数。",
+     "编码不是查最长匹配，而是按 merges 学到的先后顺序依次应用；merges 表就是 tokenizer 的“权重”。",
+     "预分词正则（GPT-2 / cl100k）先按空格、标点、数字切块，合并只在块内发生，这一步对数字与代码的切法影响最大（F.1.6）。",
+     "朴素实现每步全表扫描 O(N·merges)；工程实现用优先队列 + 增量更新相邻对频次 + 缓存。",
+     "BPE 是贪心频次合并，与模型最终 loss 无关；WordPiece 换成似然增益，Unigram（F.1.2）换成从大到小剪枝。"
+    ],
+    "timeline": [
+     {
+      "year": "1994",
+      "title": "BPE 作为压缩算法",
+      "rel": "起点",
+      "problem": "数据压缩需要用短码替换高频字节对。",
+      "change": "反复把最常见的相邻字节对替换为一个未用字节。",
+      "effect": "思路简单，后来被直接借用到子词切分。",
+      "refs": [
+       "A New Algorithm for Data Compression (Gage 1994)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2012/2016",
+      "title": "WordPiece：按似然合并",
+      "rel": "改进",
+      "problem": "纯频次合并偏向高频但信息量低的组合。",
+      "change": "选择使语言模型似然增益最大的相邻对合并。",
+      "effect": "被 GNMT、BERT 采用，偏向更有信息量的子词。",
+      "refs": [
+       "WordPiece (Schuster & Nakajima 2012)",
+       "GNMT (Wu et al. 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "BPE 用于神经机器翻译",
+      "rel": "改进",
+      "problem": "词级 NMT 词表封闭，罕见词和生词只能输出 <unk>。",
+      "change": "在字符序列上学合并规则，生词拆成已知子词。",
+      "effect": "开放词表成为标配，BPE 成为后续 GPT 系分词器的基础。",
+      "refs": [
+       "Neural Machine Translation of Rare Words with Subword Units / BPE (Sennrich 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "GPT-2：Byte-level BPE + 预分词正则",
+      "rel": "扩展",
+      "problem": "字符级 BPE 基础符号集太大（Unicode），仍可能遇到未见字符。",
+      "change": "基础符号换成 256 个字节，并用正则先切块防止跨类别合并。",
+      "effect": "彻底消灭 <unk>，词表 50,257；正则 + 字节成为 tiktoken 系的固定配方。",
+      "refs": [
+       "GPT-2 Byte-level BPE (Radford 2019)"
+      ],
+      "link": "F.1.2",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "BPE-dropout",
+      "rel": "改进",
+      "problem": "确定性切分让模型只见过一种切法，对拼写噪声脆弱。",
+      "change": "训练时随机跳过部分合并，同一词产生多种切分。",
+      "effect": "作为正则化提升罕见词与噪声鲁棒性，推理仍用确定切分。",
+      "refs": [
+       "BPE-Dropout (Provilkov 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "Rust 实现与教学实现",
+      "rel": "工程化",
+      "problem": "GB 级语料上 Python BPE 训练要几小时。",
+      "change": "HF tokenizers / tiktoken 用 Rust + 并行计数 + 增量更新；minbpe 给出百行级教学实现。",
+      "effect": "单机分钟级训练 100K+ 词表；从零训分词器成为课程第一课。",
+      "refs": [
+       "huggingface/tokenizers",
+       "tiktoken",
+       "karpathy/minbpe"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "从零实现 BPE：统计相邻对频次 → 合并最高频对 → 更新语料 → 重复，minimind 第 1 课在 5 句极简语料上手算 6 步，看「人工智能」逐步叠成一个 token（P0.1#1 / CS336 L1）。"
+     },
+     {
+      "tag": "机制",
+      "text": "预分词（pre-tokenization）正则决定合并边界：GPT-2/tiktoken 用正则先按空格、标点、数字切块，合并不跨块，避免出现 'dog.' 这种跨标点 token。"
+     },
+     {
+      "tag": "机制",
+      "text": "编码复杂度：朴素实现每步全表扫描 O(N·merges)，工程实现（HF tokenizers / tiktoken）用优先队列 + 缓存把 GB 级语料训练压到分钟级。"
+     },
+     {
+      "tag": "坑",
+      "text": "minimind 仓库自带 train_tokenizer.py 训出 6400 词表；训完即锁死，预训练开始后再改词表或特殊 token ID，已有权重立刻失效。"
+     },
+     {
+      "tag": "工程",
+      "text": "merges 表与 vocab 表要一起发布；只换 vocab 不换 merges 会得到不同切分，且没有任何报错。"
+     },
+     {
+      "tag": "演进",
+      "text": "频次合并 → 似然合并：WordPiece 按合并后语言模型似然增益而非原始频次选对，偏向更有信息量的子词（WordPiece (Schuster & Nakajima 2012)；GNMT (Wu et al. 2016)）"
+     },
+     {
+      "tag": "演进",
+      "text": "BPE-dropout：训练时随机跳过部分合并，产生多种切分作为正则化，提升对拼写噪声与罕见词的鲁棒性（BPE-Dropout (Provilkov 2020)）"
+     },
+     {
+      "tag": "演进",
+      "text": "超大语料快速训练：Rust 实现 + 并行计数 + 增量更新相邻对频次，单机分钟级训练 100K+ 词表（huggingface/tokenizers；tiktoken）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind",
+      "m4": [],
+      "sec": "",
+      "what": "用自带 train_tokenizer.py 训 6,400 词表的 byte-level BPE，课程在 5 句语料上手算 6 步合并。",
+      "why": "小词表把嵌入参数压到约 492 万，留给 64M 主干。",
+      "vs": "主流模型词表 32K–200K；6,400 的代价是中文压缩率低、序列更长（F.1.3）。"
+     }
+    ],
+    "open": [
+     "合并规则贪心且与下游模型损失无关，如何直接按模型压缩率/困惑度联合优化词表仍是开放问题"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 BPE 编码要按 merges 顺序重放，而不是直接取词表里的最长匹配？",
+      "a": "词表只是合并结果的集合，合并顺序决定了哪些边界先被粘上；最长匹配可能得到训练时从未出现过的切分，模型没见过这种 ID 序列。"
+     },
+     {
+      "q": "不做预分词直接在原始文本上跑 BPE，会出现什么问题？",
+      "a": "高频的“词+标点”“词+空格”组合会被合并成 token（如 'dog.'），同一个词因上下文标点不同而有多个 ID，浪费词表并伤害泛化。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.1.2",
+      "why": "Byte-level 基础符号与 Unigram 是 BPE 的两条替代/扩展路线"
+     },
+     {
+      "id": "F.1.3",
+      "why": "合并到多少次停，就是词表大小的取舍"
+     },
+     {
+      "id": "F.1.6",
+      "why": "预分词正则直接决定数字和代码怎么切"
+     },
+     {
+      "id": "F.1.4",
+      "why": "词表锁死后要加 token，只能走扩词表 + 初始化"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/01"
+    ],
+    "papers": [
+     "Neural Machine Translation of Rare Words with Subword Units / BPE (Sennrich 2016)",
+     "A New Algorithm for Data Compression (Gage 1994)",
+     "WordPiece (Schuster & Nakajima 2012)",
+     "BPE-Dropout (Provilkov 2020)"
+    ],
+    "oss": [
+     "karpathy/minbpe",
+     "huggingface/tokenizers",
+     "openai/tiktoken"
+    ],
+    "kw": [
+     "byte pair encoding",
+     "BPE merge rules",
+     "pre-tokenization regex",
+     "分词器训练",
+     "子词合并",
+     "train tokenizer",
+     "WordPiece"
+    ],
+    "v1": [
+     "P0.1#1"
+    ],
+    "essence": "反复把最常一起出现的相邻片段合并成新 token，直到词表够大。",
+    "key_formula": null,
+    "story": "模型只认数字 ID，得先把文本切块。按字切，序列太长；按词切，生词永远认不出。BPE 走中间路线：从单个字符或字节出发，**反复把语料里出现最多的相邻对合并成一个新 token**，合并够词表大小就停。\n\nBPE 原是 1994 年的压缩算法，Sennrich 2016 用到翻译，WordPiece 改按似然增益选对。容易忽视的是前置的**预分词正则**先按空格、标点、数字切块，合并不跨块。\n\n今天用 tiktoken / HF tokenizers 分钟级训完 100K+ 词表。工程纪律是：**词表一训完就锁死**，预训练开始后再改词表或特殊 token ID，已有权重立刻作废。",
+    "remember": [
+     "**编码 = 按合并顺序贪心重放**：同一字符串在不同 merges 表下切法不同",
+     "**预分词正则决定边界**：合并不跨空格/标点/数字块，避免 'dog.' 这类 token",
+     "**训完即锁死**：minimind 6400 词表；预训练后改词表或特殊 ID，权重作废"
+    ]
+   },
+   {
+    "id": "F.1.2",
+    "name": "Byte-level BPE、Unigram 与无分词字节模型",
+    "from": [
+     "F.1.2"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "Byte-level BPE 以 256 个字节为基本符号保证无 <unk>；Unigram LM 从大词表按似然剪枝并支持多切分采样；字节级/补丁级模型干脆去掉固定词表，用局部模型把字节聚成 patch。",
+    "keypoints": [
+     "Byte-level 的保证：任何 UTF-8 文本都能编码且可逆；代价是罕见字符被拆成多个字节 token，序列变长。",
+     "Unigram：EM 估子词概率 → 删掉对似然损失最小的 10–20% → 迭代到目标大小；编码用 Viterbi，训练可采样切分（subword regularization）。",
+     "SentencePiece 是工具不是算法：同时支持 BPE 与 Unigram，空格编码为 ▁，不依赖语言相关预分词。",
+     "无分词模型三代：ByT5 纯字节（加深 encoder 补偿）→ MEGABYTE 固定长度 patch + 全局/局部两级 → BLT 按熵动态 patch。",
+     "瓶颈在推理：字节模型每生成一个字节都要走一步局部模型，每字节步数高于大词表 BPE。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "Unigram LM 与子词正则化",
+      "rel": "替代",
+      "problem": "BPE 只有一种确定切分，无法表达切分的不确定性。",
+      "change": "用概率模型给每种切分打分，从大词表迭代剪枝；训练时按概率采样切分。",
+      "effect": "提升翻译鲁棒性；成为 SentencePiece 默认算法之一，T5、ALBERT 等采用。",
+      "refs": [
+       "Subword Regularization (Kudo 2018)",
+       "SentencePiece (Kudo & Richardson 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "Byte-level BPE",
+      "rel": "改进",
+      "problem": "字符级基础符号覆盖不全 Unicode，仍有 <unk>。",
+      "change": "以 256 字节为基础符号做 BPE。",
+      "effect": "无 <unk>、可逆；被 GPT 系、Llama 3、Qwen 等沿用。",
+      "refs": [
+       "GPT-2 Byte-level BPE (Radford 2019)"
+      ],
+      "link": "F.1.1",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "ByT5：纯字节",
+      "rel": "替代",
+      "problem": "分词器带来语言偏差与拼写脆弱性。",
+      "change": "直接以 UTF-8 字节为输入，加深 encoder、减浅 decoder 补偿序列变长。",
+      "effect": "对噪声和拼写鲁棒，但序列长 3–4 倍、推理慢。",
+      "refs": [
+       "ByT5 (Xue 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "MEGABYTE：固定 patch",
+      "rel": "改进",
+      "problem": "字节序列太长，全局注意力成本爆炸。",
+      "change": "字节按固定长度聚成 patch，全局模型在 patch 上建模、局部模型在 patch 内逐字节生成。",
+      "effect": "注意力成本按 patch 数计，百万字节序列可训。",
+      "refs": [
+       "MEGABYTE (Yu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "BLT：熵驱动动态 patch",
+      "rel": "改进",
+      "problem": "固定 patch 不管内容难易，平均分配算力。",
+      "change": "小字节 LM 算下一字节熵，高熵处切新 patch，低熵处合并成长 patch。",
+      "effect": "同 FLOPs 下与 Llama 3 tokenizer 模型可比，首次在 8B 规模追平 BPE。",
+      "refs": [
+       "Byte Latent Transformer (Pagnoni 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Unigram 最优切分",
+      "tex": "\\hat{x}=\\arg\\max_{x\\in S(s)}\\prod_{i=1}^{|x|}p(x_i),\\qquad \\mathcal{L}=\\sum_{s\\in D}\\log\\sum_{x\\in S(s)}\\prod_i p(x_i)",
+      "symbols": [
+       [
+        "S(s)",
+        "句子 s 的全部候选切分"
+       ],
+       [
+        "p(x_i)",
+        "子词 x_i 的 unigram 概率（EM 估计）"
+       ],
+       [
+        "L",
+        "语料边际似然，剪枝时看删掉某子词后它下降多少"
+       ]
+      ],
+      "explain": "编码用 Viterbi 求 argmax；训练时比较删除每个子词带来的 L 损失，删掉损失最小的 10–20%。BPE 是自底向上合并，Unigram 是自顶向下剪枝。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "UTF-8 下一个汉字占 3 字节（如「饕」= E9 A5 95）；词表没收录时老式分词器吐 <unk>，Byte-level BPE 退化为 3 个字节 token，可无损还原（minimind/01）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Unigram LM（SentencePiece 默认之一）：先建超大候选词表，EM 估计每个子词概率，迭代删掉对似然损失最小的 10–20%，编码用 Viterbi 取最大概率切分。"
+     },
+     {
+      "tag": "机制",
+      "text": "SentencePiece 把空格当普通字符（▁）处理，直接在原始文本上训练，适合无空格语言（中文、日文）。"
+     },
+     {
+      "tag": "机制",
+      "text": "字节级模型的代价是序列长 3–4 倍：ByT5 需加深编码器补偿；MEGABYTE / BLT 用局部模型把字节聚成 patch，BLT 按下一个字节熵动态切 patch。"
+     },
+     {
+      "tag": "演进",
+      "text": "固定字节 → 熵驱动动态 patch：BLT 用小字节 LM 的熵决定 patch 边界，高熵处细切、低熵处粗切，同 FLOPs 下与 Llama 3 tokenizer 模型可比（Byte Latent Transformer (Meta 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "多尺度字节 Transformer：MEGABYTE 固定长度 patch + 全局/局部两级模型，降低字节序列的注意力成本（MEGABYTE (Yu 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "Unigram 子词正则化：训练时按概率采样不同切分，提升鲁棒性（Subword Regularization (Kudo 2018)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "BLT (Meta 2024)",
+      "m4": [],
+      "sec": "",
+      "what": "小字节 LM 的熵决定 patch 边界，Latent Transformer 在 patch 上建模，局部 encoder/decoder 处理字节。",
+      "why": "把算力集中到难预测的位置，避免固定词表的语言偏差。",
+      "vs": "相对 MEGABYTE 固定 patch：patch 长度随内容自适应；相对 BPE：无固定词表，但推理每字节步数更多。"
+     }
+    ],
+    "open": [
+     "无分词模型在推理吞吐（每字节步数）上仍劣于大词表 BPE，生产级大模型尚未普遍采用"
+    ],
+    "quiz": [
+     {
+      "q": "byte-level BPE 遇到词表里没有的汉字会怎样？序列长度代价是多少？",
+      "a": "退化成该字的 UTF-8 字节 token，常见汉字 3 字节，即最坏 3 个 token；信息不丢，可逆还原。"
+     },
+     {
+      "q": "BPE 与 Unigram 构建词表的方向有何不同？",
+      "a": "BPE 从小到大、按频次贪心合并；Unigram 从大到小、按似然损失剪枝，且保留概率可做 Viterbi 与采样。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.1.1",
+      "why": "Byte-level BPE 仍用同一套合并算法，只换了基础符号"
+     },
+     {
+      "id": "F.1.3",
+      "why": "字节模型绕开词表大小权衡，但把代价转移到序列长度"
+     },
+     {
+      "id": "F.1.6",
+      "why": "多语言 token 膨胀是字节模型想解决的问题之一"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/01"
+    ],
+    "papers": [
+     "SentencePiece (Kudo & Richardson 2018)",
+     "GPT-2 Byte-level BPE (Radford 2019)",
+     "ByT5 (Xue 2021)",
+     "MEGABYTE (Yu 2023)",
+     "Byte Latent Transformer (Pagnoni 2024)"
+    ],
+    "oss": [
+     "google/sentencepiece",
+     "openai/tiktoken"
+    ],
+    "kw": [
+     "byte-level BPE",
+     "unigram language model tokenizer",
+     "SentencePiece",
+     "tokenizer-free",
+     "byte latent transformer",
+     "字节级分词",
+     "MEGABYTE"
+    ],
+    "v1": [],
+    "essence": "用字节兜底消灭 <unk>，或按概率剪词表；更激进的直接不要词表。",
+    "key_formula": {
+     "tex": "\\hat{x}=\\arg\\max_{x\\in S(s)}\\prod_i p(x_i)",
+     "read": "在所有切法里挑子词概率乘积最大的"
+    },
+    "story": "老式分词器遇到生字只能吐 <unk>。**Byte-level BPE**（GPT-2，2019）把基础符号换成 256 个字节：生僻字最坏拆成 3 个字节 token，**永远可以无损还原**。\n\n另一条路是 **Unigram LM**（Kudo 2018）：从超大候选词表出发，反复删掉对似然影响最小的子词，编码用 Viterbi 取概率最大的切法。SentencePiece 把空格当普通字符 ▁，适合中文、日文。\n\n更激进的是**干脆不要词表**：ByT5 直接吃字节，序列长 3–4 倍；MEGABYTE、BLT 把字节聚成 patch，BLT 按熵动态切。代价是**推理吞吐不如大词表 BPE**，生产大模型还没普及。",
+    "remember": [
+     "**UTF-8 汉字 = 3 字节**：如「饕」= E9 A5 95，没收录时退化为 3 个 token",
+     "**Unigram 是剪枝**：从大词表每轮删掉似然损失最小的 10–20%",
+     "**字节模型序列长 3–4 倍**：BLT 用熵驱动 patch，同 FLOPs 与 Llama 3 可比"
+    ]
+   },
+   {
+    "id": "F.1.3",
+    "name": "词表大小、压缩率与嵌入参数权衡",
+    "from": [
+     "F.1.3"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "词表越大，每 token 覆盖字符越多（压缩率高、序列短、推理快），但嵌入表与输出层参数和 softmax 计算线性增长，小模型尤其吃亏；最优词表随模型算力增长。",
+    "keypoints": [
+     "参数账：输入嵌入 V·d + LM head V·d，共享（tie）时只算一次；小模型共享、大模型多解耦。",
+     "计算账：LM head 每 token 2·V·d FLOPs，V=200K、d=7168 时约 2.9 GFLOPs/token，与一两层主干相当（推算）。",
+     "序列账：压缩率每提高 x%，同样文本的训练 token 和 KV 都按比例变少，长上下文能装更多内容。",
+     "最优词表随算力增长（Tao 2024）：Llama2-70B 估计应 ≥216K，而实际只有 32K。",
+     "跨语言压缩率差异大，词表训练语料的语言配比直接决定各语言的 token 成本（F.1.6）。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "Tied Embeddings",
+      "rel": "起点",
+      "problem": "输入嵌入与输出层各占 V·d 参数。",
+      "change": "输入嵌入矩阵与 softmax 权重共享。",
+      "effect": "参数减半且困惑度不降，小模型普遍采用。",
+      "refs": [
+       "Press & Wolf Tied Embeddings (2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Llama 2 / Mistral 32K",
+      "rel": "案例",
+      "problem": "英文为主的模型希望控制嵌入参数。",
+      "change": "SentencePiece BPE 32,000 词表。",
+      "effect": "英文压缩好，中文等语言 token 膨胀严重。",
+      "refs": [
+       "Llama 2 (Touvron 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "多语言不公平",
+      "rel": "反思",
+      "problem": "同一句话在不同语言下 token 数可差数倍，成本和上下文容量不公平。",
+      "change": "量化各语言 token 膨胀率，建议重采样词表训练语料。",
+      "effect": "多语言模型开始专门平衡词表语料。",
+      "refs": [
+       "Language Model Tokenizers Introduce Unfairness Between Languages (Petrov 2023)"
+      ],
+      "link": "F.1.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Llama 3 128K 与词表 scaling",
+      "rel": "改进",
+      "problem": "大模型词表偏小，压缩率低浪费算力。",
+      "change": "Llama 3 换 128K（tiktoken 系 + 28K 多语言 token，未核原文）；Tao 2024 给出最优词表随算力增长的规律。",
+      "effect": "128K–200K 成为新主流（Qwen2 151,643、GPT-4o o200k）。",
+      "refs": [
+       "Llama 3 Herd of Models (2024)",
+       "Scaling Laws with Vocabulary (Tao 2024)"
+      ],
+      "link": "F.3.6",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 词表（未公布）",
+      "rel": "案例",
+      "problem": "做 M4 参数账时需要词表大小。",
+      "change": "课程按 200,064 假设，d=7,168。",
+      "effect": "嵌入 + LM head 约 1.4B×2，在 2.74T 总参中占比很小。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "F.2.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "词表相关参数与计算",
+      "tex": "N_{\\text{emb}}=V d\\,(1+\\mathbb{1}[\\text{untied}]),\\qquad F_{\\text{head}}\\approx 2Vd\\ \\text{FLOPs/token}",
+      "symbols": [
+       [
+        "V",
+        "词表大小"
+       ],
+       [
+        "d",
+        "隐藏维"
+       ],
+       [
+        "F_head",
+        "LM head 每 token 前向 FLOPs"
+       ]
+      ],
+      "explain": "代入 minimind（V=6400、d=768）：492 万参数；换成 Qwen2 词表（151,643）则约 1.16 亿，不共享 2.3 亿，模型从 64M 涨到约 176M，嵌入占 66%。M4 按 V=200,064、d=7,168：一张表约 1.43B。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "主流词表：Mistral 32,000、Yi 64,000、Llama 3 128,000、Qwen2 151,643、ChatGLM 151,329；minimind 只有 6,400（minimind/01）。"
+     },
+     {
+      "tag": "数字",
+      "text": "嵌入参数 = V×d：768 维下 Qwen2 词表一张表 ≈ 1.16 亿参数，不共享输入输出就是 ≈ 2.3 亿，都比整个 64M 的 minimind 大；把 minimind 词表换成 151,643 模型从 64M 涨到 ~176M，嵌入占 66%（minimind/03）。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimind tie_word_embeddings：6400×768 ≈ 492 万参数一张表同时做输入嵌入和 LM head。"
+     },
+     {
+      "tag": "数字",
+      "text": "压缩率经验值：中文约 1.5–1.7 字符/token，纯英文 4–5 字符/token；跨分词器比较要用同一语料的 bytes/token 或 chars/token（minimind/01）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 词表大小未公布，课程按 200,064 假设，影响总参约 1.4B×2（minimax-m4/00）。"
+     },
+     {
+      "tag": "演进",
+      "text": "按算力定最优词表：Scaling Laws with Vocabulary 指出最优词表随模型算力增长，多数模型词表偏小（如 Llama2-70B 估计应 ≥216K）（Scaling Laws with Vocabulary (Tao 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "输入输出解耦/共享：小模型共享 embedding 与 LM head 省参数；大模型多解耦以提升表达（Press & Wolf Tied Embeddings (2017)）"
+     },
+     {
+      "tag": "演进",
+      "text": "多语言公平词表：为低资源语言重采样训练语料，降低其 token 膨胀率（同句 token 数可差数倍）（Language Model Tokenizers Introduce Unfairness Between Languages (Petrov 2023)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind",
+      "m4": [],
+      "sec": "",
+      "what": "6,400 词表、768 维、tie_word_embeddings。",
+      "why": "64M 模型里嵌入只占约 7.7%，把参数留给 Transformer 层。",
+      "vs": "若换 Qwen2 词表，嵌入占 66%，模型变成“大嵌入表 + 小主干”。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "",
+      "what": "词表未公布，课程按 200,064 估算，嵌入与 LM head 不共享约 2.9B。",
+      "why": "万亿级模型里词表参数占比可忽略，大词表换压缩率与推理速度。",
+      "vs": "与 minimind 相反：大模型选大词表几乎没有参数负担。"
+     }
+    ],
+    "open": [
+     "词表大小与模型规模、多语言配比的联合最优尚无统一定律"
+    ],
+    "quiz": [
+     {
+      "q": "把 minimind 词表从 6,400 换成 151,643，参数从多少变成多少？嵌入占比多少？",
+      "a": "约 64M → 约 176M（共享嵌入），嵌入占约 66%。"
+     },
+     {
+      "q": "为什么比较两个分词器的压缩率要用 bytes/token 而不是 tokens/word？",
+      "a": "不同语言和分词器对“词”的定义不同（中文无空格），bytes/token 在同一语料上口径唯一，可跨分词器、跨语言比较。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.1",
+      "why": "词表参数是参数账本里的一项"
+     },
+     {
+      "id": "F.3.6",
+      "why": "词表大小同样服从随算力变化的 scaling 规律"
+     },
+     {
+      "id": "F.1.6",
+      "why": "压缩率在各语言间差异巨大"
+     },
+     {
+      "id": "F.1.4",
+      "why": "扩词表时同样要付 V·d 的新增参数"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/01",
+     "minimind/03",
+     "minimax-m4/00"
+    ],
+    "papers": [
+     "Scaling Laws with Vocabulary (Tao 2024)",
+     "Llama 3 Herd of Models (2024)",
+     "Press & Wolf Tied Embeddings (2017)",
+     "Language Model Tokenizers Introduce Unfairness Between Languages (Petrov 2023)"
+    ],
+    "oss": [
+     "jingyaogong/minimind"
+    ],
+    "kw": [
+     "vocabulary size",
+     "compression ratio bytes per token",
+     "tied embeddings",
+     "词表大小",
+     "压缩率",
+     "embedding parameters",
+     "vocabulary scaling law"
+    ],
+    "v1": [],
+    "essence": "词表越大序列越短、推理越快，但嵌入与输出层参数线性变大。",
+    "key_formula": {
+     "tex": "N_{\\text{emb}}=V\\cdot d\\,(\\times 2\\text{ 若不共享})",
+     "read": "嵌入参数 = 词表大小 × 隐藏维"
+    },
+    "story": "词表大小是跷跷板：词表大，**序列短、推理快、上下文装得多**；但每个 token 都要一行嵌入和一行输出权重，参数是 **V×d**，输出 softmax 也随 V 变贵。大模型不在乎，小模型会被拖垮，像仓库比店面还大。\n\n768 维下 Qwen2 的 151,643 词表一张表约 1.16 亿参数，比整个 minimind 还大，所以 minimind 只用 6,400 词表并**共享输入输出嵌入**。另一头，Tao 2024 指出最优词表随算力增长，大模型词表普遍偏小，Llama 3 从 32K 跳到 128K。\n\nM4 未公布词表，课程按 **200,064** 估算。",
+    "remember": [
+     "**嵌入参数 = V×d**：Qwen2 词表在 768 维一张表 1.16 亿，大于整个 minimind",
+     "**小模型共享嵌入**：minimind 6400×768≈492 万参数，输入和 LM head 共用",
+     "**压缩率**：中文约 1.5–1.7 字符/token，英文 4–5；跨分词器比 bytes/token",
+     "**词表 pad 到 64/128 倍数**：对齐 Tensor Core，否则 LM head 矩阵乘变慢"
+    ]
+   },
+   {
+    "id": "F.1.4",
+    "name": "扩词表与新 token 初始化",
+    "from": [
+     "F.1.4"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "在已有模型上新增特殊/领域 token 时，需要为新行选初始化（均值或组成式）并确保嵌入层与输出层可训练，否则梯度冲击或永远采样不到新 token；整体换分词器则走词表迁移 + 继续预训练。",
+    "keypoints": [
+     "新行随机初始化的问题：新 token 的 logit 与旧 token 分布不一致，首批梯度集中冲击这些行和注意力。",
+     "均值初始化让新 token 初始 logit ≈ 旧 token 平均水平，Hewitt 2021 给出 KL 上界论证。",
+     "组成式初始化：新 token 用它原来被切成的子词嵌入平均，适合领域词；FOCUS / WECHSEL 用于跨语言词表替换。",
+     "LoRA 默认只训注意力/MLP 低秩增量，新增行必须显式解冻（modules_to_save）。",
+     "resize_token_embeddings 时若 tie_word_embeddings=True，需确认 LM head 同步扩展；词表 pad 到 64/128 倍数对齐 Tensor Core。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "均值初始化论证",
+      "rel": "起点",
+      "problem": "新 token 随机初始化导致输出分布被新 token 主导或完全压制。",
+      "change": "新嵌入取旧嵌入均值（可加小噪声）。",
+      "effect": "新模型与原模型的输出 KL 有上界，成为 HF 后来的默认做法之一。",
+      "refs": [
+       "Hewitt 2021 博客: Initializing New Word Embeddings"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022–2023",
+      "title": "组成式与跨语言初始化",
+      "rel": "改进",
+      "problem": "均值初始化没有语义，新语言/领域词需要很久才学好。",
+      "change": "WECHSEL 用双语词向量映射，FOCUS 用新旧词表重叠 token 的组合初始化。",
+      "effect": "语言适配时继续预训练步数显著减少。",
+      "refs": [
+       "WECHSEL (Minixhofer 2022)",
+       "FOCUS (Dobler & de Melo 2023)"
+      ],
+      "link": "PT.7.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "零样本分词器迁移",
+      "rel": "扩展",
+      "problem": "整体换分词器时没有可对齐的旧嵌入。",
+      "change": "训练超网络按新 token 的字面切分预测其嵌入。",
+      "effect": "换分词器后只需短程继续训练即可恢复大部分能力。",
+      "refs": [
+       "Zero-Shot Tokenizer Transfer (Minixhofer 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Pre-Flight 检查",
+      "rel": "工程化",
+      "problem": "扩词表事故无报错，常在训练几十步后才暴露。",
+      "change": "efficient-post-training/01 把初始化、modules_to_save 等纳入 10 秒启动前自检。",
+      "effect": "第二步真模型反传实测：均值初始化消除首步梯度冲击。",
+      "refs": [
+       "efficient-post-training/01"
+      ],
+      "link": "F.1.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "新增 Special Token 随机初始化（如误用 std=0.5）会让初始 logits 失衡，前约 50 step 梯度爆炸；用已有词表嵌入的均值初始化（Mean Init）可消除首步冲击（P0.1#2，efficient-post-training/01 第二步真模型反传实测）。"
+     },
+     {
+      "tag": "坑",
+      "text": "LoRA 扩词表必须配置 modules_to_save=['embed_tokens','lm_head']，否则新 token 的嵌入与输出行被冻结，模型永远吐不出新标签（P0.1#3）。"
+     },
+     {
+      "tag": "数字",
+      "text": "resize_token_embeddings 后若开启 tie_word_embeddings，要确认输出层同步扩展；词表大小常 pad 到 64/128 的倍数以对齐 Tensor Core。"
+     },
+     {
+      "tag": "演进",
+      "text": "均值初始化：新行 = 旧词表嵌入均值（可加小噪声），初始分布与旧 token 一致（Hewitt 2021 博客: Initializing New Word Embeddings）"
+     },
+     {
+      "tag": "演进",
+      "text": "组成式初始化：新 token 用其原始子词切分的嵌入平均初始化，保留语义先验（FOCUS (Dobler & de Melo 2023)；WECHSEL (Minixhofer 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "词表迁移/替换：整体换分词器时用对齐/启发式映射重建嵌入，再短程继续预训练（Zero-Shot Tokenizer Transfer (Minixhofer 2024)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training/01 实测",
+      "m4": [],
+      "sec": "",
+      "what": "新增特殊 token 后真模型反传，对比 std=0.5 随机初始化与均值初始化的首步梯度。",
+      "why": "随机初始化让新 token logit 过大，梯度在前约 50 step 爆炸。",
+      "vs": "均值初始化首步梯度与未扩词表时同量级。"
+     }
+    ],
+    "open": [
+     "新 token 用多少数据、多少步才能学到稳定语义，与初始化方式的关系缺少系统测量。"
+    ],
+    "quiz": [
+     {
+      "q": "用 LoRA 微调并扩词表，训练 loss 正常下降，但模型永远不输出新标签，最可能原因是什么？",
+      "a": "embed_tokens / lm_head 没放进 modules_to_save，新增行被冻结在初始值，输出层对新 token 的 logit 始终学不上来。"
+     },
+     {
+      "q": "为什么均值初始化比随机初始化安全？",
+      "a": "新 token 的 logit 初始约等于旧 token 平均值，不会突然抢走或完全拿不到概率质量，输出分布与原模型接近，首步梯度不被新行主导。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.1.5",
+      "why": "新增的多是特殊 token，要同时保证模板逐位对齐"
+     },
+     {
+      "id": "PO.4.2",
+      "why": "LoRA 挂载范围决定新行能否训练"
+     },
+     {
+      "id": "PT.7.5",
+      "why": "语言扩展时扩词表 + 继续预训练的完整配方"
+     },
+     {
+      "id": "F.1.3",
+      "why": "新增行同样付 V·d 参数，且要 pad 对齐"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/01"
+    ],
+    "papers": [
+     "WECHSEL (Minixhofer 2022)",
+     "FOCUS (Dobler & de Melo 2023)",
+     "Zero-Shot Tokenizer Transfer (Minixhofer 2024)"
+    ],
+    "oss": [
+     "huggingface/peft",
+     "huggingface/transformers"
+    ],
+    "kw": [
+     "vocabulary expansion",
+     "new token embedding initialization",
+     "mean init",
+     "modules_to_save embed_tokens lm_head",
+     "扩词表",
+     "special token",
+     "resize_token_embeddings"
+    ],
+    "v1": [
+     "P0.1#2",
+     "P0.1#3"
+    ],
+    "essence": "给已训模型加新 token：新行要合理初始化，且嵌入和输出层都得能训。",
+    "key_formula": {
+     "tex": "e_{\\text{new}}=\\frac{1}{V}\\sum_{i=1}^{V}e_i",
+     "read": "新 token 嵌入取旧词表嵌入的平均"
+    },
+    "story": "往现成模型里加特殊标签、工具标记或领域词时，新的嵌入行和输出行是空白的，**初始化不当就会出两类事故**。\n\n第一类是梯度冲击：随机初始化（如误用 std=0.5）让初始 logits 失衡，前约 50 步梯度爆炸。解法是**均值初始化**，新行取旧嵌入平均，像新同事先坐在中间位置；FOCUS、WECHSEL 进一步用子词嵌入组合保留语义。第二类是永远吐不出新 token：LoRA 时**必须把 embed_tokens 和 lm_head 放进 modules_to_save**，否则新行被冻结。\n\n整体换分词器则要做词表迁移，再短程继续预训练。",
+    "remember": [
+     "**均值初始化**：新行 = 旧嵌入均值；std=0.5 随机初始化前约 50 步梯度爆炸",
+     "**LoRA 扩词表**：embed、lm_head 须进 modules_to_save，否则吐不出新标签",
+     "**resize 后查 tie**：输出层要同步扩展；词表 pad 到 64/128 倍数"
+    ]
+   },
+   {
+    "id": "F.1.5",
+    "name": "特殊 token、Chat Template 与训推逐位对齐",
+    "from": [
+     "F.1.5"
+    ],
+    "dims": [
+     "工程",
+     "数据"
+    ],
+    "core": "BOS/EOS/PAD、角色标记与工具调用标记的位置必须在训练和推理时逐 token ID 一致，否则产生无报错的隐形分布漂移；用模板随模型发布 + 启动前逐位校验来防。",
+    "keypoints": [
+     "不一致没有报错，只表现为指标轻微下降、格式偶发错乱，事后极难定位。",
+     "四类高频事故：重复 BOS、业务标签被拆词、padding side 用反、扩词表初始化/冻结错误。",
+     "decoder-only 批量生成要 left padding：右侧 pad 会让短样本的“下一个 token”接在 <pad> 后面。",
+     "多框架（训练框架、vLLM/SGLang、API 网关）各拼一套模板是漂移的主要来源。",
+     "Agent 轨迹训练对模板更敏感：工具调用、思考段、多轮角色的分隔符一旦错位，loss mask 也跟着错（PO.3.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "ChatML 与 HF chat templates",
+      "rel": "起点",
+      "problem": "各框架各自拼对话格式，训练与推理不一致。",
+      "change": "ChatML 用 <|im_start|>/<|im_end|> 分隔角色；HF 在 tokenizer_config 内置 Jinja chat_template。",
+      "effect": "模板随模型分发，apply_chat_template 成为标准入口。",
+      "refs": [
+       "huggingface/transformers chat templates (2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Harmony：多通道角色格式",
+      "rel": "扩展",
+      "problem": "思考、工具调用、最终回答混在一条输出里，易被提示注入拼接。",
+      "change": "用专用 special token 区分 system/developer/user/assistant/tool 与 analysis/final 通道。",
+      "effect": "结构化角色分隔，防注入、便于解析。",
+      "refs": [
+       "OpenAI Harmony format (gpt-oss 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Pre-Flight 五项检查",
+      "rel": "工程化",
+      "problem": "模板与 padding 错误要训练很久才暴露。",
+      "change": "模板一致性、标签拆词、扩词表初始化、padding side、数值探针 5 项 10 秒自动核验。",
+      "effect": "第三步真模型复现 padding 用反导致的胡言乱语，并在启动前拦截。",
+      "refs": [
+       "efficient-post-training/01"
+      ],
+      "link": "F.1.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 Stage3 ChatML 轨迹 SFT",
+      "rel": "案例",
+      "problem": "Agent 轨迹含多轮工具调用，模板差异直接影响训练分布。",
+      "change": "长上下文 mid-training 的 Stage3 用 ChatML 格式的轨迹数据。",
+      "effect": "模板在 mid-training 阶段就已固定，后续后训练与推理沿用。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "PT.6.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Chat Template 一致性检查：对比 apply_chat_template 后 add_special_tokens=True/False，防止重复 BOS（P0.1#4/#5）。"
+     },
+     {
+      "tag": "坑",
+      "text": "业务标签拆词体检：len(tokenizer.encode(tag, add_special_tokens=False)) == 1，否则强格式标签半路拼写漂移（efficient-post-training/01）。"
+     },
+     {
+      "tag": "坑",
+      "text": "Padding Side：训练用 right padding（或 packing），批量生成与 RL rollout 必须 left padding；用错时短样本接着 <pad> 胡言乱语（efficient-post-training/01 第三步真模型复现）。"
+     },
+     {
+      "tag": "机制",
+      "text": "训推 Chat Template 逐位 token ID 校验探针：把训练样本与推理服务实际拼出的 prompt 编码后逐位 diff（P0.1#5）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 Stage3 用 ChatML 格式的轨迹做 SFT，模板差异直接影响 agent 轨迹训练（见 PT.6.2）。"
+     },
+     {
+      "tag": "演进",
+      "text": "模板随模型发布：HF 在 tokenizer_config 里内置 Jinja chat_template，避免各框架各写一套（huggingface/transformers chat templates (2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "结构化角色分隔：ChatML / Harmony 等格式用专用 special token 分隔 system/user/assistant/tool 通道，防止提示注入拼接（OpenAI Harmony format (gpt-oss 2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "启动前 Pre-Flight 检查：模板一致性、标签拆词、扩词表初始化、padding side、数值探针 5 项 10 秒自动核验（efficient-post-training/01）"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "多框架（训练框架、vLLM/SGLang、API 网关）各自拼模板，跨栈自动一致性校验尚无标准工具"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 RL rollout 的批量生成必须 left padding？",
+      "a": "decoder-only 从序列末尾继续生成；right padding 时短样本末尾是 <pad>，新 token 接在 pad 之后，位置和注意力都错，模型开始胡说。"
+     },
+     {
+      "q": "一个业务标签 <RISK_HIGH> 被拆成 4 个 token，会带来什么后果？",
+      "a": "模型要逐 token 拼出标签，中途可能拼错或停在半截，解析失败；应注册为 special token 或换成单 token 标签。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.1.4",
+      "why": "特殊 token 多是扩词表加进来的，初始化与可训练性同属 Pre-Flight"
+     },
+     {
+      "id": "PO.2.1",
+      "why": "Chat Template 决定 SFT 的 loss mask 边界"
+     },
+     {
+      "id": "SYS.9.1",
+      "why": "训推一致从 token ID 层延伸到数值逐位对齐"
+     },
+     {
+      "id": "PT.6.2",
+      "why": "M4 长上下文阶段用 ChatML 轨迹数据"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/01",
+     "minimind/01"
+    ],
+    "papers": [],
+    "oss": [
+     "huggingface/transformers",
+     "vllm-project/vllm"
+    ],
+    "kw": [
+     "chat template",
+     "padding side left right",
+     "BOS EOS duplication",
+     "ChatML",
+     "special tokens",
+     "训推一致",
+     "token id alignment"
+    ],
+    "v1": [
+     "P0.1#4",
+     "P0.1#5"
+    ],
+    "essence": "特殊 token 与对话模板在训练和推理时必须逐 token ID 一致。",
+    "key_formula": null,
+    "story": "对话模型看到的是一串带 BOS/EOS、角色和工具标记的 token ID。训练时怎么拼，推理时就必须**逐个 ID 一模一样**——差一个不报错，只让模型悄悄变差，像答题卡换了格式没人通知。\n\n高频坑：模板已加 BOS、编码又加一次，**重复 BOS**；业务标签被拆成多个 token，半路拼错；**padding side 用反**，批量生成和 RL rollout 必须 left padding，否则短样本接着 <pad> 胡说。\n\n现在模板随模型发布（HF 内置 Jinja chat_template），ChatML、Harmony 用专用 token 分隔角色。最稳的是上线前跑**逐位 diff 探针**：训练样本和推理服务实际 prompt 都编码后逐 ID 比对。",
+    "remember": [
+     "**防重复 BOS**：模板已加 BOS 时，编码要 add_special_tokens=False",
+     "**标签拆词体检**：业务标签 encode 后长度必须等于 1，否则半路拼错",
+     "**训练 right、生成 left**：批量生成与 RL rollout 必须 left padding",
+     "**逐位 diff**：训练样本与推理服务实际 prompt 编码后逐 token ID 比对"
+    ]
+   },
+   {
+    "id": "F.1.6",
+    "name": "数字、代码与多语言切分细节",
+    "from": [
+     "F.1.6"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "数字、空白与代码缩进、低资源语言的切分方式直接影响算术、代码与多语言能力；靠预分词正则（数字分组、多空格 token）与词表语料配比来控制。",
+    "keypoints": [
+     "数字切分不一致让同一数值有多种 ID 序列，位值不对齐，多位数运算泛化变差。",
+     "三种数字策略：逐位（PaLM、Llama 1/2）、1–3 位一组（cl100k / Llama 3）、右到左 3 位分组（研究结论更优）。",
+     "代码：连续空格/制表符合并为专用 token，否则缩进吃掉大量序列长度。",
+     "多语言 fertility（每词 token 数）差异是词表训练语料配比的直接结果。",
+     "这些都在预分词正则和词表语料里决定，训完即锁死，后期只能扩词表补救。"
+    ],
+    "timeline": [
+     {
+      "year": "2021–2022",
+      "title": "代码多空格 token",
+      "rel": "起点",
+      "problem": "Python 缩进每个空格一个 token，序列浪费严重。",
+      "change": "GPT-NeoX / Codex 系分词器加入多空格 token。",
+      "effect": "代码序列显著缩短，代码模型标配。",
+      "refs": [
+       "GPT-NeoX-20B (Black 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "PaLM 单数字切分",
+      "rel": "改进",
+      "problem": "数字按频次合并，切法与位值无关。",
+      "change": "数字逐位切成单个 digit token。",
+      "effect": "位值对齐，多位数加法泛化提升；Llama 1/2 跟进。",
+      "refs": [
+       "PaLM (Chowdhery 2022)",
+       "Llama (2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "多语言 token 不公平",
+      "rel": "反思",
+      "problem": "低资源语言同句 token 数可达英文的数倍。",
+      "change": "系统测量 fertility，提出重采样词表语料。",
+      "effect": "多语言模型开始平衡词表语料，Llama 3 额外加 28K 非英文 token。",
+      "refs": [
+       "Language Model Tokenizers Introduce Unfairness Between Languages (Petrov 2023)"
+      ],
+      "link": "F.1.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "右到左数字分组",
+      "rel": "改进",
+      "problem": "1–3 位左到右分组与人类位值习惯不一致。",
+      "change": "按从右到左每 3 位分组切数字。",
+      "effect": "算术准确率高于左到右分组。",
+      "refs": [
+       "Tokenization counts: R2L number tokenization (Singh & Strouse 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Llama 2/3 等把数字按单个数字或最多 3 位切分，避免 '1234' 与 '12','34' 不一致切法伤害算术；GPT-4 系 tiktoken 正则把数字限制为 1–3 位一组。"
+     },
+     {
+      "tag": "坑",
+      "text": "代码分词需要把连续空格/缩进合并成 token，否则 Python 缩进浪费大量序列长度（GPT-NeoX/Codex 系分词器专门加入多空格 token）。"
+     },
+     {
+      "tag": "机制",
+      "text": "同一内容在不同语言下 token 数可差 2–15 倍，直接影响上下文容量与 API 计费。"
+     },
+     {
+      "tag": "演进",
+      "text": "单数字切分：数字逐位切分使位值对齐，提升多位数加法泛化（PaLM (2022)；Llama (2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "右到左数字分组：按从右到左 3 位分组切数字，算术准确率高于从左到右（Tokenization counts: R2L number tokenization (Singh & Strouse 2024)）"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "数字切分对推理 RL 阶段算术能力的影响是否会被大规模训练抹平，缺少对照实验。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 '1234' 有时一个 token、有时两个 token 会伤害算术？",
+      "a": "同一数值有多种 ID 序列，模型无法稳定学到“第几位”对应关系，进位规则要在多种切法下各学一遍。"
+     },
+     {
+      "q": "某语言同一句话 token 数是英文的 5 倍，对用户意味着什么？",
+      "a": "同样的上下文窗口只能装约 1/5 的内容，按 token 计费贵约 5 倍，生成也慢约 5 倍。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.1.1",
+      "why": "这些规则都写在预分词正则里"
+     },
+     {
+      "id": "F.1.3",
+      "why": "多语言压缩率差异是词表大小权衡的一部分"
+     },
+     {
+      "id": "D.5.3",
+      "why": "多语言语料构建决定词表语料配比"
+     },
+     {
+      "id": "D.5.1",
+      "why": "代码数据的分词效率影响代码训练成本"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/01"
+    ],
+    "papers": [
+     "PaLM (Chowdhery 2022)",
+     "GPT-NeoX-20B (Black 2022)",
+     "Tokenization counts: R2L number tokenization (Singh & Strouse 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "number tokenization",
+     "digit splitting",
+     "code whitespace tokens",
+     "multilingual token fertility",
+     "数字分词",
+     "多语言分词",
+     "right-to-left digit grouping"
+    ],
+    "v1": [],
+    "essence": "数字、空白缩进和小语种怎么切，直接决定算术、代码和多语言能力。",
+    "key_formula": null,
+    "story": "分词器对数字、代码和小语种的处理悄悄决定模型上限。数字若随语料切——'1234' 有时是一个 token，有时是 '12'+'34'——**位值就对不齐**。所以 PaLM、Llama 把数字**逐位切**，GPT-4 系 tiktoken 正则限定 1–3 位一组；2024 年发现**从右往左 3 位分组**更准，和千分位一样对齐个十百。\n\n代码的问题是空白：缩进若每个空格一个 token，序列被大量浪费，GPT-NeoX / Codex 系专门加了多空格 token。\n\n多语言的问题是公平：同一句话在不同语言下 **token 数可差 2–15 倍**，上下文少装几倍、API 贵几倍。解法是词表语料里给低资源语言重采样，或走字节级路线。",
+    "remember": [
+     "**数字逐位或 1–3 位一组**：避免 '1234' 切法不一致伤害算术",
+     "**右到左 3 位分组**：算术准确率高于左到右（Singh & Strouse 2024）",
+     "**多语言差 2–15 倍**：同句 token 数差距直接变成上下文与计费差距"
+    ]
+   }
+  ]
+ }
+]

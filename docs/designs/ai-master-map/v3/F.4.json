@@ -1,0 +1,591 @@
+[
+ {
+  "id": "F.4",
+  "name": "数值格式与缩放粒度",
+  "en": "Numeric Formats & Scaling Granularity",
+  "summary": "低比特数值格式本身：整数量化的 scale/zero-point 与粒度、FP8 两种编码的分工、FP4 微缩放（MXFP4 / NVFP4）；训练、QAT、PTQ、RL 各层只写本层用法，格式原理统一放这里。",
+  "lineage": "INT8 per-tensor (Jacob 2018) → per-channel / group INT4 (GPTQ 2022, AWQ 2023) → NF4 码本 (QLoRA 2023) → FP8 E4M3/E5M2 (Micikevicius 2022) → 1×128 块缩放 FP8 (DeepSeek-V3 2024) → OCP MX MXFP4 (2023) → Blackwell NVFP4 (2025) → 1D 块 FP4 不用 Hadamard (MiniMax-M4 2026)",
+  "tax": [
+   "quant"
+  ],
+  "points": [
+   {
+    "id": "F.4.1",
+    "name": "整数量化：对称/非对称、per-tensor/per-channel/group",
+    "from": [
+     "INF.1.1"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "把浮点值经 scale（和 zero-point）映射到 INT8/INT4 格点，粒度从整张量到每通道、每组（g=64/128）逐级变细，用 scale 存储与反量化开销换精度；NF4 等非均匀码本按分布放格点。",
+    "keypoints": [
+     "对称：q=round(x/s)，s=max|x|/(2^{b−1}−1)；非对称加 zero-point，适合 ReLU 后激活等非零中心分布。",
+     "粒度：per-tensor（1 个 scale）→ per-channel（每输出通道）→ group-wise（每 g 元素），g=128 时 scale 开销 16/128=0.125 bit。",
+     "离群值决定量程：s 由最大值定，离群值越大，正常值能用的格点越少。",
+     "W8A8 用整数 GEMM 提算力；W4A16 只省权重读取，计算前反量化回 FP16。",
+     "NF4：16 个格点放在标准正态分位数上，配合双重量化（scale 本身再量化）。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "整数推理量化",
+      "rel": "起点",
+      "problem": "移动端需要纯整数推理。",
+      "change": "仿射映射 q=round(x/s)+z，per-tensor scale，INT8 推理。",
+      "effect": "确立 scale/zero-point 量化框架。",
+      "refs": [
+       "Quantization and Training of NNs for Integer-Arithmetic-Only Inference (Jacob 2018)",
+       "Jacob et al. 整数推理 (2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018–2020",
+      "title": "per-channel",
+      "rel": "改进",
+      "problem": "单 scale 被离群通道拉爆。",
+      "change": "每输出通道一个 scale。",
+      "effect": "权重量化误差显著下降，INT8 权重成为标配。",
+      "refs": [
+       "Jacob et al. 整数推理 (2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022–2023",
+      "title": "group-wise INT4",
+      "rel": "改进",
+      "problem": "INT4 下每通道 scale 仍不够。",
+      "change": "每 64/128 个元素一组 scale。",
+      "effect": "GPTQ/AWQ 默认 g=128，约 4.125 bit/权重。",
+      "refs": [
+       "GPTQ (2022)",
+       "AWQ (2023)"
+      ],
+      "link": "INF.1.4",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "NF4 码本",
+      "rel": "扩展",
+      "problem": "均匀格点不匹配近正态的权重分布。",
+      "change": "按正态分位数放 16 个格点 + 双重量化。",
+      "effect": "QLoRA 4-bit 底座微调几乎无损。",
+      "refs": [
+       "QLoRA (Dettmers 2023)"
+      ],
+      "link": "PO.4.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "group-wise 等效比特",
+      "tex": "b_{\\text{eff}}=b+\\frac{b_s}{g}=4+\\frac{16}{128}=4.125",
+      "symbols": [
+       [
+        "b",
+        "格点比特"
+       ],
+       [
+        "b_s",
+        "scale 比特（FP16）"
+       ],
+       [
+        "g",
+        "组大小"
+       ]
+      ],
+      "explain": "组越小精度越高，但 scale 开销和反量化次数增加。g=64 时为 4.25 bit。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "对称量化 q=round(x/s), s=max|x|/(2^{b-1}-1)；非对称加 zero-point，适合 ReLU/激活等非零中心分布。"
+     },
+     {
+      "tag": "数字",
+      "text": "INT4 group-wise（g=128）是 GPTQ/AWQ 的默认配置：每 128 个权重存一个 FP16 scale，等效约 4.125 bit/权重。"
+     },
+     {
+      "tag": "数字",
+      "text": "整张量 scale 下只要出现一个比均值大 30× 的离群值，其余正常值就被压到 0 附近（EPT-15 SwiGLU down_proj 实测场景）。"
+     },
+     {
+      "tag": "数字",
+      "text": "W8A8 INT8 GEMM 在 A100 上峰值是 FP16 的 2×；W4A16 只省权重带宽，计算仍是 FP16，收益集中在访存受限的 decode。"
+     },
+     {
+      "tag": "演进",
+      "text": "per-tensor → per-channel：单 scale 被离群通道拉爆 → 每输出通道一个 scale，权重量化误差显著下降（Jacob et al. 整数推理 (2018)）"
+     },
+     {
+      "tag": "演进",
+      "text": "per-channel → group-wise：INT4 下每通道仍不够 → 每 64/128 元素一组 scale，代价是 scale 存储与反量化开销（GPTQ (2022)；AWQ (2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "非均匀码本 NF4：权重近似正态 → 按正态分位数放 16 个格点，配合双重量化 scale（QLoRA (Dettmers 2023)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT-15 SwiGLU down_proj",
+      "m4": [],
+      "sec": "",
+      "what": "down_proj 输入存在比均值大 30× 的离群值。",
+      "why": "SwiGLU 的乘性门控放大少数通道。",
+      "vs": "per-tensor 下正常值被压到 0 附近；group-wise 或旋转（INF.1.1）可缓解。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "INT4 g=128、scale 用 FP16，等效每权重多少 bit？",
+      "a": "4 + 16/128 = 4.125 bit。"
+     },
+     {
+      "q": "W4A16 为什么在 prefill 几乎不提速？",
+      "a": "计算仍是 FP16 GEMM，prefill 本身算力受限；W4A16 只减少权重读取字节，主要帮助访存受限的 decode。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.1.4",
+      "why": "GPTQ/AWQ 在 group-wise INT4 上做误差补偿"
+     },
+     {
+      "id": "INF.1.3",
+      "why": "离群值是量化的头号敌人"
+     },
+     {
+      "id": "INF.1.1",
+      "why": "旋转预处理把离群值摊平"
+     },
+     {
+      "id": "F.4.3",
+      "why": "FP4 微缩放是 group-wise 思想在浮点格式上的硬件化"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/15"
+    ],
+    "papers": [
+     "Quantization and Training of NNs for Integer-Arithmetic-Only Inference (Jacob 2018)",
+     "QLoRA (Dettmers 2023)"
+    ],
+    "oss": [
+     "bitsandbytes-foundation/bitsandbytes",
+     "pytorch/ao"
+    ],
+    "kw": [
+     "INT4 group-wise quantization",
+     "per-channel scale",
+     "zero-point asymmetric quantization",
+     "W4A16",
+     "W8A8",
+     "分组量化",
+     "NF4"
+    ],
+    "v1": [],
+    "essence": "用 scale 把浮点映射到整数格点；粒度越细越准，scale 开销越大。",
+    "key_formula": {
+     "tex": "q=\\mathrm{clip}\\!\\left(\\mathrm{round}\\!\\left(\\frac{x}{s}\\right)+z\\right),\\quad \\hat{x}=s\\,(q-z)",
+     "read": "除以刻度取整存下，用时乘回去"
+    },
+    "story": "量化就是把连续的浮点数**按一个 scale 映射到有限的整数格点**上，像一把只有 256 格（INT8）或 16 格（INT4）的尺子，量程由 scale 决定。\n\n难点在**离群值**：整张量一把尺时，一个比均值大 30 倍的值就让其余值挤在 0 附近。于是粒度一路变细：**per-tensor → per-channel → group-wise**（每 64/128 个元素一把尺）。INT4 g=128 是 GPTQ/AWQ 默认；NF4 则按正态分位数放格点。\n\n收益要分清：W8A8 用 INT8 GEMM，A100 峰值是 FP16 的 2 倍；**W4A16 只省权重带宽**，只在访存受限的 decode 提速。",
+    "remember": [
+     "**对称 s = max|x|/(2^{b−1}−1)**：非零中心分布加 zero-point",
+     "**INT4 g=128 ≈ 4.125 bit/权重**：GPTQ/AWQ 默认",
+     "**一个 30× 离群值**：整张量 scale 下其余值被压到 0 附近",
+     "**W4A16 只省带宽**：计算仍 FP16，收益集中在 decode"
+    ]
+   },
+   {
+    "id": "F.4.2",
+    "name": "FP8 E4M3 / E5M2 格式与分工",
+    "from": [
+     "INF.1.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "FP8 有两种编码：E4M3（精度高、最大 448）用于前向权重/激活，E5M2（范围大、最大 57344）用于反向梯度；scale 粒度从 per-tensor 演进到 1×128 / 128×128 块缩放后，梯度也可统一用 E4M3。",
+    "keypoints": [
+     "E4M3：最小正规数 2^−6，可表示约 2^−9～448；E5M2：约 2^−16～57,344。",
+     "[1,2) 区间间距：E4M3 0.125（最大相对舍入误差 6.25%），E5M2 0.25（12.5%）；RMS=1 随机矩阵实测 E4M3 元素相对误差约 2.6%，E5M2 约其 2 倍。",
+     "离群值代价：一个 8× 大的通道让所有 token 有效尾数少 3 位（per-tensor scale）。",
+     "scale 来源：delayed scaling 用历史 amax，易滞后溢出；current scaling 实时算 amax。",
+     "调用入口：PyTorch torch._scaled_mm；DeepGEMM 提供细粒度块缩放 FP8 GEMM。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "FP8 格式标准",
+      "rel": "起点",
+      "problem": "BF16 之后需要更低精度的训练/推理格式。",
+      "change": "定义 E4M3（前向）与 E5M2（梯度）两种 8 位浮点。",
+      "effect": "Hopper 起硬件原生支持，峰值为 BF16 的 2 倍。",
+      "refs": [
+       "FP8 Formats for Deep Learning (Micikevicius 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022–2023",
+      "title": "TransformerEngine 缩放策略",
+      "rel": "工程化",
+      "problem": "delayed scaling 用历史 amax 估 scale，分布突变时溢出。",
+      "change": "改为当前张量 amax 实时算 scale。",
+      "effect": "FP8 训练可用性提升。",
+      "refs": [
+       "NVIDIA TransformerEngine"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DeepSeek-V3 块缩放 FP8",
+      "rel": "改进",
+      "problem": "per-tensor FP8 在长 CoT 模型上掉点。",
+      "change": "激活 1×128、权重 128×128 块缩放；梯度也用 E4M3；提升累加精度。",
+      "effect": "几乎无损、吞吐近 2×，首个大规模 FP8 训练的开源报告。",
+      "refs": [
+       "DeepSeek-V3 (2024)",
+       "DeepSeek-V3 Technical Report (2024)"
+      ],
+      "link": "PT.4.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 注意力 FP8",
+      "rel": "案例",
+      "problem": "注意力 QAT 与 KV 存储需要低精度。",
+      "change": "qkv 与 KV cache 用 FP8。",
+      "effect": "1M 单请求 KV 17 GiB（F.2.4）。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "INF.2.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "浮点格式的相对间距",
+      "tex": "\\epsilon_{\\max}=2^{-(m+1)}:\\quad \\text{E4M3}\\ (m=3)\\Rightarrow 6.25\\%,\\quad \\text{E5M2}\\ (m=2)\\Rightarrow 12.5\\%",
+      "symbols": [
+       [
+        "m",
+        "尾数位数"
+       ]
+      ],
+      "explain": "[1,2) 内相邻码间距 2^−m，最坏舍入误差为间距一半。尾数少一位误差翻倍、指数多一位范围翻约 128 倍。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "E4M3 最小正规数 2^-6、可表示约 2^-9～448；E5M2 约 2^-16～57344；E4M3fn 没有 inf，未缩放超过 448 直接变 NaN。"
+     },
+     {
+      "tag": "M4",
+      "text": "E4M3 在 [1,2) 间距 0.125，最大相对舍入误差 6.25%；E5M2 间距 0.25，最大 12.5%；RMS=1 随机矩阵上 E4M3 元素相对误差约 2.6%，E5M2 约其 2 倍（minimax-m4/08 实测）。"
+     },
+     {
+      "tag": "数字",
+      "text": "L4/H100 规格上 FP8 tensor core 峰值是 BF16 的 2 倍；torch._scaled_mm 是 PyTorch 侧调用真 FP8 GEMM 的入口。"
+     },
+     {
+      "tag": "坑",
+      "text": "坑：用 per-tensor scale 处理有离群列的激活，一个 8× 大的通道使所有 token 有效尾数少 3 位。"
+     },
+     {
+      "tag": "演进",
+      "text": "Delayed scaling → current scaling：用历史 amax 估 scale 会滞后溢出 → 改为当前张量 amax 实时算 scale（NVIDIA TransformerEngine）"
+     },
+     {
+      "tag": "演进",
+      "text": "per-tensor → 1×128 块缩放：per-tensor FP8 在长 CoT 模型上掉点 → 激活 1×128、权重 128×128 块缩放，几乎无损且吞吐近 2×（DeepSeek-V3 (2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "E4M3 统一前后向：梯度也用 E4M3 + 细粒度缩放，避免 E5M2 精度损失（DeepSeek-V3 (2024)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-V3",
+      "m4": [],
+      "sec": "",
+      "what": "FP8 混合精度训练，1×128 / 128×128 块缩放，E4M3 统一前后向。",
+      "why": "细粒度 scale 隔离离群值，E4M3 的精度足够梯度使用。",
+      "vs": "相对 per-tensor + E5M2 梯度：长 CoT 模型不再掉点。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么传统做法前向用 E4M3、梯度用 E5M2？",
+      "a": "梯度动态范围大，需要 E5M2 的指数位；前向权重/激活范围较小，更需要 E4M3 的精度。"
+     },
+     {
+      "q": "per-tensor FP8 遇到一个 8× 离群通道会怎样？",
+      "a": "scale 被它拉大 8 倍，其余所有值有效尾数少 3 位（2^3=8），精度大幅损失。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.4.3",
+      "why": "FP8 训练的缩放粒度与累加精度"
+     },
+     {
+      "id": "INF.2.4",
+      "why": "M4 注意力 QAT 的 FP8 用法"
+     },
+     {
+      "id": "F.4.3",
+      "why": "FP4 的块 scale 本身用 E4M3"
+     },
+     {
+      "id": "SYS.1.2",
+      "why": "Tensor Core 各精度吞吐"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/08",
+     "efficient-post-training/15"
+    ],
+    "papers": [
+     "FP8 Formats for Deep Learning (Micikevicius 2022)",
+     "DeepSeek-V3 Technical Report (2024)"
+    ],
+    "oss": [
+     "NVIDIA/TransformerEngine",
+     "deepseek-ai/DeepGEMM"
+    ],
+    "kw": [
+     "FP8 E4M3",
+     "FP8 E5M2",
+     "FP8 GEMM",
+     "1x128 block-wise FP8",
+     "torch._scaled_mm",
+     "FP8 推理",
+     "current scaling"
+    ],
+    "v1": [],
+    "essence": "FP8 两种编码：E4M3 精度高给前向，E5M2 范围大给梯度。",
+    "key_formula": null,
+    "story": "FP8 要在**精度和范围**间二选一，所以有两种编码。**E4M3** 尾数多一位，最大 448，用于前向的权重和激活；**E5M2** 指数多一位，最大 57,344，用于范围更大的反向梯度。H100 上 FP8 的峰值算力是 BF16 的 2 倍。\n\n命门是 scale：**per-tensor scale 遇到离群列**，一个 8 倍大的通道就让所有 token 少 3 位有效尾数。演进方向越来越细：delayed scaling 改成实时 amax，DeepSeek-V3 2024 再改成**激活 1×128、权重 128×128 块缩放**，几乎无损、吞吐近 2 倍，梯度也统一用 E4M3。\n\nM4 的注意力 qkv 与 KV cache 也用 FP8。",
+    "remember": [
+     "**E4M3 最大 448、E5M2 最大 57,344**：前者给前向，后者给梯度",
+     "**E4M3fn 无 inf**：未缩放超 448 直接 NaN",
+     "**相对误差**：E4M3 最大 6.25%，E5M2 最大 12.5%",
+     "**块缩放**：DeepSeek-V3 激活 1×128、权重 128×128，近乎无损"
+    ]
+   },
+   {
+    "id": "F.4.3",
+    "name": "微缩放 FP4：MXFP4 与 NVFP4 块缩放",
+    "from": [
+     "INF.1.3"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "FP4 E2M1 只有 16 个码（非负 {0,0.5,1,1.5,2,3,4,6}），必须给每小块配 scale：MXFP4 每 32 元素一个 E8M0（2 的幂）scale，NVFP4 每 16 元素一个 E4M3 scale 外加 FP32 张量级二级 scale。",
+    "keypoints": [
+     "NVFP4 二级缩放：g 让块 scale 用满 E4M3 的 [2^−9, 448] 范围，块最大值几乎正好落在码 6。",
+     "MXFP4 的 E8M0 只能取 2 的幂，块最大值缩放后落在 [4,8)，超过 6 的部分饱和；上取整到 2^⌈log2 s⌉ 最多浪费近 50% 动态范围。",
+     "1D vs 2D 块：2D 16×16 是为反向转置后块一致，但混入不同输出通道，权重相对 MSE 高于 1D-16（minimax-m4/08 实测）。",
+     "M4 反向用 BF16 并取反量化后的前向操作数，转置一致性天然满足，于是选误差更小的 1D 块，不再需要旋转。",
+     "选型速查：B200 推 NVFP4，lm_head、embed_tokens、MoE router、首尾 2 层保留高精度。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "OCP MX 微缩放标准",
+      "rel": "起点",
+      "problem": "跨厂商需要统一的低比特块缩放格式。",
+      "change": "MXFP4/MXFP6/MXFP8：32 元素块 + E8M0 共享 scale。",
+      "effect": "硬件移位即可缩放，但 2 的幂 scale 浪费格点。",
+      "refs": [
+       "OCP Microscaling Formats Spec (2023)",
+       "Microscaling Data Formats for Deep Learning (Rouhani 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "NVFP4 二级缩放",
+      "rel": "改进",
+      "problem": "MXFP4 精度不足。",
+      "change": "块长 16 + E4M3 块 scale + FP32 张量 scale。",
+      "effect": "块最大值几乎正好落在码 6，4-bit 精度最好的硬件格式。",
+      "refs": [
+       "NVIDIA Blackwell NVFP4 (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "旋转 + FP4",
+      "rel": "扩展",
+      "problem": "FP4 对离群值更敏感。",
+      "change": "随机 Hadamard 变换摊平离群值后再量化。",
+      "effect": "FP4 训练/推理常配旋转。",
+      "refs": [
+       "QuaRot (2024)"
+      ],
+      "link": "INF.1.1",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：1D 块、去 Hadamard",
+      "rel": "案例",
+      "problem": "2D 块误差大，旋转有额外开销。",
+      "change": "routed expert 线性层用 block-scaled FP4、一维 block-wise，不用随机 Hadamard。",
+      "effect": "反向 BF16 + 反量化前向操作数保证转置一致。",
+      "refs": [
+       "MiniMax-M4 §2.4.2 (2026)"
+      ],
+      "link": "INF.2.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "NVFP4：s_b = g·E4M3(max|x_b|/(6g))，g = max|x|/(6·448)，让块 scale 用满 E4M3 的 [2^-9, 448] 范围。"
+     },
+     {
+      "tag": "数字",
+      "text": "MXFP4 的 E8M0 只能取 2 的幂，块最大值缩放后落在 [4,8)，超过 6 的部分饱和；算例：块最大 2.4 在 MXFP4 下被舍成 2.0（误差 17%），NVFP4 下得 2.4375。"
+     },
+     {
+      "tag": "数字",
+      "text": "EPT-15 结论：MXFP4 强制上取整到 2^⌈log2 s⌉ 最多浪费近 50% 动态范围；NVFP4 粒度细一倍 + 浮点 scale，是 2026 年 4-bit 精度最好的硬件格式。"
+     },
+     {
+      "tag": "M4",
+      "text": "1D vs 2D 块：2D 16×16 方块是为了反向转置后块一致，但混入不同输出通道，权重相对 MSE 比 1D-16 高（minimax-m4/08 实测）。"
+     },
+     {
+      "tag": "数字",
+      "text": "选型速查：B200 推 NVFP4 并让 lm_head、embed_tokens、MoE router、首尾 2 层保留高精度。"
+     },
+     {
+      "tag": "演进",
+      "text": "MXFP4 (OCP MX 2023)：跨厂商标准、硬件移位即可缩放 → 但 2 的幂 scale 浪费格点（OCP Microscaling Formats Spec (2023)；Microscaling Data Formats for Deep Learning (Rouhani 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "NVFP4 二级缩放：块长 16 + E4M3 scale + FP32 张量 scale，块最大值几乎正好落在码 6（NVIDIA Blackwell NVFP4 (2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "1D 块 + 去 Hadamard (M4)：反向用 BF16 且取反量化前向操作数，转置一致性天然满足 → 选误差更小的 1D 块，不再需要旋转（MiniMax-M4 §2.4.2 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "QAT-02"
+      ],
+      "sec": "2.4.2",
+      "what": "routed expert 线性层用 block-scaled FP4，一维 block-wise 量化，不用随机 Hadamard 变换。",
+      "why": "routed expert 占总参 98.8%，FP4 决定部署显存；1D 块误差小于 2D。",
+      "vs": "常见 FP4 方案配 Hadamard 旋转或 2D 块；块长、scale 格式原文未公布，课中按 16 + E4M3 假设。"
+     }
+    ],
+    "open": [
+     "块长、scale 格式在 M4 原文未公布（课中按块长 16 + E4M3 假设）"
+    ],
+    "quiz": [
+     {
+      "q": "块最大值 2.4，MXFP4 和 NVFP4 分别还原成多少？",
+      "a": "MXFP4 因 scale 只能是 2 的幂被舍成 2.0（误差 17%）；NVFP4 得 2.4375。"
+     },
+     {
+      "q": "为什么很多 FP4 训练用 2D 方块，而 M4 选 1D？",
+      "a": "2D 块保证反向转置后块划分一致；M4 反向用 BF16 并取反量化后的前向操作数，不需要转置一致，于是选误差更小的 1D 块。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.2.2",
+      "why": "M4 线性层精度分区"
+     },
+     {
+      "id": "INF.2.3",
+      "why": "FP4 线性 kernel 的实现"
+     },
+     {
+      "id": "PT.4.4",
+      "why": "FP4 训练"
+     },
+     {
+      "id": "F.4.2",
+      "why": "NVFP4 的块 scale 用 E4M3"
+     }
+    ],
+    "m4": [
+     "QAT-02"
+    ],
+    "courses": [
+     "minimax-m4/08",
+     "efficient-post-training/15"
+    ],
+    "papers": [
+     "Microscaling Data Formats for Deep Learning (Rouhani 2023)",
+     "OCP Microscaling Formats Spec (2023)",
+     "QuaRot (2024)"
+    ],
+    "oss": [
+     "NVIDIA/TensorRT-Model-Optimizer",
+     "NVIDIA/TransformerEngine"
+    ],
+    "kw": [
+     "MXFP4",
+     "NVFP4",
+     "E2M1",
+     "E8M0 scale",
+     "microscaling",
+     "block-scaled FP4",
+     "微缩放"
+    ],
+    "v1": [],
+    "essence": "FP4 仅 16 个码，须每小块配 scale；NVFP4 比 MXFP4 准。",
+    "key_formula": {
+     "tex": "s_b=g\\cdot\\mathrm{E4M3}\\!\\left(\\frac{\\max|x_b|}{6g}\\right),\\quad g=\\frac{\\max|x|}{6\\cdot 448}",
+     "read": "块 scale 让块最大值正好落在码 6"
+    },
+    "story": "FP4（E2M1）只有 16 个码，非负值仅 {0, 0.5, 1, 1.5, 2, 3, 4, 6}，**必须每一小块配一个 scale**，叫微缩放。**MXFP4**（OCP 2023）每 32 元素一个 2 的幂 scale；**NVFP4**（Blackwell 2025）每 16 元素一个 E4M3 scale，再加 FP32 二级 scale。\n\n2 的幂 scale 很粗：**MXFP4 最多浪费近一半动态范围**，NVFP4 是目前精度最好的 4-bit 硬件格式。\n\nM4 的 routed expert 用 **block-scaled FP4、一维块**，不用 Hadamard 旋转——反向用 BF16，转置一致性天然满足。",
+    "remember": [
+     "**E2M1 非负码**：{0, 0.5, 1, 1.5, 2, 3, 4, 6}",
+     "**MXFP4**：32 元素一个 2 的幂 scale；**NVFP4**：16 元素 E4M3 + FP32 二级",
+     "**块最大 2.4**：MXFP4 舍成 2.0（−17%），NVFP4 得 2.4375",
+     "**M4 用 1D 块、不用 Hadamard**；部署时 lm_head、router、首尾层留高精度"
+    ]
+   }
+  ]
+ }
+]

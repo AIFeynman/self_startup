@@ -1,0 +1,1739 @@
+[
+ {
+  "id": "SYS.4",
+  "name": "集合通信与分布式并行",
+  "en": "Collective Communication & Distributed Parallelism",
+  "summary": "从 NCCL 集合通信与 NVLink/IB 拓扑出发，覆盖数据并行与 ZeRO/FSDP、张量与序列并行、流水线调度、上下文并行、专家并行、超节点上的计算通信融合及主流训练框架。",
+  "lineage": "Parameter Server (2014) → Ring AllReduce/Horovod (2017) → GPipe / Megatron TP (2019) → ZeRO (2020) → PipeDream 1F1B (2019/2021) → Megatron SP (2022) → Ring Attention/Ulysses (2023) → FSDP2/TorchTitan / Zero-Bubble PP (2024) → DualPipe + DeepEP (2024/2025) → combined-1F1B + UltraEP + kernel 内 TP (M4 2026)",
+  "tax": [
+   "accel",
+   "moe",
+   "long_ctx"
+  ],
+  "points": [
+   {
+    "id": "SYS.4.1",
+    "name": "集合通信原语与 NCCL：AllReduce / AllGather / ReduceScatter / All-to-All",
+    "from": [
+     "SYS.4.1"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "分布式训练的通信由四个集合原语拼成，每种并行用其中一两种。",
+    "story": "几千张卡协作，说到底只用四种“群发动作”：**AllReduce** 把各卡的梯度加起来再发回每张卡（数据并行）；它等于 **ReduceScatter + AllGather** 两步，ZeRO/FSDP 正是拆开来用——AllGather 临时凑齐参数，ReduceScatter 只把属于自己的那份梯度留下；**All-to-All** 让每张卡给每张卡发不同数据，专家并行用它分发 token。\n\nRing AllReduce（2017）让每卡通信量约 2(p−1)/p·M，**几乎与卡数无关**，这是数据并行能扩到上千卡的原因；Tree 算法降低小消息延迟，SHARP 让交换机内做归约。All-to-All 则怕热点专家造成收发不均。\n\nM4 列出的主要中断来源里，**NCCL 与 EP 通信超时**占一席。",
+    "remember": [
+     "**AllReduce = ReduceScatter + AllGather**：ZeRO 拆开用",
+     "**Ring 每卡流量** 2(p−1)/p·M，与卡数近似无关",
+     "**All-to-All 怕热点**：专家负载不均直接变成收发不均",
+     "**通信超时**是大规模训练主要中断来源之一"
+    ],
+    "key_formula": {
+     "tex": "V_{\\text{ring}}=2\\,\\frac{p-1}{p}\\,M",
+     "read": "环形归约每卡只传约两倍数据量"
+    },
+    "core": "分布式训练通信由少数集合原语组成：DP 梯度用 AllReduce（= ReduceScatter + AllGather），ZeRO/FSDP 用 AllGather 取参数、ReduceScatter 分梯度，EP 用 All-to-All 分发 token；NCCL 按拓扑选择 ring/tree 算法。",
+    "keypoints": [
+     "Ring：带宽最优；Tree：延迟友好；SHARP：交换机内归约减流量。",
+     "ZeRO-3 = 前向/反向各一次 AllGather + 一次 ReduceScatter。",
+     "All-to-All 流量随 EP 规模与路由分布变化。",
+     "M4 训练侧 dK/dKV 归约、梯度 reduce、参数 all-gather 都要与计算重叠。"
+    ],
+    "timeline": [
+     {
+      "year": "2016",
+      "title": "SHARP 交换机内归约",
+      "rel": "扩展",
+      "problem": "归约流量占满网络。",
+      "change": "IB 交换机内做聚合。",
+      "effect": "减少网络流量与延迟。",
+      "refs": [
+       "SHARP (Graham 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "Ring AllReduce",
+      "rel": "起点",
+      "problem": "Parameter Server 中心节点带宽瓶颈。",
+      "change": "环形归约，每卡只和邻居通信。",
+      "effect": "带宽最优，DP 扩展到上千卡。",
+      "refs": [
+       "Bringing HPC Techniques to Deep Learning (Baidu 2017)",
+       "Horovod (Sergeev 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "NCCL 拓扑感知",
+      "rel": "工程化",
+      "problem": "不同拓扑下最优算法不同。",
+      "change": "NCCL 按 NVSwitch/IB 拓扑选 ring/tree 与通道。",
+      "effect": "成为 GPU 集合通信事实标准。",
+      "refs": [
+       "NVIDIA NCCL"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "拓扑感知集合通信",
+      "rel": "案例",
+      "problem": "稀疏 CP 通信难以完全重叠。",
+      "change": "M4 MagiSparse 用拓扑感知集合通信。",
+      "effect": "CP 通信完全重叠。",
+      "refs": [
+       "MiniMax-M4 §3.2.3 (2026)"
+      ],
+      "link": "SYS.5.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Ring AllReduce 每卡通信量 2(p−1)/p·M，与卡数近似无关；Tree AllReduce 降低小消息延迟。"
+     },
+     {
+      "tag": "机制",
+      "text": "All-to-All 通信量随 EP 规模与 token 路由分布变化，热点专家会造成收发不均。"
+     },
+     {
+      "tag": "数字",
+      "text": "NCCL 超时与 EP 通信超时是 M4 列出的主要中断来源之一（STAB 系列，见 SYS.7.1）。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4 训练侧 dK/dKV 归约、梯度 reduce、参数 all-gather 都要与计算重叠（INFRA-01/11）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 训练",
+      "m4": [
+       "INFRA-01",
+       "INFRA-11"
+      ],
+      "sec": "3.2",
+      "what": "dK/dKV 归约、梯度 reduce、参数 all-gather 都与计算重叠。",
+      "why": "通信一旦暴露在关键路径上，MFU 立刻下降。",
+      "vs": "朴素实现串行通信。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "8 卡 Ring AllReduce 100 MB 梯度，每卡发送多少？",
+      "a": "2×7/8×100≈175 MB。"
+     },
+     {
+      "q": "为什么 ZeRO 要把 AllReduce 拆成两步？",
+      "a": "拆开后每卡只需持有自己那份梯度和参数分片，中间状态不必全量常驻。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.3",
+      "why": "ZeRO/FSDP 的通信模式"
+     },
+     {
+      "id": "SYS.4.7",
+      "why": "All-to-All 与专家并行"
+     },
+     {
+      "id": "SYS.4.2",
+      "why": "拓扑决定算法选择"
+     },
+     {
+      "id": "SYS.7.1",
+      "why": "通信超时是主要故障"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Horovod (Sergeev 2018)"
+    ],
+    "oss": [
+     "NVIDIA/nccl"
+    ],
+    "kw": [
+     "NCCL",
+     "AllReduce",
+     "AllGather ReduceScatter",
+     "All-to-All",
+     "collective communication",
+     "Ring AllReduce",
+     "集合通信"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SYS.4.2",
+    "name": "互联拓扑：NVLink/NVSwitch、InfiniBand/RoCE、超节点与 rail 优化",
+    "from": [
+     "SYS.4.2"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "节点内 NVLink 比节点间网络快一个量级，决定哪种并行放在哪。",
+    "story": "一台机器里 8 张卡用 **NVLink/NVSwitch** 相连（H100 约 900 GB/s），机器之间走 **IB/RoCE**（每卡约 50 GB/s）——**差一个数量级**，像同一办公室喊一声和跨城寄快递。于是经典布局是：通信最频繁的张量并行放节点内，专家、流水线、数据并行跨节点。\n\n拓扑细节决定很多设计：**rail 优化**让同编号 GPU 接同一叶交换机，跨节点只过一跳；H800 的 NVLink 被限到 400 GB/s，DeepSeek-V3 因此限制每 token 最多去 4 个节点；**NVL72** 把 72 卡做成一个 NVLink 域，EP 可以整个放进去。\n\nM4 也处处受拓扑约束：不做激活 offload，热专家只在节点内复制。",
+    "remember": [
+     "**带宽差一个量级**：NVLink ~900 GB/s vs IB ~50 GB/s/卡",
+     "**经典布局**：TP 节点内，EP/PP/DP 跨节点",
+     "**H800 限速**：NVLink 400 GB/s，催生节点受限路由",
+     "**NVL72**：72 卡一个 NVLink 域，EP 可不出域"
+    ],
+    "key_formula": null,
+    "core": "节点内用 NVLink/NVSwitch（H100 900 GB/s），节点间用 IB/RoCE（每卡 400 Gb/s 量级），带宽差一个数量级，决定 TP 放节点内、EP/PP/DP 跨节点的经典布局；超节点（NVL72）扩大高速域。",
+    "keypoints": [
+     "rail-optimized：同编号 GPU 接同一叶交换机。",
+     "节点受限路由：限制 MoE token 跨节点数，降 IB 压力。",
+     "host–device 传输与 RDMA 争抢互联与内存带宽。",
+     "跨节点带宽限制让热专家复制只能节点内做。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "NVSwitch 全互联",
+      "rel": "起点",
+      "problem": "NVLink 点对点拓扑不对称。",
+      "change": "8/16 卡经 NVSwitch 全互联。",
+      "effect": "节点内任意两卡等带宽，TP 放节点内成为惯例。",
+      "refs": [
+       "NVIDIA DGX-2 (2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "万卡集群网络工程",
+      "rel": "工程化",
+      "problem": "万卡训练网络拥塞与故障频发。",
+      "change": "MegaScale 等系统化优化拓扑、拥塞控制与诊断。",
+      "effect": "万卡 MFU 稳定在较高水平。",
+      "refs": [
+       "MegaScale (Jiang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "节点受限路由",
+      "rel": "改进",
+      "problem": "H800 带宽受限，MoE All-to-All 压垮 IB。",
+      "change": "每 token 最多路由到 4 个节点，DeepEP 先 IB 后 NVLink。",
+      "effect": "跨节点流量受控。",
+      "refs": [
+       "DeepSeek-V3 Technical Report (2024)"
+      ],
+      "link": "SYS.4.7",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "NVL72 超节点",
+      "rel": "扩展",
+      "problem": "EP 跨节点通信慢。",
+      "change": "72 卡全 NVLink 域。",
+      "effect": "EP 可在单 NVLink 域完成。",
+      "refs": [
+       "NVIDIA GB200 NVL72 (2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "H800 节点内 NVLink 限制为 400 GB/s，DeepSeek-V3 因此限制每 token 最多路由到 4 个节点，并让 DeepEP 先 IB 后 NVLink 转发。"
+     },
+     {
+      "tag": "机制",
+      "text": "rail-optimized 拓扑：同编号 GPU 接同一叶交换机，使跨节点同 rank 通信只过一跳。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-03】host–device 传输会与 RDMA 的 MoE dispatch/combine 抢互联与内存带宽，因此 M4 不做激活 offload（见 SYS.6.1）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FORGE-14】训练侧受跨节点带宽限制，热专家复制只能在节点内高速互联上做（见 SYS.9.4）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 训练",
+      "m4": [
+       "INFRA-03",
+       "FORGE-14"
+      ],
+      "sec": "3.2",
+      "what": "不做激活 offload；RL 中热专家只在节点内复制。",
+      "why": "host–device 传输会抢 RDMA 带宽；跨节点带宽不够实时复制。",
+      "vs": "dense 模型可放心 offload。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 TP 通常不跨节点？",
+      "a": "TP 每层前反向各 2 次 AllReduce，在关键路径上；跨节点带宽低一个量级会让通信无法被掩盖。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.4",
+      "why": "TP 放节点内"
+     },
+     {
+      "id": "SYS.4.7",
+      "why": "DeepEP 的非对称转发"
+     },
+     {
+      "id": "SYS.6.1",
+      "why": "不 offload 的拓扑原因"
+     },
+     {
+      "id": "SYS.9.4",
+      "why": "节点内专家复制"
+     }
+    ],
+    "m4": [
+     "INFRA-03"
+    ],
+    "courses": [],
+    "papers": [
+     "DeepSeek-V3 Technical Report (2024)",
+     "MegaScale (Jiang 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "NVLink NVSwitch",
+     "InfiniBand RoCE",
+     "rail-optimized topology",
+     "network topology",
+     "supernode NVL72",
+     "互联拓扑"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SYS.4.3",
+    "name": "数据并行、ZeRO-1/2/3 与 FSDP/FSDP2",
+    "from": [
+     "SYS.4.3"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "每卡算不同数据；ZeRO 把优化器、梯度、参数切开，消除每卡冗余副本。",
+    "story": "数据并行最简单：每卡一份完整模型，各吃一份数据，梯度求平均。问题是**每卡都存全套**：混合精度 Adam 每参数约 **16 字节**，7B 模型就 112 GB，一张卡放不下。\n\n**ZeRO**（2020）分三档去冗余：ZeRO-1 切优化器状态，ZeRO-2 再切梯度，ZeRO-3 连参数也切，每卡降到 16/N_d；代价是用时临时凑齐参数，通信量为普通数据并行的 **1.5×**。**FSDP** 是 PyTorch 的 ZeRO-3，FSDP2 按参数分片，便于和 TP、Float8 组合；HSDP 节点内分片、节点间复制，省跨节点流量。\n\n坑：FSDP checkpoint 合并时可能**静默吐出全零层**，落盘前要体检。",
+    "remember": [
+     "**16 字节/参数**：BF16 参数 2 + 梯度 2 + FP32 主权重 4 + 动量 8",
+     "**ZeRO-3 每卡**：16/N_d 字节/参数，通信 1.5× DP",
+     "**HSDP**：节点内分片、节点间复制，省跨节点流量",
+     "**合并 checkpoint 要体检**：可能静默产生全零层"
+    ],
+    "key_formula": {
+     "tex": "M_{\\text{ZeRO-3}}=\\frac{16\\,\\Psi}{N_d}",
+     "read": "模型状态按卡数均摊"
+    },
+    "core": "数据并行复制模型分数据；ZeRO 按阶段切分优化器状态（1）、梯度（2）、参数（3），FSDP 是 PyTorch 的 ZeRO-3 实现，FSDP2 改为按参数 DTensor 分片；ZeRO-3 通信量为 DP 的 1.5×。",
+    "keypoints": [
+     "每参数 16 B：BF16 参数 2 + 梯度 2 + FP32 主权重 4 + Adam m、v 8。",
+     "ZeRO-1/2 通信量同 DP；ZeRO-3 多一次前向 AllGather，为 1.5×。",
+     "FSDP2 per-parameter sharding 基于 DTensor。",
+     "M4 让 ViT 计算填进 LLM 参数 all-gather / 梯度 reduce 的通信空档。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "ZeRO",
+      "rel": "起点",
+      "problem": "DP 每卡冗余存全部模型状态。",
+      "change": "切分优化器/梯度/参数三档。",
+      "effect": "每卡显存降为 16/N_d，可训千亿模型。",
+      "refs": [
+       "ZeRO (Rajbhandari 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "ZeRO++ / HSDP",
+      "rel": "改进",
+      "problem": "跨节点 AllGather 慢。",
+      "change": "节点内分片、节点间复制；量化通信。",
+      "effect": "跨节点流量显著下降。",
+      "refs": [
+       "ZeRO++ (Wang 2023)",
+       "PyTorch FSDP (Zhao 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FSDP2 per-parameter sharding",
+      "rel": "改进",
+      "problem": "FSDP1 扁平化参数难与 TP、Float8 组合。",
+      "change": "基于 DTensor 按参数分片。",
+      "effect": "TorchTitan 可组合 4D 并行。",
+      "refs": [
+       "TorchTitan (Liang 2024)"
+      ],
+      "link": "SYS.4.10",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "ZeRO 各阶段每卡显存",
+      "tex": "M_1=4\\Psi+\\frac{12\\Psi}{N_d},\\quad M_2=2\\Psi+\\frac{14\\Psi}{N_d},\\quad M_3=\\frac{16\\Psi}{N_d}",
+      "symbols": [
+       [
+        "Ψ",
+        "参数量"
+       ],
+       [
+        "N_d",
+        "数据并行度"
+       ],
+       [
+        "12Ψ",
+        "FP32 主权重 + 两个动量"
+       ]
+      ],
+      "explain": "ZeRO-1 只切 12Ψ 的优化器状态；ZeRO-2 再切 2Ψ 梯度；ZeRO-3 再切 2Ψ 参数。7B、64 卡时 ZeRO-3 每卡模型状态约 1.75 GB（推算）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "混合精度 Adam 每参数约 16 字节（BF16 参数 2 + 梯度 2 + FP32 主权重 4 + 两个动量 8）；ZeRO-3 在 N_d 卡上每卡降为 16/N_d。"
+     },
+     {
+      "tag": "数字",
+      "text": "ZeRO-3 通信量为 DP 的 1.5×（多一次前向 AllGather）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-01】M4 让 ViT 计算与 LLM 参数 all-gather / 梯度 reduce 重叠，即利用 FSDP 式通信空档。"
+     },
+     {
+      "tag": "实验",
+      "text": "efficient-post-training/13：训完合并 FSDP checkpoint 时可能静默吐出全零层，需落盘前体检（见 SYS.7.7）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 多模态训练",
+      "m4": [
+       "INFRA-01"
+      ],
+      "sec": "3.2",
+      "what": "ViT 计算与 LLM 参数 all-gather / 梯度 reduce 重叠。",
+      "why": "利用 FSDP 式通信空档。",
+      "vs": "把 ViT 放在流水线首级会加大气泡。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "7B 模型用 Adam 混合精度，单卡 DP 需要多少模型状态显存？",
+      "a": "7e9×16≈112 GB，不含激活。"
+     },
+     {
+      "q": "ZeRO-2 相比 ZeRO-1 为什么不增加通信？",
+      "a": "DP 本来就要 ReduceScatter+AllGather；ZeRO-2 只是 ReduceScatter 后不再 AllGather 梯度，只 AllGather 更新后的参数。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.3",
+      "why": "训练显存账本"
+     },
+     {
+      "id": "SYS.4.1",
+      "why": "AllGather/ReduceScatter"
+     },
+     {
+      "id": "SYS.7.7",
+      "why": "合并 checkpoint 的静默损坏"
+     },
+     {
+      "id": "SYS.5.1",
+      "why": "ViT 填通信空档"
+     }
+    ],
+    "m4": [
+     "INFRA-01"
+    ],
+    "courses": [],
+    "papers": [
+     "ZeRO (Rajbhandari 2020)",
+     "PyTorch FSDP (Zhao 2023)"
+    ],
+    "oss": [
+     "microsoft/DeepSpeed",
+     "pytorch/torchtitan"
+    ],
+    "kw": [
+     "ZeRO-3",
+     "FSDP2",
+     "data parallel",
+     "optimizer state sharding",
+     "HSDP",
+     "数据并行"
+    ],
+    "v1": [
+     "P5.2#1"
+    ]
+   },
+   {
+    "id": "SYS.4.4",
+    "name": "张量并行与序列并行（Megatron TP/SP）",
+    "from": [
+     "SYS.4.4"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "把每层的矩阵切到多卡并行算；序列并行再把剩余激活沿序列切开。",
+    "story": "模型一层大到一张卡算得太慢，就把矩阵本身切开：**张量并行 TP**（Megatron 2019）把 MLP 第一个矩阵按列切、第二个按行切，注意力按头切，每卡算一部分，每层前反向各 **2 次 AllReduce** 拼回结果。通信在每层关键路径上，所以 TP 通常只在节点内、**≤8 卡**。\n\nTP 没切的 LayerNorm、Dropout 区域激活仍是全量。**序列并行 SP**（2022）把这些区域沿序列切开，AllReduce 拆成 ReduceScatter + AllGather，通信量不变，激活显存再降 TP 倍，常配选择性重算。再往后是 **异步 TP**：把通信拆块与 GEMM 流水重叠。\n\n训推逐位对齐时要注意：TP AllReduce 的归约顺序影响数值，需**固定归约树**。",
+    "remember": [
+     "**列切再行切**：MLP 中间不通信，每层前反向各 2 次 AllReduce",
+     "**TP ≤ 8 卡**：通信在关键路径，只放节点内",
+     "**SP 不加通信**：AllReduce 拆两半，激活再降 TP 倍",
+     "**逐位对齐**：TP 归约顺序要固定"
+    ],
+    "key_formula": null,
+    "core": "TP 把 MLP 按列/行切分、注意力按 head 切分，每层前反向各 2 次 AllReduce；SP 把 LayerNorm/Dropout 区域沿序列切分，AllReduce 拆成 ReduceScatter + AllGather，激活显存再降 TP 倍；异步 TP 把通信与 GEMM 分块重叠。",
+    "keypoints": [
+     "列并行 + 行并行组合让 MLP 中间无需通信。",
+     "SP 与 TP 共用通信组，通信总量不变。",
+     "Async TP：AllGather/ReduceScatter 拆块与 GEMM 流水。",
+     "归约顺序影响浮点结果，逐位对齐要固定归约树。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "Megatron TP",
+      "rel": "起点",
+      "problem": "单层太大、单卡算不动。",
+      "change": "列并行 + 行并行，每层两次 AllReduce。",
+      "effect": "训练 8.3B 模型，成为 TP 标准。",
+      "refs": [
+       "Megatron-LM (Shoeybi 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Sequence Parallel + 选择性重算",
+      "rel": "改进",
+      "problem": "TP 外区域激活不切分。",
+      "change": "非 TP 区域按序列切分 + 只重算注意力核心。",
+      "effect": "激活大幅下降，几乎无额外开销。",
+      "refs": [
+       "Reducing Activation Recomputation in Large Transformer Models (Korthikanti 2022)"
+      ],
+      "link": "SYS.6.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Async TP / 通信 GEMM 融合",
+      "rel": "改进",
+      "problem": "TP 通信串行暴露。",
+      "change": "AllGather 与 GEMM 分块重叠。",
+      "effect": "通信被计算掩盖。",
+      "refs": [
+       "TorchTitan Async TP (2024)",
+       "Flux (Chang 2024)"
+      ],
+      "link": "SYS.4.9",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MLP 的列/行切分",
+      "tex": "Y=\\mathrm{GeLU}(X[A_1,\\dots,A_t])\\,\\begin{bmatrix}B_1\\\\ \\vdots\\\\ B_t\\end{bmatrix}=\\sum_{i=1}^{t}\\mathrm{GeLU}(XA_i)B_i",
+      "symbols": [
+       [
+        "A_i",
+        "第一层权重按列切的第 i 块"
+       ],
+       [
+        "B_i",
+        "第二层权重按行切的第 i 块"
+       ],
+       [
+        "t",
+        "TP 度"
+       ]
+      ],
+      "explain": "列切让非线性可以各卡独立算；行切让输出变成各卡部分和，最后一次 AllReduce 求和。前向 1 次、反向 1 次，加上注意力块共 2+2 次。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "TP 通信在每层关键路径上，通常只在节点内（≤8 卡）使用。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-01】TP all-reduce 的归约顺序影响数值，训推逐位对齐要求固定归约树（见 SYS.9.1）。"
+     },
+     {
+      "tag": "机制",
+      "text": "异步 TP：把 AllGather/ReduceScatter 拆块与 GEMM 流水重叠。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Megatron-LM",
+      "m4": [],
+      "sec": "",
+      "what": "TP+SP+选择性重算是千亿 dense 训练标配。",
+      "why": "激活与通信都随 TP 度线性分摊。",
+      "vs": "纯 ZeRO-3 在超大单层上通信更重。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 MLP 用“先列切再行切”而不是两次都列切？",
+      "a": "先列切让 GeLU 可本地算，再行切让结果为部分和，中间无需通信；两次列切则中间要 AllGather。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.2",
+      "why": "TP 只放节点内的拓扑原因"
+     },
+     {
+      "id": "SYS.6.1",
+      "why": "选择性重算"
+     },
+     {
+      "id": "SYS.4.9",
+      "why": "超节点上的 TP 计算通信融合"
+     },
+     {
+      "id": "SYS.9.1",
+      "why": "固定归约树"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Megatron-LM (Shoeybi 2019)",
+     "Reducing Activation Recomputation in Large Transformer Models (Korthikanti 2022)"
+    ],
+    "oss": [
+     "NVIDIA/Megatron-LM"
+    ],
+    "kw": [
+     "tensor parallelism",
+     "sequence parallelism",
+     "Megatron TP",
+     "column row parallel",
+     "async TP",
+     "张量并行"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SYS.4.5",
+    "name": "流水线并行调度：GPipe、1F1B、interleaved、zero-bubble、DualPipe、combined-1F1B",
+    "from": [
+     "SYS.4.5"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "按层切段、用多个 micro-batch 填满流水；调度决定气泡与通信掩盖。",
+    "story": "模型按层切成 p 段放到 p 组卡上，像装配线。只送一个 batch 时多数工位闲着，所以切成 m 个 **micro-batch** 依次送入，空闲比例（**气泡**）为 (p−1)/(m+p−1)。\n\n演进：GPipe（2019）先全前向再全反向，激活存 m 份；1F1B 前反向交替，只存 p 份；interleaved 每卡放多段虚拟 stage，气泡再降；Zero-Bubble（2024）把反向拆成输入梯度和权重梯度，用后者填气泡；DeepSeek-V3 的 DualPipe 双向流水并重叠 EP 通信。\n\nM4 用交错 **combined-1F1B**（PP=4、VPP=2、8 个 micro-batch）：**一个 micro-batch 的前向与另一个的反向重叠**，用计算掩盖 EP All-to-All。",
+    "remember": [
+     "**气泡比** (p−1)/(m+p−1)：课程实测 27.3%，interleaved 16.0%",
+     "**1F1B 省激活**：驻留从 m 个 micro-batch 降到 p 个",
+     "**M4 配置**：PP=4、VPP=2、8 个 micro-batch + EP + CP",
+     "**双流 DAG**：一层 3.128 ms，串行 5.311 ms"
+    ],
+    "key_formula": {
+     "tex": "\\text{bubble}=\\frac{p-1}{m+p-1}",
+     "read": "段越多、micro-batch 越少，空转越多"
+    },
+    "core": "PP 按层切 stage，用 micro-batch 填充流水；调度决定气泡比例、激活驻留与通信能否被另一个 micro-batch 的计算掩盖。演进：GPipe → 1F1B → interleaved → Zero-Bubble → DualPipe → combined-1F1B。",
+    "keypoints": [
+     "GPipe/1F1B 气泡比相同，1F1B 激活驻留更少。",
+     "interleaved：每卡 v 个虚拟 stage，气泡降 v 倍，通信增多。",
+     "Zero-Bubble：拆 B（输入梯度）与 W（权重梯度），用 W 填气泡。",
+     "combined-1F1B：跨 micro-batch 的 F&B 重叠，掩盖 EP 通信。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "GPipe",
+      "rel": "起点",
+      "problem": "单卡放不下大模型。",
+      "change": "同步 micro-batch 流水 + 重计算。",
+      "effect": "可训超大模型，但激活驻留 m 份。",
+      "refs": [
+       "GPipe (Huang 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "1F1B / PipeDream-Flush",
+      "rel": "改进",
+      "problem": "GPipe 激活驻留多。",
+      "change": "前反向交替，限制驻留。",
+      "effect": "驻留从 m 降到 p。",
+      "refs": [
+       "PipeDream (Narayanan 2019)",
+       "Megatron-LM PTD-P (Narayanan 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "Interleaved 1F1B",
+      "rel": "改进",
+      "problem": "气泡仍大。",
+      "change": "每卡多个虚拟 stage。",
+      "effect": "气泡降 v 倍，通信增多。",
+      "refs": [
+       "Megatron-LM PTD-P (Narayanan 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Zero-Bubble PP",
+      "rel": "改进",
+      "problem": "反向不可拆，气泡无法填。",
+      "change": "拆分 B 与 W，用 W 填气泡。",
+      "effect": "理论上接近零气泡。",
+      "refs": [
+       "Zero Bubble Pipeline Parallelism (Qi 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DualPipe",
+      "rel": "改进",
+      "problem": "EP All-to-All 暴露。",
+      "change": "双向流水 + 前反向 chunk 内计算通信重叠。",
+      "effect": "掩盖 EP 通信。",
+      "refs": [
+       "DeepSeek-V3 Technical Report (2024)",
+       "deepseek-ai/DualPipe"
+      ],
+      "link": "SYS.4.7",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "combined-1F1B",
+      "rel": "案例",
+      "problem": "EP + CP 通信需被掩盖。",
+      "change": "跨 micro-batch 的 F&B 重叠。",
+      "effect": "与 Megatron EP 重叠方案一致。",
+      "refs": [
+       "MiniMax-M4 §3.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "实验",
+      "text": "GPipe/1F1B 气泡比 (p−1)/(m+p−1)；minimax-m4/12 冒烟 GPipe/1F1B 气泡 27.3%、interleaved 16.0%，与理论 27.3%/15.8% 吻合。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-02】M4 用交错 combined-1F1B（PP=4、VPP=2、8 个 micro-batch）+ EP + CP，一个 micro-batch 的前向与另一个的反向重叠，用计算掩盖 EP All-to-All。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/12 仿真器生成的各 rank 序列与 M4 图 7(a) 一致：rank 0 warm-up 11 个前向，rank 3 为 5 个；F&B 双流 DAG 一层 3.128 ms，串行 5.311 ms。"
+     },
+     {
+      "tag": "数字",
+      "text": "1F1B 相比 GPipe 激活驻留从 m 个 micro-batch 降到 p 个。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 预训练",
+      "m4": [
+       "INFRA-02"
+      ],
+      "sec": "3.2",
+      "what": "交错 combined-1F1B（PP=4、VPP=2、8 micro-batch）+ EP + CP。",
+      "why": "MoE All-to-All 通信重，需要另一个 micro-batch 的计算来掩盖。",
+      "vs": "DualPipe 用双向流水实现类似重叠。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "p=4、m=8 的 1F1B 气泡比是多少？",
+      "a": "3/11≈27.3%。"
+     },
+     {
+      "q": "为什么 combined-1F1B 能掩盖 EP 通信？",
+      "a": "一个 micro-batch 在做 All-to-All 时，另一个 micro-batch 的前向或反向计算在同一时间片执行。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.7",
+      "why": "EP 通信需要被掩盖"
+     },
+     {
+      "id": "SYS.5.1",
+      "why": "ViT 放首级会放大气泡"
+     },
+     {
+      "id": "SYS.4.10",
+      "why": "Megatron-Core 实现这些调度"
+     },
+     {
+      "id": "SYS.6.1",
+      "why": "激活驻留与重算"
+     }
+    ],
+    "m4": [
+     "INFRA-02"
+    ],
+    "courses": [
+     "minimax-m4/12"
+    ],
+    "papers": [
+     "GPipe (Huang 2019)",
+     "Zero Bubble Pipeline Parallelism (Qi 2024)",
+     "DeepSeek-V3 Technical Report (2024)"
+    ],
+    "oss": [
+     "NVIDIA/Megatron-LM",
+     "deepseek-ai/DualPipe"
+    ],
+    "kw": [
+     "pipeline parallelism",
+     "1F1B schedule",
+     "interleaved pipeline",
+     "zero bubble",
+     "DualPipe",
+     "combined 1F1B",
+     "流水线气泡"
+    ],
+    "v1": [
+     "P5.2#2"
+    ]
+   },
+   {
+    "id": "SYS.4.6",
+    "name": "上下文并行：Ring Attention、Ulysses、混合 CP 与 MagiAttention",
+    "from": [
+     "SYS.4.6"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "把超长序列切到多卡：环形传 KV，或用 All-to-All 把序列切换成头切。",
+    "story": "128K 以上的序列一张卡连激活都放不下，就把**序列维**切到多卡——上下文并行 CP。两条路：**Ring Attention**（2023）每卡持一段 Q，KV 块沿环传递，边传边用在线 softmax 累加；**Ulysses**（2023）用 All-to-All 把“按序列切”换成“按头切”，算完再换回来。\n\n各有边界：GQA 下 Ring 只传压缩后的 K/V，长序列计算按 S² 增长，**通信可被完全掩盖**；Ulysses 要求头数被 CP 度整除，KV 头只有 4 个就做不了 16 卡，要用 **Hybrid CP**（4×4）。因果 mask 下等长切不均，要 zigzag 切。\n\nM4 的 MagiSparse 基于 MagiAttention，面向稀疏注意力做无 padding 均衡 CP。",
+    "remember": [
+     "**Ring vs Ulysses**：前者传 KV 环形重叠，后者 All-to-All 换头",
+     "**Ulysses 限制**：头数要被 CP 度整除，否则上 Hybrid CP",
+     "**因果不均**：等长切会负载不均，用 zigzag",
+     "**长序列 Ring 可全掩盖**：计算 S² 增长快于通信"
+    ],
+    "key_formula": null,
+    "core": "长序列把序列维切到多卡：Ring Attention 环形传 KV 块并与计算重叠；Ulysses 用 All-to-All 把序列切分换成 head 切分；两者可组合成混合 CP；MagiAttention 面向灵活 mask 做负载均衡与零冗余通信。",
+    "keypoints": [
+     "Ring：通信量与 KV 大小成正比，GQA 下更省。",
+     "Ulysses：通信量与序列长度/卡数比例无关，但受头数约束。",
+     "USP / Hybrid CP：二维组合突破头数限制。",
+     "因果 mask 用 zigzag/load-balanced 切分；变长与稀疏 mask 更难（SYS.5.3）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Ring Attention",
+      "rel": "起点",
+      "problem": "单卡放不下超长序列。",
+      "change": "块级环形传 KV + 在线 softmax。",
+      "effect": "序列长度随卡数线性扩展。",
+      "refs": [
+       "Ring Attention (Liu 2023)",
+       "zhuzilin/ring-flash-attention"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "DeepSpeed-Ulysses",
+      "rel": "替代",
+      "problem": "Ring 的点对点通信在短序列下难掩盖。",
+      "change": "All-to-All 切换序列/头维。",
+      "effect": "通信量与序列长度/卡数比例无关。",
+      "refs": [
+       "DeepSpeed Ulysses (Jacobs 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "USP / 混合 CP",
+      "rel": "改进",
+      "problem": "Ulysses 受头数限制。",
+      "change": "Ulysses 与 Ring 二维组合。",
+      "effect": "突破头数限制。",
+      "refs": [
+       "USP (Fang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "MagiAttention",
+      "rel": "改进",
+      "problem": "任意 mask 下负载不均。",
+      "change": "按 mask 计算量分配 + 零冗余通信。",
+      "effect": "灵活 mask 下也能均衡。",
+      "refs": [
+       "MagiAttention (Tao 2025)",
+       "SandAI-org/MagiAttention"
+      ],
+      "link": "SYS.5.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "实验",
+      "text": "efficient-post-training/13：GQA 模型上 Ring 只传压缩后的 K/V，通信量远低于 Ulysses；128K 以上计算按 S² 增长，Ring 通信可被 100% 掩盖。"
+     },
+     {
+      "tag": "数字",
+      "text": "Ulysses 要求 head 数能被 CP 度整除：num_kv_heads=4 时无法在 16 卡纯 Ulysses，需 Hybrid CP（Ulysses 4 × Ring 4）。"
+     },
+     {
+      "tag": "数字",
+      "text": "因果 mask 下等长切分负载不均，需 zigzag/load-balanced 切分；变长与稀疏 mask 更难（见 SYS.5.3）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-10】M4 的 MagiSparse 基于 MagiAttention，面向 indexer–sparse–KL 注意力模式做无 padding 均衡 CP，并用拓扑感知集合通信完全重叠。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MagiSparse",
+      "m4": [
+       "INFRA-10"
+      ],
+      "sec": "3.2.3",
+      "what": "基于 MagiAttention，面向 indexer–sparse–KL 注意力模式，无 padding 均衡 CP，拓扑感知集合通信完全重叠。",
+      "why": "稀疏注意力的计算量分布与位置无关，等长切分严重不均。",
+      "vs": "Ring/Ulysses 默认稠密因果 mask。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "Qwen 类 num_kv_heads=4 的模型要 16 卡 CP，怎么切？",
+      "a": "Ulysses 只能到 4，需 Hybrid CP：Ulysses 4 × Ring 4。"
+     },
+     {
+      "q": "因果 mask 下为什么等长切会不均？",
+      "a": "靠后的段要看更多历史，计算量是靠前段的数倍；zigzag 让每卡拿一头一尾。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.5.3",
+      "why": "变长与稀疏 mask 的 CP 均衡"
+     },
+     {
+      "id": "SYS.3.1",
+      "why": "Ring 依赖在线 softmax"
+     },
+     {
+      "id": "PT.6.2",
+      "why": "长上下文继续训练用 CP"
+     },
+     {
+      "id": "SYS.9.3",
+      "why": "树 mask 下按扫描负载切 CP"
+     }
+    ],
+    "m4": [
+     "INFRA-10"
+    ],
+    "courses": [
+     "efficient-post-training/13",
+     "minimax-m4/12"
+    ],
+    "papers": [
+     "Ring Attention (Liu 2023)",
+     "DeepSpeed Ulysses (Jacobs 2023)",
+     "MagiAttention (Tao 2025)"
+    ],
+    "oss": [
+     "SandAI-org/MagiAttention",
+     "zhuzilin/ring-flash-attention"
+    ],
+    "kw": [
+     "context parallelism",
+     "Ring Attention",
+     "DeepSpeed Ulysses",
+     "hybrid CP",
+     "MagiAttention",
+     "zigzag",
+     "长序列并行"
+    ],
+    "v1": [
+     "P5.2#6"
+    ]
+   },
+   {
+    "id": "SYS.4.7",
+    "name": "专家并行与 MoE 通信：DeepEP、计算通信重叠",
+    "from": [
+     "SYS.4.7"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "专家分到多卡，token 发过去算完再收回；通信要快，还要能被掩盖。",
+    "story": "MoE 专家多，一张卡放不下，就把专家分到多卡——**专家并行 EP**。每层两次 All-to-All：**dispatch** 把 token 发到所选专家的卡，算完 **combine** 收回。路由不均时热点卡收发更多，变成尾延迟。\n\n演进：GShard、Switch（2020–21）做了早期大规模 All-to-All；MegaBlocks（2022）用块稀疏 GEMM 免掉 token 丢弃；DeepSeek 的 **DeepEP**（2025）为训练/prefill 提供高吞吐 kernel、为 decode 提供低延迟 kernel，支持 FP8 dispatch，**重叠时不占计算 SM**。\n\nM4 让注意力重算与 KL 反向**和 MoE 反向通信重叠**，UltraEP 的副本梯度归约也兼容 DeepEP。",
+    "remember": [
+     "**两次 All-to-All**：dispatch 发 token，combine 收结果",
+     "**DeepEP 两套 kernel**：高吞吐（训练/prefill）+ 低延迟（decode）",
+     "**不占 SM 的重叠**：通信别抢计算 SM",
+     "**不均 = 尾延迟**：热点专家让 All-to-All 收发失衡"
+    ],
+    "key_formula": null,
+    "core": "EP 把专家分布到多卡，token 经 All-to-All dispatch 到专家卡、计算后 combine 回原卡；关键是高吞吐/低延迟的 dispatch-combine kernel 和与注意力计算的重叠，负载不均直接变成尾延迟。",
+    "keypoints": [
+     "DeepEP：NVLink+RDMA normal kernel、纯 RDMA low-latency kernel、FP8 dispatch、hook 式重叠。",
+     "dropless MoE 需要变长 grouped GEMM（MegaBlocks）。",
+     "通信 GEMM 融合：dispatch 与 grouped GEMM 流水。",
+     "负载均衡方法见 SYS.4.8（实时冗余）与 SYS.5.4（系统侧综述）。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "GShard / Switch",
+      "rel": "起点",
+      "problem": "千亿 MoE 需要跨卡分专家。",
+      "change": "All-to-All 专家分发 + 容量因子。",
+      "effect": "早期大规模 MoE 训练。",
+      "refs": [
+       "GShard (Lepikhin 2020)",
+       "Switch Transformer (Fedus 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Tutel / MegaBlocks",
+      "rel": "改进",
+      "problem": "固定容量丢 token、并行策略僵化。",
+      "change": "自适应并行；块稀疏 GEMM 免 token 丢弃。",
+      "effect": "dropless MoE 可行。",
+      "refs": [
+       "Tutel (Hwang 2022)",
+       "MegaBlocks (Gale 2022)",
+       "databricks/megablocks"
+      ],
+      "link": "A.6.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "DeepEP",
+      "rel": "工程化",
+      "problem": "H800 带宽受限，EP 通信成瓶颈。",
+      "change": "节点受限路由 + 非对称域转发 + 低延迟 kernel。",
+      "effect": "训练与推理 EP 的开源基建。",
+      "refs": [
+       "deepseek-ai/DeepEP (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "通信 GEMM 融合",
+      "rel": "改进",
+      "problem": "dispatch 与专家 GEMM 串行。",
+      "change": "dispatch 与 grouped GEMM 融合流水。",
+      "effect": "进一步掩盖通信。",
+      "refs": [
+       "Comet (Zhang 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DeepEP 提供 NVLink+RDMA 的高吞吐 normal kernel（训练、prefill）与纯 RDMA 低延迟 kernel（decode），支持 FP8 dispatch，并用不占 SM 的 hook 式重叠。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-11】M4 让注意力重算与 KL 反向和 MoE dispatch-backward 通信重叠。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-06】UltraEP 的副本梯度归约兼容 DeepEP。"
+     },
+     {
+      "tag": "数字",
+      "text": "EP 的负载不均直接变成 All-to-All 收发不均与尾延迟（均衡方法见 SYS.4.8、SYS.5.4）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 预训练",
+      "m4": [
+       "INFRA-11"
+      ],
+      "sec": "3.2.3",
+      "what": "注意力重算与 KL 反向和 MoE dispatch-backward 通信重叠。",
+      "why": "反向依赖重排后才有可重叠的计算。",
+      "vs": "DualPipe 用双向流水重叠。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "decode 为什么要单独的低延迟 kernel？",
+      "a": "decode 每步 token 少、消息小，延迟主导；高吞吐 kernel 的多跳转发与批处理反而增加延迟。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.8",
+      "why": "实时冗余专家修正不均"
+     },
+     {
+      "id": "SYS.5.4",
+      "why": "系统侧负载均衡综述"
+     },
+     {
+      "id": "SYS.4.5",
+      "why": "流水调度掩盖 EP 通信"
+     },
+     {
+      "id": "A.6.1",
+      "why": "MoE 路由机制"
+     },
+     {
+      "id": "INF.6.4",
+      "why": "推理侧 EP 宽度选择"
+     }
+    ],
+    "m4": [
+     "INFRA-11"
+    ],
+    "courses": [
+     "minimax-m4/12"
+    ],
+    "papers": [
+     "GShard (Lepikhin 2020)",
+     "MegaBlocks (Gale 2022)"
+    ],
+    "oss": [
+     "deepseek-ai/DeepEP",
+     "databricks/megablocks"
+    ],
+    "kw": [
+     "expert parallelism",
+     "MoE all-to-all dispatch combine",
+     "DeepEP",
+     "grouped GEMM",
+     "MegaBlocks",
+     "专家并行"
+    ],
+    "v1": [
+     "P5.2#4"
+    ]
+   },
+   {
+    "id": "SYS.4.8",
+    "name": "UltraEP：按 micro-batch 真实负载的实时冗余专家",
+    "from": [
+     "SYS.4.8"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "每个 micro-batch、每层按真实负载复制热点专家，当场修掉不均。",
+    "story": "MoE 负载不均有时间尺度问题：DeepSeek 的 **EPLB** 按历史统计周期性复制热点专家，但单个 micro-batch 里谁热，历史说不准。M4 的 **UltraEP** 改成**每个 micro-batch、每层**按真实负载复制热点专家并改路由。\n\n难点是实时复制不能拖慢计算。两处改造：**异步权重同步**——attention 前向期间就发副本权重，只在专家 GEMM 前等待；**副本梯度归约交给 DMA copy engine**，把计算单元留给重叠的 attention 反向。再去掉清 buffer 前的跨 rank 等待（长尾主因）。\n\n课程冒烟（8 专家、4 rank、1 冗余槽）：max/mean 不复制 **1.48 → EPLB 1.33 → UltraEP 1.18**。",
+    "remember": [
+     "**粒度**：每 micro-batch 每层，按真实门控负载复制",
+     "**权重异步发**：attention 前向时发，expert GEMM 前才等",
+     "**梯度归约用 copy engine**：不抢计算 SM",
+     "**冒烟**：max/mean 1.48 → 1.33（EPLB）→ 1.18"
+    ],
+    "key_formula": null,
+    "core": "在每个 micro-batch、每层按门控后的真实负载复制热点专家并改路由，把 EP 不均从“按历史统计”变成“按当下负载”实时修正；配合异步权重同步与 copy engine 梯度归约，不抢计算资源。",
+    "keypoints": [
+     "异步权重同步：per-peer release/acquire 确认。",
+     "副本梯度归约在专家权重梯度（含延迟 wgrad）算完后才开始。",
+     "去掉副本清 buffer 前的跨 rank 等待，消除长尾。",
+     "消除热点专家所在 rank 的显存不均。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "EPLB 静态冗余",
+      "rel": "起点",
+      "problem": "EP 热点专家拖慢整层。",
+      "change": "按历史统计周期性复制热点专家，分层放置。",
+      "effect": "平均负载改善，单 batch 热点仍在。",
+      "refs": [
+       "DeepSeek EPLB (2025)",
+       "deepseek-ai/EPLB"
+      ],
+      "link": "SYS.5.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "UltraEP 实时冗余",
+      "rel": "改进",
+      "problem": "历史统计跟不上单 micro-batch 波动。",
+      "change": "每 micro-batch 每层按真实负载复制 + 异步权重同步。",
+      "effect": "max/mean 进一步下降。",
+      "refs": [
+       "MiniMax-M4 §3.2.1 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "copy engine 替代 SM 通信",
+      "rel": "改进",
+      "problem": "副本梯度归约抢占计算 SM。",
+      "change": "用 DMA 引擎批量搬运与归约。",
+      "effect": "matmul 减速比低于 SM 方案（课程实测）。",
+      "refs": [
+       "MiniMax-M4 §3.2.1 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【INFRA-05】改造为异步权重同步：attention 前向期间发副本权重，只在 expert GEMM 前等待，per-peer release/acquire 确认。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-06】副本梯度归约用 DMA copy engine 批量分块传输 + 异步 bulk-copy 驱动的本地归约，把 SM 算力留给重叠的 attention 反向；在专家权重梯度（含延迟 wgrad）算完后才开始。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-06】去掉副本清 buffer 前的跨 rank 等待（长尾主因），兼容 DeepEP，消除热点专家所在 rank 的显存不均。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/12 冒烟（8 专家、4 rank、1 冗余槽）：max/mean 不复制 1.48 → EPLB 1.33 → UltraEP 1.18；Colab 实测 copy engine 方案的 matmul 减速比低于 SM 方案。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 预训练",
+      "m4": [
+       "INFRA-05",
+       "INFRA-06"
+      ],
+      "sec": "3.2.1",
+      "what": "UltraEP 实时冗余 + 异步权重同步 + copy engine 梯度归约。",
+      "why": "大 EP 下单 micro-batch 热点是长尾主因。",
+      "vs": "RL 阶段换成 rollout 驱动的两级 EPLB（SYS.9.4）。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么副本梯度归约要等专家权重梯度（含延迟 wgrad）算完？",
+      "a": "副本的梯度要归约回主专家，必须所有副本的 wgrad 都完成，否则归约到的是不完整梯度。"
+     },
+     {
+      "q": "copy engine 方案为什么对重叠计算更友好？",
+      "a": "DMA 引擎独立于 SM，搬运和归约不占用计算单元。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.7",
+      "why": "EP 通信基础"
+     },
+     {
+      "id": "SYS.5.4",
+      "why": "EPLB 与系统侧均衡"
+     },
+     {
+      "id": "SYS.9.4",
+      "why": "RL 中的 rollout 驱动 EPLB"
+     },
+     {
+      "id": "A.6.6",
+      "why": "算法侧 bias 均衡"
+     }
+    ],
+    "m4": [
+     "INFRA-05",
+     "INFRA-06"
+    ],
+    "courses": [
+     "minimax-m4/12"
+    ],
+    "papers": [],
+    "oss": [
+     "deepseek-ai/EPLB",
+     "deepseek-ai/DeepEP"
+    ],
+    "kw": [
+     "UltraEP",
+     "redundant experts",
+     "hot expert replication",
+     "copy engine gradient reduction",
+     "dynamic expert load balancing",
+     "冗余专家"
+    ],
+    "v1": [
+     "P5.2#4"
+    ]
+   },
+   {
+    "id": "SYS.4.9",
+    "name": "TP 计算通信融合与 kernel 内通信：融合 epilogue、Indexer 独立放置",
+    "from": [
+     "INF.7.4",
+     "INF.7.9"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "TP 通信融进 GEMM 与 kernel 内部，选块索引器挪出关键路径。",
+    "story": "超节点上卡间通信已很快，剩下的开销是“算完→发通信→等→再算”的串行与同步。M4 推理做了两层融合。\n\n**GEMM 级**：QK GEMM 沿输出维切、O GEMM 沿输入维切；RMSNorm、RoPE、FP8 量化、KV 写入**融进 QK GEMM 的收尾阶段**，O GEMM 与 reduce-scatter 融合，时延 −8%。**kernel 级**（解码 megakernel 内）：各 rank 把 16 字节**带 epoch 标签的记录**直推对端内存，接收方只轮询需要的标签，不经通信库、不与 host 同步。\n\n还有一招是**挪开串行步骤**：前瞻 indexer 放到独立设备组（时延 −10%、吞吐损失 <2%）；解码时专用 indexer rank 提前一层选块。",
+    "remember": [
+     "**epilogue 融合**：RMSNorm/RoPE/FP8/KV 写入并进 QK GEMM，−8%",
+     "**indexer 独立放置**：时延 −10%，吞吐损失 <2%",
+     "**epoch 标签记录**：16 B 直推对端，接收方查标签再读",
+     "**反例**：不查标签会读到错误元素"
+    ],
+    "key_formula": null,
+    "core": "在超节点上把 TP 通信融进 GEMM，把逐元素操作融进 QK GEMM epilogue；在解码 megakernel 内用带 epoch 标签的点对点记录替代集合通信库；并把前瞻 indexer 放到独立设备组 / 专用 rank，提前一层算稀疏索引。",
+    "keypoints": [
+     "DP→TP 的 token 布局变换与输入量化和设备间通信重叠。",
+     "256 维 head 的列分布在不同 rank/tile，需等所有 tile 写完再读对端列做 per-head RMSNorm。",
+     "kernel 内 all-reduce = 对所拥有切片的 reduce-scatter + all-gather，arena 映射到所有 GPU 地址空间。",
+     "专用 indexer rank 持有全部 68 层 index 投影，用三槽残差环提前算下一层；producer 预取恰好 2048 个召回 token。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "分开 GEMM + NCCL → 计算通信融合",
+      "rel": "起点",
+      "problem": "通信串行在 GEMM 之后。",
+      "change": "GEMM 分块与通信重叠。",
+      "effect": "通信被计算掩盖。",
+      "refs": [
+       "Flux (Chang 2024)",
+       "FLUX: Fast Software-based Communication Overlap on GPUs (Chang 2024)",
+       "bytedance/flux",
+       "TileLink (2025)"
+      ],
+      "link": "SYS.4.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "NVSHMEM 风格单边通信",
+      "rel": "扩展",
+      "problem": "集合通信需 host 参与与全局同步。",
+      "change": "设备侧发起单边通信。",
+      "effect": "DeepEP 等采用。",
+      "refs": [
+       "NVSHMEM (NVIDIA)",
+       "DeepEP (2025)",
+       "NVIDIA/nvshmem"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "逐算子 → epilogue 融合",
+      "rel": "案例",
+      "problem": "逐元素操作多次 HBM 往返。",
+      "change": "把 RMSNorm/RoPE/FP8 量化/KV 写入融入 QK GEMM 尾部。",
+      "effect": "端到端时延 −8%。",
+      "refs": [
+       "MiniMax-M4 §3.3.1 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "indexer 共置 → 独立设备组",
+      "rel": "案例",
+      "problem": "超节点上重叠收益有限，indexer 成关键路径串行步。",
+      "change": "2 层前瞻 indexer 独立放置。",
+      "effect": "时延 −10%，吞吐损失 <2%。",
+      "refs": [
+       "MiniMax-M4 §3.3.1 (2026)"
+      ],
+      "link": "A.3.10",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "NCCL all-reduce → kernel 内对等写",
+      "rel": "案例",
+      "problem": "集合通信需 host 同步与 grid barrier。",
+      "change": "16 B epoch 标签记录直推。",
+      "effect": "megakernel 内无同步通信。",
+      "refs": [
+       "MiniMax-M4 §3.3.5 (2026)"
+      ],
+      "link": "SYS.2.7",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "indexer 同层串行 → 前一层提前算",
+      "rel": "案例",
+      "problem": "选块在关键路径上。",
+      "change": "专用 indexer rank 用三槽残差环提前一层。",
+      "effect": "第 2 层起选块与主注意力基本重叠。",
+      "refs": [
+       "MiniMax-M4 §3.3.5 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【INF-03】QK GEMM 沿输出维切、O GEMM 沿输入维切；DP→TP 的 token 布局变换与输入量化与设备间通信重叠；256 维 head 的列分布在不同 rank/tile，需等所有 tile 写完再读对端列做 per-head RMSNorm；O GEMM 与 reduce-scatter 融合；端到端时延 −8%。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INF-02】2 层前瞻 indexer 独立到单独设备组：超节点上通信已很快、重叠收益有限，indexer 成关键路径上的串行步骤；时延 −10%，吞吐损失 <2%。"
+     },
+     {
+      "tag": "实验",
+      "text": "课中仅测单个 QK 投影三种路径的时间与字节，端到端 −8% 本规模不可测；indexer 放置用实测 T_I、T_L 驱动调度仿真。"
+     },
+     {
+      "tag": "M4",
+      "text": "【v1 P6.2#2】2 层前瞻 Indexer 独立放置；TP GEMM 计算通信融合 + RMSNorm/RoPE/FP8/KV 写入融合进 QK GEMM epilogue。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INF-19】输出投影与 MoE 输出的 all-reduce 改成对各 rank 所拥有切片的 reduce-scatter + all-gather：把 16 字节带 epoch 标签的记录直推目标 rank 的 arena（映射到所有 GPU 地址空间），接收方只轮询需要的标签并用单次原子拷贝读数据+标签；无 grid barrier、无集合通信库、不与 host 同步。课中反例：不查标签会读到错误元素。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INF-21】专用 indexer rank：rank0 持有全部 68 层 index 投影与压缩 index cache；在第 n 层 kernel 里用三槽残差环 x'_{n−1} 计算第 n+1 层索引；精确 top-128 由无 routed-expert 工作的 MoE workgroup 执行，块 ID 作为记录推给 attention rank；前两层在关键路径上自选，第 2 层起选块与 Main Branch 注意力基本重叠；attention producer 预取恰好 2048 个召回 token。"
+     },
+     {
+      "tag": "M4",
+      "text": "【v1 P6.3#5】【v1 P6.3#6 后半】16B epoch 标签记录零 grid barrier；三槽残差环提前算下层索引。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 推理",
+      "m4": [
+       "INF-02",
+       "INF-03",
+       "INF-19",
+       "INF-21"
+      ],
+      "sec": "3.3.1 / 3.3.5",
+      "what": "prefill 侧 GEMM 级融合与 indexer 独立放置；decode 侧 kernel 内 TP 与专用 indexer rank。",
+      "why": "超节点通信快，串行与同步成为主要开销。",
+      "vs": "vLLM/SGLang 的 TP 走 NCCL all-reduce。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "epoch 标签解决了什么问题？",
+      "a": "持久 kernel 反复复用同一内存区，接收方需区分本轮与上轮数据；不查标签会读到旧值。"
+     },
+     {
+      "q": "为什么超节点上要把 indexer 挪走，而不是继续重叠？",
+      "a": "通信已很快，可重叠的时间窗口变小，indexer 的串行计算露出来成为瓶颈。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.4",
+      "why": "TP 的基本切分"
+     },
+     {
+      "id": "SYS.2.7",
+      "why": "kernel 内通信服务于 megakernel"
+     },
+     {
+      "id": "A.3.10",
+      "why": "Indexer Lookahead 提前选块"
+     },
+     {
+      "id": "INF.6.2",
+      "why": "超节点 AFD 推理架构"
+     }
+    ],
+    "m4": [
+     "INF-02",
+     "INF-03",
+     "INF-19",
+     "INF-21"
+    ],
+    "courses": [
+     "minimax-m4/15",
+     "minimax-m4/16"
+    ],
+    "papers": [
+     "FLUX: Fast Software-based Communication Overlap on GPUs (Chang 2024)"
+    ],
+    "oss": [
+     "NVIDIA/cutlass",
+     "bytedance/flux",
+     "deepseek-ai/DeepEP",
+     "NVIDIA/nvshmem"
+    ],
+    "kw": [
+     "compute-communication overlap",
+     "GEMM epilogue fusion",
+     "in-kernel all-reduce",
+     "epoch-tagged records",
+     "indexer placement",
+     "NVSHMEM",
+     "计算通信融合"
+    ],
+    "v1": [
+     "P6.2#2",
+     "P6.3#5",
+     "P6.3#6"
+    ]
+   },
+   {
+    "id": "SYS.4.10",
+    "name": "主流训练框架：Megatron-LM/Core、DeepSpeed、TorchTitan、nanotron",
+    "from": [
+     "SYS.4.9"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "框架把并行、混合精度、重算、checkpoint 封装成配置，按规模与可改性选。",
+    "story": "前面那些并行与优化不必自己拼，主流框架各有侧重。**Megatron-Core** 五维并行（TP/SP/PP/CP/EP）最完整，MoE 集成 DeepEP 与重叠调度，是多数万卡 MoE 训练的底座。**DeepSpeed** 以 ZeRO、Offload、Ulysses 见长，接 HF 模型最容易。**TorchTitan**（2024）是 PyTorch 原生的 FSDP2 + TP + PP + CP + Float8 + compile，代码短，适合研究改造。nanotron 配套 HF 的 Ultra-Scale Playbook，适合教学。\n\n选型看三件事：**规模**、MoE 支持、**可改性**——万卡 MoE 选 Megatron，魔改结构选 TorchTitan。",
+    "remember": [
+     "**万卡 MoE**：Megatron-Core，五维并行最全",
+     "**接 HF 最快**：DeepSpeed ZeRO",
+     "**研究改造**：TorchTitan，PyTorch 原生、代码短",
+     "**学并行**：nanotron + Ultra-Scale Playbook"
+    ],
+    "key_formula": null,
+    "core": "大模型训练框架把并行策略、混合精度、重计算、checkpoint 封装为可配置组件；选型取决于规模、MoE 支持与可改性。",
+    "keypoints": [
+     "Megatron-Core：TP/SP/PP/CP/EP 五维，MoE 集成 DeepEP。",
+     "DeepSpeed：ZeRO、ZeRO-Offload/Infinity、Ulysses。",
+     "TorchTitan：FSDP2 + TP + PP + CP + Float8 + compile。",
+     "nanotron：教学与中等规模 3D 并行。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "Megatron-LM",
+      "rel": "起点",
+      "problem": "缺少可复用的大模型并行实现。",
+      "change": "脚本式仓库实现 TP。",
+      "effect": "大模型训练基础。",
+      "refs": [
+       "Megatron-LM (Shoeybi 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "DeepSpeed ZeRO 家族",
+      "rel": "扩展",
+      "problem": "显存是主要瓶颈。",
+      "change": "以显存切分为核心的易用框架。",
+      "effect": "接 HF 生态门槛最低。",
+      "refs": [
+       "ZeRO (Rajbhandari 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "Megatron-LM → Megatron-Core",
+      "rel": "工程化",
+      "problem": "脚本式仓库难复用。",
+      "change": "PTD-P 三维并行，后演进为可复用库。",
+      "effect": "万卡 MoE 训练底座。",
+      "refs": [
+       "Megatron-LM PTD-P (Narayanan 2021)",
+       "NVIDIA/Megatron-LM"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "TorchTitan",
+      "rel": "替代",
+      "problem": "框架代码厚、难改。",
+      "change": "PyTorch 原生、可组合 4D 并行。",
+      "effect": "研究改造友好。",
+      "refs": [
+       "TorchTitan (Liang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Megatron-Core：TP/SP/PP/CP/EP 五维并行最完整，MoE 支持 DeepEP、combined-1F1B 式重叠，是多数万卡 MoE 训练基础。"
+     },
+     {
+      "tag": "机制",
+      "text": "DeepSpeed：ZeRO 系列、ZeRO-Offload/Infinity、Ulysses，易接入 HF 模型。"
+     },
+     {
+      "tag": "数字",
+      "text": "TorchTitan：PyTorch 原生 FSDP2 + TP + PP + CP + Float8 + torch.compile，代码短，适合研究改造。"
+     },
+     {
+      "tag": "数字",
+      "text": "nanotron（HF）配套 Ultra-Scale Playbook，用于教学与中等规模 3D 并行实验。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimax-m4/12 课程",
+      "m4": [],
+      "sec": "",
+      "what": "用仿真器复现 M4 的 combined-1F1B 调度。",
+      "why": "理解调度比直接调框架参数更能看清气泡来源。",
+      "vs": "框架内置调度是黑盒。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "要在新架构上快速试验 4D 并行，选哪个框架？",
+      "a": "TorchTitan：PyTorch 原生、组件可组合、代码短。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.5",
+      "why": "流水调度"
+     },
+     {
+      "id": "SYS.4.3",
+      "why": "FSDP2"
+     },
+     {
+      "id": "SYS.2.6",
+      "why": "torch.compile"
+     },
+     {
+      "id": "SYS.8.1",
+      "why": "RL 框架建在这些训练框架之上"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/12"
+    ],
+    "papers": [
+     "TorchTitan (Liang 2024)",
+     "Megatron-LM PTD-P (Narayanan 2021)"
+    ],
+    "oss": [
+     "NVIDIA/Megatron-LM",
+     "microsoft/DeepSpeed",
+     "pytorch/torchtitan",
+     "huggingface/nanotron"
+    ],
+    "kw": [
+     "Megatron-Core",
+     "DeepSpeed",
+     "TorchTitan",
+     "nanotron",
+     "distributed training framework",
+     "5D parallelism"
+    ],
+    "v1": [
+     "P5.2#2"
+    ]
+   }
+  ]
+ }
+]

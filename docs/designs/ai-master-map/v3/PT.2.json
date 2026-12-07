@@ -1,0 +1,2504 @@
+[
+ {
+  "id": "PT.2",
+  "name": "优化器",
+  "en": "Optimizers",
+  "summary": "“拿到梯度后怎么走一步”：从 SGD 动量、Adam/AdamW 自适应步长，到省显存、符号类、二阶预条件，再到 Muon 正交化及其工业化（缩放对齐、参数分组、语义矩阵边界、小奇异值、logit 控制、分布式与后训练），以及如何公平横评。",
+  "lineage": "SGD+Momentum (Polyak 1964) / Nesterov (1983) → Adam (2014) → AdamW 解耦权重衰减 (2017/2019) → Adafactor (2018) → Shampoo (2018) → Lion (2023) → SOAP (2024) → Muon NS5 (Jordan 2024) → Moonlight 0.2√max(m,n) + wd (2025) → Kimi K2 MuonClip (2025) → Polar Express (2025) → DeepSeek-V4 hybrid 8+2 步 → M4 语义边界 + 10 步 TF32 系数表 + QK-Norm (2026)",
+  "tax": [
+   "optim"
+  ],
+  "points": [
+   {
+    "id": "PT.2.1",
+    "name": "SGD、动量与 Nesterov",
+    "from": [
+     "PT.1.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "最基础的一阶方法：沿负梯度方向更新，动量累积历史梯度平滑噪声，Nesterov 在前瞻点计算梯度。",
+    "keypoints": [
+     "动量更新 v←μv+g, w←w−ηv，μ 常取 0.9；Nesterov 在 w−ημv 处求梯度，收敛更稳。",
+     "动量抑制高曲率方向振荡、加速低曲率方向前进。",
+     "Transformer 上纯 SGD 劣于 Adam 类：参数块间曲率差异大，单一学习率无法兼顾。",
+     "Muon 内部仍使用 Nesterov 动量，再对动量矩阵做正交化。"
+    ],
+    "timeline": [
+     {
+      "year": "1964",
+      "title": "SGD → Momentum（重球法）",
+      "rel": "起点",
+      "problem": "梯度下降在病态曲面上沿高曲率方向来回振荡，收敛慢。",
+      "change": "更新累积历史梯度：v←μv+g。",
+      "effect": "抑制高曲率方向振荡。",
+      "refs": [
+       "Polyak (1964)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "1983",
+      "title": "Momentum → Nesterov",
+      "rel": "改进",
+      "problem": "普通动量刹车不及时，容易冲过头。",
+      "change": "在前瞻点 w−ημv 计算梯度（前瞻梯度修正）。",
+      "effect": "凸问题上达到最优收敛速率；2013 年被引入深度网络训练。",
+      "refs": [
+       "Nesterov (1983)",
+       "Sutskever (2013)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Why Transformers Need Adam",
+      "rel": "反思",
+      "problem": "SGD 在 CNN 上很好用，为何在 Transformer 上明显失败？",
+      "change": "分析各参数块的 Hessian 谱，发现块间曲率异质性大。",
+      "effect": "解释了自适应（逐参数/逐块）学习率的必要性。",
+      "refs": [
+       "Why Transformers Need Adam: A Hessian Perspective (Zhang 2024)"
+      ],
+      "link": "PT.2.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Muon：动量 + 正交化",
+      "rel": "扩展",
+      "problem": "逐元素自适应忽略了矩阵结构。",
+      "change": "对 Nesterov 动量矩阵做 Newton-Schulz 正交化后更新。",
+      "effect": "动量回到主角位置，成为新一代矩阵优化器的基础。",
+      "refs": [
+       "Muon (Jordan 2024)"
+      ],
+      "link": "PT.2.6",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "动量与 Nesterov",
+      "tex": "v_{t}=\\mu v_{t-1}+\\nabla L(w_t),\\quad w_{t+1}=w_t-\\eta v_t;\\qquad \\text{Nesterov: }\\nabla L(w_t-\\eta\\mu v_{t-1})",
+      "symbols": [
+       [
+        "μ",
+        "动量系数，常取 0.9"
+       ],
+       [
+        "η",
+        "学习率"
+       ],
+       [
+        "v",
+        "速度（累积梯度）"
+       ]
+      ],
+      "explain": "梯度不变时速度收敛到 g/(1−μ)，μ=0.9 相当于把步长放大 10 倍；方向反复翻转的分量则相互抵消。Nesterov 只改了“在哪里求梯度”。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "动量更新 v←μv+g, w←w−ηv，μ 常取 0.9；Nesterov 在 w−ημv 处求梯度，收敛更稳。"
+     },
+     {
+      "tag": "对照",
+      "text": "Transformer 上纯 SGD 明显劣于 Adam 类：不同参数块（embedding、注意力、FFN）曲率差异大，单一学习率无法兼顾（Zhang 2024 “Why Transformers Need Adam” 归因于块间 Hessian 异质性）。"
+     },
+     {
+      "tag": "机制",
+      "text": "Muon 内部仍使用 Nesterov 动量，再对动量矩阵做正交化。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "CNN 时代（ResNet 等）",
+      "m4": [],
+      "sec": "",
+      "what": "SGD + 动量 0.9 + 阶梯学习率是图像分类标配。",
+      "why": "卷积网络各层曲率相对均匀，单一学习率够用。",
+      "vs": "换到 Transformer 后被 Adam 类取代。"
+     }
+    ],
+    "open": [
+     "块间曲率异质性是否能用“按块共享学习率 + SGD 动量”这类极简方案完全解决，仍在探索（见 Adam-mini）。"
+    ],
+    "quiz": [
+     {
+      "q": "μ=0.9 的动量在梯度恒定时，等效步长是多少？",
+      "a": "速度稳态 v=g/(1−μ)=10g，相当于学习率放大 10 倍。"
+     },
+     {
+      "q": "为什么 Transformer 上 SGD 不如 Adam？",
+      "a": "不同参数块曲率差异大，全局一个学习率对陡的块太大、对平的块太小；Adam 的逐元素缩放部分抵消了这种异质性。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.2.2",
+      "why": "Adam 的一阶矩就是指数平均的动量"
+     },
+     {
+      "id": "PT.2.6",
+      "why": "Muon 在 Nesterov 动量上做正交化"
+     },
+     {
+      "id": "PT.2.3",
+      "why": "Adam-mini 按块共享学习率，回应块间曲率异质性"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "On the importance of initialization and momentum in deep learning (Sutskever 2013)",
+     "Why Transformers Need Adam: A Hessian Perspective (Zhang 2024)",
+     "Polyak (1964)",
+     "Nesterov (1983)"
+    ],
+    "oss": [],
+    "kw": [
+     "SGD momentum",
+     "Nesterov accelerated gradient",
+     "heavy ball",
+     "动量优化",
+     "block heterogeneity Hessian"
+    ],
+    "v1": [],
+    "essence": "沿负梯度走一步；动量累积历史方向抑制振荡，Nesterov 先往前看再算梯度。",
+    "key_formula": {
+     "tex": "v\\leftarrow\\mu v+g,\\qquad w\\leftarrow w-\\eta\\,v",
+     "read": "速度累积梯度，参数沿速度走"
+    },
+    "story": "SGD 的规则最朴素：**沿负梯度走一小步**。可梯度带噪声，在又陡又窄的峡谷里会左右来回撞墙。动量（Polyak 1964）让更新像滚下坡的重球，**累积历史方向**，横向振荡互相抵消、纵向越滚越快；Nesterov（1983）再改一步：先按动量“往前探”，在前瞻点求梯度，刹车更及时。Sutskever（2013）把它带进深度学习。\n\n但在 Transformer 上纯 SGD 明显不如 Adam：embedding、注意力、FFN 各参数块的**曲率差异很大**（块间 Hessian 异质，Zhang 2024），一个全局学习率顾此失彼。动量本身没过时——**Muon 内部仍用 Nesterov 动量**，只是再把动量矩阵正交化后才更新。",
+    "remember": [
+     "**μ 常取 0.9**：v←μv+g，w←w−ηv；有效步长约放大 1/(1−μ)=10 倍",
+     "**Transformer 需要 Adam**：块间 Hessian 异质，单一学习率兼顾不了",
+     "**动量仍在**：Muon = Nesterov 动量 + 矩阵正交化"
+    ]
+   },
+   {
+    "id": "PT.2.2",
+    "name": "Adam 与 AdamW：解耦权重衰减与配置红线",
+    "from": [
+     "PT.1.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "Adam 用一、二阶矩做逐元素自适应步长；AdamW 把权重衰减从梯度中解耦，直接作用于参数，是 LLM 训练的默认基线。",
+    "keypoints": [
+     "AdamW：w ← w − η(m̂/(√v̂+ε) + λw)；与 L2 正则不同，衰减不被二阶矩缩放。",
+     "配置红线：1D 参数（Norm 缩放、bias）与 Embedding 显式 weight_decay=0。",
+     "β₂=0.95 是大模型预训练与后训练小 batch / 高噪声场景的常用值。",
+     "ε 过大让小梯度参数近似 SGD，过小在 BF16 下数值不稳；Adam-atan2 用 atan2 去掉 ε。",
+     "AdamW update RMS 约 0.2，是 M4 Muon 缩放的对齐目标。"
+    ],
+    "timeline": [
+     {
+      "year": "2014",
+      "title": "Adam",
+      "rel": "起点",
+      "problem": "SGD 需要精调学习率，且对各参数一视同仁。",
+      "change": "一阶矩（动量）+ 二阶矩（梯度平方的指数平均）+ 偏差修正，逐元素自适应步长。",
+      "effect": "对超参不敏感、收敛快，成为深度学习默认优化器。",
+      "refs": [
+       "Adam (Kingma 2014)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "L2 正则 → 解耦权重衰减",
+      "rel": "改进",
+      "problem": "Adam 中 L2 正则梯度被 √v 缩放，梯度大的参数几乎不衰减，正则失效。",
+      "change": "把衰减项 λw 直接加在更新上，不经过自适应缩放（AdamW）。",
+      "effect": "正则化效果恢复，泛化更好，成为 LLM 默认。",
+      "refs": [
+       "Decoupled Weight Decay Regularization (Loshchilov 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "β₂=0.999 → 0.95",
+      "rel": "改进",
+      "problem": "0.999 的二阶矩对梯度尖峰反应太慢，大模型训练易不稳。",
+      "change": "降低 β₂ 提升对梯度尺度变化的响应。",
+      "effect": "GPT-3 采用，之后成为大模型常用设置。",
+      "refs": [
+       "GPT-3 (Brown 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "统一 wd → 1D/Embedding 零衰减",
+      "rel": "工程化",
+      "problem": "Norm 增益与 bias 加衰减会把尺度拉向 0，破坏激活方差。",
+      "change": "参数分组：只对 2D 矩阵施加 weight decay。",
+      "effect": "GPT-3 / Megatron 实践沿用，OLMo 2 去掉 embedding 的 weight decay 提升稳定性。",
+      "refs": [
+       "GPT-3 / Megatron 实践",
+       "OLMo 2 (OLMo Team 2024)"
+      ],
+      "link": "PT.5.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "固定 ε → 小 ε / 自适应 ε",
+      "rel": "改进",
+      "problem": "ε 过大让小梯度参数近似 SGD；ε 过小在 BF16 下数值不稳。",
+      "change": "Adam-atan2 用 atan2(m, √v) 替代除法，去掉 ε 超参。",
+      "effect": "消除 ε 带来的尺度依赖。",
+      "refs": [
+       "Adam-atan2 (Everett 2024)"
+      ],
+      "link": "PT.4.5",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "AdamW 更新",
+      "tex": "m_t=\\beta_1m_{t-1}+(1-\\beta_1)g_t,\\quad v_t=\\beta_2v_{t-1}+(1-\\beta_2)g_t^2,\\quad w\\leftarrow w-\\eta\\Big(\\frac{\\hat m_t}{\\sqrt{\\hat v_t}+\\epsilon}+\\lambda w\\Big)",
+      "symbols": [
+       [
+        "β₁, β₂",
+        "一、二阶矩衰减系数（常用 0.9、0.95）"
+       ],
+       [
+        "m̂, v̂",
+        "偏差修正后的矩"
+       ],
+       [
+        "λ",
+        "解耦的权重衰减系数"
+       ]
+      ],
+      "explain": "分母 √v̂ 把每个参数的步长归一到“梯度典型尺度”，所以 update RMS 稳定在约 0.2 量级。λw 不经过分母，这就是“解耦”。β₂ 的记忆长度约 1/(1−β₂)：0.999 约 1000 步，0.95 约 20 步。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "AdamW：w ← w − η(m̂/(√v̂+ε) + λw)；与 L2 正则不同，衰减不被二阶矩缩放。"
+     },
+     {
+      "tag": "坑",
+      "text": "【配置红线】1D 参数（RMSNorm/LayerNorm 缩放、bias）和 Embedding 显式 weight_decay=0；对 RMSNorm γ 加衰减会破坏每层激活方差、劣化生成质量（M4 改用 zero-centered 参数化后才对 QK-Norm 参数安全加 wd，见 A.1.2）。"
+     },
+     {
+      "tag": "经验",
+      "text": "β₂：预训练常用 0.95；后训练小 batch / 高噪声时用 0.95 而非 0.999（0.999 的二阶矩记忆约 1000 步，遇到一次脏样本尖峰半天缓不过来）。"
+     },
+     {
+      "tag": "经验",
+      "text": "梯度裁剪：SFT/DPO/RL 统一 max_grad_norm=1.0，RL 极长 CoT 可压到 0.5；minimind 预训练也用 1.0。"
+     },
+     {
+      "tag": "数字",
+      "text": "AdamW 实测 update RMS 约 0.2（M4 §2.3 以此为 Muon 缩放的对齐目标）；ε 在 RL 中的取值见 M4 第 18 课（AdamW ε 影响小梯度更新，见 RL.4.2）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GPT-3",
+      "m4": [],
+      "sec": "",
+      "what": "Adam β₁=0.9、β₂=0.95、ε=1e-8，weight decay 0.1，梯度裁剪 1.0。",
+      "why": "大模型训练中更低的 β₂ 对梯度尖峰响应更快。",
+      "vs": "相对 Adam 默认 β₂=0.999：更稳，成为后续开源大模型的默认配方。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MUON-01",
+       "MUON-03"
+      ],
+      "sec": "2.3",
+      "what": "embedding、LM head、ViT 与非矩阵参数用 AdamW，其余 2D 矩阵用 Muon。",
+      "why": "AdamW 的 update RMS≈0.2 被当作全模型的统一更新尺度锚点。",
+      "vs": "相对纯 AdamW：只保留 AdamW 处理不适合正交化的参数（见 PT.2.7）。"
+     }
+    ],
+    "open": [
+     "β₂、ε 与 batch 大小、精度格式的联动规律（尤其 RL 小梯度场景）仍主要靠经验。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么在 Adam 里加 L2 正则“几乎不起作用”？",
+      "a": "L2 的梯度 λw 会和普通梯度一起被 √v 缩放；梯度大的参数 v 大，衰减被压得很小。AdamW 把 λw 移出自适应缩放。"
+     },
+     {
+      "q": "后训练时 loss 偶发尖峰后很久才恢复，先查哪个超参？",
+      "a": "β₂。0.999 的二阶矩记忆约 1000 步，一次尖峰把 v 拉大后步长长期偏小；改成 0.95。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.2.7",
+      "why": "Muon 以 AdamW 的 update RMS≈0.2 为对齐目标"
+     },
+     {
+      "id": "PT.5.3",
+      "why": "梯度裁剪、权重衰减与范数参数的稳定作用"
+     },
+     {
+      "id": "A.1.2",
+      "why": "zero-centered RMSNorm 让 Norm 参数可以安全加 wd"
+     },
+     {
+      "id": "RL.4.2",
+      "why": "RL 中 AdamW ε 窗口与小梯度漂移"
+     },
+     {
+      "id": "PT.4.5",
+      "why": "优化器状态与 ε 的数值精度"
+     }
+    ],
+    "m4": [
+     "MUON-01",
+     "MUON-03"
+    ],
+    "courses": [
+     "efficient-post-training/05",
+     "minimind/05",
+     "minimax-m4/18"
+    ],
+    "papers": [
+     "Adam (Kingma 2014)",
+     "Decoupled Weight Decay Regularization (Loshchilov 2019)",
+     "Scaling Exponents Across Parameterizations and Optimizers (Everett 2024)",
+     "GPT-3 (Brown 2020)",
+     "OLMo 2 (OLMo Team 2024)"
+    ],
+    "oss": [
+     "pytorch/pytorch"
+    ],
+    "kw": [
+     "AdamW decoupled weight decay",
+     "beta2 0.95",
+     "no weight decay on norm and embedding",
+     "gradient clipping",
+     "Adam epsilon",
+     "优化器配置"
+    ],
+    "v1": [
+     "P2.2#6"
+    ],
+    "essence": "用梯度一、二阶矩给每个参数自适应步长；AdamW 把权重衰减从梯度里拆出来。",
+    "key_formula": {
+     "tex": "w\\leftarrow w-\\eta\\Big(\\frac{\\hat m}{\\sqrt{\\hat v}+\\epsilon}+\\lambda w\\Big)",
+     "read": "自适应步长 + 直接作用在参数上的衰减"
+    },
+    "story": "Adam（2014）给**每个参数一个自适应步长**：一阶矩 m 是动量，二阶矩 v 估计梯度尺度，更新是 m/√v——梯度一直大的参数步子收小，一直小的放大。可在 Adam 里加 L2 正则，衰减项也会被 √v 缩放、几乎失效；AdamW（2017/2019）把**权重衰减解耦**，直接作用在参数上，成了 LLM 的默认基线。\n\n真正要记的是**配置红线**：Norm 缩放、bias 这类 1D 参数和 Embedding 的 weight_decay 设 0；β₂ 用 **0.95** 而非 0.999（0.999 记忆约 1000 步，一次脏样本尖峰半天缓不过来）；梯度裁剪统一 1.0，RL 极长 CoT 可压到 0.5。AdamW 实测 update RMS 约 **0.2**，M4 正是以它为锚，把 Muon 的更新尺度对齐过去。",
+    "remember": [
+     "**1D 与 Embedding 不衰减**：给 RMSNorm γ 加 wd 会破坏每层激活方差",
+     "**β₂=0.95**：0.999 的二阶矩记忆约 1000 步，尖峰后恢复太慢",
+     "**裁剪 1.0**：SFT/DPO/RL 与 minimind 预训练都用 1.0，RL 长 CoT 可压到 0.5",
+     "**update RMS≈0.2**：AdamW 的典型更新尺度，M4 用它对齐 Muon"
+    ]
+   },
+   {
+    "id": "PT.2.3",
+    "name": "内存高效优化器：Adafactor、8-bit 与低秩",
+    "from": [
+     "PT.1.3"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "压缩优化器状态显存：分解二阶矩、量化状态、低秩投影梯度或按块共享学习率。",
+    "keypoints": [
+     "Adafactor：二阶矩行列分解（O(m+n)），可去一阶矩，并引入更新裁剪与相对步长。",
+     "8-bit Adam：块级量化优化器状态，显存约降 75%。",
+     "GaLore：梯度低秩投影后存状态，单张 24GB 卡可预训练 7B。",
+     "Adam-mini：按 Hessian 块结构共享学习率，优化器显存降约 45–50%。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "Adafactor：全量二阶矩 → 因子分解",
+      "rel": "起点",
+      "problem": "Adam 的二阶矩与参数同尺寸，显存翻倍。",
+      "change": "把 m×n 二阶矩分解为行、列两个向量（O(m+n)），可去掉一阶矩，加更新裁剪与相对步长。",
+      "effect": "T5/PaLM 使用，显存大幅下降。",
+      "refs": [
+       "Adafactor (Shazeer 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "FP32 状态 → 8-bit 块量化",
+      "rel": "改进",
+      "problem": "优化器状态 FP32 存储占显存大头。",
+      "change": "状态按块做动态量化到 8 bit，块内独立缩放抗离群值。",
+      "effect": "显存约降 75%，效果与 32-bit 持平；bitsandbytes 普及。",
+      "refs": [
+       "8-bit Optimizers via Block-wise Quantization (Dettmers 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "全秩状态 → 低秩投影",
+      "rel": "改进",
+      "problem": "全参训练仍需全尺寸状态。",
+      "change": "GaLore 周期性用 SVD 求梯度主子空间，把梯度投影到低秩后存 Adam 状态。",
+      "effect": "单张 24GB 消费级卡可预训练 7B。",
+      "refs": [
+       "GaLore (Zhao 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "逐元素 lr → 按块 lr",
+      "rel": "改进",
+      "problem": "逐元素二阶矩大部分冗余。",
+      "change": "Adam-mini 按 Hessian 块结构（如每个注意力头、每个神经元）共享一个二阶矩。",
+      "effect": "优化器显存降低约 45–50%，效果持平 AdamW。",
+      "refs": [
+       "Adam-mini (Zhang 2024)"
+      ],
+      "link": "PT.2.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "训练显存中的优化器状态",
+      "tex": "\\underbrace{2}_{\\text{BF16 }w}+\\underbrace{2}_{\\text{grad}}+\\underbrace{4}_{\\text{FP32 master}}+\\underbrace{4+4}_{m,\\,v}=16\\ \\text{B/param}",
+      "symbols": [
+       [
+        "B/param",
+        "每参数字节数"
+       ]
+      ],
+      "explain": "AdamW 混合精度下每参数约 16 字节，其中 m、v 占 8 字节；7B 模型仅优化器状态就约 56 GB（推算）。这就是压缩状态的动机（显存账本见 F.2.3）。"
+     },
+     {
+      "title": "Adafactor 二阶矩分解",
+      "tex": "R=V\\mathbf{1}_n\\in\\mathbb{R}^m,\\quad C=V^\\top\\mathbf{1}_m\\in\\mathbb{R}^n,\\quad \\hat V=\\frac{R\\,C^\\top}{\\mathbf{1}_m^\\top R}",
+      "symbols": [
+       [
+        "V",
+        "m×n 的梯度平方指数平均"
+       ],
+       [
+        "R, C",
+        "行和、列和向量"
+       ]
+      ],
+      "explain": "用秩 1 近似重建二阶矩，只需存 m+n 个数。对梯度平方这类非负矩阵，这一近似在 KL 意义下最优。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Adafactor (2018)：把 m×n 二阶矩分解为行、列两个向量（O(m+n) 显存），可去掉一阶矩，并引入更新裁剪与相对步长；T5/PaLM 使用。"
+     },
+     {
+      "tag": "数字",
+      "text": "8-bit Adam (Dettmers 2022)：块级量化优化器状态，显存约降 75%，效果与 32-bit 持平。"
+     },
+     {
+      "tag": "数字",
+      "text": "GaLore (Zhao 2024)：把梯度投影到低秩子空间存优化器状态，单张 24GB 消费级卡可预训练 7B。"
+     },
+     {
+      "tag": "数字",
+      "text": "Adam-mini (Zhang 2024)：按 Hessian 块结构共享学习率，砍掉大部分二阶矩，优化器显存降低约 45–50%。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "T5 / PaLM",
+      "m4": [],
+      "sec": "",
+      "what": "用 Adafactor 训练。",
+      "why": "超大模型显存紧张，因子化二阶矩省一大块。",
+      "vs": "相对 AdamW：状态更小，但需要更新裁剪等稳定手段。"
+     },
+     {
+      "model": "QLoRA 等单卡微调",
+      "m4": [],
+      "sec": "",
+      "what": "常与 8-bit / paged 优化器配合。",
+      "why": "消费卡显存放不下 FP32 状态。",
+      "vs": "相对 FP32 AdamW：状态显存约降 75%，精度几乎无损。"
+     }
+    ],
+    "open": [
+     "大规模预训练里，状态压缩与 ZeRO 分片、低精度状态的组合收益如何权衡，缺系统对比。"
+    ],
+    "quiz": [
+     {
+      "q": "7B 模型用 AdamW 混合精度训练，m、v 两份状态大约占多少显存？",
+      "a": "7B × 8 字节 ≈ 56 GB（推算），还不含权重、梯度和 FP32 主权重。"
+     },
+     {
+      "q": "为什么 Adafactor 可以只用 O(m+n) 存二阶矩？",
+      "a": "它用行和与列和的外积做秩 1 近似，梯度平方矩阵非负且结构平滑，近似误差可接受。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.3",
+      "why": "训练显存账本：参数、梯度、优化器状态与激活"
+     },
+     {
+      "id": "SYS.4.3",
+      "why": "ZeRO / FSDP 从系统侧分片优化器状态"
+     },
+     {
+      "id": "PT.4.5",
+      "why": "优化器状态的数值精度与量化"
+     },
+     {
+      "id": "PO.4.3",
+      "why": "QLoRA 等低比特微调常配合 8-bit 优化器"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Adafactor (Shazeer 2018)",
+     "8-bit Optimizers via Block-wise Quantization (Dettmers 2022)",
+     "GaLore (Zhao 2024)",
+     "Adam-mini (Zhang 2024)"
+    ],
+    "oss": [
+     "bitsandbytes-foundation/bitsandbytes",
+     "jiaweizzhao/GaLore"
+    ],
+    "kw": [
+     "Adafactor factored second moment",
+     "8-bit Adam",
+     "GaLore low-rank projection",
+     "Adam-mini",
+     "memory-efficient optimizer",
+     "优化器显存"
+    ],
+    "v1": [],
+    "essence": "压缩优化器状态显存：分解二阶矩、量化状态、低秩投影梯度或按块共享学习率。",
+    "key_formula": {
+     "tex": "\\hat V\\approx\\frac{R\\,C^\\top}{\\mathbf{1}^\\top R}",
+     "read": "二阶矩矩阵 ≈ 行和 × 列和 / 总和"
+    },
+    "story": "AdamW 每个参数要额外存 m、v 两份 FP32 状态，**比 BF16 权重本身还大 4 倍**，大模型训练里优化器状态常是显存大头。省显存有四条路。\n\nAdafactor（2018）把 m×n 的二阶矩**分解成行、列两个向量**，显存从 O(mn) 降到 O(m+n)，还可去掉一阶矩，T5/PaLM 用过。8-bit Adam（2022）把状态做**块级量化**，显存约降 75%，效果与 32-bit 持平。GaLore（2024）把梯度投影到低秩子空间再存状态，单张 24GB 消费卡能预训练 7B。Adam-mini（2024）发现二阶矩大多冗余，**按 Hessian 块共享学习率**，优化器显存降约 45–50%。\n\n大规模预训练里，ZeRO 把状态分片到多卡后显存压力已缓解，这些方法更多用于**单卡/小集群微调**。",
+    "remember": [
+     "**AdamW 状态 8 字节/参数**：m、v 各 4 字节 FP32，是 BF16 权重的 4 倍",
+     "**8-bit Adam**：块级量化，状态显存降约 75%，效果与 32-bit 持平",
+     "**GaLore**：低秩投影梯度，24GB 消费卡可预训练 7B",
+     "**Adam-mini**：按块共享二阶矩，优化器显存降约 45–50%"
+    ]
+   },
+   {
+    "id": "PT.2.4",
+    "name": "符号类与搜索发现的优化器：Lion、Sophia",
+    "from": [
+     "PT.1.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "Lion 只用动量插值的符号作为更新，所有参数更新幅度相同；Sophia 用对角 Hessian 估计做裁剪预条件。",
+    "keypoints": [
+     "Lion 只存一个动量，更新 RMS 恒为 1，因此 lr 需缩小、wd 需放大才能匹配 AdamW。",
+     "Lion 在大 batch 下收益更明显，小 batch 时不如 AdamW。",
+     "Sophia：轻量对角 Hessian 估计 + 逐元素裁剪；GPT-2 规模步数约为 AdamW 一半。",
+     "独立严格横评中，符号类/二阶类相对 AdamW 的加速比远低于原论文（见 PT.2.13）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Lion：自适应二阶矩 → 符号更新",
+      "rel": "起点",
+      "problem": "人工设计优化器空间有限；Adam 要存两份状态。",
+      "change": "在程序空间里搜索更新规则，得到 u=sign(β₁m+(1−β₁)g)，只存一份动量。",
+      "effect": "省一份状态，大 batch 下优于 AdamW；需重调 lr/wd。",
+      "refs": [
+       "Symbolic Discovery of Optimization Algorithms (Chen 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Sophia：经验预条件 → 对角 Hessian 裁剪",
+      "rel": "改进",
+      "problem": "Adam 的二阶矩是梯度平方，不是真正的曲率。",
+      "change": "周期性估计对角 Hessian 作预条件，并逐元素裁剪更新幅度。",
+      "effect": "GPT-2 规模步数约为 AdamW 一半；后续独立横评中优势缩小。",
+      "refs": [
+       "Sophia (Liu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "严格横评下的回落",
+      "rel": "反思",
+      "problem": "各论文基线调参不足，加速比被高估。",
+      "change": "对所有优化器同等调参、多规模比较。",
+      "effect": "符号类/对角二阶类在大规模下相对 AdamW 优势有限。",
+      "refs": [
+       "Fantastic Pretraining Optimizers and Where to Find Them (Wen 2025)"
+      ],
+      "link": "PT.2.13",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Lion 更新",
+      "tex": "u_t=\\mathrm{sign}\\big(\\beta_1m_{t-1}+(1-\\beta_1)g_t\\big),\\quad w\\leftarrow w-\\eta\\,(u_t+\\lambda w),\\quad m_t=\\beta_2m_{t-1}+(1-\\beta_2)g_t",
+      "symbols": [
+       [
+        "β₁, β₂",
+        "插值与动量系数（默认 0.9、0.99）"
+       ],
+       [
+        "λ",
+        "权重衰减"
+       ]
+      ],
+      "explain": "sign 让每个元素的更新幅度都是 1，update RMS 比 AdamW（约 0.2）大好几倍，所以 η 要缩小 3–10 倍；衰减项是 ηλw，η 变小后 λ 要相应放大才能保持同样的衰减强度。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Lion (Chen 2023，程序搜索发现)：u=sign(β₁m+(1−β₁)g)，只存一个动量；学习率需比 AdamW 小 3–10 倍、weight decay 大 3–10 倍以保持有效衰减强度。"
+     },
+     {
+      "tag": "经验",
+      "text": "Lion 在大 batch 下收益更明显，小 batch 时不如 AdamW。"
+     },
+     {
+      "tag": "数字",
+      "text": "Sophia (Liu 2023)：轻量对角 Hessian 估计 + 逐元素裁剪，报告在 GPT-2 规模上步数约为 AdamW 的一半；后续独立横评中优势缩小。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Lion 迁移实践",
+      "m4": [],
+      "sec": "",
+      "what": "从 AdamW 切到 Lion 时 lr 除以 3–10、wd 乘以 3–10。",
+      "why": "符号更新的幅度恒定且偏大。",
+      "vs": "不调就直接替换，常见现象是发散或欠正则。"
+     }
+    ],
+    "open": [
+     "符号类更新与 Muon 等矩阵类方法的关系（都在“规整更新尺度”）能否统一到范数视角下解释，仍在讨论。"
+    ],
+    "quiz": [
+     {
+      "q": "AdamW 调好的 lr=3e-4、wd=0.1，换 Lion 起点怎么设？",
+      "a": "lr 取 3e-5 到 1e-4，wd 取 0.3 到 1.0，再小范围搜索。"
+     },
+     {
+      "q": "为什么 Lion 只需要一份状态？",
+      "a": "它不需要二阶矩，更新只用动量（与当前梯度插值）的符号。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.2.13",
+      "why": "严格横评揭示新优化器加速比被高估"
+     },
+     {
+      "id": "PT.2.2",
+      "why": "Lion 的超参需要相对 AdamW 换算"
+     },
+     {
+      "id": "PT.2.5",
+      "why": "另一条预条件路线：Kronecker 因子的 Shampoo/SOAP"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Symbolic Discovery of Optimization Algorithms / Lion (Chen 2023)",
+     "Sophia (Liu 2023)",
+     "Fantastic Pretraining Optimizers and Where to Find Them (Wen 2025)"
+    ],
+    "oss": [
+     "lucidrains/lion-pytorch",
+     "Liuhong99/Sophia"
+    ],
+    "kw": [
+     "Lion optimizer",
+     "sign-based update",
+     "Sophia diagonal Hessian",
+     "符号优化器",
+     "optimizer discovery"
+    ],
+    "v1": [],
+    "essence": "Lion 只取动量的符号做更新；Sophia 用对角 Hessian 裁剪预条件。",
+    "key_formula": {
+     "tex": "u=\\mathrm{sign}\\big(\\beta_1 m+(1-\\beta_1)g\\big)",
+     "read": "只看方向不看大小，每步走一样远"
+    },
+    "story": "Lion（2023）是 Google 用**程序搜索**自动发现的优化器：更新只取动量插值的**符号**，每个参数每步都走同样大的一步，只需存一份动量，比 Adam 省一份状态。代价是步长绝对值固定，学习率要比 AdamW **小 3–10 倍**，weight decay 相应**大 3–10 倍**才能保持有效衰减强度；它在大 batch 下收益更明显，小 batch 时不如 AdamW。\n\nSophia（2023）走另一条路：用轻量的**对角 Hessian 估计**做预条件，再逐元素裁剪防止步子过大，报告在 GPT-2 规模上步数约为 AdamW 的一半。但后续严格调参的独立横评里，这些新优化器的优势都**明显缩小**——“论文加速比”要打折看。",
+    "remember": [
+     "**Lion 超参换算**：学习率比 AdamW 小 3–10 倍，weight decay 大 3–10 倍",
+     "**Lion 适合大 batch**：小 batch 时不如 AdamW；只存一份动量",
+     "**Sophia 宣称步数减半**：GPT-2 规模，独立横评中优势缩小"
+    ]
+   },
+   {
+    "id": "PT.2.5",
+    "name": "二阶预条件：Shampoo 与 SOAP",
+    "from": [
+     "PT.1.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "对每个矩阵参数用左右 Kronecker 因子预条件（L^{-1/4} G R^{-1/4}），近似全矩阵 AdaGrad；SOAP 在 Shampoo 特征基中运行 Adam。",
+    "keypoints": [
+     "Shampoo：L=ΣGGᵀ、R=ΣGᵀG，更新 L^{-1/4}GR^{-1/4}，需周期性求矩阵逆根。",
+     "Distributed Shampoo 赢得 AlgoPerf 2024 外部调参赛道，比 NAdamW 基线约快 28%（墙钟）。",
+     "SOAP：在 Shampoo 特征基中跑 Adam，只多一个超参；360M/660M 上迭代少约 40%、墙钟少约 35%。",
+     "Muon 可视为去掉累积的 Shampoo：不累积 L、R，直接正交化当前动量。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "Shampoo：全矩阵 AdaGrad → Kronecker 因子",
+      "rel": "起点",
+      "problem": "全矩阵 AdaGrad 需要 mn×mn 预条件矩阵，不可行。",
+      "change": "左右两个 Kronecker 因子 L、R 分别累积 GGᵀ、GᵀG，更新 L^{-1/4}GR^{-1/4}。",
+      "effect": "预条件代价降到 O(m³+n³)，在多项任务上快于一阶方法。",
+      "refs": [
+       "Shampoo (Gupta 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Distributed Shampoo",
+      "rel": "工程化",
+      "problem": "矩阵逆根计算昂贵，难以大规模并行。",
+      "change": "PyTorch 分布式实现：分块、跨 rank 分摊逆根计算。",
+      "effect": "AlgoPerf 2024 外部调参赛道夺冠，墙钟比 NAdamW 快约 28%。",
+      "refs": [
+       "A Distributed Data-Parallel PyTorch Implementation of Shampoo (Shi 2023)",
+       "AlgoPerf (Dahl 2023)"
+      ],
+      "link": "PT.2.13",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Shampoo → SOAP",
+      "rel": "改进",
+      "problem": "Shampoo 超参多、逆根数值不稳。",
+      "change": "在 Shampoo 预条件器的特征基中跑 Adam，只多一个预条件更新频率超参。",
+      "effect": "稳定且超参少；360M/660M 上迭代少约 40%、墙钟少约 35%。",
+      "refs": [
+       "SOAP (Vyas 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "累积预条件 → 无累积正交化",
+      "rel": "替代",
+      "problem": "Shampoo 的累积与逆根成本高。",
+      "change": "Muon 直接对当前动量做正交化 (GGᵀ)^{-1/2}G。",
+      "effect": "只需矩阵乘，Tensor Core 友好，成为新一代主流。",
+      "refs": [
+       "Muon (Jordan 2024)"
+      ],
+      "link": "PT.2.6",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Shampoo 与 Muon 的关系",
+      "tex": "\\text{Shampoo: }L^{-1/4}GR^{-1/4},\\;L=\\sum GG^\\top,\\;R=\\sum G^\\top G\\qquad\\text{Muon: }(GG^\\top)^{-1/2}G=UV^\\top",
+      "symbols": [
+       [
+        "G",
+        "当前梯度（或动量）矩阵 = UΣVᵀ"
+       ],
+       [
+        "L, R",
+        "累积的左右因子"
+       ]
+      ],
+      "explain": "若不累积、只用当前 G，则 L^{-1/4}GR^{-1/4}=(UΣ²Uᵀ)^{-1/4}UΣVᵀ(VΣ²Vᵀ)^{-1/4}=UVᵀ，正是 Muon 的正交化方向。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Shampoo (Gupta 2018)：L=ΣGGᵀ、R=ΣGᵀG，更新 L^{-1/4}GR^{-1/4}，需周期性求矩阵逆根。"
+     },
+     {
+      "tag": "数字",
+      "text": "Distributed Shampoo 赢得 AlgoPerf 2024 外部调参赛道，比 NAdamW 基线约快 28%（墙钟）。"
+     },
+     {
+      "tag": "数字",
+      "text": "SOAP (Vyas 2024)：在 Shampoo 预条件器的特征基中跑 Adam，只多一个超参（预条件更新频率）；在 360M/660M 模型上相比 AdamW 迭代数少约 40%、墙钟少约 35%。"
+     },
+     {
+      "tag": "机制",
+      "text": "Muon 可视为去掉累积的 Shampoo：不累积 L、R，直接对当前动量做 (GGᵀ)^{-1/2}G 正交化。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "AlgoPerf 2024",
+      "m4": [],
+      "sec": "",
+      "what": "Distributed Shampoo 获外部调参赛道冠军。",
+      "why": "统一工作负载与墙钟计分下，二阶预条件仍能胜出。",
+      "vs": "相对 NAdamW 基线：墙钟快约 28%。"
+     }
+    ],
+    "open": [
+     "Shampoo/SOAP 与 Muon 在万亿 token、MoE 规模下的墙钟优劣（含通信与逆根开销）仍缺公开对比。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么说 Muon 是 Shampoo 的特例？",
+      "a": "把 Shampoo 的累积因子换成只用当前梯度，L^{-1/4}GR^{-1/4} 化简后正好是 UVᵀ。"
+     },
+     {
+      "q": "SOAP 相对 Shampoo 改了什么？",
+      "a": "不直接用逆根做预条件，而是在 Shampoo 因子的特征基中运行 Adam，超参更少、更稳。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.2.6",
+      "why": "Muon 的正交化方向即无累积 Shampoo"
+     },
+     {
+      "id": "PT.2.13",
+      "why": "AlgoPerf 统一工作负载与计分"
+     },
+     {
+      "id": "PT.2.11",
+      "why": "分布式实现都要处理整矩阵运算与分片的冲突"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Shampoo (Gupta 2018)",
+     "A Distributed Data-Parallel PyTorch Implementation of Shampoo (Shi 2023)",
+     "SOAP (Vyas 2024)",
+     "AlgoPerf (Dahl 2023)",
+     "Muon (Jordan 2024)"
+    ],
+    "oss": [
+     "facebookresearch/optimizers",
+     "nikhilvyas/SOAP"
+    ],
+    "kw": [
+     "Shampoo preconditioner",
+     "SOAP optimizer",
+     "Kronecker-factored preconditioning",
+     "second-order optimizer",
+     "二阶优化器"
+    ],
+    "v1": [],
+    "essence": "用左右 Kronecker 因子按方向缩放梯度；SOAP 在其特征基里跑 Adam。",
+    "key_formula": {
+     "tex": "W\\leftarrow W-\\eta\\,L^{-1/4}\\,G\\,R^{-1/4}",
+     "read": "左右两侧各按方向缩放梯度"
+    },
+    "story": "Adam 只做逐元素缩放，把权重矩阵当成一堆互不相关的数。可矩阵的行与列之间有结构，真正的二阶方法应该**按方向**缩放——全矩阵 AdaGrad 能做到，但 mn×mn 的预条件矩阵根本存不下。\n\nShampoo（2018）的折中是：用梯度累积出**左右两个小因子** L=ΣGGᵀ、R=ΣGᵀG，更新取 L^{-1/4}GR^{-1/4}，代价是周期性求矩阵逆根。Distributed Shampoo 赢下 AlgoPerf 2024 外部调参赛道，墙钟比 NAdamW 基线快约 **28%**。SOAP（2024）在 Shampoo 的**特征基里跑 Adam**，只多一个预条件更新频率超参，迭代数少约 40%。\n\n从这个角度看，**Muon 是“去掉累积的 Shampoo”**：不攒 L、R，直接把当前动量正交化。",
+    "remember": [
+     "**Shampoo 更新**：L^{-1/4} G R^{-1/4}，需周期性求矩阵逆根",
+     "**AlgoPerf 2024**：Distributed Shampoo 外部调参赛道夺冠，墙钟快约 28%",
+     "**SOAP**：360M/660M 上迭代少约 40%、墙钟少约 35%",
+     "**Muon = 无累积 Shampoo**：直接对当前动量做 (GGᵀ)^{-1/2}G"
+    ]
+   },
+   {
+    "id": "PT.2.6",
+    "name": "Muon 基础：Newton-Schulz 正交化与谱范数视角",
+    "from": [
+     "PT.1.6"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "Muon 对 2D 参数的动量矩阵 M=UΣVᵀ 取“矩阵符号” msign(M)=UVᵀ 作为更新方向，用只含矩阵乘的奇多项式 Newton-Schulz 迭代近似，等价于谱范数约束下的最速下降。",
+    "keypoints": [
+     "NS 迭代：X₀=M/‖M‖_F，每步只作用于奇异值 σ←aσ+bσ³+cσ⁵，U、V 不变；原点附近 F(σ)≈(∏a_k)σ。",
+     "NS5 系数 (3.4445, −4.7750, 2.0315)，5 步；σ 停在 0.7–1.2 振荡。",
+     "谱范数视角：RMS→RMS 算子范数下的最速下降方向正是 UVᵀ，把被大奇异值垄断的梯度谱拉平。",
+     "Jordan 原版缩放 √max(1, m/n)；只用于隐藏层 2D 矩阵。",
+     "NanoGPT speedrun 多项纪录；Moonlight 16B-A3B、5.7T token 约 2 倍计算效率。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "SVD 求极分解 → Newton-Schulz 迭代",
+      "rel": "起点",
+      "problem": "对每个矩阵每步做 SVD 太慢，无法用于训练。",
+      "change": "用只含矩阵乘的奇多项式迭代近似 msign(M)，适合 Tensor Core。",
+      "effect": "Muon 在 NanoGPT speedrun 刷新多项训练速度纪录。",
+      "refs": [
+       "Muon (Jordan 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "经典三次 NS → 五次调参系数",
+      "rel": "改进",
+      "problem": "经典 NS（1.5, −0.5）对小奇异值放大太慢。",
+      "change": "NS5 系数 (3.4445, −4.7750, 2.0315) 加大线性项，牺牲 σ≈1 处精度（0.7–1.2 振荡）换小 σ 增长速度。",
+      "effect": "5 步即可用；但 1e-5 级小奇异值只到约 0.005。",
+      "refs": [
+       "Muon (Jordan 2024)"
+      ],
+      "link": "PT.2.9",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "经验方法 → 范数理论",
+      "rel": "反思",
+      "problem": "Muon 为何有效、该如何缩放缺少原理。",
+      "change": "模块范数 / 谱条件：在 RMS→RMS 算子范数下推导最速下降方向即 UVᵀ。",
+      "effect": "给出按形状缩放与超参迁移的理论依据。",
+      "refs": [
+       "Old Optimizer, New Norm (Bernstein 2024)",
+       "A Spectral Condition for Feature Learning (Yang 2023)"
+      ],
+      "link": "F.3.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Moonlight：规模化验证",
+      "rel": "扩展",
+      "problem": "Muon 只在小模型上验证过。",
+      "change": "加 weight decay、按 0.2√max(m,n) 对齐 AdamW 更新尺度、分布式实现。",
+      "effect": "16B-A3B MoE、5.7T token 上约 2 倍于 AdamW 的计算效率。",
+      "refs": [
+       "Muon is Scalable for LLM Training / Moonlight (Liu 2025)"
+      ],
+      "link": "PT.2.7",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "固定系数 → 逐步最优系数",
+      "rel": "改进",
+      "problem": "固定系数在不同步数下不是最优。",
+      "change": "Polar Express 每步按 minimax 准则求最优多项式。",
+      "effect": "同步数下更接近 msign；M4 以其 10 步版本为对照基线。",
+      "refs": [
+       "Polar Express (Amsel 2025)"
+      ],
+      "link": "PT.2.9",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Muon 更新方向",
+      "tex": "M=U\\Sigma V^\\top\\;\\Rightarrow\\;\\mathrm{msign}(M)=UV^\\top=(MM^\\top)^{-1/2}M",
+      "symbols": [
+       [
+        "M",
+        "Nesterov 动量矩阵"
+       ],
+       [
+        "U, V",
+        "左右奇异向量"
+       ],
+       [
+        "Σ",
+        "奇异值"
+       ]
+      ],
+      "explain": "保留方向、丢掉幅度：所有非零奇异值都变成 1。等价于在谱范数球上找使损失下降最快的方向。"
+     },
+     {
+      "title": "Newton-Schulz 奇多项式迭代",
+      "tex": "X_0=\\frac{M}{\\|M\\|_F},\\quad X_{k+1}=a_kX_k+b_k(X_kX_k^\\top)X_k+c_k(X_kX_k^\\top)^2X_k,\\quad \\sigma\\mapsto a_k\\sigma+b_k\\sigma^3+c_k\\sigma^5",
+      "symbols": [
+       [
+        "a_k, b_k, c_k",
+        "第 k 步系数；NS5 为 (3.4445, −4.7750, 2.0315)"
+       ],
+       [
+        "σ",
+        "归一化后的奇异值，∈(0,1]"
+       ]
+      ],
+      "explain": "奇多项式只作用在奇异值上。原点附近 F(σ)≈(∏a_k)σ：NS5 的 ∏a=3.4445⁵≈485，σ=1e-3 五步后约 0.47，σ=1e-5 只到约 0.005——这就是 M4 要重做系数表的原因（PT.2.9）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "NS 迭代：X₀=M/‖M‖_F，X_k=a_k X+b_k(XXᵀ)X+c_k(XXᵀ)²X，每步只作用于奇异值 σ←aσ+bσ³+cσ⁵，U、V 不变；原点附近 F(σ)≈(∏a_k)σ。"
+     },
+     {
+      "tag": "数字",
+      "text": "Jordan 2024 NS5 系数 (3.4445, −4.7750, 2.0315)，5 步；σ 停在 0.7–1.2 振荡；∏a=3.4445⁵≈485，σ=1e-3 五步后约 0.47，σ=1e-5 只到约 0.005。"
+     },
+     {
+      "tag": "机制",
+      "text": "谱范数视角 (Bernstein & Newhouse 2024)：在 RMS→RMS 算子范数下的最速下降方向正是 UVᵀ，把被少数大奇异值垄断的梯度谱拉平，释放次要方向。"
+     },
+     {
+      "tag": "机制",
+      "text": "Jordan 原版缩放 √max(1, m/n)；只用于隐藏层 2D 矩阵，embedding、LM head 与 1D 参数仍用 AdamW。"
+     },
+     {
+      "tag": "数字",
+      "text": "NanoGPT speedrun 中 Muon 刷新多项训练速度纪录；Moonlight (2025) 报告在 16B-A3B MoE、5.7T token 上约 2 倍于 AdamW 的计算效率。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Moonlight (Moonshot 2025)",
+      "m4": [],
+      "sec": "",
+      "what": "16B-A3B MoE，5.7T token，全程 Muon（加 wd、RMS 对齐）。",
+      "why": "验证 Muon 在 LLM 规模上的可扩展性。",
+      "vs": "相对 AdamW：约 2 倍计算效率。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MUON-05"
+      ],
+      "sec": "2.3",
+      "what": "全程使用 Muon，并改造更新缩放、参数选择、矩阵正交化（语义边界与小奇异值）。",
+      "why": "保证异构参数组更新稳定、下游更强（M4 §2.3）。",
+      "vs": "相对 Jordan 原版：四处改动见 PT.2.7–PT.2.10。"
+     }
+    ],
+    "open": [
+     "Muon 在万亿参数 MoE、长上下文与多模态联合训练中的优势是否随规模保持，公开证据仍主要来自少数团队。"
+    ],
+    "quiz": [
+     {
+      "q": "NS 迭代为什么不会改变奇异向量？",
+      "a": "迭代式只由 X 和 XXᵀ 的乘积组成，是奇多项式，作用在 UΣVᵀ 上等价于对 Σ 逐元素施加多项式，U、V 保持不变。"
+     },
+     {
+      "q": "σ=1e-4 用 NS5 跑 5 步大约变成多少？为什么这是问题？",
+      "a": "约 485×1e-4≈0.05；这些方向的更新被压到正常的 5%，相当于这些方向的学习率被打了一折。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.2.9",
+      "why": "小奇异值难题与 M4 的 10 步系数表"
+     },
+     {
+      "id": "PT.2.7",
+      "why": "Update RMS 对齐与参数分组"
+     },
+     {
+      "id": "PT.2.5",
+      "why": "Muon 是无累积的 Shampoo"
+     },
+     {
+      "id": "F.3.3",
+      "why": "µP 与谱条件给出的缩放与超参迁移"
+     },
+     {
+      "id": "PT.2.1",
+      "why": "Muon 内部使用 Nesterov 动量"
+     }
+    ],
+    "m4": [
+     "MUON-05"
+    ],
+    "courses": [
+     "minimax-m4/06",
+     "efficient-post-training/05"
+    ],
+    "papers": [
+     "Muon (Jordan 2024)",
+     "Old Optimizer, New Norm: An Anthology (Bernstein 2024)",
+     "Muon is Scalable for LLM Training / Moonlight (Liu 2025)",
+     "Polar Express (Amsel 2025)",
+     "A Spectral Condition for Feature Learning (Yang 2023)"
+    ],
+    "oss": [
+     "KellerJordan/Muon",
+     "KellerJordan/modded-nanogpt",
+     "MoonshotAI/Moonlight"
+    ],
+    "kw": [
+     "Muon optimizer",
+     "Newton-Schulz orthogonalization",
+     "matrix sign function msign",
+     "spectral norm steepest descent",
+     "正交化优化器",
+     "polar decomposition"
+    ],
+    "v1": [
+     "P2.2#5"
+    ],
+    "essence": "把动量矩阵奇异值全推到 1（取 UVᵀ），用 NS 矩阵乘迭代近似。",
+    "key_formula": {
+     "tex": "X_{k+1}=a_kX_k+b_k(X_kX_k^\\top)X_k+c_k(X_kX_k^\\top)^2X_k",
+     "read": "只做矩阵乘，把每个奇异值推向 1"
+    },
+    "story": "梯度矩阵的能量常被**少数大奇异值垄断**，次要方向几乎学不到。Muon（Jordan 2024）对动量矩阵 M=UΣVᵀ **只留方向、把奇异值全抹成 1**，取 msign(M)=UVᵀ；理论上这正是**谱范数约束下的最速下降**（Bernstein 2024）。\n\nSVD 太慢，Muon 用 **Newton-Schulz 奇多项式迭代**：只做矩阵乘、只改奇异值（σ←aσ+bσ³+cσ⁵）。NS5 系数 (3.4445, −4.7750, 2.0315) 跑 5 步，σ 停在 0.7–1.2 间振荡。\n\nMoonlight（2025）在 16B-A3B MoE 上报告约 **2 倍于 AdamW 的计算效率**。M4 全程用 Muon，并做了四处工业化改造（PT.2.7–PT.2.10）。",
+    "remember": [
+     "**更新 = UVᵀ**：奇异值全推到 1，次要方向与主方向同等更新",
+     "**NS5 的盲区**：∏a≈485，σ=1e-3 五步后约 0.47，1e-5 只到约 0.005",
+     "**只管隐藏层 2D 矩阵**：embedding、LM head、1D 参数仍用 AdamW",
+     "**Moonlight**：16B-A3B、5.7T token 上约 2 倍于 AdamW 的计算效率"
+    ]
+   },
+   {
+    "id": "PT.2.7",
+    "name": "Muon 更新缩放与参数分组",
+    "from": [
+     "PT.2.1",
+     "PT.2.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "把 Muon 更新乘以 0.2·√max(m,n)，使其 update RMS 与 AdamW 的约 0.2 对齐，从而直接复用 AdamW 的学习率与 weight decay；同时只对隐藏层 2D 权重矩阵用 Muon，embedding、LM head、ViT 以及所有 1D/非矩阵参数用 AdamW。",
+    "keypoints": [
+     "msign(M) 的 RMS 为 1/√max(m,n)（满秩时），乘 √max(m,n) 后 RMS=1，再乘 0.2 对齐 AdamW。",
+     "Jordan 原版缩放 √max(1,m/n) 与 Moonlight 缩放差一个形状相关因子；只调全局学习率代替不了按形状缩放。",
+     "大规模下 Muon 必须加 weight decay，否则权重与输出 RMS 持续增长。",
+     "参数分组：除 embedding、LM head、ViT 外的二维矩阵用 Muon；其余与非矩阵参数用 AdamW。",
+     "预训练模块保持原优化器：ViT 用 AdamW 预训练，接入后切 Muon 会让表示漂移、下游下降。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "Jordan 原版：排除 embedding/head",
+      "rel": "起点",
+      "problem": "Muon 只适合矩阵型隐藏层参数。",
+      "change": "缩放 √max(1,m/n)；embedding、LM head、1D 参数用 AdamW。",
+      "effect": "小模型上效果好，但更新尺度随形状变化，难复用 AdamW 超参。",
+      "refs": [
+       "Muon (Jordan 2024)"
+      ],
+      "link": "PT.2.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "√max(1,m/n) → 0.2√max(m,n)",
+      "rel": "改进",
+      "problem": "不同形状矩阵的 update RMS 不一致，且与 AdamW 尺度不同。",
+      "change": "Moonlight 把更新乘 0.2√max(m,n)，对齐 AdamW 的 RMS≈0.2。",
+      "effect": "学习率与 wd 可直接复用 AdamW 设置。",
+      "refs": [
+       "Muon is Scalable for LLM Training (Liu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "无衰减 → 加 weight decay",
+      "rel": "改进",
+      "problem": "大规模长训练中权重 RMS 持续增长，后期性能变差。",
+      "change": "Muon 更新中加入解耦 weight decay。",
+      "effect": "防止权重 RMS 增长，规模化训练稳定。",
+      "refs": [
+       "Moonlight (Liu 2025)"
+      ],
+      "link": "PT.5.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "手调缩放 → µP 式宽长比缩放",
+      "rel": "扩展",
+      "problem": "跨宽度迁移超参时仍需重调。",
+      "change": "按 fan-in/fan-out 缩放（EPT 第 05 课 HybridMuon 实现）。",
+      "effect": "超参可跨宽度迁移。",
+      "refs": [
+       "A Spectral Condition for Feature Learning (Yang 2023)"
+      ],
+      "link": "F.3.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：预训练模块保持原优化器",
+      "rel": "案例",
+      "problem": "多模态模型里 ViT 来自 AdamW 预训练的 checkpoint。",
+      "change": "ViT 继续用 AdamW，其余隐藏层 2D 矩阵用 Muon（MUON-03）；所有 Muon 参数按 0.2√max(m,n) 缩放（MUON-01）。",
+      "effect": "避免优化器失配导致的表示漂移；全模型 update RMS 统一在约 0.2。",
+      "refs": [
+       "Moonlight (Liu 2025)",
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "为什么是 0.2·√max(m,n)",
+      "tex": "\\mathrm{RMS}(UV^\\top)=\\frac{\\|UV^\\top\\|_F}{\\sqrt{mn}}=\\sqrt{\\frac{\\min(m,n)}{mn}}=\\frac{1}{\\sqrt{\\max(m,n)}}\\;\\Rightarrow\\;\\mathrm{RMS}\\big(0.2\\sqrt{\\max(m,n)}\\,UV^\\top\\big)=0.2",
+      "symbols": [
+       [
+        "m, n",
+        "矩阵行、列数"
+       ],
+       [
+        "‖·‖_F",
+        "Frobenius 范数；满秩时 UVᵀ 有 min(m,n) 个奇异值 1"
+       ]
+      ],
+      "explain": "例：4096×11008 的 FFN 矩阵，msign 的 RMS=1/√11008≈0.0095；乘 0.2√11008≈21 后变成 0.2。不按形状补偿，大矩阵的有效学习率会比小矩阵低一个数量级。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "案例",
+      "text": "【MUON-01】M4 §2.3：所有 Muon 参数 update RMS≈0.2，与 AdamW 参数的约 0.2 对齐；本课判据：各层 RMS 在 0.2±0.02 内、AdamW 与 Muon·0.2√max 的最优学习率落在同一档。"
+     },
+     {
+      "tag": "机制",
+      "text": "msign(M) 的 RMS 为 1/√max(m,n)（满秩时），乘 √max(m,n) 后 RMS=1，再乘 0.2 对齐 AdamW。"
+     },
+     {
+      "tag": "坑",
+      "text": "Jordan 原版缩放 √max(1,m/n) 与 Moonlight 缩放差一个形状相关因子；只调全局学习率代替不了按形状缩放。"
+     },
+     {
+      "tag": "经验",
+      "text": "Moonlight 同时发现大规模下 Muon 必须加 weight decay，否则权重与输出 RMS 持续增长、后期性能变差。"
+     },
+     {
+      "tag": "案例",
+      "text": "【MUON-03】M4：除 embedding、LM head、ViT 外的二维矩阵用 Muon；其余与非矩阵参数用 AdamW。"
+     },
+     {
+      "tag": "坑",
+      "text": "ViT 先用 AdamW 预训练初始化，接入后若切换为 Muon，下游表现下降：半路把 AdamW 预训练的模块换成 Muon 会让表示漂移。"
+     },
+     {
+      "tag": "机制",
+      "text": "embedding 是查表（每次只更新少数行），正交化整矩阵没有意义；LM head 的输出 logit 对尺度敏感，用 Muon 易不稳。"
+     },
+     {
+      "tag": "经验",
+      "text": "本课对照：embedding/head 用 AdamW 的验证损失不高于全 Muon；ViT 准确率饱和时记“本规模不可测”。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：√max(1,m/n) → 0.2√max(m,n)（对齐 AdamW RMS，超参可复用）；无衰减 → 加 weight decay；手调缩放 → µP 式宽长比缩放（EPT 第 05 课 HybridMuon）；全部 2D 矩阵 Muon → 排除 embedding/head（Jordan 原版即排除）；全模型统一 → 预训练模块保持原优化器。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MUON-01",
+       "MUON-03"
+      ],
+      "sec": "2.3",
+      "what": "0.2√max(m,n) 缩放；embedding、LM head、ViT 及非矩阵参数用 AdamW，其余 2D 矩阵用 Muon。",
+      "why": "便于调超参；ViT 来自 AdamW 预训练，切 Muon 会降下游表现。",
+      "vs": "相对 Jordan 原版：缩放对齐 AdamW，且多排除了 ViT。"
+     },
+     {
+      "model": "EPT 第 05 课 HybridMuon",
+      "m4": [],
+      "sec": "",
+      "what": "embed_tokens、lm_head、1D RMSNorm 交给 AdamW；2D 隐藏矩阵走 Muon + µP 宽长比缩放 + QK-Clip。",
+      "why": "在 0.5B 模型 + LoRA 场景复现分组规则。",
+      "vs": "相对全 Muon：embedding/head 用 AdamW 的验证损失不更高。"
+     }
+    ],
+    "open": [
+     "0.2 这个锚点来自 AdamW 的经验 RMS；不同 β₂、batch 和精度下 AdamW 的实际 RMS 会漂移，是否该动态对齐尚无定论。"
+    ],
+    "quiz": [
+     {
+      "q": "一个 1024×4096 矩阵和一个 4096×4096 矩阵，不加形状补偿时 Muon 的 update RMS 分别是多少？",
+      "a": "都是 1/√4096≈0.0156；但 1024×1024 的矩阵是 1/32≈0.031。不同形状差异会传到有效学习率上，所以要乘 √max(m,n)。"
+     },
+     {
+      "q": "为什么 embedding 不适合用 Muon？",
+      "a": "embedding 每步只有出现过的 token 行有梯度，正交化整矩阵会把更新“摊”到没出现的行上，与查表语义冲突。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.2.6",
+      "why": "Muon 的正交化方向与 NS 迭代"
+     },
+     {
+      "id": "PT.2.2",
+      "why": "AdamW 的 update RMS≈0.2 是对齐锚点"
+     },
+     {
+      "id": "F.3.3",
+      "why": "µP 与谱条件下的超参迁移（含 Muon）"
+     },
+     {
+      "id": "PT.2.12",
+      "why": "后训练阶段的优化器失配问题"
+     },
+     {
+      "id": "MM.2.3",
+      "why": "M4 视觉编码器来自 AdamW 预训练的 CoCa ViT"
+     }
+    ],
+    "m4": [
+     "MUON-01",
+     "MUON-03"
+    ],
+    "courses": [
+     "minimax-m4/06",
+     "efficient-post-training/05"
+    ],
+    "papers": [
+     "Muon is Scalable for LLM Training (Liu 2025)",
+     "MiniMax-M4 (2026)",
+     "Muon (Jordan 2024)",
+     "Moonlight (Liu 2025)",
+     "A Spectral Condition for Feature Learning (Yang 2023)"
+    ],
+    "oss": [
+     "MoonshotAI/Moonlight"
+    ],
+    "kw": [
+     "Muon update RMS matching",
+     "0.2 sqrt(max(m,n)) scaling",
+     "Muon parameter groups",
+     "embedding LM head AdamW",
+     "hybrid Muon AdamW",
+     "optimizer mismatch pretrained module",
+     "Muon 缩放",
+     "参数分组"
+    ],
+    "v1": [
+     "P2.2#1",
+     "P2.2#3"
+    ],
+    "essence": "更新乘 0.2√max(m,n) 对齐 AdamW；只有隐藏层 2D 矩阵走 Muon。",
+    "key_formula": {
+     "tex": "\\Delta W=-\\eta\\big(0.2\\sqrt{\\max(m,n)}\\;\\mathrm{msign}(M)+\\lambda W\\big)",
+     "read": "正交化方向 × 形状补偿 × 0.2 对齐 AdamW"
+    },
+    "story": "Muon 输出 UVᵀ 的 RMS 是 1/√max(m,n)，**随形状变**，和 AdamW 的约 0.2 不在一个尺度。Moonlight（2025）乘上 **0.2·√max(m,n)**：先拉回 1 再乘 0.2，两类参数就能**共用一套学习率与 wd**。它还发现大规模下 Muon **必须加 weight decay**，否则权重 RMS 持续增长。\n\n第二件事是分组。只有隐藏层 2D 矩阵适合正交化：**embedding 是查表**，每步只动少数行；LM head 的 logit 对尺度敏感；1D 参数没有矩阵结构。M4 再加一条：**ViT 用 AdamW 预训练初始化，就继续 AdamW**——半路切 Muon，下游表现会下降。",
+    "remember": [
+     "**0.2·√max(m,n)**：msign 的 RMS 为 1/√max(m,n)，乘后 RMS=0.2",
+     "**判据**：各层 update RMS 在 0.2±0.02，AdamW 与 Muon 最优学习率落在同一档",
+     "**Muon 也要 wd**：否则权重与输出 RMS 持续增长、后期变差（Moonlight）",
+     "**别中途换优化器**：AdamW 预训练的 ViT 切 Muon，下游表现下降"
+    ]
+   },
+   {
+    "id": "PT.2.8",
+    "name": "语义矩阵边界：按语义块分别正交化",
+    "from": [
+     "PT.2.3"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "融合实现的大矩阵（QKV、gate/up、MTP 融合投影、索引器 query 投影）在语义上是多个独立矩阵，应拆开后各自按自己的维度正交化、缩放，再拼回。",
+    "keypoints": [
+     "不拆时整块正交化会把不同语义块的奇异值混在一起，各块 update RMS 不均。",
+     "M4 四类拆分：QKV 按 head；fc1 拆 gate/up；MTP embedding-hidden 融合投影拆两块；MSA2 index-query 投影按 head。",
+     "每块用自己的维度正交化并缩放（0.2√max(m_i,n_i)），再拼回。",
+     "MTP 融合投影按列（输入维）切；Kimi/Moonlight 的 QK-Clip 也按 head 处理，思路一致。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "全局 QK-Clip → per-head 处理",
+      "rel": "起点",
+      "problem": "全局裁剪会误伤正常 head。",
+      "change": "Kimi K2 只缩放 max logit 超阈值的 head 的 W_q、W_k。",
+      "effect": "“按 head 才是一个语义单元”的处理思路。",
+      "refs": [
+       "Kimi K2 (Moonshot 2025)"
+      ],
+      "link": "PT.2.10",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "一个 nn.Linear 当一个矩阵 → 语义块拆分",
+      "rel": "改进",
+      "problem": "融合矩阵整体正交化导致各语义块更新尺度不一致。",
+      "change": "按 head、gate/up、embedding/hidden 拆开，各自正交化与缩放后拼回。",
+      "effect": "保证各语义块更新尺度一致；块间 RMS 变异系数更低。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "按块正交化",
+      "tex": "W=\\big[W_1;\\,\\dots;\\,W_k\\big]\\;\\Rightarrow\\;\\Delta W=\\big[\\,0.2\\sqrt{\\max(m_i,n_i)}\\;\\mathrm{msign}(M_i)\\,\\big]_{i=1}^{k}",
+      "symbols": [
+       [
+        "W_i",
+        "第 i 个语义块（如一个 head 的 Q 投影）"
+       ],
+       [
+        "M_i",
+        "对应的动量子块"
+       ],
+       [
+        "m_i, n_i",
+        "该块自己的形状"
+       ]
+      ],
+      "explain": "拆开后每块的奇异值只反映自己的梯度结构，不会被相邻块“稀释”；缩放用块自己的 max(m_i,n_i)，所以各块的 update RMS 都是 0.2。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "案例",
+      "text": "【MUON-04】M4：QKV 按 head 拆；MLP fc1 拆成 gate/up；MTP 的 embedding-hidden 融合投影拆成两块（按列切）；MSA2 index-query 投影按 head 拆；每块用自己的维度正交化并缩放再拼回。"
+     },
+     {
+      "tag": "机制",
+      "text": "不拆时整块正交化会把不同语义块的奇异值混在一起，各块 update RMS 不均；本课以块间 RMS 变异系数衡量，切块组更低。"
+     },
+     {
+      "tag": "坑",
+      "text": "MTP 融合投影的输入是 [embedding; hidden] 拼接，应按列（输入维）切，而不是按行。"
+     },
+     {
+      "tag": "数字",
+      "text": "课程例：fc1 = [gate; up] 形状 1376×256，按行切成 2 块 688×256，每块缩放 0.2√688≈5.25（minimax-m4/06）。"
+     },
+     {
+      "tag": "对照",
+      "text": "Kimi/Moonlight 实践中 QK-Clip 也按 head 处理，与按 head 正交化思路一致（全局 QK-Clip → per-head，只缩放超阈值的 head）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MUON-04"
+      ],
+      "sec": "2.3",
+      "what": "四类融合矩阵按语义拆分后分别正交化与缩放。",
+      "why": "确保异构参数组更新稳定（M4 §2.3 Semantic Matrix Boundaries）。",
+      "vs": "相对“一个 Linear 一个矩阵”的实现：块间 update RMS 更均匀。"
+     }
+    ],
+    "open": [
+     "更细的边界（如按 head 拆 W_O、按专家拆融合 MoE 权重）是否继续有收益，公开数据很少。"
+    ],
+    "quiz": [
+     {
+      "q": "QKV 融合矩阵不按 head 拆，整体正交化会出什么问题？",
+      "a": "各 head、Q/K/V 的奇异值被混在一起，梯度大的块主导谱结构，小块的方向被压缩，导致各块 update RMS 不均。"
+     },
+     {
+      "q": "MTP 的 [embedding; hidden] 融合投影为什么按列切？",
+      "a": "两类输入沿输入维拼接，语义边界在列方向；按行切会把同一输出通道拆散，反而混合了两种输入。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.2.7",
+      "why": "每块仍按 0.2√max(m,n) 缩放"
+     },
+     {
+      "id": "PT.2.10",
+      "why": "QK-Clip 按 head 处理，与按 head 正交化一致"
+     },
+     {
+      "id": "A.3.9",
+      "why": "MSA2 压缩多头索引器的 index-query 投影"
+     },
+     {
+      "id": "PT.1.6",
+      "why": "MTP 模块的 embedding-hidden 融合投影"
+     }
+    ],
+    "m4": [
+     "MUON-04"
+    ],
+    "courses": [
+     "minimax-m4/06"
+    ],
+    "papers": [
+     "MiniMax-M4 (2026)",
+     "Kimi K2 (Moonshot 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "semantic matrix boundaries",
+     "per-head orthogonalization",
+     "fused QKV split Muon",
+     "gate up projection split",
+     "语义矩阵边界"
+    ],
+    "v1": [
+     "P2.2#4"
+    ],
+    "essence": "融合大矩阵（QKV、gate/up 等）先按语义拆开，各自正交化与缩放后再拼回。",
+    "key_formula": null,
+    "story": "工程上常把几个矩阵**融合成一个 nn.Linear**（QKV、gate/up）。Muon 整体正交化时会把**语义独立的几块混在一起**，奇异值互相串扰，各块 update RMS 不均。\n\nM4 的规则是**按语义边界拆**：QKV 按 head 拆；MLP fc1 拆成 gate/up；MTP 的 embedding-hidden 融合投影拆成两块；MSA2 的 index-query 投影按 head 拆。每块用**自己的维度**正交化、缩放，再拼回：1376×256 的 fc1 切成两块 688×256，各乘 0.2√688≈5.25。\n\n有个易错点：MTP 融合投影的输入是 [embedding; hidden] 拼接，要**按列（输入维）切**，而不是按行。",
+    "remember": [
+     "**拆四类**：QKV 按 head、fc1 拆 gate/up、MTP 融合投影拆两块、index-query 按 head",
+     "**每块自己缩放**：688×256 的 gate 块用 0.2√688≈5.25",
+     "**MTP 按列切**：输入是 [embedding; hidden] 拼接，切输入维",
+     "**判据**：切块后各块 update RMS 的变异系数更低"
+    ]
+   },
+   {
+    "id": "PT.2.9",
+    "name": "小奇异值难题与 10 步 NS 系数表",
+    "from": [
+     "PT.2.4"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "动量矩阵的归一化奇异值可小到 1e-5，标准 NS 迭代推不到 1，导致首尾层 update RMS 偏低；M4 设计 10 步新系数表，在 TF32 下把 ≥1e-5 的奇异值都映射到接近 1。",
+    "keypoints": [
+     "表 3 前几步 a_k 加大（第 1 步 4.7325，随后约 4.47），最后一步 (2,−1.5,0.5) 锁定 f(1)=1、f′(1)=0。",
+     "∏a_k≈1.94×10⁵：σ=1e-5 精确多项式复合后约 0.997；第 1 步 f(1)=1.19 冲过 1，靠后续步收回；截断到 5 步时 1e-5 处掉到 0.1 以下。",
+     "对照：DSV4 hybrid ∏a≈7.9×10⁴，1e-5 只到约 0.69；NS5 只到约 0.005。",
+     "工程：X 先缩放使奇异值都 <1；按较小维构 Gram（行多于列先转置），Gram 为 min(m,n)²。",
+     "精度：BF16 舍入误差被 ∏a≈2×10⁵ 放大；1e-7 附近即使 TF32 也是噪声（FP32 存储相对精度约 6×10⁻⁸）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "NS5：5 步固定系数",
+      "rel": "起点",
+      "problem": "需要快速近似 msign。",
+      "change": "(3.4445, −4.7750, 2.0315) 跑 5 步。",
+      "effect": "∏a≈485，1e-5 只到约 0.005。",
+      "refs": [
+       "Muon (Jordan 2024)"
+      ],
+      "link": "PT.2.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "逐步最优多项式 → Polar Express",
+      "rel": "改进",
+      "problem": "固定系数不是各步最优。",
+      "change": "每步按 minimax 准则求最优多项式系数。",
+      "effect": "同步数下逼近更好；但 M4 发现 10 步 TF32 下首尾层 RMS 仍远低于 0.2。",
+      "refs": [
+       "Polar Express (Amsel 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "NS5 5 步 → DSV4 hybrid 8+2 步",
+      "rel": "改进",
+      "problem": "NS5 收尾停在 0.7–1.2 振荡。",
+      "change": "8 步 Jordan 系数 + 2 步 (2,−1.5,0.5) 收敛到 1。",
+      "effect": "∏a≈7.9×10⁴，1e-5 到约 0.69。",
+      "refs": [
+       "DeepSeek-V4 (DeepSeek 2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "通用系数 → 面向 1e-5 小奇异值的 10 步表",
+      "rel": "案例",
+      "problem": "首尾层动量矩阵含 1e-5 级小奇异值，update RMS 偏低。",
+      "change": "前几步加大 a_k（4.7325、约 4.47），最后一步 (2,−1.5,0.5)；TF32 下评估。",
+      "effect": "∏a≈1.94×10⁵，1e-5 处约 0.997；所有 Muon 参数 update RMS 接近 0.2。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "小奇异值的放大账",
+      "tex": "F(\\sigma)\\approx\\Big(\\prod_{k=1}^{K}a_k\\Big)\\sigma:\\quad \\text{NS5 }485\\times10^{-5}\\approx0.005,\\quad \\text{DSV4 }7.9\\times10^{4},\\quad \\text{M4 }1.94\\times10^{5}",
+      "symbols": [
+       [
+        "K",
+        "迭代步数"
+       ],
+       [
+        "a_k",
+        "第 k 步线性项系数"
+       ]
+      ],
+      "explain": "原点附近高次项可忽略，多项式复合近似线性放大。要把 1e-5 推到 ≈1，∏a 至少要 10⁵ 量级；但 a_k 越大，f(1)=a+b+c 偏离 1 越多（M4 第 1 步 f(1)=1.19），需要后续步收回。"
+     },
+     {
+      "title": "对 update RMS 的影响（课程算例）",
+      "tex": "\\mathrm{RMS}=0.2\\sqrt{0.7\\cdot0.7^2+0.3\\cdot0.005^2}\\approx0.117",
+      "symbols": [
+       [
+        "0.7 / 0.3",
+        "128×384 块里奇异值落在 ≥1e-2 与 ≈1e-5 的比例（假设）"
+       ]
+      ],
+      "explain": "NS5 下 ≥1e-2 段约映射到 0.7、1e-5 段只到 0.005，RMS≈0.117，相当于学习率打 6 折；DSV4 hybrid 把 1e-5 推到 0.69，RMS≈0.186；M4 表 3 两段都到约 1，RMS≈0.2。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "案例",
+      "text": "【MUON-05】M4 §2.3/附录 C 表 3：即使 TF32 下跑 10 步 Polar Express，一些首尾层 update RMS 仍远低于 0.2；新表前几步 a_k 加大（第 1 步 4.7325，随后约 4.47），最后一步 (2, −1.5, 0.5) 锁定 f(1)=1、f'(1)=0 超稳定不动点。"
+     },
+     {
+      "tag": "数字",
+      "text": "表 3 的 ∏a_k≈1.94×10⁵：σ=1e-5 精确多项式复合后约 0.997；第 1 步 f(1)=1.19 冲过 1，靠后续步收回；截断到 5 步时 1e-5 处输出掉到 0.1 以下。"
+     },
+     {
+      "tag": "对照",
+      "text": "DeepSeek-V4 hybrid（8 步 Jordan 系数 + 2 步 (2,−1.5,0.5)）∏a≈7.9×10⁴，1e-5 只到约 0.69；NS5 只到约 0.005。"
+     },
+     {
+      "tag": "坑",
+      "text": "工程细节：X 先缩放使奇异值都 <1；按较小维构 Gram 矩阵（行多于列先转置），Gram 为 min(m,n)²；方向反了 Gram 从 256² 变 1376²，慢约 28 倍且误差更大。"
+     },
+     {
+      "tag": "数字",
+      "text": "精度：BF16 只有 8 位有效尾数，舍入误差被 ∏a_k≈2×10⁵ 一起放大，小 σ 段变成噪声，故 M4 在 TF32 下评估；1e-7 附近即使 TF32 也是噪声（FP32 存储相对精度约 6×10⁻⁸）。"
+     },
+     {
+      "tag": "坑",
+      "text": "不要编造系数：DSV4/Polar Express 系数必须从论文或官方代码复制并注明出处。"
+     },
+     {
+      "tag": "数字",
+      "text": "课程算例（128×384 块，70% 奇异值 ≥1e-2、30% 在 1e-5 附近）：NS5 5 步 RMS≈0.117（学习率打 6 折），DSV4 hybrid≈0.186，M4 表 3≈0.2。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MUON-05"
+      ],
+      "sec": "2.3 / 附录 C",
+      "what": "10 步 NS 系数表（附录 C 表 3），TF32 下评估。",
+      "why": "首尾层动量矩阵含极小归一化奇异值，Polar Express 10 步也推不到 1。",
+      "vs": "相对 Polar Express / DSV4 hybrid：1e-5 处从约 0.69 提到约 0.997，全部 Muon 参数 RMS 接近 0.2。"
+     }
+    ],
+    "open": [
+     "系数表放大到 1e-8 会把数值噪声方向也推到 1，最优“截止奇异值”如何随模型规模与精度选择尚无理论。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么不能简单把每步 a_k 都调到很大？",
+      "a": "a_k 大会让 f(1)=a+b+c 远离 1，σ≈1 附近的精度变差甚至发散；所以 M4 前几步大、后几步收敛，最后用 (2,−1.5,0.5) 锁定不动点。"
+     },
+     {
+      "q": "为什么 M4 坚持在 TF32 下跑 NS？",
+      "a": "BF16 有效位只有 8 位，舍入误差会和小奇异值一起被 ∏a≈2×10⁵ 放大，小 σ 段输出变成噪声。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.2.6",
+      "why": "NS 迭代与 NS5 基线"
+     },
+     {
+      "id": "PT.2.7",
+      "why": "推不到 1 会直接拉低 update RMS，破坏与 AdamW 的对齐"
+     },
+     {
+      "id": "PT.4.5",
+      "why": "优化器内部计算精度（BF16 vs TF32）"
+     },
+     {
+      "id": "SYS.1.2",
+      "why": "Tensor Core 各精度吞吐决定 TF32 NS 的成本"
+     }
+    ],
+    "m4": [
+     "MUON-05"
+    ],
+    "courses": [
+     "minimax-m4/06"
+    ],
+    "papers": [
+     "Polar Express (Amsel 2025)",
+     "MiniMax-M4 (2026)",
+     "DeepSeek-V4 (DeepSeek 2026)"
+    ],
+    "oss": [
+     "KellerJordan/Muon"
+    ],
+    "kw": [
+     "Newton-Schulz coefficients",
+     "small singular values",
+     "TF32 orthogonalization",
+     "Polar Express",
+     "10-step NS",
+     "小奇异值"
+    ],
+    "v1": [
+     "P2.2#5"
+    ],
+    "essence": "NS 推不动 1e-5 级奇异值；M4 用 10 步新系数表把它推到≈1。",
+    "key_formula": {
+     "tex": "F(\\sigma)\\approx\\Big(\\prod_{k}a_k\\Big)\\sigma\\quad(\\sigma\\to 0)",
+     "read": "小奇异值每步只被乘 a_k，乘不够就推不到 1"
+    },
+    "story": "M4 发现：TF32 下跑 10 步 Polar Express，**一些首尾层的 update RMS 仍远低于 0.2**。这些层动量矩阵的归一化奇异值小到 **1e-5**，NS 在原点附近只是乘 ∏a_k，乘不够就推不到 1，等于学习率打了折。\n\n对照：NS5 的 ∏a≈485，1e-5 只到约 0.005；DeepSeek-V4 hybrid（8+2 步）∏a≈7.9×10⁴，到约 0.69；M4 的 10 步表调大前几步 a_k（首步 **4.7325**），**∏a≈1.94×10⁵**，1e-5 处到约 0.997，最后一步 (2,−1.5,0.5) **锁住超稳定不动点** f(1)=1。\n\n精度也关键：BF16 只有 8 位有效尾数，舍入误差被 ∏a 一起放大，所以 M4 **在 TF32 下评估**。",
+    "remember": [
+     "**1e-5 处的输出**：NS5 约 0.005，DSV4 hybrid 约 0.69，M4 表 3 约 0.997",
+     "**收尾步 (2,−1.5,0.5)**：f(1)=1、f′(1)=0，超稳定不动点，DSV4 和 M4 都用",
+     "**Gram 按较小维构**：方向反了 256²→1376²，慢约 28 倍且误差更大",
+     "**别编系数**：DSV4/Polar Express 系数必须从论文或官方代码复制并注明出处"
+    ]
+   },
+   {
+    "id": "PT.2.10",
+    "name": "Muon 与注意力 logit 控制：QK-Norm 与 MuonClip",
+    "from": [
+     "PT.2.5"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "Muon 让权重谱更“满”，高学习率下 attention logit 更易增长爆炸；M4 用 per-head QK-Norm，Kimi K2 用 QK-Clip 事后按 head 缩放 W_q、W_k。",
+    "keypoints": [
+     "M4：Muon + per-head QK-Norm；课程判据：有 QK-Norm 的峰值 max logit 低于无 QK-Norm。",
+     "MuonClip：每步监控每个 head 的最大 logit，超过 τ（K2 用 100）则按比例缩放该 head 的 W_q、W_k。",
+     "QK-Clip 适用于 MLA 等无法直接加 QK-Norm 的结构（K/V 被压缩缓存）；QK-Norm 适用于常规 MHA/GQA。",
+     "M4 还对 QK-Norm 参数加 weight decay（配合 zero-centered RMSNorm），防增益本身无限增长。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "QK-Norm",
+      "rel": "起点",
+      "problem": "logit 无上界，W_Q、W_K 范数增长时 softmax 饱和。",
+      "change": "对 q、k 归一化后再点积。",
+      "effect": "logit 上界由可学习增益决定。",
+      "refs": [
+       "Query-Key Normalization for Transformers (Henry 2020)"
+      ],
+      "link": "A.1.3",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "无约束 → QK-Norm（大规模验证）",
+      "rel": "改进",
+      "problem": "ViT 扩到 22B 时注意力 logit 发散。",
+      "change": "对 q、k 做 LayerNorm。",
+      "effect": "大规模 Transformer 稳定训练，QK-Norm 成为常用件。",
+      "refs": [
+       "Scaling Vision Transformers to 22B (Dehghani 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "QK-Norm 不可用 → QK-Clip 权重裁剪",
+      "rel": "替代",
+      "problem": "MLA 缓存压缩的 latent，推理时无法对完整 K 做归一化。",
+      "change": "每步监控 per-head max logit，超阈值 τ=100 时缩放该 head 的 W_q、W_k（MuonClip）。",
+      "effect": "Kimi K2 在 15.5T token 预训练中零 loss spike。",
+      "refs": [
+       "Kimi K2 (Moonshot 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "Muon 单独使用 → Muon + per-head QK-Norm",
+      "rel": "案例",
+      "problem": "Muon 下 logit 增长更快。",
+      "change": "M4 组合 Muon 与 per-head QK-Norm，并对 QK-Norm 参数加 weight decay。",
+      "effect": "结构性封顶注意力 logit，无需每步监控与改权重。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "QK-Clip（MuonClip）",
+      "tex": "S^h_{\\max}=\\max_{i,j}\\frac{q_i^{h\\top}k_j^h}{\\sqrt d},\\qquad \\gamma_h=\\min\\!\\Big(1,\\frac{\\tau}{S^h_{\\max}}\\Big),\\qquad W_q^h\\leftarrow\\sqrt{\\gamma_h}\\,W_q^h,\\;W_k^h\\leftarrow\\sqrt{\\gamma_h}\\,W_k^h",
+      "symbols": [
+       [
+        "S^h_max",
+        "第 h 个 head 本步的最大 logit"
+       ],
+       [
+        "τ",
+        "阈值，Kimi K2 取 100"
+       ],
+       [
+        "γ_h",
+        "缩放比例"
+       ]
+      ],
+      "explain": "q、k 各乘 √γ，logit 正好乘 γ，被拉回 τ。只动超阈值的 head，不影响其他 head。它是在优化器更新之后对权重做的事后修正，不改变前向结构。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "案例",
+      "text": "【MUON-02】M4：Muon 与 per-head QK-Norm 组合控制 attention logit；本课判据：有 QK-Norm 的峰值 max logit 低于无 QK-Norm。"
+     },
+     {
+      "tag": "数字",
+      "text": "MuonClip（Kimi K2）：每步监控每个 head 的最大 logit，超过阈值 τ（K2 用 100）则按比例缩放该 head 的 W_q、W_k；K2 在 15.5T token 预训练中零 loss spike。"
+     },
+     {
+      "tag": "对照",
+      "text": "QK-Clip 适用于 MLA 等无法直接加 QK-Norm 的结构（K/V 被压缩缓存）；QK-Norm 适用于常规 MHA/GQA。"
+     },
+     {
+      "tag": "经验",
+      "text": "排障：训练中途突发 loss spike 时监控 Max Attention Logit，若破百、softmax 饱和，用 QK-Norm 或 MuonClip。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 §4.2：使用 zero-centered RMSNorm，并对 QK-Norm 参数施加 weight decay（TRAIN-01，见 A.1.2）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Kimi K2",
+      "m4": [],
+      "sec": "",
+      "what": "Muon + QK-Clip（τ=100），MLA 注意力。",
+      "why": "MLA 无法直接加 QK-Norm。",
+      "vs": "相对无裁剪：15.5T token 预训练零 loss spike。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MUON-02"
+      ],
+      "sec": "2.3",
+      "what": "Muon + per-head QK-Norm（先 norm 再 partial RoPE），QK-Norm 参数加 wd。",
+      "why": "Shared-KV MQA 结构可直接对 q、k 归一化。",
+      "vs": "相对 QK-Clip：结构性封顶，不需要每步监控与改权重。"
+     }
+    ],
+    "open": [
+     "QK-Norm 的可学习增益本身也会增长；需要配合 wd 或 zero-centered 参数化，二者的长期交互缺少系统研究。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 MLA 结构不方便直接加 QK-Norm？",
+      "a": "MLA 缓存的是压缩 latent，K 在推理时由 latent 经矩阵吸收得到，对完整 K 做逐头归一化会破坏矩阵吸收；所以改用在权重上做事后裁剪的 QK-Clip。"
+     },
+     {
+      "q": "QK-Clip 为什么 q、k 各乘 √γ 而不是只缩 W_q？",
+      "a": "两者各乘 √γ 使 logit 恰好乘 γ，同时让 q、k 的尺度保持平衡，避免一侧权重被持续压小。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.1.3",
+      "why": "QK-Norm、logit soft-capping 与注意力 logit 稳定"
+     },
+     {
+      "id": "A.1.2",
+      "why": "zero-centered RMSNorm 与 Norm 参数的 weight decay"
+     },
+     {
+      "id": "PT.5.4",
+      "why": "Max Attention Logit 作为稳定性监控指标"
+     },
+     {
+      "id": "A.2.3",
+      "why": "MLA 的矩阵吸收使 QK-Norm 难以直接使用"
+     },
+     {
+      "id": "PT.5.1",
+      "why": "loss spike 的成因与处置"
+     }
+    ],
+    "m4": [
+     "MUON-02"
+    ],
+    "courses": [
+     "minimax-m4/06",
+     "efficient-post-training/05"
+    ],
+    "papers": [
+     "Kimi K2 (Moonshot 2025)",
+     "Scaling Vision Transformers to 22 Billion Parameters (Dehghani 2023)",
+     "MiniMax-M4 (2026)",
+     "Query-Key Normalization for Transformers (Henry 2020)"
+    ],
+    "oss": [
+     "MoonshotAI/Kimi-K2"
+    ],
+    "kw": [
+     "MuonClip",
+     "QK-Clip",
+     "attention logit explosion",
+     "per-head QK-Norm",
+     "max attention logit monitoring",
+     "注意力 logit 控制"
+    ],
+    "v1": [
+     "P2.2#2"
+    ],
+    "essence": "Muon 下注意力 logit 易爆：M4 加 QK-Norm，K2 用 QK-Clip。",
+    "key_formula": {
+     "tex": "S^h_{\\max}>\\tau\\;\\Rightarrow\\;W_q^h,W_k^h\\;\\leftarrow\\;\\sqrt{\\tau/S^h_{\\max}}\\;\\cdot\\;W_q^h,W_k^h",
+     "read": "哪个头 logit 超阈值就把它的 Q、K 权重按比例缩回"
+    },
+    "story": "Muon 让权重谱更“满”、范数涨得更快；W_q、W_k 一起变大，**注意力 logit 随之膨胀**，softmax 饱和，最后表现为 loss spike。\n\n两种解法。M4 用 **per-head QK-Norm**：q、k 先归一化再点积，从结构上封顶。Kimi K2 用 **MuonClip**：每步监控各 head 的最大 logit，超过 τ=100 就按比例缩小该 head 的 W_q、W_k，适合 MLA 这类**没法直接加 QK-Norm** 的结构；K2 靠它在 15.5T token 预训练中零 loss spike。\n\n排障口诀：训练中途突发 loss spike，先看 **Max Attention Logit**，破百就该上 QK-Norm 或 MuonClip。",
+    "remember": [
+     "**M4 选 QK-Norm**：per-head 归一化 q、k，有 QK-Norm 的峰值 max logit 更低",
+     "**K2 选 QK-Clip**：τ=100，超阈值只缩该 head 的 W_q、W_k；15.5T token 零 spike",
+     "**怎么选**：常规 MHA/GQA 用 QK-Norm；MLA 等压缩 KV 结构用 QK-Clip",
+     "**排障**：loss spike 先看 Max Attention Logit，破百即 softmax 饱和"
+    ]
+   },
+   {
+    "id": "PT.2.11",
+    "name": "分布式 Muon 的工程实现",
+    "from": [
+     "PT.2.6"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "core": "Muon 需要完整矩阵做正交化，与 ZeRO/FSDP 的参数分片冲突，需要 gather—正交化—scatter 或分片友好的变体。",
+    "keypoints": [
+     "Distributed Muon（Moonlight）：ZeRO-1 基础上对本 rank 负责的梯度分片 all-gather 成完整矩阵，NS 后只保留本分片。",
+     "NS 迭代每步 3 次矩阵乘（10 步即 30 次），大矩阵上相对前向成本可忽略。",
+     "需 Tensor Core 友好精度（TF32/BF16）；M4 为小奇异值精度选 TF32（见 PT.2.9）。",
+     "Dion 用低秩正交化近似，减少全矩阵通信。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "单机 Muon",
+      "rel": "起点",
+      "problem": "NanoGPT 等小规模实验可在单卡持有完整矩阵。",
+      "change": "每个矩阵直接在本卡做 NS。",
+      "effect": "无需考虑分片。",
+      "refs": [
+       "Muon (Jordan 2024)"
+      ],
+      "link": "PT.2.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "单机 Muon → ZeRO-1 gather 实现",
+      "rel": "工程化",
+      "problem": "ZeRO 分片后单卡没有完整矩阵。",
+      "change": "Moonlight：all-gather 梯度分片 → NS → 保留本分片。",
+      "effect": "额外通信与计算开销小，支撑 16B-A3B 规模训练。",
+      "refs": [
+       "Moonlight (Liu 2025)"
+      ],
+      "link": "SYS.4.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "全矩阵正交化 → 分片友好低秩正交化",
+      "rel": "改进",
+      "problem": "超大矩阵 all-gather 的通信量仍可观。",
+      "change": "Dion 用分布式友好的低秩正交化更新。",
+      "effect": "降低通信，适合大规模分片训练。",
+      "refs": [
+       "Dion (Ahn 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "单步 NS 的计算量（推算）",
+      "tex": "X\\in\\mathbb{R}^{m\\times n},\\;m\\le n:\\quad A=XX^\\top\\;(2m^2n),\\;B=bA+cA^2\\;(2m^3),\\;BX\\;(2m^2n)\\;\\Rightarrow\\;\\approx 4m^2n+2m^3",
+      "symbols": [
+       [
+        "m",
+        "较小维（按较小维构 Gram）"
+       ],
+       [
+        "n",
+        "较大维"
+       ]
+      ],
+      "explain": "每步 3 次矩阵乘；10 步约 40m²n+20m³ FLOPs（推算）。与该矩阵在一个 batch 上的前向 2mnB 相比，B（token 数）很大时占比很小。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Moonlight 的 Distributed Muon：在 ZeRO-1 基础上，对本 rank 负责的梯度分片做 all-gather 成完整矩阵，算 NS 后只保留本分片，额外通信与计算开销小。"
+     },
+     {
+      "tag": "数字",
+      "text": "NS 迭代每步 3 次矩阵乘（10 步即 30 次），对大矩阵的计算成本相对前向可忽略但需 Tensor Core 友好精度（TF32/BF16）。"
+     },
+     {
+      "tag": "对照",
+      "text": "Dion (Microsoft 2025) 用分布式友好的低秩正交化近似，减少全矩阵通信。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Moonlight",
+      "m4": [],
+      "sec": "",
+      "what": "ZeRO-1 + Distributed Muon 训练 16B-A3B MoE。",
+      "why": "需要在分片训练中保留完整矩阵正交化。",
+      "vs": "相对单机 Muon：多一次 all-gather，开销小。"
+     }
+    ],
+    "open": [
+     "与张量并行、专家并行叠加时，哪些矩阵需要跨并行组 gather、如何与通信重叠，公开工程细节有限。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 AdamW 天然适合 ZeRO 分片而 Muon 不适合？",
+      "a": "AdamW 的更新是逐元素的，分片后各算各的；Muon 的正交化依赖整个矩阵的奇异值分解结构，必须拿到完整矩阵。"
+     },
+     {
+      "q": "Distributed Muon 为什么只在 ZeRO-1 上做？",
+      "a": "ZeRO-1 只分片优化器状态，各卡仍有完整参数与梯度可用，all-gather 一次即可得到完整动量矩阵，实现简单。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.3",
+      "why": "数据并行、ZeRO-1/2/3 与 FSDP 的分片方式"
+     },
+     {
+      "id": "PT.2.9",
+      "why": "NS 步数与精度选择决定计算成本"
+     },
+     {
+      "id": "SYS.1.2",
+      "why": "Tensor Core 各精度吞吐"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/06"
+    ],
+    "papers": [
+     "Muon is Scalable for LLM Training (Liu 2025)",
+     "Dion: Distributed Orthonormalized Updates (Ahn 2025)"
+    ],
+    "oss": [
+     "MoonshotAI/Moonlight",
+     "microsoft/dion"
+    ],
+    "kw": [
+     "distributed Muon",
+     "ZeRO-1 Muon",
+     "Dion optimizer",
+     "sharded orthogonalization",
+     "分布式 Muon"
+    ],
+    "v1": [],
+    "essence": "Muon 要整矩阵正交化，与 ZeRO 分片冲突：先 gather 再算，或低秩近似。",
+    "key_formula": null,
+    "story": "Adam 是逐元素运算，参数切成多少片都能各算各的；**Muon 不行**——正交化需要完整矩阵的奇异结构。而大模型训练用 ZeRO/FSDP 把参数、梯度和优化器状态**按片分到各卡**，两者天然冲突。\n\nMoonlight（2025）的 **Distributed Muon** 建在 ZeRO-1 上：每个 rank 把自己负责的梯度分片 **all-gather 成完整矩阵**，算完 NS 再只保留本分片，额外通信与计算开销小。计算成本方面，NS 每步 3 次矩阵乘，10 步即 30 次；对大矩阵相对前向可忽略，但要用 TF32/BF16 这类 **Tensor Core 友好精度**。另一条路是 Dion（Microsoft 2025）：用**分片友好的低秩正交化**近似，减少全矩阵通信。",
+    "remember": [
+     "**冲突根源**：Adam 逐元素可分片，Muon 正交化需要完整矩阵",
+     "**Moonlight 做法**：ZeRO-1 上 all-gather 分片 → NS → 只留本分片",
+     "**NS 成本**：每步 3 次矩阵乘，10 步 30 次；需 Tensor Core 友好精度",
+     "**Dion**：分片友好的低秩正交化，减少全矩阵通信"
+    ]
+   },
+   {
+    "id": "PT.2.12",
+    "name": "Muon 在微调/后训练中的使用",
+    "from": [
+     "PT.2.7"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "把 Muon 用到 SFT、LoRA、RL 时的超参与兼容性问题：AdamW 预训练的模型用 Muon 微调是否失配、动量系数如何调；M4 在 MOPD 阶段把 Muon 动量 β 从 0.95 降到 0.80。",
+    "keypoints": [
+     "优化器失配：AdamW 预训练的模型用 Muon 微调（或反之）收益不稳定，削弱 Muon 优势。",
+     "EPT 第 05 课：Qwen2.5-0.5B-Instruct（全线性层 rsLoRA r=16）+ GSM8K 真训 4 路对比 AdamW(β₂=0.999)、AdamW(β₂=0.95)、Muon、MuonClip。",
+     "M4 MOPD：β=0.95 早期过冲、稳态 gap 约 −0.060；β=0.80 达到 −0.048；β=0.50 与 0.80 平台相同。",
+     "大动量两种失败：过度压低各向同性噪声，让弱系统偏差被 NS 放大成一致漂移；叠加异步 rollout 滞后造成难以逆转的过冲。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "全阶段 AdamW → 预训练与后训练一致",
+      "rel": "起点",
+      "problem": "AdamW 预训练的模型换 Muon 微调收益不稳。",
+      "change": "预训练与后训练使用同一种优化器。",
+      "effect": "避免优化器失配。",
+      "refs": [
+       "Moonlight (Liu 2025)",
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "课程复现：LoRA 场景四路对比",
+      "rel": "案例",
+      "problem": "小模型 + LoRA 下 Muon 是否仍有优势不清楚。",
+      "change": "HybridMuon：embed_tokens、lm_head、1D RMSNorm 用 AdamW，2D 隐藏矩阵走 Muon + µP 宽长比缩放 + QK-Clip。",
+      "effect": "在 GSM8K 上真训对比 AdamW 两种 β₂、Muon、MuonClip。",
+      "refs": [
+       "efficient-post-training 课程实践"
+      ],
+      "link": "PO.4.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "默认动量 → 后训练降低 Muon 动量",
+      "rel": "改进",
+      "problem": "MOPD 中 β=0.95 早期过冲、稳态上限低。",
+      "change": "β 降到 0.80（Nesterov 后当前梯度占 36% 线性权重）。",
+      "effect": "gap 稳态从约 −0.060 改善到 −0.048；β=0.50 无额外收益。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "PO.7.10",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Nesterov 后当前梯度的权重",
+      "tex": "m_s=\\beta m_{s-1}+(1-\\beta)g_s,\\quad \\tilde m_s=\\beta m_s+(1-\\beta)g_s=\\beta^2m_{s-1}+(1-\\beta^2)g_s",
+      "symbols": [
+       [
+        "β",
+        "Muon 动量系数"
+       ],
+       [
+        "g_s",
+        "当前步梯度"
+       ],
+       [
+        "m̃_s",
+        "送入正交化的 Nesterov 动量"
+       ]
+      ],
+      "explain": "Muon 在正交化前先做 Nesterov 前瞻，当前梯度的线性权重从 1−β 变成 1−β²。β=0.80 时 g_s 占 36% 线性权重、74% 方差能量，有效记忆已很短；β=0.50 时方差占比 96.4%，但收敛平台不再提升（M4 §6.3.3）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "经验",
+      "text": "Moonlight 发现：AdamW 预训练的模型用 Muon 微调（或反之）收益不稳定，优化器失配会削弱 Muon 的优势。"
+     },
+     {
+      "tag": "案例",
+      "text": "EPT 第 05 课：在 Qwen2.5-0.5B-Instruct（全线性层 rsLoRA r=16）+ GSM8K 上真训 4 路对比 AdamW(β₂=0.999)、AdamW(β₂=0.95)、Muon、MuonClip；HybridMuon 把 embed_tokens、lm_head、1D RMSNorm 排除给 AdamW，2D 隐藏矩阵走 Muon + µP 宽长比缩放 + QK-Clip。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 MOPD 阶段使用 Muon β=0.80 的动量设置以稳定在线蒸馏（第 22 课）。"
+     },
+     {
+      "tag": "机制",
+      "text": "M4 §6.3.3：β=0.95 过度压低各向同性采样噪声，使中性方向上的弱系统偏差 μ_bias 显现并被 NS 放大成一致漂移；小动量虽增大单步方向噪声，但降低相邻更新的时间相关性，步间抵消更多、累计随机游走位移更小。"
+     },
+     {
+      "tag": "数字",
+      "text": "β 从 0.95 降到 0.80，预测 100 步纯噪声位移比为 0.466×，与 MOPD 中全部 64 个 router 层实测的 0.464× 吻合。"
+     },
+     {
+      "tag": "数字",
+      "text": "图 18：β=0.95 早期 mean log-prob gap 急降、稳定在约 −0.060，未达到 β=0.80 的 −0.048 平台；β=0.50 与 0.80 平台基本相同。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：全阶段 AdamW → 预训练与后训练一致使用 Muon（避免优化器失配）；默认动量 → 后训练降低 Muon 动量（M4 MOPD β=0.80）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MOPD",
+      "m4": [],
+      "sec": "6.3.3",
+      "what": "多教师在线蒸馏中 Muon 动量 β=0.80。",
+      "why": "on-policy 更新稀疏、分布随 rollout 漂移，大动量的惯性会造成难以逆转的过冲。",
+      "vs": "相对 β=0.95：稳态 gap 从约 −0.060 改善到 −0.048。"
+     },
+     {
+      "model": "EPT 第 05 课",
+      "m4": [],
+      "sec": "",
+      "what": "0.5B 模型 rsLoRA r=16，四种优化器在 GSM8K 上真训对比。",
+      "why": "验证小规模 LoRA 下 Muon / MuonClip 的实际收益。",
+      "vs": "相对 AdamW(β₂=0.999)：同时考察 β₂=0.95 的影响。"
+     }
+    ],
+    "open": [
+     "RL/在线蒸馏中 Muon 动量、学习率与 rollout 异步程度的联合最优设置缺少系统规律。"
+    ],
+    "quiz": [
+     {
+      "q": "β=0.95 时 Nesterov 动量里当前梯度占多少线性权重？β=0.80 呢？",
+      "a": "1−0.95²≈9.75%；1−0.8²=36%。β=0.8 的有效记忆短得多。"
+     },
+     {
+      "q": "为什么在线蒸馏里“过冲”比离线 SFT 更难恢复？",
+      "a": "离线 SFT 过冲会产生直接的回复梯度；在线蒸馏中学生一旦进入退化 rollout 区域，教师只在新访问的状态上打分，对其他方向几乎没有纠正信号。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.7.10",
+      "why": "MOPD 稳定性：Muon 动量 β 从 0.95 降到 0.80"
+     },
+     {
+      "id": "PT.2.7",
+      "why": "参数分组与优化器失配"
+     },
+     {
+      "id": "PO.4.4",
+      "why": "rsLoRA 等 LoRA 缩放与优化"
+     },
+     {
+      "id": "RL.4.5",
+      "why": "RL 学习率、梯度与低秩 RL"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/05",
+     "minimax-m4/22"
+    ],
+    "papers": [
+     "Moonlight (Liu 2025)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "Muon fine-tuning",
+     "optimizer mismatch",
+     "Muon LoRA",
+     "Muon momentum post-training",
+     "Muon beta 0.8 MOPD",
+     "后训练 Muon"
+    ],
+    "v1": [],
+    "essence": "后训练用 Muon 防优化器失配；在线蒸馏把动量 β 从 0.95 降到 0.80。",
+    "key_formula": {
+     "tex": "\\tilde m_s=\\beta m_s+(1-\\beta)g_s,\\;\\;\\text{当前梯度权重}=1-\\beta^2",
+     "read": "当前梯度占 1−β²：β=0.8 时 36%"
+    },
+    "story": "Muon 用于后训练有两个坑。一是**优化器失配**：AdamW 预训练的模型用 Muon 微调（或反之）收益不稳定，最好**一以贯之**。\n\n二是**动量太大**。M4 在多教师在线蒸馏（MOPD）里发现默认 β=0.95 会**早期过冲、稳态上限更低**：on-policy 更新稀疏，大动量把弱的系统偏差攒起来，被 NS 放大成一致漂移，异步 rollout 的滞后也被惯性放大。β 降到 **0.80** 后，gap 稳态从约 −0.060 改善到 −0.048；再降到 0.50 无额外收益。\n\nEPT 第 05 课在 0.5B 模型 + rsLoRA 上真训对比了 AdamW、Muon、MuonClip 四路。",
+    "remember": [
+     "**一以贯之**：AdamW 预训练的模型换 Muon 微调，收益不稳定",
+     "**MOPD 用 β=0.80**：0.95 早期过冲，gap 停在 −0.060；0.80 到 −0.048",
+     "**Nesterov 放大当前梯度**：β=0.8 时当前梯度占 36% 线性权重、74% 方差能量",
+     "**理论对实测**：100 步纯噪声位移比预测 0.466×，64 个 router 层实测 0.464×"
+    ]
+   },
+   {
+    "id": "PT.2.13",
+    "name": "优化器横评与基准方法",
+    "from": [
+     "PT.1.7"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "core": "公平比较优化器需要对每个优化器独立调参、在多个规模与数据量下比较到相同目标 loss 的步数/墙钟。",
+    "keypoints": [
+     "基线弱调参会系统性高估新优化器；所有优化器要同等调参。",
+     "Wen 2025：严格调参后加速比随规模下降，1.2B 约 1.1 倍；矩阵类在小规模领先。",
+     "AlgoPerf：固定工作负载 + 目标指标，按到达目标的墙钟计分。",
+     "比较 WSD/调度类方法时必须用衰减后的终点 loss。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "各自报告 → 统一基准 AlgoPerf",
+      "rel": "起点",
+      "problem": "各论文工作负载、计分口径不同，无法横比。",
+      "change": "固定工作负载与目标指标，按到达目标的墙钟计分，分自调参与外部调参赛道。",
+      "effect": "2024 年 Schedule-Free AdamW 获自调参冠军、Distributed Shampoo 获外部调参冠军。",
+      "refs": [
+       "AlgoPerf (Dahl 2023)"
+      ],
+      "link": "PT.3.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "基线弱调参 → 全优化器同等调参",
+      "rel": "反思",
+      "problem": "新优化器加速比被弱基线高估。",
+      "change": "对 AdamW 与各新优化器同等严格调参，多规模、多数据量比较。",
+      "effect": "揭示宣称加速被高估：1.2B 上约 1.1 倍，且随规模下降。",
+      "refs": [
+       "Fantastic Pretraining Optimizers and Where to Find Them (Wen 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "加速比的定义",
+      "tex": "\\text{speedup}=\\frac{T_{\\text{AdamW}}(L^\\star)}{T_{\\text{opt}}(L^\\star)}",
+      "symbols": [
+       [
+        "L*",
+        "共同的目标 loss"
+       ],
+       [
+        "T(·)",
+        "到达目标所需的步数或墙钟"
+       ]
+      ],
+      "explain": "必须在相同目标 loss 下比较，且两边都调到最优；用墙钟时还要计入优化器自身开销（如 NS 迭代、逆根）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Fantastic Pretraining Optimizers (Wen 2025)：严格调参后，相对 AdamW 的加速比远低于各论文宣称值，且随规模下降，1.2B 模型上约 1.1 倍；矩阵类优化器（Muon、SOAP）在小规模领先。"
+     },
+     {
+      "tag": "数字",
+      "text": "AlgoPerf (2023)：固定工作负载 + 目标指标，按到达目标的墙钟计分；Schedule-Free AdamW 获 2024 自调参赛道冠军。"
+     },
+     {
+      "tag": "坑",
+      "text": "比较 WSD/调度类方法时必须用衰减后的终点 loss，不能用稳定段 loss（M4 第 06 课防坑）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Fantastic Pretraining Optimizers",
+      "m4": [],
+      "sec": "",
+      "what": "十余种优化器同等调参，在多个规模上比较。",
+      "why": "回答“新优化器到底快多少”。",
+      "vs": "相对各论文宣称的 2 倍左右：大规模下只剩约 1.1 倍。"
+     }
+    ],
+    "open": [
+     "横评多止于数 B 参数；万亿参数 MoE 上各优化器的真实差距只能参考少数团队的单点报告。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么比较 WSD 与余弦不能用中途 loss？",
+      "a": "WSD 稳定期学习率高、loss 偏高，衰减后才快速追平；中途比较会系统性低估 WSD。"
+     },
+     {
+      "q": "一篇论文报告新优化器比 AdamW 快 2 倍，你首先查什么？",
+      "a": "AdamW 基线是否同等调参（学习率、β₂、wd、warmup）、比较的是否是同一目标 loss、规模是否足够大。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.3.3",
+      "why": "WSD 比较必须用衰减后终点"
+     },
+     {
+      "id": "PT.3.6",
+      "why": "Schedule-Free 在 AlgoPerf 自调参赛道夺冠"
+     },
+     {
+      "id": "PT.2.5",
+      "why": "Distributed Shampoo 在外部调参赛道夺冠"
+     },
+     {
+      "id": "EV.2.2",
+      "why": "配对比较与统计显著性"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/05",
+     "minimax-m4/06"
+    ],
+    "papers": [
+     "Benchmarking Neural Network Training Algorithms / AlgoPerf (Dahl 2023)",
+     "Fantastic Pretraining Optimizers and Where to Find Them (Wen 2025)"
+    ],
+    "oss": [
+     "mlcommons/algorithmic-efficiency"
+    ],
+    "kw": [
+     "optimizer benchmark",
+     "AlgoPerf",
+     "optimizer speedup over AdamW",
+     "hyperparameter tuning fairness",
+     "优化器横评"
+    ],
+    "v1": [],
+    "essence": "公平比优化器：每个都独立调参、多规模比到同一目标 loss 的步数或墙钟。",
+    "key_formula": null,
+    "story": "新优化器论文常宣称“比 AdamW 快 2 倍”，可基线往往**没调好**。Fantastic Pretraining Optimizers（Wen 2025）把所有优化器**同等严格调参**、在多个规模和数据量下比较，结论很冷静：相对 AdamW 的加速比**远低于各论文宣称**，且随规模下降，1.2B 模型上只剩约 **1.1 倍**；矩阵类（Muon、SOAP）在小规模领先。\n\nAlgoPerf（2023）给出另一种规范：**固定工作负载 + 目标指标**，按到达目标的墙钟计分。2024 年 Schedule-Free AdamW 拿下自调参赛道冠军，Distributed Shampoo 拿下外部调参赛道。\n\n比较带学习率调度的方法还有一条铁律：WSD 类必须用**衰减后的终点 loss**，不能拿稳定段 loss 比——稳定期 loss 本来就偏高。",
+    "remember": [
+     "**宣称要打折**：严格调参后 1.2B 模型上相对 AdamW 只剩约 1.1 倍",
+     "**AlgoPerf 计分**：固定负载、到达目标指标的墙钟；2024 Schedule-Free AdamW 夺自调参冠军",
+     "**比 WSD 看终点**：用衰减后的 loss，不用稳定段 loss"
+    ]
+   }
+  ]
+ }
+]

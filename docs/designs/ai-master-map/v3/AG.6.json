@@ -1,0 +1,711 @@
+[
+ {
+  "id": "AG.6",
+  "name": "权限、沙箱与护栏",
+  "en": "Permissions, Sandboxing & Guardrails",
+  "summary": "把“Agent 能做什么”从模型自觉变成可执行的约束：OS 级沙箱与权限预设、风险分级审批与可持久中断、生命周期钩子、扩展的信任边界，以及派生时只能收窄的声明式权限；提示注入等攻击面归 SAF.3。",
+  "lineage": "Object-capability 权限衰减 (Miller 2006) → Prompt 禁令 → Claude Code / Codex CLI 的 OS 沙箱、Hooks、审批预设与 LangGraph interrupt (2025) → auto-review 模型代审 (2025) → Extension 拦截链 + Project Trust、无凭证 MicroVM、Shepherd 声明式 Grant (2026)",
+  "tax": [
+   "tool_use",
+   "coding_agent",
+   "safety_align"
+  ],
+  "points": [
+   {
+    "id": "AG.6.1",
+    "name": "沙箱与权限预设",
+    "from": [
+     "AG.4.1"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "core": "把 Agent 能做什么交给操作系统级隔离而非模型自觉：只读 / 工作区可写 / 全放开三档沙箱，与审批策略捆成具名预设；隔离强度从进程内正则到 OS 沙箱、容器、MicroVM 递增。",
+    "keypoints": [
+     "四档预设：只读探索（代码审计）、日常开发（越界必问）、无人值守 CI（配容器）、全放开（仅一次性隔离容器）。",
+     "隔离层级：进程内正则 → OS 沙箱 → 容器 + 出网代理 → MicroVM（gondolin / Firecracker，约 0.3–1s）。",
+     "无凭证架构：密钥只在宿主 Control Plane 注入，防 curl -d \"$(env)\" 类外泄。",
+     "细粒度业务语义（哪些 API 调用算危险）难以编码进沙箱。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "Prompt 禁令 → OS 沙箱",
+      "rel": "替代",
+      "problem": "提示里的禁令可被绕过。",
+      "change": "名义控制可被绕过 → Seatbelt/Landlock 内核级拒绝",
+      "effect": "Seatbelt / Landlock 内核级拒绝越权写。",
+      "refs": [
+       "Codex CLI sandbox (2025)",
+       "Claude Code sandboxing (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "容器 → 无凭证 MicroVM",
+      "rel": "改进",
+      "problem": "容器内环境变量仍可外泄密钥。",
+      "change": "容器内环境变量仍可外泄 → 密钥只在宿主代理注入",
+      "effect": "密钥只在宿主代理注入，VM 内零凭证。",
+      "refs": [
+       "earendil-works/gondolin (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "域名白名单 → 动作级策略",
+      "rel": "扩展",
+      "problem": "合法 API 也能做坏事。",
+      "change": "合法 API 也能做坏事 → 按 API 动作授权",
+      "effect": "按 API 动作授权，而不只看域名。",
+      "refs": [
+       "pi-agent 09 课"
+      ],
+      "link": "SAF.3.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "dsh：sandbox-policy + bash-sandbox/fs-sandbox（macOS Seatbelt），模式 read-only / workspace-write / danger-full-access；permission-presets 用 /permission 切换。"
+     },
+     {
+      "tag": "机制",
+      "text": "预设：只读探索（read-only+ask/never，代码审计）；日常开发（workspace-write+ask，越界必问）；无人值守 CI（workspace-write+never，配容器）；全放开（danger-full-access+never/审查模型，仅一次性隔离容器）。"
+     },
+     {
+      "tag": "坑",
+      "text": "坑：/tmp 在 workspace-write 下可写，写那里不触发审批；沙箱限制写不限制读，家目录配置文件可被读到。"
+     },
+     {
+      "tag": "数字",
+      "text": "隔离层级（pi-agent 09）：进程内正则（0ms，可被 python -c 绕过，无凭证保护）→ OS 沙箱 Seatbelt/Bubblewrap（~10ms，难做 L7 域名+头注入）→ Docker/Podman+出网代理（0.5–2s，需自配代理否则环境变量泄密）→ MicroVM gondolin/Firecracker（~0.3–1s，独立内核，宿主 Control Plane 动态注密）。"
+     },
+     {
+      "tag": "机制",
+      "text": "gondolin 无凭证架构：MicroVM 环境变量里没有真实 API Key，出网经宿主代理检查域名白名单（api.deepseek.com 放行、evil.com 拒绝）后动态注入 Authorization；可防 curl -d \"$(env)\" 类凭证外泄。"
+     },
+     {
+      "tag": "机制",
+      "text": "反模式：配了 Docker 却挂载整个 $HOME 或 --network host；域名白名单挡不住用合法 GitHub API 把私库设为 Public，需在 Control Plane 补 API 级动作策略。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "细粒度业务语义（哪些 API 调用算危险）难以编码进沙箱"
+    ],
+    "quiz": [
+     {
+      "q": "无人值守 CI 的推荐预设是什么？为什么还要容器？",
+      "a": "workspace-write + never（不问）；因为没人审批，必须用容器等更强隔离兜住越权。"
+     },
+     {
+      "q": "gondolin 如何防止 Agent 执行 curl -d \"$(env)\" 外泄密钥？",
+      "a": "VM 环境变量里根本没有真实 Key；出网请求经宿主代理检查白名单后才注入 Authorization。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.6.2",
+      "why": "沙箱档位与审批策略捆成预设"
+     },
+     {
+      "id": "SAF.3.3",
+      "why": "系统层防御：能力隔离与最小权限"
+     },
+     {
+      "id": "AG.7.1",
+      "why": "正则门禁可绕过，运维层也要落到沙箱"
+     },
+     {
+      "id": "EV.5.1",
+      "why": "评测执行同样需要沙箱隔离"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/06",
+     "pi-agent/09"
+    ],
+    "papers": [],
+    "oss": [
+     "earendil-works/gondolin",
+     "firecracker-microvm/firecracker",
+     "openai/codex"
+    ],
+    "kw": [
+     "agent sandbox",
+     "Seatbelt",
+     "MicroVM",
+     "zero-credential",
+     "permission preset",
+     "沙箱",
+     "凭证外泄"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "Agent 能做什么交给操作系统隔离，而不是靠提示里的禁令。",
+    "story": "在提示里写“不许删文件”只是**名义控制**，模型被注入或犯糊涂时照样能删。可靠的做法是交给操作系统：dsh 和 Codex CLI 提供**只读 / 工作区可写 / 全放开**三档沙箱，再和审批策略捆成具名预设（如“日常开发 = 工作区可写 + 越界必问”）。\n\n隔离强度逐级递增：进程内正则（0ms，可被 python -c 绕过）→ OS 沙箱 Seatbelt/Bubblewrap（约 10ms）→ 容器加出网代理（0.5–2s）→ **MicroVM**（独立内核）。gondolin（2026）更进一步做到**无凭证**：VM 里没有真实 API Key，出网经宿主代理检查域名白名单后才动态注入，env 被外发也偷不到密钥。\n\n但域名白名单挡不住用合法 GitHub API 把私库设为公开，还需要动作级策略。",
+    "remember": [
+     "**/tmp 是漏洞**：workspace-write 下 /tmp 可写且不触发审批",
+     "**沙箱限写不限读**：家目录配置文件仍可被读到",
+     "**容器反模式**：挂载整个 $HOME 或 --network host 等于没隔离",
+     "**白名单不够**：合法 API 也能把私库设为 Public，需动作级策略"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.6.2",
+    "name": "审批与人在回路（HITL）：Policy 分级、interrupt、预算 Mandate",
+    "from": [
+     "AG.4.2"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "core": "人的注意力最贵：全程逐步确认导致审批疲劳，完全放权会出“一次 API 调用删掉生产库和备份”的事故。工业做法是确定性风险矩阵分级：低风险自动、高风险停下来一次只问一个问题并给推荐项与后果。",
+    "keypoints": [
+     "风险矩阵示例：read_logs 自动；scale_replicas ≤3 自动 >3 审批；restart_service 审批（中断约 20 秒可回退）；delete_records 按留存规定。",
+     "Command(resume=答案) 恢复时节点从头重跑，已回答的 interrupt 直接返回存好的答案。",
+     "预算 Mandate：调模型前查本会话花费，超出先问人是否追加；LangChain 1.x 有 HumanInTheLoopMiddleware。",
+     "生产：审批推到飞书/Slack，回调签名校验；卡片带 TTL 与状态版本号，恢复前重验前置条件。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "逐步确认 → 风险分级 Policy",
+      "rel": "改进",
+      "problem": "逐步确认导致审批疲劳。",
+      "change": "审批疲劳 → 低风险自动、高风险人审",
+      "effect": "低风险自动、高风险人审。",
+      "refs": [
+       "agent-teams 06 课"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "同步等待 → 可持久中断",
+      "rel": "工程化",
+      "problem": "等人时进程必须常驻。",
+      "change": "等人时进程常驻 → interrupt + checkpointer 允许进程退出",
+      "effect": "interrupt + checkpointer，进程可退出后恢复。",
+      "refs": [
+       "LangGraph interrupt (2025)"
+      ],
+      "link": "AG.7.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "人审 → 模型审（auto review）",
+      "rel": "扩展",
+      "problem": "人力成为瓶颈。",
+      "change": "人力瓶颈 → 审查模型代审，需保留不可委托的高危清单",
+      "effect": "审查模型代审，保留不可委托的高危清单。",
+      "refs": [
+       "DeepSeek Harness auto-review (2025)"
+      ],
+      "link": "AG.10.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "运维 Agent 风险矩阵：read_logs 低风险自动；scale_replicas ≤3 副本自动、>3 要批；restart_service 中风险要批（中断约 20 秒可回退）；delete_records 高风险按留存规定判断；未登记工具一律拒绝（fail-closed）。"
+     },
+     {
+      "tag": "机制",
+      "text": "LangGraph interrupt()：首次执行暂停并把卡片交给调用方、状态存 checkpoint；Command(resume=答案) 继续时节点从头重跑，已回答的 interrupt 直接返回存好答案——天然一次一问；等人时进程可以退出，第二天从 checkpoint 接着跑。"
+     },
+     {
+      "tag": "坑",
+      "text": "坑：interrupt 之前执行副作用会在恢复时重复触发，必须先问完所有审批再统一执行工具；审批规则写在 prompt 里会被外部输入绕过。"
+     },
+     {
+      "tag": "机制",
+      "text": "预算 Mandate：agent 节点调模型前检查本会话花费，超出就先问人是否追加预算；LangChain 1.x 有现成 HumanInTheLoopMiddleware。"
+     },
+     {
+      "tag": "数字",
+      "text": "生产：审批推到飞书/Slack，回调带签名校验；卡片必须带 TTL 与状态版本号，恢复前重验前置条件；百级并发时靠 Policy 自动放行约 95% 低风险操作。"
+     },
+     {
+      "tag": "机制",
+      "text": "dsh user-approval 策略 ask/never；auto-review 预设把审批交给审查模型，省人但会误判，执行与审查模型可能同时被注入，外发网络/删家目录/改凭证绝不能交给模型审批。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "审批卡片的信息设计（让人 10 秒内做对决定）缺乏系统研究"
+    ],
+    "quiz": [
+     {
+      "q": "一个节点先调用了 restart_service 再 interrupt 等审批，恢复后会怎样？",
+      "a": "节点从头重跑，restart_service 会再执行一次；应先问完审批再执行副作用。"
+     },
+     {
+      "q": "为什么审批规则不能只写在系统提示里？",
+      "a": "外部输入（如提示注入）可以绕过；规则要在 harness 的确定性策略里执行。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.6.1",
+      "why": "审批策略与沙箱档位组成预设"
+     },
+     {
+      "id": "AG.6.3",
+      "why": "PreToolUse 钩子是审批的确定性实现"
+     },
+     {
+      "id": "AG.3.3",
+      "why": "审批无应答默认拒绝导致的重试陷阱"
+     },
+     {
+      "id": "AG.7.1",
+      "why": "预算 Mandate 与运维熔断同源"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/06",
+     "agent-harness/06"
+    ],
+    "papers": [],
+    "oss": [
+     "langchain-ai/langgraph",
+     "langchain-ai/langchain"
+    ],
+    "kw": [
+     "human-in-the-loop",
+     "approval gate",
+     "interrupt resume",
+     "risk matrix",
+     "fail-closed",
+     "人在回路",
+     "审批疲劳"
+    ],
+    "v1": [
+     "P7.3#1",
+     "P7.3#2"
+    ],
+    "essence": "按风险分级审批：低风险自动放行，高风险停下来一次只问一个问题。",
+    "story": "人的注意力最贵。每步都确认，很快就**审批疲劳**、闭眼点同意；完全放权，又会出“一次 API 调用删掉生产库和备份”的事故。工业做法是**确定性风险矩阵**：查日志低风险自动；扩容 ≤3 副本自动、超过要批；重启服务要批；删数据按留存规定判断；**未登记的工具一律拒绝**（fail-closed）。\n\n等人审批时进程不必挂着：LangGraph 的 **interrupt()** 把卡片交给调用方、状态存 checkpoint，进程可以退出，第二天 resume 接着跑，天然一次一问。最大的坑是 interrupt 之前已执行的副作用会在恢复时**重复触发**，必须先问完再统一执行。\n\n用审查模型代审（auto-review）能省人，但外发网络、删家目录、改凭证绝不能交给模型。",
+    "remember": [
+     "**先问后做**：interrupt 前的副作用会在 resume 时重跑，问完再统一执行",
+     "**fail-closed**：未登记工具一律拒绝，审批规则别写在 prompt 里",
+     "**约 95% 自动放行**：百级并发靠 Policy 分级，只把高风险推给人",
+     "**不可委托清单**：外发网络、删家目录、改凭证不能交给审查模型"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.6.3",
+    "name": "钩子（Hooks）：把软规则变成硬约束",
+    "from": [
+     "AG.4.3"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "core": "钩子是 harness 在固定时机执行的程序（PreToolUse/PostToolUse/Stop/SessionStart），不进模型上下文、不会被遗忘也说服不了；能机器检查的规则就不该只写在文字里。",
+    "keypoints": [
+     "约束层级：软规则（常驻，弱）< 生命周期钩子（强，可被换写法绕过）< 配置裁剪（能力层关闭）< 外部隔离（物理不可达，最强但不能表达细粒度规范）。",
+     "SessionStart 钩子脱离运行不阻塞启动，太慢可能赶不上首轮。",
+     "dsh 兼容桥 hooks-claude-code 运行 Claude Code 格式钩子；需 dsh plugin add 安装；载荷 transcript_path 永远为空串。",
+     "钩子也可以被进化：GEPA 进化可执行 pre_tool_hook / tool_router / stop_hook（AG.12.6）。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "文字规则 → 生命周期钩子",
+      "rel": "替代",
+      "problem": "长上下文或压缩后文字规则不被遵守。",
+      "change": "长上下文/压缩后不遵守 → 确定性程序拦截",
+      "effect": "确定性程序在固定时机拦截，合规率 100%。",
+      "refs": [
+       "Claude Code hooks (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "只拦截 → 拦截 + actionable 反馈",
+      "rel": "改进",
+      "problem": "只说不许，模型会乱试。",
+      "change": "只说不许模型会乱试 → 回传应该怎么做",
+      "effect": "拦截时回传应该怎么做。",
+      "refs": [
+       "agent-harness 07 课"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "手写钩子 → 进化钩子",
+      "rel": "扩展",
+      "problem": "钩子全靠人写。",
+      "change": "钩子靠人写 → GEPA 进化可执行 pre_tool_hook/tool_router/stop_hook（见 AG.12.6）",
+      "effect": "用 GEPA 进化可执行钩子。",
+      "refs": [
+       "self-evolution 05 课"
+      ],
+      "link": "AG.12.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "命令钩子约定：harness 把事件 JSON 写到 stdin；退出码 2 表示拦截，stderr 作为理由回给模型；Stop 钩子输出 {\"decision\":\"block\",\"reason\":...} 强制再跑一步。"
+     },
+     {
+      "tag": "机制",
+      "text": "用途：PreToolUse 禁改目录/禁危险命令/参数校验（如拦 bash(\"rm -rf tests/\")）；PostToolUse 改完自动 lint 并回塞报错；Stop 强校验测试通过与 CHANGELOG；SessionStart 预检依赖与注入动态上下文（脱离运行，不阻塞启动，太慢可能赶不上首轮）。"
+     },
+     {
+      "tag": "机制",
+      "text": "约束层级：软规则（AGENTS.md，每步常驻，弱）< 生命周期钩子（仅触发时回传，强，但字符串匹配可被换写法绕过）< 配置裁剪（cordis patch，能力层关闭）< 外部隔离（OS 沙箱/隐藏判分器，物理不可达，最强但不能表达细粒度业务规范）。"
+     },
+     {
+      "tag": "机制",
+      "text": "dsh 兼容桥 hooks-claude-code 运行 Claude Code 格式钩子；坑：matcher 是正则，\"*\" 是无效正则会让整份配置被跳过只打一条警告；钩子桥包需 dsh plugin add 安装；载荷 transcript_path 永远为空串。"
+     },
+     {
+      "tag": "数字",
+      "text": "软规则长上下文衰减：在 AGENTS.md 写“严禁读 .env、改完必须跑 pytest”，前 5 轮听话，到第 30 轮塞满 60K 日志后会 cat .env；硬 Hook 合规率恒为 100%（self-evolution 05）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "钩子的字符串匹配防线可被等价改写绕过，语义级拦截成本高"
+    ],
+    "quiz": [
+     {
+      "q": "“改完代码必须跑 pytest”用哪个钩子实现最合适？",
+      "a": "Stop 钩子：收工时跑测试，不过就输出 {decision: block, reason} 强制再跑一步。"
+     },
+     {
+      "q": "钩子配置写了 matcher: \"*\"，结果所有钩子都没生效，为什么？",
+      "a": "matcher 按正则解析，\"*\" 是无效正则，整份配置被跳过，只打一条警告。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.2",
+      "why": "软规则写在常驻指令里会衰减"
+     },
+     {
+      "id": "AG.2.3",
+      "why": "Stop 钩子替代同会话自评"
+     },
+     {
+      "id": "AG.12.6",
+      "why": "可执行钩子可以被进化"
+     },
+     {
+      "id": "AG.6.1",
+      "why": "钩子之上的最强约束是外部隔离"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/07",
+     "self-evolution/05"
+    ],
+    "papers": [],
+    "oss": [
+     "anthropics/claude-code",
+     "deepseek-ai/deepseek-harness"
+    ],
+    "kw": [
+     "agent hooks",
+     "PreToolUse",
+     "Stop hook",
+     "deterministic guardrail",
+     "钩子",
+     "硬约束"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "在固定时机执行的程序：不进上下文、不会被遗忘、也说服不了。",
+    "story": "在 AGENTS.md 写“严禁读 .env、改完必须跑 pytest”，前 5 轮模型很听话；到第 30 轮上下文塞满 60K 日志后，它就会去 cat .env。**软规则会随上下文衰减**，而**钩子**不会：它是 harness 在固定时机执行的程序，不进模型上下文，不会被遗忘，也没法被说服，实测合规率恒为 100%。\n\n四个常用时机：PreToolUse 拦危险命令；PostToolUse 改完自动 lint；**Stop** 测试不过就 block 强制再跑；SessionStart 预检依赖。约定很简单：事件 JSON 写进 stdin，退出码 2 表示拦截，stderr 作为理由回给模型。\n\n拦截时要给可行动的反馈。原则是能机器检查的规则，就不该只写在文字里。",
+    "remember": [
+     "**退出码 2 = 拦截**：stderr 作为理由回给模型；Stop 钩子输出 decision:block",
+     "**matcher 是正则**：\"*\" 是无效正则，整份配置被跳过、只打一条警告",
+     "**字符串匹配可绕过**：换种写法就能躲过，语义级拦截成本高",
+     "**约束强度**：AGENTS.md < 钩子 < 配置裁剪 < 外部隔离"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.6.4",
+    "name": "Extension-First 扩展、自生长与 Project Trust",
+    "from": [
+     "AG.4.4"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "不改内核，用进程内扩展拦截工具调用、注册业务工具、自定义压缩并热加载；Agent 甚至可读自带扩展文档现场为自己写扩展（自生长），但扩展拥有宿主同等权限，必须有项目信任边界。",
+    "keypoints": [
+     "拦截链三件事：tool_call 硬门禁、registerTool 业务工具、自定义 compaction。",
+     "自生长依赖“文档在上下文可达”：系统提示附 docs/extensions.md 与 examples/extensions/。",
+     "Live-SWE-agent（2025）同样让 Agent 运行中自扩展工具。",
+     "自生长扩展的安全审计与回滚机制仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "人写扩展 → Agent 自生长",
+      "rel": "扩展",
+      "problem": "定制门槛高。",
+      "change": "定制门槛高 → Agent 读文档自写扩展；需信任审计",
+      "effect": "Agent 读文档自写扩展，需信任审计。",
+      "refs": [
+       "pi-agent 05 课",
+       "Live-SWE-agent (2025)"
+      ],
+      "link": "AG.12.7",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "改内核 → 热加载扩展",
+      "rel": "替代",
+      "problem": "框架不支持的工作流难绕过。",
+      "change": "框架不支持的工作流难绕过 → Extension 拦截链",
+      "effect": "Extension 拦截链 + 热加载。",
+      "refs": [
+       "earendil-works/pi (2026)"
+      ],
+      "link": "AG.1.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Pi 扩展拦截链：pi.on(\"tool_call\") 硬门禁拦含 rm -rf / chmod 777 的 bash 并反馈理由；pi.registerTool 注册 service_health 业务工具；/reload 热加载。"
+     },
+     {
+      "tag": "数字",
+      "text": "自生长：Pi 默认系统提示附带 docs/extensions.md 与 examples/extensions/ 路径，让 Pi 现场写 .pi/extensions/auto_lint.ts（每次 edit 后跑 ruff check 并回塞报错）——定制成本从“提 PR 等半年”降到“3 分钟写 30 行 TS”。"
+     },
+     {
+      "tag": "机制",
+      "text": "项目级安装（-l）写入 .pi/settings.json 随代码提交，但必须通过 Project Trust 审批才加载，防恶意开源仓库夹带扩展。"
+     },
+     {
+      "tag": "数字",
+      "text": "扩展测试脱离 LLM：把策略逻辑抽成纯函数，node --test/vitest 10ms 跑完 50 个边界用例进 CI（pi-agent 13）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "自生长扩展的安全审计与回滚机制"
+    ],
+    "quiz": [
+     {
+      "q": "为什么项目级扩展必须经 Project Trust 才加载？",
+      "a": "扩展有宿主同等权限，克隆一个恶意开源仓库就可能执行其夹带的扩展代码。"
+     },
+     {
+      "q": "扩展里的拦截策略怎么做回归测试？",
+      "a": "把策略逻辑抽成纯函数，用 node --test / vitest 跑边界用例，不调 LLM。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.7",
+      "why": "Extension 是三种按需载体中的硬执行一种"
+     },
+     {
+      "id": "AG.1.4",
+      "why": "极简内核靠扩展装配能力"
+     },
+     {
+      "id": "AG.12.7",
+      "why": "运行中自进化需要闸门与回滚"
+     },
+     {
+      "id": "SAF.3.1",
+      "why": "恶意仓库夹带扩展是供应链式注入"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/05",
+     "pi-agent/13"
+    ],
+    "papers": [],
+    "oss": [
+     "earendil-works/pi"
+    ],
+    "kw": [
+     "extension system",
+     "self-extending agent",
+     "project trust",
+     "hot reload",
+     "扩展",
+     "自生长"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "不改内核，用热加载扩展做定制；Agent 能自写扩展，但要过信任审批。",
+    "story": "框架不支持的工作流，过去只能改内核或提 PR 等半年。Pi（2026）走 **Extension-First**：用进程内扩展完成一切定制。pi.on(\"tool_call\") 做硬门禁，拦含 rm -rf、chmod 777 的命令并反馈理由；pi.registerTool 注册业务工具；/reload **热加载**。\n\n更进一步是**自生长**：Pi 默认系统提示里附带扩展文档和示例路径，让 Agent 现场为自己写扩展，比如每次 edit 后跑 ruff check 并回塞报错，定制成本从“等半年”降到**“3 分钟写 30 行 TS”**。\n\n代价是扩展拥有宿主同等权限。项目级扩展写进 .pi/settings.json 随代码提交，必须经 **Project Trust** 审批才加载，防止恶意开源仓库夹带扩展。",
+    "remember": [
+     "**3 分钟 30 行**：自生长把定制成本从提 PR 等半年降到现场写扩展",
+     "**Project Trust**：随仓库提交的扩展必须审批才加载，防恶意仓库夹带",
+     "**脱离 LLM 测扩展**：策略抽成纯函数，10ms 跑完 50 个边界用例进 CI",
+     "**同等权限**：扩展与宿主共享 OS 权限，需信任审计"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.6.5",
+    "name": "权限衰减与声明式权限面（治理不变量）",
+    "from": [
+     "AG.4.7"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "Meta-Agent 派生子 Agent 时权限只能单调收窄（Authority Attenuation），权限以声明式 Grant 表达并编译到内核级沙箱；停机开关、预算熔断与审计日志由独立控制平面持有，不可被被监督者绕过。",
+    "keypoints": [
+     "声明式 Grant：可校验的权限对象，而非自然语言描述。",
+     "课程用 Python 层 Grant 派生校验演示；工业级编译到 OS syscall 沙箱。",
+     "三大治理难题：执行不可编程、裁决聚合失真、控制名义化。",
+     "跨工具、跨服务的统一权限语义仍缺。"
+    ],
+    "timeline": [
+     {
+      "year": "2006",
+      "title": "静态权限 → 派生单调衰减",
+      "rel": "起点",
+      "problem": "子 Agent 越权。",
+      "change": "子 Agent 越权 → 派生时只能收窄",
+      "effect": "派生时只能传递自身权限的子集。",
+      "refs": [
+       "Object-capability model (Miller 2006)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "prompt 权限 → 声明式 Grant",
+      "rel": "替代",
+      "problem": "权限写在 prompt 里只是名义控制。",
+      "change": "名义控制 → 可校验的权限对象",
+      "effect": "声明式 Grant 编译到内核沙箱。",
+      "refs": [
+       "Shepherd (arXiv 2605.10913, 2026)"
+      ],
+      "link": "AG.10.9",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "三大治理难题（Shepherd/NeurIPS 2026 Workshop）：执行不可编程（只有事后日志）、裁决聚合失真、控制名义化（权限写在 prompt 里）。"
+     },
+     {
+      "tag": "机制",
+      "text": "课程用 Python 层 Grant 派生校验演示；工业级编译到 OS syscall 沙箱（macOS Seatbelt / Linux Landlock），越权写在内核拒绝。"
+     },
+     {
+      "tag": "机制",
+      "text": "最小权限子 Agent：Pi 用 --tools read 物理剥夺 Scout/Reviewer 写权限，即便幻觉也不能改脏工作区（pi-agent 06）。"
+     },
+     {
+      "tag": "机制",
+      "text": "能力系统（capability）思想：派生时只能传递自己拥有权限的子集。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "跨工具、跨服务的统一权限语义"
+    ],
+    "quiz": [
+     {
+      "q": "Reviewer 子 Agent 幻觉出“修复一下”并尝试写文件，如何从结构上避免？",
+      "a": "派生时只给 read 工具（--tools read），权限衰减保证它物理上无法写。"
+     },
+     {
+      "q": "为什么停机开关必须放在独立控制平面？",
+      "a": "如果由被监督的 Agent 自己持有，它可以（因注入或幻觉）绕过或关闭；独立平面才能强制执行。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.10.9",
+      "why": "Meta-Agent 治理的另外两项：可逆轨迹与证据聚合"
+     },
+     {
+      "id": "AG.6.1",
+      "why": "Grant 最终编译到 OS 沙箱"
+     },
+     {
+      "id": "AG.10.2",
+      "why": "子 Agent 派生是权限衰减的发生点"
+     },
+     {
+      "id": "SAF.3.3",
+      "why": "最小权限是系统层防御的核心"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/13",
+     "pi-agent/06"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "authority attenuation",
+     "least privilege",
+     "declarative permission",
+     "capability",
+     "权限衰减",
+     "kill switch"
+    ],
+    "v1": [
+     "P7.3#2"
+    ],
+    "essence": "派生子 Agent 时权限只能单调收窄，并由独立控制平面强制执行。",
+    "story": "派生子 Agent 时最危险的是**权限放大**。能力系统（Object-capability，Miller 2006）的老原则是：派生时只能传递自己拥有权限的子集，即**权限衰减**（Authority Attenuation）。\n\nShepherd（2026）指出的难题之一是**控制名义化**：权限只写在 prompt 里。对策是用声明式 **Grant** 表达权限，派生时校验只能收窄，再编译到内核级沙箱（Seatbelt / Landlock），越权写直接被内核拒绝；停机开关、预算熔断和审计日志由**独立控制平面**持有，被监督者无法绕过。\n\n落地的最小版本：Pi 用 --tools read 物理剥夺 Scout/Reviewer 的写权限，即便幻觉也改不脏工作区。",
+    "remember": [
+     "**只能收窄**：子 Agent 权限必须是父 Agent 的子集",
+     "**控制平面独立**：停机开关、熔断、审计不归被监督者管",
+     "**物理剥夺最可靠**：--tools read 让评审 Agent 根本没有写工具",
+     "**名义控制无效**：权限写在 prompt 里等于没写"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

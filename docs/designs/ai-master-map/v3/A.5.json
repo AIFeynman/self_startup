@@ -1,0 +1,970 @@
+[
+ {
+  "id": "A.5",
+  "name": "位置编码与长度外推",
+  "en": "Positional Encoding & Length Extrapolation",
+  "summary": "模型怎么知道词的先后、以及怎么在比训练更长的序列上不崩：绝对/相对/ALiBi/NoPE、RoPE 与基频、Partial RoPE 与 Rotary-Free Value、PI/NTK 内插、YaRN/LongRoPE 分段缩放，以及稀疏注意力下的去温度与双分支共享频率。多模态 3D 位置归 MM 支柱，长上下文继续训练归 PT.6。",
+  "lineage": "Sinusoidal/Learned (2017) → T5 相对偏置 (2019) → RoPE (Su 2021) → ALiBi (2021) → NoPE (2023) → PI / NTK-aware / ABF (2023) → YaRN (2023) → LongRoPE (2024) → Partial RoPE + Rotary-Free Value + 去温度 YaRN + 双分支共享频率 (M4 2026)",
+  "tax": [
+   "arch",
+   "long_ctx"
+  ],
+  "points": [
+   {
+    "id": "A.5.1",
+    "name": "绝对位置、相对偏置、ALiBi 与 NoPE",
+    "from": [
+     "A.6.1"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "早期加性绝对位置（正弦/可学习）外推差；T5 相对偏置与 ALiBi 按距离线性惩罚 logit 外推较好；NoPE 在因果模型中不显式加位置，依靠因果掩码隐式获得位置。",
+    "keypoints": [
+     "正弦位置理论上可外推，实际在未见长度上效果仍差；可学习位置完全不能外推。",
+     "T5 相对位置：按 log 分桶的距离偏置，远距离共享桶。",
+     "ALiBi 斜率为几何序列（从 2^{−8/H} 起），不同头关注不同距离尺度。",
+     "NoPE：因果掩码使第 i 个 token 能看到 i 个 token，可隐式恢复位置。",
+     "混合使用：iRoPE 层间交替；partial RoPE 层内部分通道无位置（A.5.3）。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "正弦 / 可学习绝对位置",
+      "rel": "起点",
+      "problem": "注意力置换不变，需要位置信息。",
+      "change": "位置向量加到输入嵌入。",
+      "effect": "简单有效，但外推差。",
+      "refs": [
+       "Attention Is All You Need (Vaswani 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "T5 相对偏置",
+      "rel": "改进",
+      "problem": "绝对位置不能泛化到新长度。",
+      "change": "按相对距离分桶学 logit 偏置。",
+      "effect": "外推较好。",
+      "refs": [
+       "T5 (Raffel 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "ALiBi",
+      "rel": "改进",
+      "problem": "相对偏置仍需学习、计算较重。",
+      "change": "logit 减去头相关斜率×距离。",
+      "effect": "训 1K 测 2K 困惑度不升，BLOOM、MPT 采用。",
+      "refs": [
+       "Train Short, Test Long / ALiBi (Press 2021)",
+       "ALiBi (Press 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "NoPE",
+      "rel": "反思",
+      "problem": "显式位置编码可能妨碍长度泛化。",
+      "change": "不加位置编码，依靠因果掩码。",
+      "effect": "小规模下长度泛化优于 RoPE/ALiBi。",
+      "refs": [
+       "NoPE (Kazemnejad 2023)",
+       "The Impact of Positional Encoding on Length Generalization / NoPE (Kazemnejad 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "iRoPE 交替",
+      "rel": "扩展",
+      "problem": "纯 NoPE 在大模型上局部顺序弱。",
+      "change": "RoPE 层与 NoPE 层交替。",
+      "effect": "Llama 4 用于超长上下文。",
+      "refs": [
+       "Llama 4 iRoPE (2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "ALiBi：logit 加 −m·|i−j|，每头斜率 m 为几何序列（2^{−8/H} 起），训 1K 测 2K 困惑度不升。"
+     },
+     {
+      "tag": "数字",
+      "text": "NoPE：Kazemnejad 2023 发现小规模下长度泛化优于 RoPE/ALiBi；Llama 4 iRoPE 交替 RoPE 层与 NoPE 层。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 partial RoPE 的无位置通道可视为层内的 NoPE 成分（A.5.3）。"
+     },
+     {
+      "tag": "演进",
+      "text": "绝对 → 相对偏置：T5 分桶相对位置（T5 (Raffel 2019)）"
+     },
+     {
+      "tag": "演进",
+      "text": "线性距离惩罚：ALiBi（Train Short, Test Long / ALiBi (Press 2021)）"
+     },
+     {
+      "tag": "演进",
+      "text": "无位置/交替：NoPE 与 RoPE 交替（NoPE (Kazemnejad 2023)；Llama 4 iRoPE (2025)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么因果模型不加位置编码也能知道位置？",
+      "a": "因果掩码使第 i 个位置恰好能看到 i 个 token，注意力分布的“稀释程度”等统计量随位置变化，模型可隐式推断位置。"
+     },
+     {
+      "q": "ALiBi 为什么外推比可学习绝对位置好？",
+      "a": "它只依赖相对距离的线性惩罚，没有需要“见过”的位置向量；更远的距离只是更大的扣分，规则在训练长度外仍成立。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.5.2",
+      "why": "RoPE 是当前主流"
+     },
+     {
+      "id": "A.5.3",
+      "why": "partial RoPE 的无位置通道是层内 NoPE"
+     },
+     {
+      "id": "A.5.4",
+      "why": "长度外推方法"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "ALiBi (Press 2021)",
+     "The Impact of Positional Encoding on Length Generalization / NoPE (Kazemnejad 2023)",
+     "T5 (Raffel 2019)"
+    ],
+    "oss": [],
+    "kw": [
+     "ALiBi",
+     "NoPE no positional encoding",
+     "relative position bias",
+     "sinusoidal positional encoding",
+     "位置编码",
+     "iRoPE"
+    ],
+    "v1": [],
+    "essence": "位置信息怎么给：加绝对位置、按距离扣分、或者干脆不给。",
+    "key_formula": {
+     "tex": "s_{ij}=q_i^\\top k_j-m_h\\,|i-j|",
+     "read": "注意力分数按距离线性扣分"
+    },
+    "story": "注意力本身不分先后，打乱词序结果一样，所以得告诉模型位置。2017 年的做法是**把位置向量加到词向量上**（正弦或可学习），但训练没见过的位置一律不会，**外推很差**。\n\n后来改成相对位置：T5（2019）给每个距离分桶学一个 logit 偏置；**ALiBi**（2021）更简单，logit 直接减 **m·|i−j|**，离得越远扣分越多，每头斜率不同，训 1K 测 2K 困惑度不升。更激进的 NoPE 什么都不加：因果掩码本身让模型能隐式数出位置，小规模下长度泛化反而更好。\n\n现在主流是 RoPE，但 NoPE 的思路以混合形式留了下来：Llama 4 的 iRoPE 让 **RoPE 层与 NoPE 层交替**，M4 的 partial RoPE 里**无位置通道**也是层内的 NoPE 成分。",
+    "remember": [
+     "**加性绝对位置外推差**：没见过的位置一律不会",
+     "**ALiBi：logit 减 m·|i−j|**，训 1K 测 2K 困惑度不升",
+     "**NoPE 靠因果掩码隐式定位**；Llama 4 iRoPE 交替 RoPE/NoPE 层"
+    ]
+   },
+   {
+    "id": "A.5.2",
+    "name": "RoPE 原理与基频 θ",
+    "from": [
+     "A.6.2"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "把 Q/K 每两维视作复平面，按位置 m 旋转 m·ω_i，ω_i = θ^{−2i/d}；点积只依赖相对位移，低维高频、高维低频；低频维在训练长度内转不满一圈是外推失败的根源。",
+    "keypoints": [
+     "乘性旋转而非加性：位置信息只进入 Q·K，不污染 V（除非 V 共用旋转向量，A.5.3）。",
+     "波长 λ_i = 2π/ω_i；训练长度 L 内转过的圈数 L/λ_i 决定该维是否“见过全部角度”。",
+     "θ 越大，高维转得越慢，转一圈所需位置越多，有利长文本。",
+     "minimind：dim=96、rope_theta=1e6、max_position_embeddings=32768。",
+     "改 rope_theta 或 KV 头数后 checkpoint 不能直接加载；扩长用增量微调 + YaRN。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "RoFormer / RoPE",
+      "rel": "起点",
+      "problem": "加性位置编码与相对位置建模难兼得。",
+      "change": "按位置旋转 Q/K，θ=1e4。",
+      "effect": "成为 GPT-J、Llama 起的主流位置编码。",
+      "refs": [
+       "RoFormer / RoPE (Su 2021)",
+       "RoFormer (Su 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "ABF 增大基频",
+      "rel": "改进",
+      "problem": "θ=1e4 时低频维在长上下文内角度出界。",
+      "change": "θ 提到 5e5–1e6 后继续训练。",
+      "effect": "Code Llama、Llama 2 Long 扩到 100K 级。",
+      "refs": [
+       "Effective Long-Context Scaling (Xiong 2023)",
+       "Code Llama (2023)"
+      ],
+      "link": "PT.6.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "插值类方法",
+      "rel": "扩展",
+      "problem": "不想重训也要扩长。",
+      "change": "PI / NTK / YaRN 改位置或频率。",
+      "effect": "见 A.5.4、A.5.5。",
+      "refs": [
+       "Position Interpolation (Chen 2023)"
+      ],
+      "link": "A.5.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "表盘类比：第 m 个词转 m×10°，点积只取决于夹角 (m−n)×10°（minimind/03）。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimind：dim=96、rope_theta=1e6、max_position_embeddings=32768；θ 越大高维转得越慢，转一圈所需位置越多，有利长文本（原版 Transformer/RoFormer θ=1e4）。"
+     },
+     {
+      "tag": "机制",
+      "text": "改 rope_theta 后已有 checkpoint 不能直接加载；想拉长上下文应增量微调 + YaRN 而非硬改配置（minimind/03）。"
+     },
+     {
+      "tag": "机制",
+      "text": "低频维度在训练长度内转不满一圈，超长时出现未见过的角度 → 外推崩溃的根源。"
+     },
+     {
+      "tag": "演进",
+      "text": "加性 → 乘性旋转：相对位置写进点积（RoFormer / RoPE (Su 2021)）"
+     },
+     {
+      "tag": "演进",
+      "text": "增大基频 ABF：θ 从 1e4 提到 5e5–1e6 支持更长训练长度（Effective Long-Context Scaling (Xiong 2023)；Code Llama (2023)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind",
+      "m4": [],
+      "sec": "",
+      "what": "dim=96、rope_theta=1e6、max_position_embeddings=32768。",
+      "why": "大基频让低频维转得慢，为长文本留余量。",
+      "vs": "原版 Transformer/RoFormer θ=1e4。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么说低频维度是 RoPE 外推失败的根源？",
+      "a": "低频维波长超过训练长度，训练时只见过一小段角度；超长位置产生从未见过的角度，注意力分数分布失常。"
+     },
+     {
+      "q": "增大 θ 有什么作用与代价？",
+      "a": "低频维转得更慢，训练长度内覆盖更长距离；但已训模型改 θ 需要重新训练适配，不能直接加载用。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.5.4",
+      "why": "PI/NTK 在频率上做文章"
+     },
+     {
+      "id": "A.5.3",
+      "why": "只对部分通道旋转"
+     },
+     {
+      "id": "PT.6.2",
+      "why": "长上下文继续训练配方"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/03"
+    ],
+    "papers": [
+     "RoFormer (Su 2021)",
+     "Effective Long-Context Scaling (Xiong 2023)",
+     "Code Llama (2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "rotary position embedding RoPE",
+     "rope theta base frequency",
+     "relative position rotation",
+     "旋转位置编码",
+     "RoPE base",
+     "ABF"
+    ],
+    "v1": [],
+    "essence": "把 Q、K 按位置旋转，点积只剩相对距离；不同维度转速不同。",
+    "key_formula": {
+     "tex": "(R_m q)^\\top(R_n k)=q^\\top R_{n-m}k,\\qquad \\omega_i=\\theta^{-2i/d}",
+     "read": "旋转后点积只看两词位置差"
+    },
+    "story": "RoPE（Su 2021）把位置写成**旋转**：Q、K 每两维看成一个复数，第 m 个词转 m·ω 的角度。两个向量点积只取决于**夹角差 (m−n)·ω**，于是相对位置自然进了注意力，像表盘上第 m 个词转 m×10°，两个词的关系只看相差多少度。\n\n不同维度**转速不同**：ω_i = θ^{−2i/d}，低维转得快（高频，管近距离），高维转得慢（低频，管远距离）。问题出在低频维：训练长度内**连一圈都转不满**，一到超长位置就出现没见过的角度——这是外推崩溃的根源。\n\n于是要么把基频 θ 调大（ABF：从 1e4 提到 5e5–1e6），让低频转得更慢；要么用插值方法（A.5.4）。注意**改 rope_theta 后旧 checkpoint 不能直接用**，想拉长要增量微调。",
+    "remember": [
+     "**点积只依赖相对位移 m−n**：相对位置写进注意力",
+     "**低频维转不满一圈**：超长时出现未见角度，外推崩溃的根源",
+     "**基频 θ 1e4 → 5e5–1e6**（ABF）支持更长训练；改 θ 需重新微调"
+    ]
+   },
+   {
+    "id": "A.5.3",
+    "name": "Partial RoPE 与统一 1D 位置",
+    "from": [
+     "A.6.3",
+     "A.2.5"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "每个头只在一部分通道上施加 RoPE，其余通道无位置，用于内容匹配并改善外推；M4 文本与视觉共用一条 1D 位置轴，并让 V 只取不带旋转的 192 维子空间，避免 VO-RoPE 反旋转在低精度下的不可逆误差。",
+    "keypoints": [
+     "partial 的外推优势：出界的只有低频旋转通道，无位置通道不受影响。",
+     "d_R=64 共 32 对频率；Index Branch 同样只在 64 维上做 RoPE。",
+     "K、V 共用向量时 V 若带旋转，输出继承绝对位置；VO-RoPE 在输出端反旋转抵消，但低精度存储下 outlier 配对通道舍入不可逆。",
+     "误差位置：前向集中在 j=i（配对通道转回整圈），反向集中在尾部 token 的 dV；要盯 outlier 配对通道而非整向量范数。",
+     "rotary-free 保留 256 维完整 key、不增加 KV；MLA 的解耦 RoPE 维是同类思想（A.2.3）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021–2022",
+      "title": "rotary_pct=0.25",
+      "rel": "起点",
+      "problem": "全通道 RoPE 外推差、内容匹配受位置干扰。",
+      "change": "只对 25% 通道旋转。",
+      "effect": "GPT-J、GPT-NeoX 采用。",
+      "refs": [
+       "GPT-J (2021)",
+       "GPT-NeoX-20B (2022)",
+       "GPT-NeoX-20B (Black 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MLA 解耦 RoPE",
+      "rel": "改进",
+      "problem": "RoPE 与低秩矩阵吸收不兼容。",
+      "change": "单独设 64 维 RoPE 分支。",
+      "effect": "缓存 512+64。",
+      "refs": [
+       "DeepSeek-V2 (2024)"
+      ],
+      "link": "A.2.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "多模态 M-RoPE",
+      "rel": "扩展",
+      "problem": "图像/视频需要多轴位置。",
+      "change": "时间、高、宽分轴 RoPE。",
+      "effect": "Qwen2-VL 采用（归 MM 支柱）。",
+      "refs": [
+       "Qwen2-VL M-RoPE (2024)"
+      ],
+      "link": "MM.1.2",
+      "case": ""
+     },
+     {
+      "year": "2025–2026",
+      "title": "VO-RoPE",
+      "rel": "改进",
+      "problem": "K/V 共享向量时 V 被旋转，输出带绝对位置。",
+      "change": "输出端反旋转抵消。",
+      "effect": "精确算术下成立；DeepSeek-V4 采用。",
+      "refs": [
+       "VO-RoPE (Su 2025)",
+       "DeepSeek-V4 (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 Partial RoPE + Rotary-Free V",
+      "rel": "替代",
+      "problem": "VO-RoPE 在 BF16/FP8 存储下离群通道舍入不可逆。",
+      "change": "d_R=64；V 只取 192 维非旋转子空间；文本视觉统一 1D 位置。",
+      "effect": "免去反旋转，KV 不增加。",
+      "refs": [
+       "MiniMax-M4 (2026)",
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "A.2.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "【PE-01】文本与视觉统一 1D 位置；每个 head 仅部分通道做 RoPE（Partial RoPE，d_R=64 / d_h=256），其余通道无位置，改善外推（P1.4#1）。"
+     },
+     {
+      "tag": "M4",
+      "text": "课程：partial（8/32）vs full（32/32）直接外推 ppl，partial 更低——出界的只有低频通道，无位置通道保住内容匹配（minimax-m4/10）。"
+     },
+     {
+      "tag": "数字",
+      "text": "d_R=64 有 32 对频率；V 只取 192 个非旋转维（A.5.3）。"
+     },
+     {
+      "tag": "数字",
+      "text": "早期 GPT-NeoX/GPT-J 已用 rotary_pct=0.25；多模态 M-RoPE/3D RoPE（时间、高、宽分轴）归 MM 支柱。"
+     },
+     {
+      "tag": "数字",
+      "text": "【MSA2-03】Partial RoPE (d_R=64) + Rotary-Free Values：v_j 仅取 192 维非旋转子空间 c_N，免去 DeepSeek-V4 VO-RoPE 反旋转在 BF16/FP8 存储下的 outlier 不可逆舍入误差（尤其 j=i 自注意位 dV 误差）（P1.1#2）。"
+     },
+     {
+      "tag": "M4",
+      "text": "课程实测（A=100 outlier、T=256）：j=i 配对通道误差 BF16 约 7.6e-2 vs rotary-free 1.4e-3；FP8 约 0.97 vs 2.2e-2；最后一个 token 的 dV BF16 约 8e-2 vs 1e-3（minimax-m4/01）。"
+     },
+     {
+      "tag": "坑",
+      "text": "误差位置：前向集中在 j=i（配对通道转回整圈的距离），反向集中在尾部 token 的 dV；FP32 下看不到，必须在 BF16/FP8 存储路径上测，且要盯 outlier 配对通道而非整向量范数。"
+     },
+     {
+      "tag": "M4",
+      "text": "rotary-free 保留 256 维完整 key、不增加 KV；W_O 输入宽 128×192（影响激活参数验算，minimax-m4/00）。"
+     },
+     {
+      "tag": "演进",
+      "text": "全通道 → 部分通道：降低出界通道比例（GPT-J (2021)；GPT-NeoX-20B (2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "解耦 RoPE 分支：MLA 为兼容低秩吸收单独设 RoPE 维（DeepSeek-V2 (2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "1D 统一 vs 3D 分轴：M4 用 1D，Qwen2-VL 用 M-RoPE（MM 支柱）（Qwen2-VL M-RoPE (2024)；MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "V 带旋转 + VO-RoPE 反旋转：让 V 也携带相对位置信息（VO-RoPE (Su 2025)；DeepSeek-V4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "Rotary-Free V：V 只用非旋转通道，消除反旋转舍入（MiniMax-M4 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "PE-01",
+       "MSA2-03"
+      ],
+      "sec": "2.1/2.4.4",
+      "what": "文本与视觉统一 1D 位置；每头只对 64/256 通道做 RoPE；v_j 只取 192 维非旋转子空间。",
+      "why": "partial 改善外推；rotary-free V 避免低精度反旋转误差。",
+      "vs": "DeepSeek-V4 用 VO-RoPE；Qwen2-VL 用 3D M-RoPE。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 VO-RoPE 在 FP32 下没问题，BF16/FP8 下却出错？",
+      "a": "反旋转要精确抵消前向旋转；中间以 BF16/FP8 存储时，离群通道配对的舍入误差在反旋转后不可逆，j=i 位置和尾部 token 的 dV 误差最大。"
+     },
+     {
+      "q": "partial RoPE 为什么外推更好？",
+      "a": "超长时只有低频旋转通道出现未见角度，无位置通道仍能做稳定的内容匹配。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.2.4",
+      "why": "Shared-KV MQA 让 K、V 共用一个向量"
+     },
+     {
+      "id": "A.5.1",
+      "why": "无位置通道是层内 NoPE"
+     },
+     {
+      "id": "A.1.3",
+      "why": "先 QK-Norm 再 partial RoPE"
+     },
+     {
+      "id": "A.5.5",
+      "why": "缩放后的频率在两分支共享"
+     }
+    ],
+    "m4": [
+     "PE-01",
+     "MSA2-03"
+    ],
+    "courses": [
+     "minimax-m4/10",
+     "minimax-m4/01"
+    ],
+    "papers": [
+     "GPT-NeoX-20B (Black 2022)",
+     "MiniMax-M4 Tech Report (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "partial RoPE",
+     "rotary percentage",
+     "position-free channels",
+     "unified 1D position",
+     "部分 RoPE",
+     "rotary-free value",
+     "VO-RoPE",
+     "低精度反旋转误差"
+    ],
+    "v1": [
+     "P1.4#1",
+     "P1.1#2"
+    ],
+    "essence": "只在部分通道做 RoPE，其余通道不带位置；V 只取不旋转的部分。",
+    "key_formula": {
+     "tex": "c_j=[\\,c_j^R\\,;\\,c_j^N\\,],\\quad k_j=[R_jc_j^R;\\,c_j^N],\\quad v_j=c_j^N",
+     "read": "K 用旋转+非旋转两部分，V 只用非旋转部分"
+    },
+    "story": "RoPE 不必铺满所有维度。**Partial RoPE** 只对每个头的一部分通道旋转，其余通道**不带位置**、专做内容匹配——外推出界的只有那些低频旋转通道，无位置通道保住了内容匹配，所以**外推更稳**。GPT-J/NeoX 早就用 rotary_pct=0.25；课程实测 partial 直接外推的 ppl 低于 full。\n\nM4 每个头 256 维里只有 64 维做 RoPE，文本和视觉共用一条 **1D 位置轴**。更微妙的是 V：M4 的 K 和 V 共用一个向量，若 V 也带旋转，输出会混入绝对位置。DeepSeek-V4 用 VO-RoPE 在输出端反旋转抵消，但这**只在精确算术下成立**——BF16/FP8 存储时离群通道的舍入不可逆。M4 干脆让 **V 只取 192 个不旋转的维度**，不增加 KV。",
+    "remember": [
+     "**M4：d_R=64 / d_h=256**，文本视觉统一 1D 位置",
+     "**V 只取 192 维非旋转子空间**：免去 VO-RoPE 反旋转",
+     "**BF16 下 j=i 误差 7.6e-2 vs 1.4e-3**；FP32 看不到，要在低精度路径测",
+     "**W_O 输入宽 128×192**：影响激活参数验算"
+    ]
+   },
+   {
+    "id": "A.5.4",
+    "name": "PI、NTK-aware、Dynamic NTK 与 ABF",
+    "from": [
+     "A.6.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "把超长位置映射回训练分布：PI 线性压缩所有频率；NTK-aware 改基频使高频几乎不变、低频被插值；Dynamic NTK 按当前长度动态调整；ABF 直接增大基频后继续训练。",
+    "keypoints": [
+     "外推 vs 内插：外推产生未见角度，内插只在见过的角度之间取值。",
+     "PI 的代价：高频维局部分辨率下降，需要少量微调恢复。",
+     "NTK-aware 的直觉：低维（高频）几乎不缩放，最高维缩放 s 倍。",
+     "Dynamic NTK：长度 ≤L 时不缩放，超过后按 L_cur/L 动态设 s，无需训练。",
+     "PI、NTK 缩放满足结合律，YaRN 的 ramp 不满足（A.5.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Position Interpolation",
+      "rel": "起点",
+      "problem": "RoPE 直接外推崩溃。",
+      "change": "位置线性压缩到训练范围。",
+      "effect": "1000 步微调把 LLaMA 扩到 32K。",
+      "refs": [
+       "Extending Context Window via Positional Interpolation (Chen 2023)",
+       "Position Interpolation (Chen 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "NTK-aware scaled RoPE",
+      "rel": "改进",
+      "problem": "PI 损伤高频分辨率。",
+      "change": "调大基频，按频率不均匀插值。",
+      "effect": "免训练扩 2–4×。",
+      "refs": [
+       "NTK-aware scaled RoPE (bloc97 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Dynamic NTK",
+      "rel": "改进",
+      "problem": "固定缩放在短文本上也生效，损伤短文本。",
+      "change": "推理时按当前长度动态调整 s。",
+      "effect": "短文本不受影响。",
+      "refs": [
+       "Dynamic NTK (emozilla 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "YaRN 分段",
+      "rel": "改进",
+      "problem": "NTK 的平滑缩放仍不够精细。",
+      "change": "按圈数分段 + 温度。",
+      "effect": "见 A.5.5。",
+      "refs": [
+       "YaRN (Peng 2023)"
+      ],
+      "link": "A.5.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "PI：位置 m → m·L/L'，1000 步微调把 LLaMA 扩到 32K；缺点是高频维被压缩损伤局部分辨率。"
+     },
+     {
+      "tag": "机制",
+      "text": "NTK-aware：θ' = θ·s^{d/(d−2)}，免训练即可扩 2–4×。"
+     },
+     {
+      "tag": "M4",
+      "text": "三类方法差异在「改哪些频率」：全改 / 平滑过渡 / 按圈数分段（minimax-m4/10 对照）；PI、NTK 缩放满足结合律，YaRN ramp 不满足（A.5.5）。"
+     },
+     {
+      "tag": "演进",
+      "text": "外推 → 内插：线性压缩位置（Position Interpolation (Chen 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "均匀内插 → 按频率内插：NTK-aware 保护高频（NTK-aware scaled RoPE (bloc97 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "动态缩放：推理时按长度调整 s（Dynamic NTK (emozilla 2023)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "PI 把 4K 模型扩到 32K，位置 20,000 被映射到哪里？代价是什么？",
+      "a": "20,000×4096/32768=2,500；所有频率都被压 8 倍，相邻 token 的高频角度差变小，局部分辨率下降，需要微调恢复。"
+     },
+     {
+      "q": "NTK-aware 为什么能免训练？",
+      "a": "高频维几乎不变，局部模式与训练时一致；只有低频维被插值，落在见过的角度范围内。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.5.2",
+      "why": "RoPE 的频率结构"
+     },
+     {
+      "id": "A.5.5",
+      "why": "YaRN 按圈数分段"
+     },
+     {
+      "id": "PT.6.2",
+      "why": "扩长后的继续训练"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/10"
+    ],
+    "papers": [
+     "Extending Context Window via Positional Interpolation (Chen 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "position interpolation PI",
+     "NTK-aware RoPE scaling",
+     "dynamic NTK",
+     "adjusted base frequency",
+     "上下文扩展",
+     "RoPE interpolation"
+    ],
+    "v1": [],
+    "essence": "把超长位置压回训练见过的范围：线性压缩，或只压低频保高频。",
+    "key_formula": {
+     "tex": "\\text{PI: } m\\to m\\frac{L}{L'},\\qquad \\text{NTK: }\\theta'=\\theta\\,s^{\\frac{d}{d-2}}",
+     "read": "压位置，或者调大基频"
+    },
+    "story": "RoPE 外推崩溃是因为出现没见过的角度。与其让模型硬猜，不如**把超长位置映射回训练时见过的范围**。\n\n**PI**（2023）最直接：位置 m 线性压成 m·L/L′，所有频率一起压，1000 步微调就把 LLaMA 扩到 32K；缺点是**高频维也被压缩**，近距离分辨率受损，像把整张地图缩小，街道名都挤在一起。**NTK-aware** 改的是基频：θ′ = θ·s^{d/(d−2)}，效果是**高频几乎不变、低频被插值**，免训练就能扩 2–4 倍。Dynamic NTK 再按当前实际长度动态调整缩放因子。\n\n这三类的差别只在**改哪些频率**：全改、平滑过渡、按圈数分段（YaRN，A.5.5）。",
+    "remember": [
+     "**PI：m → m·L/L′**，1000 步微调扩到 32K，但伤高频",
+     "**NTK-aware：θ′ = θ·s^{d/(d−2)}**，保高频压低频，免训练扩 2–4×",
+     "**差别只在改哪些频率**：全改 / 平滑 / 按圈数分段"
+    ]
+   },
+   {
+    "id": "A.5.5",
+    "name": "YaRN 与 LongRoPE：分段频率插值与温度",
+    "from": [
+     "A.6.5",
+     "A.6.6",
+     "A.6.7"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "YaRN 按每个维度在训练长度内转的圈数分段：高频不插值、低频完全插值、中间 ramp 过渡，并对 logit 乘温度补偿熵稀释；LongRoPE 用搜索得到逐维非均匀缩放。固定 top-k 预算的稀疏注意力下温度无益应去掉，且选块分支与主分支必须共享同一套缩放频率。",
+    "keypoints": [
+     "圈数 r_i = L/λ_i：r>β 不插值，r<α 完全插值（等同 PI），之间线性 ramp。",
+     "温度乘子：1M（s≈43）约 1.89，课程 s=16 时 1.63。",
+     "Llama 3.1 用分段 rope scaling（factor 8，low/high freq factor 1/4）扩到 128K。",
+     "去温度依据：选中 token 数不随长度增长，注意力熵不扩张；课程验证温度对 MSA2 长文 loss 增量 ≥0。",
+     "Index Branch 是 top-k 硬选择，分数一偏答案块直接落选（1M 时候选 65,536 块）；Main 有必选块与无位置通道兜底。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "YaRN",
+      "rel": "起点",
+      "problem": "PI/NTK 对所有频率处理不够精细，长序列注意力熵稀释。",
+      "change": "NTK-by-parts 按圈数分段插值 + attention 温度。",
+      "effect": "0.1% 预训练数据微调扩到 128K。",
+      "refs": [
+       "YaRN (Peng 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LongRoPE",
+      "rel": "替代",
+      "problem": "手工分段规则非最优。",
+      "change": "进化搜索逐维缩放因子 + 渐进扩展。",
+      "effect": "扩到 2048K；LongRoPE2 改进短上下文保持。",
+      "refs": [
+       "LongRoPE (Ding 2024)",
+       "LongRoPE2 (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Llama 3.1 分段 rope scaling",
+      "rel": "工程化",
+      "problem": "工业模型需要稳定的扩长配方。",
+      "change": "factor 8，low/high freq factor 1/4。",
+      "effect": "扩到 128K。",
+      "refs": [
+       "Llama 3.1 (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 去温度 YaRN",
+      "rel": "改进",
+      "problem": "温度补偿全注意力熵稀释，稀疏注意力下不存在。",
+      "change": "保留 YaRN 频率缩放，删去温度项。",
+      "effect": "温度对 MSA2 长文 loss 无益。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "M4 双分支共享频率",
+      "rel": "工程化",
+      "problem": "选块与主注意力位置刻度不一致导致召回崩塌。",
+      "change": "Main 与 Index 分支共享同一套缩放后频率。",
+      "effect": "课程零样本：共享 ≥ 只缩 Main。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.3.9",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "YaRN 分段 ramp",
+      "tex": "\\omega_i'=\\left(1-\\gamma(r_i)\\right)\\frac{\\omega_i}{s}+\\gamma(r_i)\\,\\omega_i,\\quad \\gamma(r)=\\mathrm{clip}\\!\\left(\\frac{r-\\alpha}{\\beta-\\alpha},0,1\\right)",
+      "symbols": [
+       [
+        "r_i",
+        "第 i 维在训练长度内转过的圈数"
+       ],
+       [
+        "s",
+        "扩展倍数"
+       ],
+       [
+        "α,β",
+        "ramp 阈值（1、32）"
+       ]
+      ],
+      "explain": "γ=1 的高频维保持原频率，γ=0 的低频维按 s 插值（等同 PI）。ramp 不满足结合律：连续两次扩展不等于一次扩展到总倍数。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "YaRN：ramp 阈值 α=1、β=32（圈数），温度 √(1/t) = 0.1·ln s + 1；用 0.1% 预训练数据微调即可扩到 128K。"
+     },
+     {
+      "tag": "M4",
+      "text": "温度乘子：1M（s≈43）时约 1.89，课程 s=16 时 1.63（minimax-m4/10）。"
+     },
+     {
+      "tag": "数字",
+      "text": "LongRoPE：进化搜索每维缩放因子 + 渐进扩展，扩到 2048K；LongRoPE2 改进短上下文保持。"
+     },
+     {
+      "tag": "数字",
+      "text": "Llama 3.1 用分段 rope scaling（factor 8，low/high freq factor 1/4）扩到 128K。"
+     },
+     {
+      "tag": "数字",
+      "text": "【PE-02】MSA2 下去掉 YaRN 的 attention temperature 缩放：因固定 top-k 预算稀疏注意力下选中 token 数不随序列长度增长，注意力熵不扩张，温度缩放反而无益/有害（P1.4#2）。"
+     },
+     {
+      "tag": "M4",
+      "text": "课程验证：选中集合熵增量 < 全注意力熵增量，且温度对 MSA2 的长文 loss 增量 ≥0（无益）（minimax-m4/10）。"
+     },
+     {
+      "tag": "机制",
+      "text": "仍用 YaRN 缩放旋转频率，只删温度项。"
+     },
+     {
+      "tag": "数字",
+      "text": "【PE-03】Main Branch 与 Index Branch 共享同一套缩放后的频率，防选块与主注意力脱节导致召回崩塌（P1.4#3）。"
+     },
+     {
+      "tag": "M4",
+      "text": "课程零样本 4 种组合（都不缩/只缩 Main/只缩 Index/共享）比选块召回，共享 ≥ 只缩 Main（minimax-m4/10）。"
+     },
+     {
+      "tag": "数字",
+      "text": "稀疏注意力下长度外推的主要风险在 indexer 而非 Main Branch：Main 有必选块与无位置通道兜底，indexer 是 top-k 硬选择，分数一偏答案块直接落选；1M 时候选块 65,536 个。"
+     },
+     {
+      "tag": "演进",
+      "text": "NTK → NTK-by-parts + 温度：按圈数分段插值并补熵（YaRN (Peng 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "手工规则 → 搜索：逐维非均匀缩放（LongRoPE (Ding 2024)；LongRoPE2 (2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "全注意力温度补偿 → 稀疏下去温度：依据熵上界 ln(k)（MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "各分支独立位置 → 统一频率表：保证选块与计算一致（MiniMax-M4 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "PE-02",
+       "PE-03"
+      ],
+      "sec": "2.4.4",
+      "what": "用 YaRN 缩放旋转频率但去掉 attention temperature；Main Branch 与 Index Branch 共享同一套缩放后的频率。",
+      "why": "MSA2 选中 token 数不随长度增长，熵不扩张；选块与主注意力必须同刻度。",
+      "vs": "标准 YaRN 带温度、只作用于全注意力一个分支。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 YaRN 的温度在 MSA2 上无益？",
+      "a": "温度补偿的是全注意力随长度增加的熵稀释；MSA2 每 query 只看固定 2,048 token，熵上界恒为 ln(2048)，长度增加不稀释，额外放大 logit 只会让分布过尖。"
+     },
+     {
+      "q": "只缩放 Main 分支频率、不缩放 Index 分支会怎样？",
+      "a": "两者位置刻度不一致，索引器按旧刻度打分选块，主分支按新刻度计算，选中的块与主注意力需要的不一致，召回崩塌。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.5.4",
+      "why": "PI/NTK 是 YaRN 的前身"
+     },
+     {
+      "id": "A.3.9",
+      "why": "索引器也做 RoPE，须共享频率"
+     },
+     {
+      "id": "A.3.5",
+      "why": "固定预算的双分支稀疏注意力"
+     },
+     {
+      "id": "PT.6.2",
+      "why": "长上下文继续训练的通用配方"
+     }
+    ],
+    "m4": [
+     "PE-02",
+     "PE-03"
+    ],
+    "courses": [
+     "minimax-m4/10",
+     "efficient-post-training/06"
+    ],
+    "papers": [
+     "YaRN (Peng 2023)",
+     "LongRoPE (Ding 2024)",
+     "Llama 3.1 (2024)"
+    ],
+    "oss": [
+     "jquesnelle/yarn"
+    ],
+    "kw": [
+     "YaRN",
+     "NTK-by-parts",
+     "attention temperature scaling",
+     "LongRoPE",
+     "YaRN temperature removal",
+     "shared RoPE frequencies indexer",
+     "长度外推",
+     "去温度"
+    ],
+    "v1": [
+     "P1.4#2",
+     "P1.4#3"
+    ],
+    "essence": "按每个维度转过几圈分段插值；稀疏注意力下去掉温度、两分支共享频率。",
+    "key_formula": {
+     "tex": "\\sqrt{1/t}=0.1\\ln s+1",
+     "read": "外推倍数越大，logit 放大越多以补熵"
+    },
+    "story": "**YaRN**（2023）把频率插值做细：看每个维度在训练长度内**转了几圈**——转很多圈的高频维不插值，转不到一圈的低频维完全插值，中间用 ramp 过渡（α=1、β=32 圈）。长序列让注意力更分散（熵稀释），YaRN 再给 logit 乘一个**温度** 0.1·ln s + 1 补回来。只用 0.1% 预训练数据微调就扩到 128K。LongRoPE 则用进化搜索逐维定缩放，扩到 2048K。\n\nM4 用 YaRN 缩放频率，但**去掉了温度**：温度补偿的是全注意力的熵稀释，而 MSA2 每个 query 只读固定 2,048 token，**熵上界恒为 ln(预算)**，不随长度变，加温度反而有害。另一条铁律：**Main 与 Index 分支必须共享同一套缩放后的频率**，否则选块与主注意力位置刻度不一致，召回崩塌。",
+    "remember": [
+     "**YaRN 分段**：高频不插、低频全插、中间 ramp（α=1、β=32 圈）",
+     "**温度 √(1/t)=0.1·ln s+1**：1M（s≈43）约 1.89",
+     "**M4 去温度**：固定 top-k 预算下熵上界恒为 ln(预算)",
+     "**两分支共享频率**：外推风险主要在 indexer 的硬 top-k"
+    ]
+   }
+  ]
+ }
+]

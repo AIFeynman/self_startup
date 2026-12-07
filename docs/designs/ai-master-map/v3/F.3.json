@@ -1,0 +1,1329 @@
+[
+ {
+  "id": "F.3",
+  "name": "Scaling Law 与超参迁移",
+  "en": "Scaling Laws & Hyperparameter Transfer",
+  "summary": "损失与能力怎样随参数、数据、算力变化，以及怎样在小模型上调好超参再迁移到大模型：算力最优 / 推理最优配比、µP 与超参规模律、数据受限、MoE 粒度、涌现与度量、后训练与测试时算力。",
+  "lineage": "Hestness (2017) → Kaplan (2020) → µP/µTransfer (2022) → Chinchilla (2022) → 推理最优过训练 LLaMA / Beyond Chinchilla (2023) → 数据受限 (2023) → DeepSeek LLM 超参规模律 (2024) → MoE 细粒度 scaling (2024) → Test-Time Compute (2024) → RL scaling (2025)",
+  "tax": [
+   "scaling"
+  ],
+  "points": [
+   {
+    "id": "F.3.1",
+    "name": "Kaplan 幂律与 Chinchilla 算力最优",
+    "from": [
+     "F.3.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "交叉熵损失对参数 N、数据 D、算力 C 呈幂律；Chinchilla 修正为 N 与 D 应等比例扩展（N_opt∝C^0.5），约 20 token/参数。",
+    "keypoints": [
+     "Kaplan：L(N) ∝ N^−0.076、L(D) ∝ D^−0.095，N_opt ∝ C^0.73。",
+     "Chinchilla 三种方法（固定 N 扫 D、IsoFLOP、参数拟合）一致得 N_opt、D_opt ∝ C^0.5。",
+     "偏差来源：Kaplan 固定 cosine 长度、未计嵌入参数等（Pearce & Song 2024 复核）。",
+     "Epoch AI 复核 Chinchilla 方法 3 的拟合误差并重估参数，结论方向不变。",
+     "WSD 调度：一个稳定段分叉多次退火，低成本得到多个 D 的终点 loss。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "Hestness：深度学习可预测地 scale",
+      "rel": "起点",
+      "problem": "不知道加数据、加模型的收益能否预测。",
+      "change": "多领域实验显示泛化误差对数据量呈幂律。",
+      "effect": "奠定“小实验外推大模型”的思路。",
+      "refs": [
+       "Deep Learning Scaling is Predictable, Empirically (Hestness 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "Kaplan 幂律",
+      "rel": "改进",
+      "problem": "LM 的 N、D、C 如何权衡。",
+      "change": "拟合 L(N)、L(D)、L(C) 幂律，给出 N_opt ∝ C^0.73。",
+      "effect": "推动 GPT-3 式“大模型、少数据”。",
+      "refs": [
+       "Scaling Laws for Neural Language Models (Kaplan 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Chinchilla 算力最优",
+      "rel": "替代",
+      "problem": "Kaplan 配比让模型严重欠训练。",
+      "change": "每个规模用匹配训练长度的 cosine，三种方法拟合。",
+      "effect": "N、D 等比例，约 20 token/参数；Chinchilla 70B 胜 Gopher 280B。",
+      "refs": [
+       "Training Compute-Optimal LLMs / Chinchilla (Hoffmann 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "复核与 WSD",
+      "rel": "反思",
+      "problem": "拟合方法与口径差异导致结论分歧。",
+      "change": "Besiroglu 复现方法 3；Pearce & Song 解释 Kaplan 偏差；MiniCPM 用 WSD 一次跑多点。",
+      "effect": "scaling 实验协议更规范、更便宜。",
+      "refs": [
+       "Chinchilla Scaling: A Replication Attempt (Besiroglu 2024)",
+       "Reconciling Kaplan and Chinchilla Scaling Laws (Pearce & Song 2024)",
+       "MiniCPM (2024)"
+      ],
+      "link": "PT.3.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Chinchilla 参数化损失与最优配比",
+      "tex": "L(N,D)=E+\\frac{A}{N^{\\alpha}}+\\frac{B}{D^{\\beta}},\\quad \\text{s.t. } C\\approx 6ND\\ \\Rightarrow\\ N_{\\text{opt}}\\propto C^{a},\\ D_{\\text{opt}}\\propto C^{b},\\ a\\approx b\\approx 0.5",
+      "symbols": [
+       [
+        "E",
+        "不可约损失（数据熵）"
+       ],
+       [
+        "A/N^α",
+        "模型容量不足项"
+       ],
+       [
+        "B/D^β",
+        "数据不足项"
+       ]
+      ],
+      "explain": "在 6ND=C 约束下最小化 L，得最优 N、D 都随 √C 增长。Kaplan 的 0.73 偏大是实验口径造成的。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Kaplan (2020)：L(N) ∝ N^−0.076、L(D) ∝ D^−0.095，建议算力增长主要投到 N（N_opt ∝ C^0.73）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Chinchilla (2022)：三种方法拟合得 N_opt ∝ C^0.5、D_opt ∝ C^0.5，70B/1.4T 超过 280B 的 Gopher；拟合式 L = E + A/N^α + B/D^β。"
+     },
+     {
+      "tag": "数字",
+      "text": "Kaplan 偏差主因：未按 token 数调整学习率衰减（固定余弦长度）、未计嵌入参数等口径差异（Pearce & Song 2024 复核）。"
+     },
+     {
+      "tag": "坑",
+      "text": "scaling 实验要固定 tokenizer、数据配比与超参协议，否则斜率不可比。"
+     },
+     {
+      "tag": "演进",
+      "text": "学习率调度修正：每个规模用匹配训练长度的 cosine，消除 Kaplan 偏 N 的结论（Chinchilla (Hoffmann 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "拟合复现与修正：Epoch AI 复核 Chinchilla 方法 3 的拟合误差，重新估计参数（Chinchilla Scaling: A Replication Attempt (Besiroglu 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "WSD 一次跑多点：Warmup-Stable-Decay 调度从同一稳定段分叉衰减，低成本得到多个数据量的终点 loss（MiniCPM (2024)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "算力翻 4 倍，Chinchilla 建议模型和数据各放大多少？",
+      "a": "各约 2 倍（都 ∝ C^0.5）。"
+     },
+     {
+      "q": "Kaplan 为什么得出“多加参数”的结论？",
+      "a": "所有规模用固定长度的 cosine 调度，小数据量的点没有充分退火，低估了加数据的收益；加上嵌入参数口径差异。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.3.2",
+      "why": "把推理成本纳入后最优点移向小模型"
+     },
+     {
+      "id": "F.2.2",
+      "why": "C≈6ND 是算力约束"
+     },
+     {
+      "id": "PT.3.3",
+      "why": "WSD 让 scaling 实验一次跑多个数据点"
+     },
+     {
+      "id": "F.3.5",
+      "why": "数据不够时 D 要换成有效数据量"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/00",
+     "minimind/00"
+    ],
+    "papers": [
+     "Scaling Laws for Neural Language Models (Kaplan 2020)",
+     "Training Compute-Optimal LLMs / Chinchilla (Hoffmann 2022)",
+     "Deep Learning Scaling is Predictable, Empirically (Hestness 2017)",
+     "Reconciling Kaplan and Chinchilla Scaling Laws (Pearce & Song 2024)"
+    ],
+    "oss": [
+     "EleutherAI/pythia"
+    ],
+    "kw": [
+     "scaling laws",
+     "compute-optimal",
+     "Chinchilla",
+     "power law loss",
+     "缩放定律",
+     "tokens per parameter",
+     "IsoFLOP"
+    ],
+    "v1": [],
+    "essence": "损失随参数、数据、算力按幂律下降；算力最优约 20 token/参数。",
+    "key_formula": {
+     "tex": "L(N,D)=E+\\frac{A}{N^{\\alpha}}+\\frac{B}{D^{\\beta}}",
+     "read": "不可约损失 + 模型不够大 + 数据不够多"
+    },
+    "story": "Scaling law 说的是：**loss 随参数 N、数据 D、算力 C 按幂律平滑下降**，所以能用小模型实验预测大模型。Kaplan 2020 最早拟合出这条规律，并建议多出来的算力主要加参数（N_opt ∝ C^0.73）。\n\nChinchilla 2022 推翻了这个配比：**N 和 D 应该等比例扩展**，约 20 token/参数，于是 70B 训 1.4T 打败了 280B 的 Gopher。Kaplan 偏差的主因是没让学习率衰减长度匹配 token 数，以及口径差异。\n\n今天做 scaling 实验的经验是：**固定 tokenizer、数据配比和超参协议**，否则斜率不可比；用 WSD 调度从同一稳定段分叉衰减，一次跑出多个数据量的终点 loss。",
+    "remember": [
+     "**Chinchilla ≈ 20 token/参数**：70B/1.4T 胜过 280B Gopher",
+     "**Kaplan 偏 N 是口径问题**：LR 衰减长度没匹配 token 数",
+     "**实验协议要固定**：tokenizer、配比、超参一变，斜率就不可比"
+    ]
+   },
+   {
+    "id": "F.3.2",
+    "name": "推理最优：过训练小模型",
+    "from": [
+     "F.3.2"
+    ],
+    "dims": [
+     "算法",
+     "产品"
+    ],
+    "core": "考虑推理总成本后，最优点从 Chinchilla 移向更小模型训更多 token；工业界小模型常训数十 T token，过训练区 scaling 仍可外推。",
+    "keypoints": [
+     "总成本 = 训练 6ND + 推理 2N·D_inf；D_inf 越大最优 N 越小。",
+     "LLaMA-7B 1T（≈143 token/参数）→ Llama 3 8B 15T（≈1,875），损失仍在下降。",
+     "Beyond Chinchilla：推理请求 ~10^9 次以上时，最优模型显著小、数据显著多。",
+     "Gadre 2024：高 token/参数比下仍可用小规模外推下游表现。",
+     "边际收益递减但不归零，过训练的上限由高质量数据量决定。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "LLaMA：小模型多训",
+      "rel": "起点",
+      "problem": "Chinchilla 最优模型推理贵。",
+      "change": "7B–65B 都训 1T–1.4T token。",
+      "effect": "LLaMA-13B 多数基准超 GPT-3 175B。",
+      "refs": [
+       "LLaMA (Touvron 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Beyond Chinchilla-Optimal",
+      "rel": "改进",
+      "problem": "缺少把推理需求纳入的最优公式。",
+      "change": "在训练 + 推理总 FLOPs 下重新求最优 N、D。",
+      "effect": "量化“推理量越大，模型越小”。",
+      "refs": [
+       "Beyond Chinchilla-Optimal (Sardana 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "过训练区可预测",
+      "rel": "扩展",
+      "problem": "高 token/参数比下 scaling 是否还成立。",
+      "change": "系统测量过训练区 loss 与下游。",
+      "effect": "可用小规模外推，Llama 3 8B 训 15T。",
+      "refs": [
+       "Language models scale reliably with over-training (Gadre 2024)",
+       "Llama 3 (2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Chinchilla 最优配比 vs 推理成本驱动的 Over-training：小模型训数十 T tokens（P0.3#1）。"
+     },
+     {
+      "tag": "数字",
+      "text": "LLaMA-7B 训 1T token（≈143 token/参数）；Llama 3 8B 训 15T token（≈1,875 token/参数），损失仍在下降。"
+     },
+     {
+      "tag": "机制",
+      "text": "Beyond Chinchilla-Optimal：预期推理请求 ~10^9 次以上时，最优模型显著小于 Chinchilla 点、数据显著更多。"
+     },
+     {
+      "tag": "演进",
+      "text": "推理需求纳入目标：在总成本 = 训练 + 推理 FLOPs 下重新求最优 N、D（Beyond Chinchilla-Optimal (Sardana 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "过训练区 scaling 预测：在高 token/参数比下仍可用小规模外推下游表现（Language models scale reliably with over-training (Gadre 2024)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Llama 3 8B",
+      "m4": [],
+      "sec": "",
+      "what": "15T token，约 1,875 token/参数。",
+      "why": "8B 会被大量部署，推理成本主导。",
+      "vs": "Chinchilla 最优只需约 160B token；多训近百倍仍有收益。"
+     }
+    ],
+    "open": [
+     "数据墙：高质量 token 有限时过训练会走向多 epoch 重复（见 F.3.5）"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 Llama 3 8B 要训到 Chinchilla 最优的近百倍 token？",
+      "a": "小模型会被海量调用，推理成本按 N 付；多花训练算力把小模型训好，总成本更低。"
+     },
+     {
+      "q": "过训练的瓶颈是什么？",
+      "a": "高质量数据有限，继续过训练只能重复数据或用合成数据，边际价值递减。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.3.1",
+      "why": "Chinchilla 是只算训练成本的基线"
+     },
+     {
+      "id": "F.3.5",
+      "why": "过训练最终撞上数据受限"
+     },
+     {
+      "id": "D.6.1",
+      "why": "合成改写是扩充 token 的主手段"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/00"
+    ],
+    "papers": [
+     "LLaMA (Touvron 2023)",
+     "Beyond Chinchilla-Optimal (Sardana 2023)",
+     "Language models scale reliably with over-training (Gadre 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "inference-optimal scaling",
+     "over-training small models",
+     "tokens per parameter ratio",
+     "过训练",
+     "推理最优",
+     "Beyond Chinchilla"
+    ],
+    "v1": [
+     "P0.3#1"
+    ],
+    "essence": "算上推理成本，最优是小模型多训 token，远超 Chinchilla 配比。",
+    "key_formula": {
+     "tex": "\\min_{N,D}\\ 6ND+2N\\,D_{\\text{inf}}\\quad\\text{s.t. } L(N,D)=L^*",
+     "read": "同样质量下，训练加推理总成本最小"
+    },
+    "story": "Chinchilla 只算训练成本。可模型上线后要被调用亿万次，**推理成本按模型大小付**——像买车不只看售价还要看油耗。把推理也算进总成本，最优点就移向**更小的模型、训远多于 20 token/参数**。\n\nLLaMA-7B 训 1T token（约 143 token/参数），Llama 3 8B 训 15T（约 **1,875 token/参数**），loss 还在降。Beyond Chinchilla（2023）算出：预期推理请求超过约 10^9 次时，最优模型明显小于 Chinchilla 点；Gadre 2024 证明过训练区的 scaling 仍可外推。\n\n代价是**数据墙**：高质量 token 有限，过训练最终会变成多 epoch 重复（F.3.5）。",
+    "remember": [
+     "**Llama 3 8B 训 15T**：约 1,875 token/参数，是 Chinchilla 的近百倍",
+     "**推理量 ≳10^9 次**：最优模型显著小于 Chinchilla 点",
+     "**过训练撞数据墙**：最终走向多 epoch 重复与合成数据"
+    ]
+   },
+   {
+    "id": "F.3.3",
+    "name": "µP 与超参迁移（含 Muon）",
+    "from": [
+     "F.3.3",
+     "PT.3.6"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "µP（最大更新参数化）按宽度缩放初始化与各层学习率，使最优超参在宽度变化下保持不变，可在小模型搜参后零调参迁移到大模型；另一路是把最优 LR/batch 拟合成算力的规模律直接外推。",
+    "keypoints": [
+     "SP 下最优 LR 随宽度漂移；µP 让每层更新在宽度趋大时保持 Θ(1) 的特征变化。",
+     "µP 要点：隐藏层 Adam LR ∝ 1/width，输出 logits 乘 1/width，注意力 1/d 而非 1/√d。",
+     "规模律外推：DeepSeek LLM 拟合 η_opt=0.3118·C^−0.125、B_opt=0.2920·C^0.3271，最优区间较宽。",
+     "Muon：Newton–Schulz 正交化动量；Moonlight 指出需加 weight decay 并按 0.2·√max(A,B) 匹配 AdamW 更新 RMS。",
+     "u-µP 结合 unit scaling 让激活接近单位方差，利于 FP8。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "µP / µTransfer",
+      "rel": "起点",
+      "problem": "大模型无法直接调参，SP 下超参不随宽度迁移。",
+      "change": "按宽度缩放初始化、学习率与输出乘子。",
+      "effect": "GPT-3 6.7B 用 40M 代理调参，花 7% 算力，优于原超参。",
+      "refs": [
+       "Tensor Programs V / µTransfer (Yang 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Depth-µP",
+      "rel": "扩展",
+      "problem": "µP 只管宽度，加深层时超参仍漂移。",
+      "change": "残差分支按 1/√L 缩放。",
+      "effect": "超参可跨深度迁移。",
+      "refs": [
+       "Tensor Programs VI / Depth-µP (Yang 2023)",
+       "Bordelon 2023"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "超参规模律外推",
+      "rel": "替代",
+      "problem": "µP 改参数化门槛高，工业界多用 SP。",
+      "change": "直接拟合最优 LR、batch 为算力函数。",
+      "effect": "DeepSeek LLM 在 7B/67B 验证。",
+      "refs": [
+       "DeepSeek LLM (2024)"
+      ],
+      "link": "F.3.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "u-µP",
+      "rel": "改进",
+      "problem": "µP 与低精度训练的数值范围不协调。",
+      "change": "结合 unit scaling。",
+      "effect": "激活接近单位方差，利于 FP8。",
+      "refs": [
+       "u-µP (Blake 2024)"
+      ],
+      "link": "PT.4.3",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "Muon 的形状无关更新",
+      "rel": "扩展",
+      "problem": "换优化器后要重调全部超参。",
+      "change": "正交化更新 + 0.2·√max(A,B) 匹配 AdamW 更新 RMS。",
+      "effect": "Moonlight 直接复用 AdamW 超参。",
+      "refs": [
+       "Muon (Jordan 2024)",
+       "Muon is Scalable / Moonlight (2025)"
+      ],
+      "link": "PT.2.7",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "µP 宽度缩放（Adam）",
+      "tex": "\\eta_{\\text{hidden}}\\propto\\frac{1}{n},\\qquad \\text{logits}=\\frac{1}{n}W_{\\text{out}}h,\\qquad \\text{score}=\\frac{q^\\top k}{d}",
+      "symbols": [
+       [
+        "n",
+        "宽度"
+       ],
+       [
+        "d",
+        "注意力头维"
+       ]
+      ],
+      "explain": "让每层更新引起的特征变化与宽度无关，于是在窄模型上找到的最优 LR 在宽模型上依然最优。注意力用 1/d 是因为训练后 q、k 相关，点积按 d 增长而非 √d。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "µP 与 Muon 超参迁移：小模型网格搜索 LR/初始化，零调参无损迁移到大模型（P0.3#2，CS312）。"
+     },
+     {
+      "tag": "数字",
+      "text": "µP 要点：隐藏层权重 Adam LR ∝ 1/width，输出层 logits 乘 1/width，注意力用 1/d 而非 1/√d 缩放。"
+     },
+     {
+      "tag": "数字",
+      "text": "µTransfer 在 GPT-3 6.7B 上用 40M 代理模型调参，仅花预训练算力的 7%，效果优于原论文超参。"
+     },
+     {
+      "tag": "机制",
+      "text": "Muon 用 Newton–Schulz 正交化动量更新；Moonlight 指出需加 weight decay 并按 0.2·√max(A,B) 匹配 AdamW 的更新 RMS 才能迁移 Adam 超参。"
+     },
+     {
+      "tag": "机制",
+      "text": "深度方向迁移需额外处理：Depth-µP 用 1/√L 缩放残差分支。"
+     },
+     {
+      "tag": "数字",
+      "text": "DeepSeek LLM (2024) 拟合：η_opt=0.3118·C^−0.1250，B_opt=0.2920·C^0.3271（C 为计算量），最优区间较宽。"
+     },
+     {
+      "tag": "数字",
+      "text": "µP (Yang 2022)：按宽度缩放初始化、学习率与输出乘子，使小宽度上调好的超参可直接迁移到大宽度（Tensor Programs V）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Muon 的 0.2√max(m,n) 缩放本质上也是让更新尺度与形状无关，从而复用超参（见 PT.2.7）；更细的 µP/Scaling Law 内容在基础底座支柱。"
+     },
+     {
+      "tag": "演进",
+      "text": "SP → µP：标准参数化下最优 LR 随宽度漂移，µP 固定之（Tensor Programs V / µTransfer (Yang 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "深度迁移：残差分支 1/√L 缩放，使超参跨深度迁移（Depth-µP (Yang 2023)；Bordelon 2023）"
+     },
+     {
+      "tag": "演进",
+      "text": "u-µP 单位缩放：结合 unit scaling 让激活接近单位方差，利于 FP8（u-µP (Blake 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "Muon 优化器扩展：正交化更新 + 更新 RMS 匹配，替代 AdamW 并保留超参迁移（Muon (Jordan 2024)；Muon is Scalable / Moonlight (2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "逐规模调参 → 规模律外推：DeepSeek LLM。（DeepSeek LLM (2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "标准参数化 → µP：宽度方向超参迁移。（Tensor Programs V / µTransfer (Yang 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "µP 宽度 → 深度方向迁移：Depth-µP 按 1/√L 缩放残差分支。（Tensor Programs VI / Depth-µP (Yang 2023)）"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "µP 在 MoE、稀疏注意力与长训练（WSD、批量变化）下的迁移性仍缺系统验证"
+    ],
+    "quiz": [
+     {
+      "q": "µP 解决的核心问题是什么？",
+      "a": "标准参数化下最优学习率随宽度漂移；µP 让最优超参宽度不变，可在小模型调好零调参迁移。"
+     },
+     {
+      "q": "规模律外推与 µP 的区别？",
+      "a": "µP 改参数化让超参不变；规模律外推保持 SP，拟合最优超参随算力的变化曲线再外推。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.2.7",
+      "why": "Muon 的 Update RMS 对齐是形状无关更新"
+     },
+     {
+      "id": "F.3.4",
+      "why": "batch 与学习率的规模律"
+     },
+     {
+      "id": "PT.5.2",
+      "why": "初始化策略与参数化相关"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/05"
+    ],
+    "papers": [
+     "Tensor Programs V / µTransfer (Yang 2022)",
+     "Muon is Scalable for LLM Training (Moonshot 2025)",
+     "Tensor Programs V (Yang 2022)",
+     "DeepSeek LLM (2024)",
+     "Tensor Programs VI (Yang 2023)",
+     "Tensor Programs VI / Depth-µP (Yang 2023)",
+     "u-µP (Blake 2024)"
+    ],
+    "oss": [
+     "microsoft/mup",
+     "KellerJordan/Muon"
+    ],
+    "kw": [
+     "maximal update parametrization",
+     "muP hyperparameter transfer",
+     "muTransfer",
+     "Muon optimizer",
+     "超参迁移",
+     "learning rate scaling law",
+     "optimal batch size scaling"
+    ],
+    "v1": [
+     "P0.3#2"
+    ],
+    "essence": "按宽度缩放初始化与学习率，让小模型调好的超参直接搬到大模型。",
+    "key_formula": {
+     "tex": "\\eta_{\\text{opt}}=0.3118\\,C^{-0.125},\\quad B_{\\text{opt}}=0.2920\\,C^{0.3271}",
+     "read": "算力越大，最优学习率越小、batch 越大"
+    },
+    "story": "大模型一次训练太贵，没法反复调学习率。标准参数化下，**最优学习率会随模型变宽而漂移**，小模型调好的值搬过去就不对。µP（Tensor Programs V，2022）按宽度给各层定好缩放：隐藏层 Adam 学习率 ∝ 1/width、输出 logits 乘 1/width、注意力用 1/d，于是**最优超参在宽度变化下不动**。\n\n效果很直接：GPT-3 6.7B 用 40M 代理模型调参，只花**预训练算力的 7%**，结果优于原超参。深度方向再用 Depth-µP 把残差分支缩放 1/√L。另一条路是 DeepSeek LLM 2024 直接把最优 LR、batch 拟合成算力的幂律。\n\nMuon 的 **0.2·√max(A,B)** 更新缩放本质上也是让更新尺度与形状无关，从而复用 AdamW 超参。",
+    "remember": [
+     "**µP 三件套**：隐藏层 LR∝1/width、logits 乘 1/width、注意力用 1/d",
+     "**µTransfer**：40M 代理调 6.7B，只花预训练算力的 7%",
+     "**深度迁移**：Depth-µP 残差分支乘 1/√L",
+     "**Muon 迁移 Adam 超参**：加 WD，更新 RMS 按 0.2·√max(A,B) 对齐"
+    ]
+   },
+   {
+    "id": "F.3.4",
+    "name": "批大小、学习率与超参的 scaling 规律",
+    "from": [
+     "F.3.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "最优学习率与批大小随算力/损失呈幂律变化，临界批大小随训练进程增大；用梯度噪声尺度估 batch 上限，用规模律外推最优超参。",
+    "keypoints": [
+     "B ≪ B_crit：步数减半几乎不损效率；B ≫ B_crit：token 效率下降。",
+     "梯度噪声尺度 B_simple = tr(Σ)/|G|²，可在训练中在线估计。",
+     "训练早期 B_crit 小，后期增大，支持 batch warmup / ramp。",
+     "DeepSeek LLM：最优 batch ∝ C^0.33、最优 LR ∝ C^−0.125，7B/67B 验证。",
+     "M4 等多阶段训练中，LR 调度与 batch ramp 共同决定是否无 loss spike。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "梯度噪声尺度",
+      "rel": "起点",
+      "problem": "大 batch 训练何时有效缺少定量判据。",
+      "change": "用梯度方差与均值之比估临界 batch。",
+      "effect": "解释了不同任务可用 batch 差几个数量级。",
+      "refs": [
+       "An Empirical Model of Large-Batch Training (McCandlish 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "Batch size warmup",
+      "rel": "工程化",
+      "problem": "全程大 batch 浪费早期 token。",
+      "change": "训练早期小 batch、后期增大。",
+      "effect": "GPT-3 采用，节省 token。",
+      "refs": [
+       "GPT-3 (2020)"
+      ],
+      "link": "PT.3.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "超参的算力幂律",
+      "rel": "改进",
+      "problem": "逐规模调参太贵。",
+      "change": "把最优 LR/batch 拟合为算力函数。",
+      "effect": "DeepSeek LLM 7B/67B 直接用外推值。",
+      "refs": [
+       "DeepSeek LLM (2024)"
+      ],
+      "link": "F.3.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "临界批大小（gradient noise scale）：B_crit ≈ tr(Σ)/|G|²，损失越低越大（McCandlish 2018）。"
+     },
+     {
+      "tag": "机制",
+      "text": "DeepSeek LLM 拟合：最优 batch 随算力增大、最优 LR 随算力减小，并在 7B/67B 上验证。"
+     },
+     {
+      "tag": "M4",
+      "text": "MiniMax-M4 等大模型多阶段训练中，学习率调度与 batch ramp 共同决定无 loss spike。"
+     },
+     {
+      "tag": "演进",
+      "text": "梯度噪声尺度：用梯度方差估计有效批大小上限（An Empirical Model of Large-Batch Training (McCandlish 2018)）"
+     },
+     {
+      "tag": "演进",
+      "text": "算力条件下超参幂律：直接把最优 LR/batch 拟合为算力函数（DeepSeek LLM (2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "Batch size warmup：训练早期小 batch、后期增大，节省 token（GPT-3 (2020)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么训练后期可以用更大的 batch？",
+      "a": "loss 降低后梯度均值变小、相对噪声变大，临界 batch 增大，大 batch 才能有效平均噪声。"
+     },
+     {
+      "q": "batch 远超临界值会怎样？",
+      "a": "每步质量几乎不再提升，相同 loss 需要的 token 显著增多，算力浪费。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.3.5",
+      "why": "Batch size、梯度累积与临界 batch 的训练实践"
+     },
+     {
+      "id": "F.3.3",
+      "why": "超参迁移的另一条路"
+     },
+     {
+      "id": "PT.5.1",
+      "why": "调度与 batch 不当是 loss spike 成因之一"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "An Empirical Model of Large-Batch Training (McCandlish 2018)",
+     "DeepSeek LLM (2024)",
+     "GPT-3 (2020)"
+    ],
+    "oss": [],
+    "kw": [
+     "critical batch size",
+     "learning rate scaling law",
+     "gradient noise scale",
+     "最优批大小",
+     "hyperparameter scaling",
+     "batch warmup"
+    ],
+    "v1": [],
+    "essence": "最优学习率和批大小随算力按幂律变；临界批大小随训练推进而增大。",
+    "key_formula": {
+     "tex": "B_{\\text{crit}}\\approx\\frac{\\mathrm{tr}(\\Sigma)}{|G|^2}",
+     "read": "梯度噪声总量 ÷ 真实梯度大小²"
+    },
+    "story": "批大小不是越大越好。McCandlish 2018 用**梯度噪声尺度**刻画：batch 小于临界值时加倍 batch 几乎等于加倍速度，超过之后**只是在浪费 token**——像搬家时人手加到一定程度，再加人只会互相挡路。\n\n关键观察是**临界批大小随 loss 下降而增大**：训练早期梯度信号强、噪声小，小 batch 就够；后期需要更大 batch 才能平均掉噪声。所以 GPT-3 用 batch warmup，从小到大逐步加。DeepSeek LLM 2024 进一步把最优 LR 和 batch 直接拟合成算力的幂律：**算力越大，batch 越大、LR 越小**。\n\n大模型多阶段训练里，学习率调度与 batch ramp 共同决定会不会出 loss spike。",
+    "remember": [
+     "**临界 batch ≈ tr(Σ)/|G|²**：超过它加 batch 只浪费 token",
+     "**loss 越低临界 batch 越大**：所以早期小 batch、后期 ramp up",
+     "**算力越大**：最优 batch 越大、最优 LR 越小（DeepSeek LLM）"
+    ]
+   },
+   {
+    "id": "F.3.5",
+    "name": "数据受限 scaling 与多 epoch",
+    "from": [
+     "F.3.5"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "core": "高质量数据有限时，重复多个 epoch 的边际价值递减，需要把重复次数纳入 scaling 公式（用有效数据量 D′ 替代 D），并用合成数据、代码混入等手段扩量。",
+    "keypoints": [
+     "U_D 为唯一数据量，R_D 为重复次数；R*_D 是衰减常数（论文拟合约 15，未核原文）。",
+     "约 4 epoch 内损失与新数据几乎相同；超过约 16 epoch 价值迅速趋零。",
+     "数据受限时最优策略：多 epoch + 适当增大模型，而不是一味加 epoch。",
+     "代码数据混入可在自然语言数据不足时提供额外有效 token。",
+     "合成数据有模型坍缩风险，比例要受控（D.6.6）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "数据受限 scaling",
+      "rel": "起点",
+      "problem": "重复数据的价值缺少定量模型。",
+      "change": "大规模多 epoch 实验，拟合重复衰减的有效数据量。",
+      "effect": "4 epoch 内近似无损，给出数据受限下的最优配比。",
+      "refs": [
+       "Scaling Data-Constrained Language Models (Muennighoff 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "教科书式合成数据",
+      "rel": "扩展",
+      "problem": "高质量 token 不够。",
+      "change": "用强模型生成教科书风格数据。",
+      "effect": "Phi-1 以小数据量取得强代码能力。",
+      "refs": [
+       "Phi-1 Textbooks Are All You Need (2023)"
+      ],
+      "link": "D.6.2",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "网页改写扩量",
+      "rel": "扩展",
+      "problem": "直接重复网页收益递减。",
+      "change": "用 LLM 把网页改写成多种风格。",
+      "effect": "合成改写成为预训练语料主要扩量手段之一。",
+      "refs": [
+       "Rephrasing the Web (Maini 2024)"
+      ],
+      "link": "D.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "数据受限 scaling：重复到约 4 epoch 时损失与新数据几乎相同，超过约 16 epoch 后重复数据价值迅速趋零（Muennighoff 2023）。"
+     },
+     {
+      "tag": "机制",
+      "text": "合成数据、代码数据混入与过滤阈值放宽是突破数据墙的主要手段。"
+     },
+     {
+      "tag": "演进",
+      "text": "重复衰减建模：用有效数据量 D' 替代 D 拟合多 epoch（Scaling Data-Constrained Language Models (Muennighoff 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "合成数据扩量：改写/教科书式合成数据补充 token（Phi-1 Textbooks Are All You Need (2023)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "只有 500B 高质量 token，想训 2T，怎么估值？",
+      "a": "相当于重复 4 epoch，按 Muennighoff 结论接近 2T 新数据的效果；若要 10T（20 epoch）就会明显吃亏。"
+     },
+     {
+      "q": "为什么数据受限时不该无限加 epoch？",
+      "a": "重复价值指数衰减，超过约 16 epoch 几乎无收益，此时把算力挪去加大模型或合成新数据更划算。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.3.2",
+      "why": "过训练小模型最先撞上数据墙"
+     },
+     {
+      "id": "D.6.1",
+      "why": "网页改写扩充 token"
+     },
+     {
+      "id": "D.6.6",
+      "why": "合成数据比例与模型坍缩"
+     },
+     {
+      "id": "D.3.4",
+      "why": "去重与数据重复的边界"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Scaling Data-Constrained Language Models (Muennighoff 2023)",
+     "Phi-1 Textbooks Are All You Need (2023)",
+     "Rephrasing the Web (Maini 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "data-constrained scaling",
+     "multi-epoch repetition",
+     "data wall",
+     "数据重复",
+     "synthetic data scaling",
+     "effective data"
+    ],
+    "v1": [],
+    "essence": "高质量数据不够时重复训练，收益递减，要把重复次数写进 scaling 公式。",
+    "key_formula": {
+     "tex": "D'=U_D+U_D R^{*}_D\\left(1-e^{-R_D/R^{*}_D}\\right)",
+     "read": "重复部分按指数衰减折成有效数据"
+    },
+    "story": "过训练和模型变大都要更多 token，而高质量文本是有限的——这就是**数据墙**。只能重复：同一份数据多训几遍，值多少？\n\nMuennighoff 2023 给了答案：**重复到约 4 个 epoch，效果和新数据几乎一样**；继续重复价值递减，超过约 16 epoch 后迅速趋零。他们把重复次数折算成**有效数据量 D′** 代回 scaling 公式，就能在数据受限时求最优 N、D。\n\n突破数据墙的三条路：**合成数据**（改写、教科书式生成，Phi-1 2023）、混入代码数据、放宽过滤阈值。",
+    "remember": [
+     "**约 4 epoch ≈ 新数据**：再往上收益递减",
+     "**约 16 epoch 后趋零**：重复数据价值迅速消失",
+     "**破墙三招**：合成数据、混代码、放宽过滤阈值"
+    ]
+   },
+   {
+    "id": "F.3.6",
+    "name": "MoE 与架构变量的 scaling",
+    "from": [
+     "F.3.6"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "把专家数、粒度、激活比例纳入 scaling law，回答「同算力下 MoE 比 dense 好多少、专家切多细最好、多稀疏最好」。",
+    "keypoints": [
+     "Clark 2022：损失对专家数 log-linear 改善，收益随模型增大递减。",
+     "粒度 G = dense FFN 宽 / 专家宽；最优 G 随算力增大，常见 8 以上。",
+     "细粒度 + 更多 top-k 让组合数暴增，专家更专门化（A.6.5）。",
+     "稀疏度 scaling：固定 FLOPs 时增加总参（降低激活比例）仍有收益，但有最优点（Abnar 2025）。",
+     "词表大小同样随算力有最优值（Tao 2024，F.1.3），属于“架构变量 scaling”。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "Routed LM 统一 scaling",
+      "rel": "起点",
+      "problem": "MoE 相对 dense 的收益随规模如何变化。",
+      "change": "把专家数作为 scaling 变量拟合。",
+      "effect": "损失对专家数对数线性，收益随规模递减。",
+      "refs": [
+       "Unified Scaling Laws for Routed Language Models (Clark 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "细粒度 MoE scaling",
+      "rel": "改进",
+      "problem": "只看专家数忽略了专家大小。",
+      "change": "引入粒度 G 做二维 scaling。",
+      "effect": "最优 G 随算力增大，支持 DeepSeekMoE 式细粒度设计。",
+      "refs": [
+       "Scaling Laws for Fine-Grained Mixture of Experts (Krajewski 2024)"
+      ],
+      "link": "A.6.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "稀疏度 scaling",
+      "rel": "扩展",
+      "problem": "激活比例与总参的最优组合未知。",
+      "change": "联合拟合 FLOPs、总参与稀疏度。",
+      "effect": "给出固定算力下的最优稀疏度。",
+      "refs": [
+       "Parameters vs FLOPs: Scaling Laws for Optimal Sparsity in MoE (Abnar 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 384 专家 top-4",
+      "rel": "案例",
+      "problem": "万亿总参如何切专家。",
+      "change": "384 routed + 1 shared，专家 FFN 5,120。",
+      "effect": "激活/总参 ≈ 2.4%，处于极稀疏一端。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "F.2.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Unified Scaling Laws for Routed LMs：损失对专家数呈对数-线性改善，收益随模型增大递减。"
+     },
+     {
+      "tag": "M4",
+      "text": "细粒度 MoE scaling：引入粒度 G（专家宽度缩小倍数），最优 G 随算力增大，常见 8 以上（Krajewski 2024）；DeepSeek-V3 256 专家、M4 384 专家 top-4 符合细粒度趋势。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 激活/总参 ≈ 66B/2.74T ≈ 2.4%。"
+     },
+     {
+      "tag": "演进",
+      "text": "专家数 → 粒度：从「多少专家」转为「专家多细」的二维 scaling（Scaling Laws for Fine-Grained MoE (Krajewski 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "稀疏度 scaling：激活比例与总参的联合最优（Parameters vs FLOPs: Scaling Laws for Optimal Sparsity in MoE (Abnar 2025)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "什么是专家粒度 G？为什么最优 G 会随算力增大？",
+      "a": "G 是专家相对 dense FFN 被切细的倍数；算力越大，越细的专家组合越能专门化，路由开销相对越小。"
+     },
+     {
+      "q": "M4 的稀疏度是多少？",
+      "a": "66B/2.74T ≈ 2.4%。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.6.5",
+      "why": "细粒度专家与共享专家的结构"
+     },
+     {
+      "id": "F.2.1",
+      "why": "总参/激活双口径"
+     },
+     {
+      "id": "F.1.3",
+      "why": "词表大小也有随算力的最优值"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/14",
+     "minimax-m4/07"
+    ],
+    "papers": [
+     "Unified Scaling Laws for Routed Language Models (Clark 2022)",
+     "Scaling Laws for Fine-Grained Mixture of Experts (Krajewski 2024)",
+     "Parameters vs FLOPs: Scaling Laws for Optimal Sparsity in MoE (Abnar 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "MoE scaling law",
+     "expert granularity",
+     "sparsity scaling",
+     "routed language models",
+     "专家粒度",
+     "fine-grained MoE"
+    ],
+    "v1": [],
+    "essence": "把专家数、专家粒度、激活比例写进 scaling law，指导 MoE 怎么切。",
+    "key_formula": null,
+    "story": "MoE 让总参和计算量脱钩，于是 scaling law 要多几个变量：**有多少专家、每个专家多细、每 token 激活多少**。Clark 2022 发现损失随专家数对数线性改善，但模型越大收益越递减。\n\nKrajewski 2024 换了个问法：同样参数下把专家切得更细（**粒度 G**）好不好？结论是最优粒度随算力增大，常在 8 以上——这解释了为什么 DeepSeek-V3 用 256 个专家、**M4 用 384 个专家 top-4**。Abnar 2025 进一步研究激活比例与总参的联合最优。\n\nM4 的激活/总参 ≈ 66B/2.74T ≈ **2.4%**，处在极稀疏一端。",
+    "remember": [
+     "**专家数对数线性收益**：模型越大，加专家收益越递减",
+     "**最优粒度随算力增大**：常见 8 以上，对应细粒度 MoE",
+     "**M4 稀疏度 ≈ 2.4%**：66B 激活 / 2.74T 总参"
+    ]
+   },
+   {
+    "id": "F.3.7",
+    "name": "涌现能力与度量选择",
+    "from": [
+     "F.3.7"
+    ],
+    "dims": [
+     "评测",
+     "算法"
+    ],
+    "core": "部分下游能力在规模越过阈值后突然出现；后续研究指出很多「涌现」来自非线性/离散度量，换成连续度量后平滑可预测；工程上用 算力→loss→任务指标 两步预测。",
+    "keypoints": [
+     "精确匹配 = 每 token 正确概率的乘积，长答案上平滑提升被放大成阶跃。",
+     "连续度量（对数似然、Brier 分数、编辑距离）下多数涌现曲线变平滑。",
+     "两步法：拟合 loss(C)，再拟合 acc = sigmoid(loss)，Llama 3 用于预测下游。",
+     "Observational Scaling Laws 用公开模型的能力主成分做跨家族预测。",
+     "仍有少数能力在连续度量下也呈陡变，涌现并非全是假象。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "涌现能力",
+      "rel": "起点",
+      "problem": "大模型某些能力无法从小模型外推。",
+      "change": "系统整理 137 个随规模突然出现的能力。",
+      "effect": "引发“能力不可预测”的担忧。",
+      "refs": [
+       "Emergent Abilities of Large Language Models (Wei 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "涌现是海市蜃楼？",
+      "rel": "反思",
+      "problem": "涌现可能是度量造成的。",
+      "change": "把精确匹配换成连续度量重画曲线。",
+      "effect": "多数涌现曲线变平滑可预测。",
+      "refs": [
+       "Are Emergent Abilities of LLMs a Mirage? (Schaeffer 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "两步预测下游",
+      "rel": "工程化",
+      "problem": "需要在训练前预测旗舰模型下游表现。",
+      "change": "算力 → loss → 准确率 sigmoid；或用能力主成分跨家族预测。",
+      "effect": "Llama 3 用小模型预测 405B 下游。",
+      "refs": [
+       "Llama 3 (2024)",
+       "Observational Scaling Laws (Ruan 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Wei 2022 列出 137 个涌现能力（如多位数加法、思维链增益在 ~10^22–10^23 FLOPs 出现）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Schaeffer 2023：把精确匹配换成 token 级编辑距离/对数似然，多数涌现曲线变平滑。"
+     },
+     {
+      "tag": "机制",
+      "text": "用小模型 loss 预测大模型下游指标：先拟合 loss，再拟合 loss→任务准确率的 sigmoid（Llama 3 方法）。"
+     },
+     {
+      "tag": "演进",
+      "text": "连续度量：用对数似然或 Brier 分数替代 0/1 准确率（Are Emergent Abilities a Mirage? (Schaeffer 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "两步预测下游：算力 → loss → 任务准确率（Llama 3 (2024)；Observational Scaling Laws (Ruan 2024)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么精确匹配会制造“涌现”？",
+      "a": "答案长 L 个 token 时正确率约 p^L；p 平滑上升，p^L 在 p 接近 1 时陡增，看起来像突变。"
+     },
+     {
+      "q": "怎样用小模型预测大模型下游准确率？",
+      "a": "先拟合算力到 loss 的幂律，再拟合 loss 到准确率的 sigmoid，两步外推。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.3.1",
+      "why": "loss 的幂律是两步预测的第一步"
+     },
+     {
+      "id": "EV.2.1",
+      "why": "评测统计严谨性与度量选择"
+     },
+     {
+      "id": "F.3.8",
+      "why": "测试时算力也会改变能力曲线"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Emergent Abilities of Large Language Models (Wei 2022)",
+     "Are Emergent Abilities of LLMs a Mirage? (Schaeffer 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "emergent abilities",
+     "downstream scaling prediction",
+     "metric discontinuity",
+     "涌现",
+     "observational scaling",
+     "emergence mirage"
+    ],
+    "v1": [],
+    "essence": "能力随规模“突然出现”多半是度量造成的；换连续度量就平滑可预测。",
+    "key_formula": null,
+    "story": "2022 年 Wei 等人列出 137 个“涌现能力”：多位数加法、思维链增益等，小模型完全不会，过了约 10^22–10^23 FLOPs **突然就会了**。这让人担心大模型能力无法预测。\n\nSchaeffer 2023 指出，很多涌现来自**度量本身是非线性或离散的**：精确匹配要求整串全对，每个 token 的准确率平滑上升，乘起来就像阶跃。换成 token 级编辑距离或对数似然，**多数曲线变平滑**——像考试只看满分人数，会以为大家某天突然开窍。\n\n工程上的做法是**两步预测**：先用小模型拟合 算力→loss，再拟合 loss→任务准确率的 sigmoid（Llama 3 用这个方法预测下游）。",
+    "remember": [
+     "**137 个涌现能力**：多出现在约 10^22–10^23 FLOPs",
+     "**涌现多是度量假象**：精确匹配是阶跃，对数似然是平滑",
+     "**两步预测下游**：算力 → loss → 准确率 sigmoid"
+    ]
+   },
+   {
+    "id": "F.3.8",
+    "name": "后训练与测试时算力 Scaling",
+    "from": [
+     "F.3.8"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "把 scaling 视角扩展到 mid-training/RL 阶段算力占比与推理期算力投入（采样数、思维长度）对准确率的帕累托前沿；RL 与测试时算力都呈可拟合的收益曲线。",
+    "keypoints": [
+     "后训练算力从 <1% 预训练上升到与预训练可比（M4 mid 20% + RL 21%，F.2.7 互证）。",
+     "RL 训练算力与思维长度同时 scaling，准确率对数线性上升（o1 / R1）。",
+     "测试时算力两种花法：并行（best-of-N、投票）与顺序（修正、长思考），最优分配依难度而定。",
+     "budget forcing：在思考结束标记处强制续写或截断，控制思维长度。",
+     "RL 算力-性能用 sigmoid 拟合，比幂律更能刻画饱和。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "测试时算力最优分配",
+      "rel": "起点",
+      "problem": "推理期多花算力怎样最划算。",
+      "change": "按难度在并行采样与顺序修正间分配。",
+      "effect": "比 best-of-N 省约 4×，部分题等价 14× 更大模型。",
+      "refs": [
+       "Scaling LLM Test-Time Compute Optimally (Snell 2024)"
+      ],
+      "link": "INF.9.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "R1：RL 与思维长度共同 scaling",
+      "rel": "扩展",
+      "problem": "推理能力如何通过训练获得。",
+      "change": "大规模可验证奖励 RL，思维链自发变长。",
+      "effect": "准确率随 RL 算力对数线性上升。",
+      "refs": [
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "RL.6.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "budget forcing",
+      "rel": "改进",
+      "problem": "思维长度不可控。",
+      "change": "强制延长/截断思考。",
+      "effect": "s1 用 1K 样本 SFT + 预算控制实现 test-time scaling。",
+      "refs": [
+       "s1: Simple test-time scaling (Muennighoff 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "RL 算力 scaling 曲线",
+      "rel": "改进",
+      "problem": "RL 何时饱和无法预判。",
+      "change": "用 sigmoid 拟合 RL 算力-性能。",
+      "effect": "可在小算力上预测饱和点。",
+      "refs": [
+       "The Art of Scaling RL Compute (Khatri 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：RL 未饱和",
+      "rel": "案例",
+      "problem": "后训练算力该投多少。",
+      "change": "mid 20% + RL 21% 的预训练算力。",
+      "effect": "报告称 RL 未饱和，仍有加算力空间。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "F.2.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "Post-training / Mid-training / RL 阶段算力占比演进：M4 达到 20% Mid + 21% RL，后训练算力已可比肩预训练（P0.3#3，与 F.2.7 互证）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Test-Time Scaling Law：推理期算力投入与准确率帕累托前沿；Snell 2024 发现按难度自适应分配测试时算力可比 best-of-N 省约 4×，在部分题上等价 14× 更大模型（P0.3#4）。"
+     },
+     {
+      "tag": "机制",
+      "text": "o1 / DeepSeek-R1 显示 RL 训练算力与思维长度同时 scaling 时准确率对数线性上升。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 报告「RL 未饱和」意味着继续加 RL 算力仍有收益。"
+     },
+     {
+      "tag": "演进",
+      "text": "Best-of-N → 自适应：按题目难度在并行采样与顺序修正间分配算力（Scaling LLM Test-Time Compute Optimally (Snell 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "RL 训练 scaling 曲线：用 sigmoid 拟合 RL 算力-性能，预测饱和点（The Art of Scaling RL Compute (Khatri 2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "budget forcing：强制延长/截断思维长度控制测试时算力（s1: Simple test-time scaling (Muennighoff 2025)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "“RL 未饱和”对资源规划意味着什么？",
+      "a": "继续增加 RL 算力仍能提升性能，后训练预算还可以上调；但要用曲线拟合确认，而不是凭一句陈述。"
+     },
+     {
+      "q": "为什么自适应分配测试时算力比 best-of-N 划算？",
+      "a": "简单题少采样即可，难题才需要更多采样或顺序修正；统一 N 在简单题上浪费算力。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.7",
+      "why": "全链路算力分配的账本"
+     },
+     {
+      "id": "INF.9.3",
+      "why": "思考预算与快慢思考路由"
+     },
+     {
+      "id": "RL.6.1",
+      "why": "推理 RL 的训练方法"
+     },
+     {
+      "id": "INF.9.1",
+      "why": "并行采样型推理时计算"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/00"
+    ],
+    "papers": [
+     "Scaling LLM Test-Time Compute Optimally (Snell 2024)",
+     "DeepSeek-R1 (2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "test-time compute scaling",
+     "inference-time scaling law",
+     "RL compute scaling",
+     "测试时算力",
+     "post-training compute",
+     "budget forcing"
+    ],
+    "v1": [
+     "P0.3#3",
+     "P0.3#4"
+    ],
+    "essence": "算力投入延伸到 RL 训练和推理时思考，两者都有可预测的 scaling 曲线。",
+    "key_formula": null,
+    "story": "Scaling 不再只是预训练的事。一条线是**后训练算力占比上升**：从 InstructGPT 时代的零头，到 M4 的 mid-training 20% + RL 21%（占预训练算力），且报告称 **RL 未饱和**——继续加 RL 算力仍有收益。o1 / DeepSeek-R1 显示 RL 算力与思维长度一起涨时，准确率**对数线性上升**。\n\n另一条线是**测试时算力**：推理时多采样、多想一会儿也能换准确率。Snell 2024 发现按题目难度**自适应分配**测试时算力，比 best-of-N 省约 4 倍，在部分题上等价 14 倍大的模型。s1 用 budget forcing 强行延长或截断思考来控制算力。\n\n2025 年 Khatri 等人用 sigmoid 拟合 RL 算力-性能曲线，可以**预测饱和点**。",
+    "remember": [
+     "**M4：mid 20% + RL 21%**，RL 未饱和，继续加 RL 仍有收益",
+     "**自适应测试时算力**：比 best-of-N 省约 4×，部分题等价 14× 模型",
+     "**RL 曲线用 sigmoid 拟合**：可预测饱和点"
+    ]
+   }
+  ]
+ }
+]

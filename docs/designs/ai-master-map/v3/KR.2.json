@@ -1,0 +1,672 @@
+[
+ {
+  "id": "KR.2",
+  "name": "索引、分块与查询处理",
+  "en": "Indexing, Chunking & Query Processing",
+  "summary": "检索模型之外的工程环节：文档怎么切块、向量怎么建索引、问题怎么改写、检索结果怎么过滤排序压缩后交给生成。",
+  "lineage": "乘积量化 (2011) → HNSW (2016) → FAISS GPU (2017) → DiskANN (2019) → ScaNN (2020) → HyDE (2022) → Query2doc、Step-Back、Lost in the Middle、RECOMP、LongLLMLingua (2023) → 上下文化检索、late chunking、RAPTOR (2024)",
+  "tax": [
+   "retrieval",
+   "rag"
+  ],
+  "points": [
+   {
+    "id": "KR.2.1",
+    "name": "分块策略",
+    "from": [
+     "KR.2.1"
+    ],
+    "dims": [
+     "工程",
+     "数据"
+    ],
+    "essence": "决定文档按什么边界、多大粒度切块，以及块要不要带上全文上下文。",
+    "story": "检索的最小单位是“块”，切得好坏直接决定能不能找到答案。**块太大**，一个块里混着多个话题，相关信号被稀释；**块太小**，丢了上下文，“它在 2023 年上涨 20%”里的“它”是谁不知道。常见做法是 256–1024 token 加 10–20% 重叠，按标题、段落、表格等**结构边界**切比按固定长度切更好。\n\n2024 年有两个重要改进。Anthropic 的**上下文化检索**：先用 LLM 为每块写一句“这块在全文中讲什么”的前缀再嵌入，检索失败率降约 49%，再配 BM25 与重排降约 67%。Jina 的 **late chunking** 反过来：先把长文整体编码，再按块池化，让每块向量天然带着跨块指代。\n\n另一条思路是 RAPTOR：把块递归聚类、逐层摘要成一棵树，**既能检索细节，也能检索高层概括**。",
+    "remember": [
+     "**常见粒度**：256–1024 token + 10–20% 重叠，优先按结构切",
+     "**上下文化检索**：块前加文档级前缀，失败率降约 49%，配 BM25+重排降约 67%",
+     "**late chunking**：先整体编码再按块池化，保留跨块指代",
+     "**RAPTOR**：递归摘要树，细节与概括都能检索"
+    ],
+    "key_formula": null,
+    "core": "分块决定检索单元的边界与粒度：按结构或语义切分并设定重叠，过大稀释相关性、过小丢失上下文；上下文化检索为块加文档级前缀，late chunking 先整体编码再池化，RAPTOR 构建层次摘要树支持多粒度检索。",
+    "keypoints": [
+     "固定长度切分实现简单，但可能切断句子与表格；递归字符切分按段落→句子→字符逐级回退。",
+     "语义切分：相邻句嵌入相似度骤降处作为边界。",
+     "上下文化前缀：每块调用一次 LLM，借助提示缓存把整篇文档放在前缀以降低成本。",
+     "评估分块：固定检索器与评测集，比较不同分块下的 Recall@k 与最终答案正确率。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "结构感知分块",
+      "rel": "起点",
+      "problem": "固定长度切分破坏语义单元。",
+      "change": "按标题、段落、表格解析文档节点（LlamaIndex node parsers）。",
+      "effect": "块内语义更完整，成为工程默认。",
+      "refs": [
+       "LlamaIndex node parsers"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "RAPTOR 层次摘要树",
+      "rel": "扩展",
+      "problem": "平铺分块难回答需要全局概括的问题。",
+      "change": "递归聚类块并逐层摘要成树，检索时跨层选择。",
+      "effect": "长文档问答与多跳问题提升。",
+      "refs": [
+       "RAPTOR (Sarthi et al. 2024)"
+      ],
+      "link": "KR.3.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "上下文化检索",
+      "rel": "改进",
+      "problem": "块脱离全文后丢失指代与背景。",
+      "change": "LLM 为每块生成文档级上下文前缀再嵌入/建 BM25。",
+      "effect": "检索失败率降约 49%，配合重排降约 67%。",
+      "refs": [
+       "Contextual Retrieval (Anthropic 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "late chunking",
+      "rel": "替代",
+      "problem": "先切再编码导致块向量看不到全文。",
+      "change": "长上下文 embedding 模型先编码全文，再按块边界池化 token 向量。",
+      "effect": "无需 LLM 生成前缀即可保留跨块信息。",
+      "refs": [
+       "Late Chunking (Günther et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "块太大引入噪声稀释相关性，太小丢上下文；常见 256–1024 token 加 10–20% 重叠。"
+     },
+     {
+      "tag": "数字",
+      "text": "上下文化分块：为每块用 LLM 生成文档级上下文前缀再嵌入，Anthropic 报告检索失败率降约 49%（配合 BM25 与重排降约 67%）。"
+     },
+     {
+      "tag": "机制",
+      "text": "late chunking 先对长文整体编码再按块池化，保留跨块指代。"
+     },
+     {
+      "tag": "坑",
+      "text": "表格被按行切开后列名丢失，检索命中也无法回答；表格应整体成块或把表头复制到每块。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Contextual Retrieval (Anthropic 2024)",
+      "m4": [],
+      "sec": "",
+      "what": "LLM 为每块生成上下文前缀，结合上下文化 BM25 与重排。",
+      "why": "低成本修复块脱离全文的问题，借提示缓存控制成本。",
+      "vs": "相对 late chunking，前缀可解释且对 BM25 也有效，但需每块调用 LLM。"
+     }
+    ],
+    "open": [
+     "最优块大小随文档类型与查询类型变化，缺少自适应分块的通用方法。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么块太大也会降低检索效果？",
+      "a": "块内混入多个话题，向量被平均，相关信号被稀释，相似度下降。"
+     },
+     {
+      "q": "late chunking 与上下文化检索的区别？",
+      "a": "late chunking 靠模型先编码全文再池化；上下文化检索靠 LLM 生成文字前缀，二者都让块带上全文信息。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.2.4",
+      "why": "块的粒度影响 top-k 与上下文组装"
+     },
+     {
+      "id": "KR.1.6",
+      "why": "上下文化 BM25 与稠密混合"
+     },
+     {
+      "id": "KR.3.4",
+      "why": "RAPTOR 与图 RAG 都面向全局问题"
+     },
+     {
+      "id": "AG.4.1",
+      "why": "提示缓存降低逐块生成前缀的成本"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Late Chunking (Günther et al. 2024)",
+     "RAPTOR (Sarthi et al. 2024)",
+     "Contextual Retrieval (Anthropic 2024)"
+    ],
+    "oss": [
+     "run-llama/llama_index",
+     "langchain-ai/langchain"
+    ],
+    "kw": [
+     "chunking strategy",
+     "contextual retrieval",
+     "late chunking",
+     "RAPTOR",
+     "分块"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.2.2",
+    "name": "近似最近邻索引",
+    "from": [
+     "KR.2.2"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "在百万到十亿向量里以亚线性时间找近邻：图索引、倒排量化、磁盘索引。",
+    "story": "稠密检索要在海量向量里找最近的几个，十亿级暴力算距离根本跑不动。**近似最近邻（ANN）**用一点召回换几个数量级的速度，主要三条路。\n\n**图索引** HNSW（2016）把向量连成多层小世界图，像先坐高铁到城市、再换公交到街道，逐层下降找近邻；M 与 efSearch 控制召回-延迟，代价是内存占用高。**量化索引** IVF-PQ（2011）先粗聚类分桶，再把向量压成几十字节，**十亿级能装进单机内存**；ScaNN（2020）用各向异性量化优化内积检索。磁盘索引 DiskANN（2019）把图放到 SSD，单机十亿级仍低延迟。\n\n2017 年的 FAISS 把这些做成 GPU 库，成为向量数据库底座。选型经验：**百万级用 HNSW，十亿级按内存选 IVF-PQ 或 DiskANN**。",
+    "remember": [
+     "**HNSW**：多层图，M/efSearch 调召回-延迟，内存占用高",
+     "**IVF-PQ**：粗聚类 + 乘积量化，十亿级装进单机内存",
+     "**DiskANN**：图索引放 SSD，单机十亿级低延迟",
+     "**选型**：百万级 HNSW；十亿级按内存选 IVF-PQ 或 DiskANN"
+    ],
+    "key_formula": {
+     "tex": "\\hat x=\\left[c^{(1)}_{i_1},\\dots,c^{(m)}_{i_m}\\right],\\quad \\text{bits}=m\\log_2 K",
+     "read": "向量切 m 段，每段只存最近码字的编号"
+    },
+    "core": "近似最近邻索引以少量召回损失换取亚线性检索：HNSW 多层可导航小世界图（快、耗内存），IVF-PQ 倒排聚类 + 乘积量化（省内存），ScaNN 各向异性量化优化内积，DiskANN 把图索引放到 SSD；FAISS 等库与向量数据库提供工程实现。",
+    "keypoints": [
+     "HNSW：插入时每个节点在随机层级上连 M 个邻居；查询从顶层贪心下降，底层用大小 efSearch 的候选队列搜索。",
+     "IVF：k-means 粗聚类，查询只搜最近 nprobe 个桶；PQ：把 d 维向量切成 m 段，每段用 K 个码字量化，距离用查表近似。",
+     "召回评估：以暴力检索结果为真值，报 Recall@k 与 QPS/延迟曲线。",
+     "过滤检索：带元数据过滤时 HNSW 图可能断连，需要专门的过滤感知索引或预/后过滤策略。"
+    ],
+    "timeline": [
+     {
+      "year": "2011",
+      "title": "乘积量化 PQ",
+      "rel": "起点",
+      "problem": "高维向量存储与距离计算昂贵。",
+      "change": "子空间量化 + 查表距离，结合倒排（IVF-ADC）。",
+      "effect": "十亿级向量可装入单机内存。",
+      "refs": [
+       "Product Quantization for Nearest Neighbor Search (Jégou et al. 2011)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "HNSW",
+      "rel": "改进",
+      "problem": "量化方法召回上限受限。",
+      "change": "多层可导航小世界图。",
+      "effect": "高召回低延迟，成为最常用索引。",
+      "refs": [
+       "HNSW (Malkov & Yashunin 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "FAISS GPU",
+      "rel": "工程化",
+      "problem": "十亿级检索需要高效实现。",
+      "change": "GPU 上的 IVF-PQ、k-selection 等实现。",
+      "effect": "成为向量检索事实标准库。",
+      "refs": [
+       "Billion-scale Similarity Search with GPUs (Johnson et al. 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "DiskANN",
+      "rel": "扩展",
+      "problem": "图索引全放内存成本过高。",
+      "change": "Vamana 图 + SSD 存储 + 内存中压缩向量引导搜索。",
+      "effect": "单机十亿级低延迟检索。",
+      "refs": [
+       "DiskANN (Subramanya et al. 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "ScaNN",
+      "rel": "改进",
+      "problem": "普通量化误差对内积检索不友好。",
+      "change": "各向异性量化损失，更重视与查询平行方向的误差。",
+      "effect": "内积检索的召回-速度权衡更优。",
+      "refs": [
+       "ScaNN (Guo et al. 2020)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "HNSW 多层可导航小世界图，M 与 efSearch 控制召回-延迟权衡，内存占用高。"
+     },
+     {
+      "tag": "机制",
+      "text": "IVF-PQ 先粗聚类再乘积量化压缩，十亿级可装入单机内存；ScaNN 用各向异性量化提升内积检索。"
+     },
+     {
+      "tag": "数字",
+      "text": "DiskANN 把图索引放 SSD，单机十亿级低延迟。"
+     },
+     {
+      "tag": "坑",
+      "text": "embedding 模型升级后需要全量重建索引；向量版本与模型版本要一起管理。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Milvus / FAISS",
+      "m4": [],
+      "sec": "",
+      "what": "向量数据库以 FAISS、HNSW、DiskANN 等为底层索引，提供分片、过滤与增量更新。",
+      "why": "把 ANN 算法变成可运维的服务。",
+      "vs": "相对单机库，增加了元数据过滤、持久化与水平扩展。"
+     }
+    ],
+    "open": [
+     "带复杂元数据过滤与频繁更新时，图索引的召回与维护成本仍是难点。"
+    ],
+    "quiz": [
+     {
+      "q": "HNSW 的主要代价是什么？",
+      "a": "内存占用高：要存原始向量和图的邻接表。"
+     },
+     {
+      "q": "PQ 如何把向量压缩到几十字节？",
+      "a": "把向量切成 m 段，每段只存最近码字的编号（log2 K 位），距离用预先算好的查表近似。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.2",
+      "why": "稠密检索依赖 ANN 索引扩展规模"
+     },
+     {
+      "id": "KR.2.4",
+      "why": "元数据过滤与索引结构的配合"
+     },
+     {
+      "id": "F.4.1",
+      "why": "乘积量化与整数量化同属向量压缩"
+     },
+     {
+      "id": "INF.5.4",
+      "why": "SSD 卸载思路与 DiskANN 类似"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "HNSW (Malkov & Yashunin 2016)",
+     "Billion-scale Similarity Search with GPUs (Johnson et al. 2017)",
+     "ScaNN (Guo et al. 2020)"
+    ],
+    "oss": [
+     "facebookresearch/faiss",
+     "nmslib/hnswlib",
+     "milvus-io/milvus",
+     "google-research/google-research (scann)"
+    ],
+    "kw": [
+     "approximate nearest neighbor",
+     "HNSW",
+     "IVF-PQ",
+     "FAISS",
+     "vector database",
+     "向量索引"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.2.3",
+    "name": "查询改写与扩展",
+    "from": [
+     "KR.2.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "把用户问题改写、拆分或先写个假设答案再检索，弥合问法与文档表述的差距。",
+    "story": "用户提问和文档写法常常对不上：用户问“为什么我的贷款批不下来”，文档写的是“信用评分低于 620 的申请将被拒绝”。**查询改写**在检索前先把问题“翻译”成更像文档的样子。\n\n2022 年的 **HyDE** 最有代表性：让 LLM 先**编一段假设答案**，哪怕细节是错的，它的用词和结构也更像真实文档，用它的向量去检索，零样本就超过了无监督稠密检索。2023 年的 Query2doc 把生成的伪文档拼到原查询后做扩展；同年的 **Step-Back** 提示先问一个更抽象的问题（“贷款审批看哪些因素”），检索到原理性文档再回答具体问题。\n\n多跳问题适合**拆成子问题**分别检索；对话场景要结合历史做**指代消解**（“那它的价格呢？”里的“它”）。代价是每次检索多一次 LLM 调用，延迟和成本都要算进去。",
+    "remember": [
+     "**HyDE**：先编假设答案，用其向量检索，零样本超无监督稠密检索",
+     "**Step-Back**：先检索更抽象的问题，再答具体问题",
+     "**多跳拆子问题**，对话场景先做指代消解",
+     "**代价**：每次检索多一次 LLM 调用"
+    ],
+    "key_formula": null,
+    "core": "查询改写在检索前变换用户问题以对齐文档表述：HyDE 生成假设文档并以其向量检索，Query2doc 用伪文档扩展查询，Step-Back 先检索抽象问题，子问题分解应对多跳，对话改写处理指代；收益需与额外 LLM 调用成本权衡。",
+    "keypoints": [
+     "HyDE 的假设文档可能包含错误事实，但检索只用其向量的“形状”，真实文档最终提供事实。",
+     "Query2doc：伪文档与原查询拼接（原查询重复多次以保持权重）后用于 BM25 或稠密检索。",
+     "多查询：生成多个改写版本分别检索后用 RRF 融合，提升召回鲁棒性。",
+     "对话改写：把多轮历史与当前问题改写成自包含查询，是对话 RAG 的必要步骤。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "HyDE",
+      "rel": "起点",
+      "problem": "零样本稠密检索缺少相关性标注。",
+      "change": "LLM 写假设文档，用其嵌入检索真实文档。",
+      "effect": "零样本超过无监督稠密检索 Contriever。",
+      "refs": [
+       "Precise Zero-Shot Dense Retrieval without Relevance Labels (Gao et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Query2doc",
+      "rel": "改进",
+      "problem": "短查询信息不足。",
+      "change": "生成伪文档拼接到查询做扩展。",
+      "effect": "BM25 与稠密检索均提升。",
+      "refs": [
+       "Query2doc (Wang et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Step-Back 提问",
+      "rel": "扩展",
+      "problem": "具体问题直接检索难以命中原理性资料。",
+      "change": "先生成更抽象的上位问题检索，再推理具体答案。",
+      "effect": "知识密集与推理任务提升。",
+      "refs": [
+       "Step-Back Prompting (Zheng et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "自适应改写进入 Agentic RAG",
+      "rel": "工程化",
+      "problem": "固定改写策略对简单问题浪费。",
+      "change": "由模型决定是否改写、拆分、迭代检索。",
+      "effect": "改写成为搜索智能体的一个动作。",
+      "refs": [
+       "Adaptive-RAG (Jeong et al. 2024)"
+      ],
+      "link": "KR.3.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "HyDE 让 LLM 先写假设文档，用其向量检索真实文档，零样本超过无监督稠密检索。"
+     },
+     {
+      "tag": "经验",
+      "text": "多查询/子问题分解适合多跳问题；对话场景需结合历史做指代消解改写。"
+     },
+     {
+      "tag": "坑",
+      "text": "改写可能“过度发挥”改变用户意图；关键实体（型号、日期）应保持原样，必要时并行保留原查询。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "HyDE (Gao et al. 2022)",
+      "m4": [],
+      "sec": "",
+      "what": "InstructGPT 生成假设文档 + Contriever 编码检索。",
+      "why": "不需要任何相关性标注即可提升稠密检索。",
+      "vs": "相对 Query2doc 的拼接扩展，HyDE 直接用假设文档替代查询。"
+     }
+    ],
+    "open": [
+     "改写何时有益、何时有害缺乏可预测的判据，通常要按查询类型做 A/B。"
+    ],
+    "quiz": [
+     {
+      "q": "HyDE 生成的假设答案有错误为什么还能用？",
+      "a": "检索只利用其向量与真实文档在用词、结构上的相似性，事实由检索到的真实文档提供。"
+     },
+     {
+      "q": "对话 RAG 为什么需要查询改写？",
+      "a": "后续问题常含指代与省略，直接检索缺少关键实体，需结合历史改写成自包含查询。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.2",
+      "why": "改写后的查询送入稠密检索"
+     },
+     {
+      "id": "KR.1.6",
+      "why": "多查询结果用 RRF 融合"
+     },
+     {
+      "id": "KR.3.5",
+      "why": "Agentic RAG 中改写成为可选动作"
+     },
+     {
+      "id": "KR.3.3",
+      "why": "自适应检索决定是否改写与检索"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "HyDE (Gao et al. 2022)",
+     "Query2doc (Wang et al. 2023)",
+     "Step-Back Prompting (Zheng et al. 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "query rewriting",
+     "HyDE",
+     "query expansion",
+     "query decomposition",
+     "查询改写"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.2.4",
+    "name": "top-k、元数据过滤与上下文组装",
+    "from": [
+     "KR.2.4"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "essence": "决定送几段、按什么顺序、过滤掉哪些，再压缩后交给生成模型。",
+    "story": "检索完不能一股脑塞给模型。**盲目拉大 top-k** 能刷高 Hit@k，但无关段拉低 context precision，生成阶段变成大海捞针。反过来**只送 Top-1** 也危险：多模态课里近似页排错时，VLM 会在错页上一本正经地胡说，所以实际系统常送 Top-3 并要求输出证据页码。\n\n顺序也有讲究。2023 年的 **Lost in the Middle** 发现模型更易利用**开头和结尾**的信息，所以重排后把最相关段放两端。上下文太长可以压缩：RECOMP 用小模型摘要，LongLLMLingua 按问题相关性删 token。\n\n还有一层是**元数据预过滤**：按时间、权限、文档类型先筛，避免过期知识或越权文档进入上下文——这既是质量问题，也是安全问题。",
+    "remember": [
+     "**top-k 不是越大越好**：Hit@k 涨，context precision 跌",
+     "**Top-1 也危险**：常送 Top-3 并要求输出证据页码",
+     "**Lost in the Middle**：关键段放首尾",
+     "**元数据预过滤**：按时间/权限筛，防过期与越权"
+    ],
+    "key_formula": null,
+    "core": "上下文组装决定送入生成器的段数、顺序、过滤与压缩：top-k 过大稀释精度、过小易错页；利用首尾位置优势排布最相关段；以 RECOMP、LongLLMLingua 压缩上下文；按时间、权限、类型做元数据预过滤以防过期与越权。",
+    "keypoints": [
+     "top-k 选择：用评测集扫描 k，观察答案正确率而非 Hit@k 的拐点。",
+     "位置排布：重排后最相关段放首位，次相关放末位，其余放中间。",
+     "压缩：抽取式（选句）与生成式（摘要）两类；LongLLMLingua 用小模型困惑度与问题相关性删 token。",
+     "权限过滤必须在检索层执行，不能交给生成模型判断（SAF.3.3 最小权限）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Lost in the Middle",
+      "rel": "起点",
+      "problem": "长上下文模型是否均匀利用全部信息。",
+      "change": "把关键文档放在不同位置测多文档问答。",
+      "effect": "首尾位置效果最好，中间明显下降，呈 U 形。",
+      "refs": [
+       "Lost in the Middle (Liu et al. 2023)"
+      ],
+      "link": "EV.1.6",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "RECOMP",
+      "rel": "改进",
+      "problem": "检索文档冗长，成本高且干扰生成。",
+      "change": "抽取式/摘要式压缩器把文档压成与问题相关的短文本。",
+      "effect": "大幅减少 token 同时保持问答效果。",
+      "refs": [
+       "RECOMP (Xu et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "LongLLMLingua",
+      "rel": "改进",
+      "problem": "长上下文提示成本高、关键信息被淹没。",
+      "change": "问题感知的 token 级压缩 + 文档重排。",
+      "effect": "压缩后效果反升，成本下降。",
+      "refs": [
+       "LongLLMLingua (Jiang et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "课程：Top-1 与 Top-3",
+      "rel": "案例",
+      "problem": "只送一页时错页导致胡编。",
+      "change": "对比 Top-1 与 Top-3 并要求输出证据页码。",
+      "effect": "多页 + 证据页码显著降低错页胡说风险。",
+      "refs": [
+       "multimodal 第 9 课"
+      ],
+      "link": "KR.4.4",
+      "case": "multimodal/09"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "盲目拉大 top-k 能刷高 Hit@k，但大量无关文档拉低 context precision 并诱发生成阶段大海捞针失误。"
+     },
+     {
+      "tag": "课程",
+      "text": "只送 Top-1 单页时近似页排错位置，VLM 会在错页上一本正经地胡说；实际系统常送 Top-3 并要求输出证据页码。"
+     },
+     {
+      "tag": "机制",
+      "text": "Lost in the Middle：关键段放首尾更易被利用；可用重排后把最相关段放两端。"
+     },
+     {
+      "tag": "工程",
+      "text": "按时间、权限、文档类型做元数据预过滤，避免越权与过期知识。"
+     },
+     {
+      "tag": "经验",
+      "text": "context precision 与 faithfulness 往往一起下降：无关段越多，模型越可能“借用”无关内容。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "llm-eval 第 6 课",
+      "m4": [],
+      "sec": "",
+      "what": "比较不同 top-k 下的 Hit@k、context precision 与答案正确率。",
+      "why": "让学生看到 Hit@k 与最终效果脱钩。",
+      "vs": "工业系统还要叠加权限与时效过滤。"
+     }
+    ],
+    "open": [
+     "长上下文模型的位置偏差是否会随训练改进消失，以及组装策略如何随之调整。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么拉大 top-k 不一定提升答案质量？",
+      "a": "相关文档召回率上升，但无关文档更多，context precision 下降并干扰生成。"
+     },
+     {
+      "q": "权限过滤为什么不能交给生成模型？",
+      "a": "模型可能被注入或误判，越权文档一旦进入上下文就可能泄露；必须在检索层硬过滤。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.5",
+      "why": "重排决定组装顺序"
+     },
+     {
+      "id": "KR.4.4",
+      "why": "多页输入与证据页码"
+     },
+     {
+      "id": "EV.1.6",
+      "why": "长上下文评测中的位置效应"
+     },
+     {
+      "id": "SAF.3.3",
+      "why": "权限过滤属于最小权限原则"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/06",
+     "multimodal/09"
+    ],
+    "papers": [
+     "Lost in the Middle (Liu et al. 2023)",
+     "RECOMP (Xu et al. 2023)",
+     "LongLLMLingua (Jiang et al. 2023)"
+    ],
+    "oss": [
+     "microsoft/LLMLingua"
+    ],
+    "kw": [
+     "top-k selection",
+     "context compression",
+     "metadata filtering",
+     "context assembly",
+     "上下文组装"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

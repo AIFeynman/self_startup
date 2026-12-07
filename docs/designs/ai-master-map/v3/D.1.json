@@ -1,0 +1,1334 @@
+[
+ {
+  "id": "D.1",
+  "name": "语料采集、抽取与语言识别",
+  "en": "Corpus Acquisition, Extraction & Language ID",
+  "summary": "从 Common Crawl、书、论文、PDF、代码等原始来源拿到可训练的干净文本（含图）：抓取格式、HTML/PDF 正文抽取、语言识别、URL 过滤、图像感知清洗，以及 packing 前的格式化。",
+  "lineage": "C4 (2019, WET+规则) → CCNet (2019, 段落去重+LID+困惑度) → The Pile (2020, 22 源) → RefinedWeb (2023, WARC+trafilatura) → Nougat / olmOCR 视觉转写 PDF (2023–2025) → Dolma / FineWeb / DCLM (2024) → FineWeb-2 (2025, 1000+ 语言) → M4 全部文本管线加图像感知四步 (2026)",
+  "tax": [
+   "pt_data",
+   "multiling",
+   "vlm"
+  ],
+  "points": [
+   {
+    "id": "D.1.1",
+    "name": "Common Crawl 与语料来源构成",
+    "from": [
+     "D.1.1"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "core": "Common Crawl 每月一个快照，提供 WARC（原始 HTTP 响应）、WAT（元数据）、WET（已抽取纯文本）三种格式，是几乎所有开源预训练语料的网页主来源；其余来源为书籍、论文、代码、百科、对话等高价值源。网页给“量和多样性”，精选源给“知识密度”，配方就是两者的加权组合。",
+    "keypoints": [
+     "WARC 保留原始 HTML，能重新抽取；WET 是 CC 自带的粗抽纯文本，菜单和样板很多——2023 年后主流语料都从 WARC 重抽（D.1.2）。",
+     "单快照多样性不足，合并几十到上百个快照才能到十万亿 token 量级，但必须配套逐快照去重（D.3.2）。",
+     "The Pile 把“多源 + 每源单独加权”做成标准配方，Llama 1 的配比是网页约 82%（CC 67% + C4 15%），其余是代码、百科、书、论文、问答。",
+     "DCLM 固定原始池（DCLM-Pool 约 240T token）和训练配方，只比数据处理方法，使数据研究可复现可比较。",
+     "公开网页的可用增量在缩小：高质量站点越来越多地用 robots.txt 屏蔽 AI 爬虫（D.8.2）。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "C4：CC + 规则清洗",
+      "rel": "起点",
+      "problem": "原始 CC 网页噪声大，没人公开过可复用的清洗配方。",
+      "change": "取 2019 年 4 月单个 CC 快照的 WET 文本，用行级规则过滤（C4 规则见 D.2.1）。",
+      "effect": "得到约 750GB 英文文本，成为 T5 及后续大量模型的基础语料；单快照、WET 文本是其上限。",
+      "refs": [
+       "C4 / T5 (Raffel 2020)"
+      ],
+      "link": "D.2.1",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "The Pile：22 源多源精选",
+      "rel": "改进",
+      "problem": "纯网页知识密度低，书、论文、代码等高价值内容缺位。",
+      "change": "组合 22 个子集（Pile-CC、PubMed、ArXiv、GitHub、Books3 等），并按来源单独设 epoch 权重。",
+      "effect": "首次把“多源加权”做成标准配方；Books3 后来因版权问题被下架（D.8.1）。",
+      "refs": [
+       "The Pile (Gao 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "RefinedWeb：只用网页也能打赢",
+      "rel": "反思",
+      "problem": "普遍认为必须混入精选源才能做好模型。",
+      "change": "多快照 WARC 重抽取 + 严格过滤 + 大规模去重，只用网页数据。",
+      "effect": "证明处理到位的纯网页可以匹配或超过 The Pile 等精选混合语料；单快照→多快照成为默认。",
+      "refs": [
+       "RefinedWeb (Penedo 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Dolma / FineWeb：开放全管线",
+      "rel": "工程化",
+      "problem": "多数模型的数据配方不公开，无法复现。",
+      "change": "Dolma 公开 3T token 多源语料与工具；FineWeb 处理 96 个 CC 快照得约 15T token，并公开每一步消融。",
+      "effect": "网页处理从“各家秘方”变成公开可复现的工程管线（D.8.4）。",
+      "refs": [
+       "Dolma (Soldaini 2024)",
+       "FineWeb (Penedo 2024)"
+      ],
+      "link": "D.8.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DCLM：固定池的数据竞赛",
+      "rel": "扩展",
+      "problem": "不同论文的数据、模型、训练配方都不同，数据方法无法横向比较。",
+      "change": "固定约 240T token 的 DCLM-Pool 与多个规模的训练配方，只允许改数据处理。",
+      "effect": "数据研究变成可复现的基准赛道；DCLM-Baseline 由此得出（D.2.3）。",
+      "refs": [
+       "DataComp-LM (Li 2024)"
+      ],
+      "link": "D.2.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "FineWeb 处理了 96 个 CC 快照，得到约 15T token 英文语料；DCLM-Pool 约 240T token，是目前最大的公开原始网页池。"
+     },
+     {
+      "tag": "数字",
+      "text": "The Pile (2020) 由 22 个子集组成（Pile-CC、PubMed、ArXiv、GitHub、Books3 等），首次把“多源加权”做成标准配方。"
+     },
+     {
+      "tag": "数字",
+      "text": "Llama 1 配比：CommonCrawl 约 67%、C4 约 15%、GitHub 4.5%、Wikipedia 4.5%、Books 4.5%、ArXiv 2.5%、StackExchange 2%，共 1.4T token。"
+     },
+     {
+      "tag": "机制",
+      "text": "CC 三种格式：WARC 是原始 HTTP 响应（含 HTML）、WAT 是元数据（链接、头信息）、WET 是 CC 自带抽取的纯文本。"
+     },
+     {
+      "tag": "案例",
+      "text": "minimind 预训练集 pretrain_t2t_mini.jsonl 1.2GB、完整 pretrain_t2t.jsonl 10GB，来源为匠数、Magpie-Align 等宽松协议数据，已做清洗、去重、长度控制与格式统一（minimind/02）。"
+     },
+     {
+      "tag": "坑",
+      "text": "单快照 → 多快照：早期只用 1–2 个快照，多样性不足；合并多快照必须配套逐快照去重，否则跨快照转载页面大量重复。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Llama 1 (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "1.4T token，CC 67% / C4 15% / GitHub 4.5% / Wikipedia 4.5% / Books 4.5% / ArXiv 2.5% / StackExchange 2%。",
+      "why": "只用公开数据，按来源质量给不同权重，高质量源（Wikipedia、Books）重复约 2 个 epoch。",
+      "vs": "相对 GPT-3 的私有 WebText/Books 语料，证明全公开来源也能训出强模型。"
+     },
+     {
+      "model": "FineWeb (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "96 个 CC 快照、WARC 重抽、多级过滤、逐快照 MinHash 去重，约 15T token。",
+      "why": "把“只用网页”做到极致，并公开每步消融。",
+      "vs": "相对 RefinedWeb 的 600B 公开子集，规模大一个量级且管线全开源。"
+     }
+    ],
+    "open": [
+     "高质量网页逐渐被 robots.txt 屏蔽，未来可用公开网页增量在缩小（见 D.8.2）。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 2023 年后的语料都从 WARC 而不是 WET 开始？",
+      "a": "WET 是 CC 的粗抽结果，保留大量菜单、样板；WARC 有原始 HTML，可用 trafilatura/resiliparse 重抽正文，下游小模型消融上明显更好。"
+     },
+     {
+      "q": "合并 96 个快照时为什么不能直接全局去重？",
+      "a": "FineWeb 发现全局去重会让旧快照只剩低质样本（高质量页被多处转载、被判为重复删掉），逐快照独立去重下游更好（D.3.2、D.3.4）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.1.2",
+      "why": "从 WARC 重抽正文是来源质量的第一道关"
+     },
+     {
+      "id": "D.4.1",
+      "why": "多源语料最终要靠配比与小模型消融定权重"
+     },
+     {
+      "id": "D.8.2",
+      "why": "robots.txt 与 opt-out 限制了可采集的网页增量"
+     },
+     {
+      "id": "D.8.4",
+      "why": "datatrove / Dolma 工具链是处理 CC 的基础设施"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/02"
+    ],
+    "papers": [
+     "The Pile (Gao 2020)",
+     "RefinedWeb (Penedo 2023)",
+     "Dolma (Soldaini 2024)",
+     "DataComp-LM (Li 2024)",
+     "FineWeb (Penedo 2024)",
+     "C4 / T5 (Raffel 2020)"
+    ],
+    "oss": [
+     "huggingface/datatrove",
+     "allenai/dolma",
+     "mlfoundations/dclm"
+    ],
+    "kw": [
+     "Common Crawl",
+     "WARC WET",
+     "pretraining corpus sources",
+     "web-scale corpus",
+     "data mixture sources",
+     "网页语料"
+    ],
+    "v1": [
+     "P2.1#3"
+    ],
+    "essence": "预训练语料 = CC 网页打底 + 书、论文、代码等精选源加权。",
+    "story": "预训练要几万亿 token，只有网页够这个量。**Common Crawl** 每月抓一个快照，给三种格式：WARC 是原始网页、WAT 是元数据、WET 是它自带抽的纯文本。网页量大但知识稀，像巨大的旧货市场，好东西要淘；书、论文、代码则是精品店，量小密度高。\n\n2020 年 The Pile 把 22 个来源拼起来、每源单独加权，确立了**多源配方**；Llama 1 用约 82% 网页 + 18% 精选源训到 1.4T token。2023 年 RefinedWeb 证明网页处理到位也能打赢精选混合。2024 年 FineWeb 合并 **96 个快照**得 15T token，DCLM 固定 240T 原始池只比处理方法，数据研究从此可复现。\n\n现在的难点是增量：好站纷纷**屏蔽 AI 爬虫**。",
+    "remember": [
+     "**从 WARC 起步**：WET 自带文本样板太多，主流都用原始 HTML 重抽",
+     "**FineWeb 规模**：96 个 CC 快照 → 约 15T token；DCLM-Pool 约 240T",
+     "**多快照要逐快照去重**：全局去重会让旧快照只剩低质页",
+     "**Llama 1 配比**：CC 67%、C4 15%，其余 18% 是代码/百科/书/论文"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.1.2",
+    "name": "HTML 正文抽取",
+    "from": [
+     "D.1.2"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "core": "从原始 HTML 中去掉导航、广告、模板，保留正文、标题、列表、表格与公式；抽取器的选择直接决定下游质量，而且数学、代码、图文交错页面需要“结构保真”的定制抽取。",
+    "keypoints": [
+     "从 WARC 用 trafilatura/resiliparse 重抽，明显优于 CC 自带的 WET 文本，这是 RefinedWeb、FineWeb、DCLM 三家的共同结论。",
+     "DCLM 对比：resiliparse 与 trafilatura 质量相近，都比 WET 高数个点，resiliparse 速度更快，适合百 TB 级处理。",
+     "通用抽取器会把 LaTeX、<pre>/<code> 缩进、表格抹平——数学/代码语料必须定制抽取（OpenWebMath、MegaMath）。",
+     "多模态语料要在抽取时保留图片位置与 alt 文本，才能得到网页原生的“文-图-文”交错顺序（D.1.7、D.5.4）。",
+     "抽取质量没有统一自动评测，只能靠下游小模型消融间接衡量（D.8.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "WET 纯文本直接用",
+      "rel": "起点",
+      "problem": "需要从网页拿纯文本，最省事的是用 CC 提供的 WET。",
+      "change": "C4、CCNet 直接取 WET 文本，再用行级规则和段落去重清洗。",
+      "effect": "可用但样板（菜单、版权行、cookie 提示）残留多，需要大量后续规则补救。",
+      "refs": [
+       "C4 / T5 (Raffel 2020)",
+       "CCNet (Wenzek 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "WARC 重抽取",
+      "rel": "替代",
+      "problem": "WET 样板噪声多，规则只能清掉一部分。",
+      "change": "从 WARC 原始 HTML 用 trafilatura 重抽正文。",
+      "effect": "RefinedWeb 以此为默认；DCLM 在 1B 规模消融中，resiliparse/trafilatura 比 WET 高数个点。",
+      "refs": [
+       "RefinedWeb (Penedo 2023)",
+       "DCLM (Li 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "结构保真抽取：数学与代码",
+      "rel": "扩展",
+      "problem": "通用抽取器把公式、代码块、表格抹平，数学页面变成乱码被后续过滤删掉。",
+      "change": "OpenWebMath 改写抽取逻辑，识别 MathJax/KaTeX 等多种公式写法并保留 LaTeX、保留代码缩进；MegaMath 继续优化。",
+      "effect": "得到 14.7B token 数学网页（D.5.2），专项语料的上限从抽取环节就被决定。",
+      "refs": [
+       "OpenWebMath (Paster 2023)",
+       "MegaMath (Zhou 2025)"
+      ],
+      "link": "D.5.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "模型辅助 / 渲染后抽取",
+      "rel": "扩展",
+      "problem": "复杂版式（多栏、嵌套表格、图文混排）规则难以处理。",
+      "change": "用小模型或 VLM 判定正文块，或先渲染再按视觉抽取。",
+      "effect": "olmOCR 等把 VLM 用到 PDF 线性化（D.1.3），网页端也开始出现渲染后抽取的做法。",
+      "refs": [
+       "olmOCR (Poznanski 2025)"
+      ],
+      "link": "D.1.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "结论",
+      "text": "RefinedWeb/FineWeb 结论：从 WARC 用 trafilatura 重新抽取，明显优于直接用 CC 自带的 WET 文本（WET 保留大量菜单与样板）。"
+     },
+     {
+      "tag": "数字",
+      "text": "DCLM 对比 resiliparse、trafilatura 与 WET：resiliparse/trafilatura 抽取在 1B 规模评测上比 WET 高数个点，resiliparse 速度更快。"
+     },
+     {
+      "tag": "坑",
+      "text": "数学/代码页面需保留 LaTeX 与 <pre>/<code> 结构，通用抽取器会丢失公式（OpenWebMath 为此专门改写抽取逻辑）。"
+     },
+     {
+      "tag": "M4",
+      "text": "交错图文序列需要在抽取时保留图片位置与 alt 文本，才能构造网页的“文-图-文”顺序（M4 图像感知管线的前提，minimax-m4/11）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DCLM-Baseline (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "resiliparse 从 WARC 抽正文，再接启发式过滤、去重与 fastText 质量分类。",
+      "why": "resiliparse 质量与 trafilatura 相当、速度更快，适合 240T 级原始池。",
+      "vs": "相对 C4 的 WET + 规则，抽取一步就拉开数个点的下游差距。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "PT-01"
+      ],
+      "sec": "4.1",
+      "what": "网页、书、论文、PDF 全部走图像感知管线，抽取时保留图片在正文中的位置。",
+      "why": "从预训练第一步起就做图文交错训练，图片位置丢了就无法构造交错序列。",
+      "vs": "传统纯文本管线直接丢掉 <img>，只保留文字。"
+     }
+    ],
+    "open": [
+     "抽取质量缺少统一的自动评测基准，通常只能靠下游小模型消融间接衡量。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么数学语料必须定制抽取？",
+      "a": "通用抽取器会把 MathJax/LaTeX 渲染结构当成脚本或样式丢掉，公式变成乱码，随后被符号比等规则过滤，数学内容在抽取环节就没了。"
+     },
+     {
+      "q": "resiliparse 和 trafilatura 质量相近，大规模处理时为什么更常选 resiliparse？",
+      "a": "DCLM 测得两者下游效果接近，但 resiliparse 速度更快，在百 TB 级原始池上省下的 CPU 时间可观。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.1.1",
+      "why": "抽取的输入是 CC 的 WARC 原始 HTML"
+     },
+     {
+      "id": "D.5.2",
+      "why": "数学语料依赖保留 LaTeX 的定制抽取"
+     },
+     {
+      "id": "D.1.7",
+      "why": "图文交错语料要求抽取时保留图片位置"
+     },
+     {
+      "id": "D.8.5",
+      "why": "抽取器优劣只能用小模型消融判断"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "RefinedWeb (Penedo 2023)",
+     "DataComp-LM (Li 2024)",
+     "OpenWebMath (Paster 2023)",
+     "MegaMath (Zhou 2025)",
+     "olmOCR (Poznanski 2025)"
+    ],
+    "oss": [
+     "adbar/trafilatura",
+     "chatnoir-eu/chatnoir-resiliparse",
+     "huggingface/datatrove"
+    ],
+    "kw": [
+     "HTML text extraction",
+     "trafilatura",
+     "resiliparse",
+     "boilerplate removal",
+     "main content extraction",
+     "正文抽取"
+    ],
+    "v1": [],
+    "essence": "从网页 HTML 里剥掉导航广告、只留正文与结构；抽取器选错，下游全受累。",
+    "story": "网页里真正的正文往往只占一小半，其余是导航栏、广告、版权行、cookie 提示。像从报纸上剪文章，剪刀不好，后面再怎么筛也是一堆边角料。CC 自带的 WET 就是一把粗剪刀，样板残留很多。\n\n2023 年 RefinedWeb 改成**从 WARC 原始 HTML 重抽**，用 trafilatura 抽正文；DCLM 的消融显示 resiliparse/trafilatura 比 WET **高数个点**，resiliparse 还更快。通用抽取器有个盲区：会把公式、代码缩进、表格抹平，所以 OpenWebMath 专门改写抽取逻辑**保留 LaTeX**，数学语料才有了来源。\n\n多模态时代又多一条要求：抽取时要**保留图片位置和 alt 文本**，否则拼不出“文-图-文”交错序列——M4 的图像感知管线就建立在这一步上。",
+    "remember": [
+     "**WARC 重抽 > WET**：DCLM 1B 消融高数个点，resiliparse 最快",
+     "**数学/代码要定制抽取**：通用抽取器会丢 LaTeX 与代码缩进",
+     "**多模态要留图位**：抽取时保留图片位置与 alt，才有交错序列",
+     "**没有自动评测**：抽取器好坏只能靠下游小模型消融判断"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.1.3",
+    "name": "PDF、扫描件与科学文献抽取",
+    "from": [
+     "D.1.3"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "core": "论文、书籍、报告等高知识密度内容多以 PDF 形式存在，需要版面分析 + OCR + 公式识别把它们转成带结构的文本；路线从文本层直取 → OCR → 端到端视觉转写（Nougat/olmOCR）→ 版面分析流水线（MinerU）。",
+    "keypoints": [
+     "PDF 文本层常见四坑：双栏阅读顺序错乱、页眉页脚重复、连字符断词、公式变乱码被后续过滤删掉。",
+     "扫描件没有文本层，只能 OCR；传统 OCR（Tesseract）不懂公式和版面。",
+     "Nougat 用视觉 Transformer 把论文页直接转成 Markdown+LaTeX；olmOCR 微调 VLM 做 PDF 线性化，用于构造 OLMo 的 PDF 语料。",
+     "VLM 转写成本高且有幻觉，错字会以“高质量文本”身份进语料，需要抽检。",
+     "M4 让 PDF 也走图像感知管线：PDF 里的图从预训练第一步就和正文交错训练。"
+    ],
+    "timeline": [
+     {
+      "year": "2005",
+      "title": "Tesseract OCR 兜底",
+      "rel": "改进",
+      "problem": "扫描件没有文本层，直接抽取得不到任何字。",
+      "change": "用 Tesseract 等 OCR 识别图像中的文字。",
+      "effect": "覆盖扫描书籍，但不懂公式与版面，阅读顺序常错。",
+      "refs": [
+       "Tesseract"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2008",
+      "title": "GROBID：学术 PDF 结构解析",
+      "rel": "起点",
+      "problem": "论文 PDF 只有字符流，没有标题、章节、参考文献结构。",
+      "change": "基于 CRF 等模型解析学术 PDF 的头部、章节与参考文献。",
+      "effect": "成为 S2ORC 等学术语料的标准解析器；但对公式和复杂版式无能为力。",
+      "refs": [
+       "GROBID"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Nougat：端到端视觉转写",
+      "rel": "替代",
+      "problem": "OCR 不懂公式与版面，论文里的数学全丢。",
+      "change": "视觉 Transformer 直接把论文页面图像转成 Markdown + LaTeX。",
+      "effect": "科学文献可整页转成结构化文本；代价是生成式模型会重复、幻觉。",
+      "refs": [
+       "Nougat (Blecher 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MinerU：版面分析流水线",
+      "rel": "改进",
+      "problem": "单一模型对表格、公式、图都不擅长。",
+      "change": "先做版面检测，把区域分发给公式识别、表格识别、OCR 等专用模型再拼回。",
+      "effect": "精度与可控性更好，成为中文社区常用的 PDF 解析工具。",
+      "refs": [
+       "MinerU (Wang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "olmOCR：VLM 线性化做语料",
+      "rel": "工程化",
+      "problem": "百万级 PDF 需要便宜、稳定的转写。",
+      "change": "微调 VLM 读页面图像 + 文本层锚点，输出线性化文本，用于 OLMo 的 PDF 语料。",
+      "effect": "把 VLM 转写做成语料工程的一环。",
+      "refs": [
+       "olmOCR (Poznanski 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：PDF 走图像感知管线",
+      "rel": "案例",
+      "problem": "PDF 里的图与正文强相关，丢图就丢信息。",
+      "change": "网页、书、论文、PDF 全部加图像过滤、去重、相关性与质量打分。",
+      "effect": "PDF 图文从预训练第一步起交错训练（D.1.7）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "D.1.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "工具",
+      "text": "GROBID 解析学术 PDF 的标题/章节/参考文献结构；Nougat (Meta 2023) 用视觉 Transformer 直接把论文页面转成 Markdown+LaTeX。"
+     },
+     {
+      "tag": "工具",
+      "text": "olmOCR (AI2 2025) 用微调 VLM 做 PDF 线性化，用于构造 OLMo 的 PDF 语料；MinerU 结合版面检测、公式与表格识别模块。"
+     },
+     {
+      "tag": "坑",
+      "text": "PDF 抽取常见坑：双栏阅读顺序错乱、页眉页脚重复、连字符断词、公式被当成乱码过滤掉。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 要求网页、书、论文、PDF 全部走图像感知管线，因为 PDF 中的图从预训练第一步起就与正文交错训练（PT-01）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "PT-01"
+      ],
+      "sec": "4.1",
+      "what": "§4.1：预训练语料包含 web、books、scholarly literature、PDFs，全部文本管线加图像感知处理。",
+      "why": "PDF 里的图表与正文语义强绑定，原生多模态需要保留它们。",
+      "vs": "纯文本模型的 PDF 管线只抽字符，图被丢弃。"
+     }
+    ],
+    "open": [
+     "大规模 VLM 转写成本高且有幻觉风险，转写错误会以“高质量文本”身份进入语料。"
+    ],
+    "quiz": [
+     {
+      "q": "双栏论文直接抽文本层会出什么问题？",
+      "a": "阅读顺序错乱：左右栏的行交替拼接，句子被打碎，语言模型学到的是不连贯文本。"
+     },
+     {
+      "q": "为什么 VLM 转写的错误比 OCR 的错误更危险？",
+      "a": "OCR 错误通常是乱码，容易被规则过滤；VLM 幻觉生成的是通顺但错误的文本，会作为“高质量”数据进入语料。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.1.2",
+      "why": "网页抽取与 PDF 抽取并列，是正文获取的两条路"
+     },
+     {
+      "id": "D.1.7",
+      "why": "M4 让 PDF 图文也走图像感知清洗"
+     },
+     {
+      "id": "KR.4.2",
+      "why": "RAG 侧同样依赖 OCR/VLM 转写后的文本"
+     },
+     {
+      "id": "MM.7.1",
+      "why": "OCR 本身也是 VLM 的训练任务"
+     }
+    ],
+    "m4": [
+     "PT-01"
+    ],
+    "courses": [
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "Nougat (Blecher 2023)",
+     "olmOCR (Poznanski 2025)",
+     "MinerU (Wang 2024)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [
+     "kermitt2/grobid",
+     "facebookresearch/nougat",
+     "allenai/olmocr",
+     "opendatalab/MinerU"
+    ],
+    "kw": [
+     "PDF extraction",
+     "document OCR",
+     "Nougat",
+     "olmOCR",
+     "layout analysis",
+     "科学文献解析"
+    ],
+    "v1": [],
+    "essence": "把论文、书、扫描件 PDF 变成带结构的文本，核心难点是版面、公式和幻觉。",
+    "story": "知识密度最高的内容——论文、教材、报告——大多锁在 PDF 里。PDF 是“排版指令”而不是文章：双栏会让左右两栏的行交替拼接，页眉页脚每页重复，公式抽出来是乱码，扫描件干脆没有文字层。\n\n演进分三步：先是 GROBID 解析论文结构、Tesseract 做 OCR 兜底；2023 年 **Nougat** 用视觉模型把整页直接转成 Markdown + LaTeX；之后 MinerU 走**版面分析流水线**，把公式、表格、正文分给专用模型；2025 年 olmOCR 用微调 VLM 批量线性化 PDF，给 OLMo 造语料。VLM 转写的风险是**幻觉**：错得通顺，会以高质量文本身份混进语料。\n\nM4 更进一步：PDF 也走**图像感知管线**，图表从预训练第一步就和正文交错训练。",
+    "remember": [
+     "**四大坑**：双栏顺序乱、页眉页脚重复、连字符断词、公式变乱码",
+     "**路线**：文本层 → OCR → Nougat/olmOCR 视觉转写 → 版面流水线",
+     "**VLM 幻觉最危险**：错得通顺，会被当高质量文本收进语料",
+     "**M4**：书、论文、PDF 也做图像感知清洗，图从第一步就交错训练"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.1.4",
+    "name": "语言识别（LID）",
+    "from": [
+     "D.1.4"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "core": "给每篇文档判定语言及置信度，是多语言切分与单语过滤的第一道闸；fastText lid.176 是事实标准，千级语言靠 GlotLID，低资源语言必须按语言定阈值并人工审计。",
+    "keypoints": [
+     "fastText lid.176 覆盖 176 种语言、速度快，FineWeb 英文保留阈值为 lid 分数 ≥ 0.65。",
+     "CCNet 在段落去重后做 LID，按语言分桶，再做逐语言困惑度过滤（D.2.2）。",
+     "GlotLID 覆盖 1600+ 语言，FineWeb-2 用它处理 1000+ 语言并按语言单独定阈值。",
+     "低资源语言误判严重：短文本、混合语种、相近语言（马来语/印尼语）和“伪语言”垃圾页会被误收。",
+     "统一阈值对低资源语言是灾难：要么几乎全丢，要么混满噪声。"
+    ],
+    "timeline": [
+     {
+      "year": "2013",
+      "title": "CLD2/CLD3",
+      "rel": "起点",
+      "problem": "多语言网页需要先知道语言才能分流处理。",
+      "change": "Google 的 CLD2（n-gram 朴素贝叶斯）/ CLD3（小神经网络）。",
+      "effect": "可用但覆盖与速度有限，被 fastText 取代。",
+      "refs": [
+       "CLD2/CLD3"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "fastText LID",
+      "rel": "替代",
+      "problem": "CLD 速度与覆盖不够大规模网页处理。",
+      "change": "字符 n-gram + 线性分类器，lid.176 覆盖 176 种语言。",
+      "effect": "快、覆盖广，成为事实标准；CCNet、FineWeb 都用它。",
+      "refs": [
+       "fastText LID (Joulin 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "CCNet：LID 后按语言分桶",
+      "rel": "工程化",
+      "problem": "多语言网页混在一起，后续质量过滤需要逐语言参考模型。",
+      "change": "段落去重 → fastText LID → 按语言分桶 → 逐语言 KenLM 困惑度过滤。",
+      "effect": "奠定“先分语言、再逐语言过滤”的管线顺序。",
+      "refs": [
+       "CCNet (Wenzek 2019)"
+      ],
+      "link": "D.2.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "千级语言 LID 与人工审计",
+      "rel": "扩展",
+      "problem": "百级语言 LID 覆盖不到大量低资源语言，且现有低资源子集质量不明。",
+      "change": "GlotLID 把覆盖扩到 1600+ 语言；MADLAD-400 对 419 种语言人工审计，剔除错误语言集。",
+      "effect": "暴露出大量低资源子集几乎全是错语言或垃圾（D.5.3）。",
+      "refs": [
+       "GlotLID (Kargaran 2023)",
+       "MADLAD-400 (Kudugunta 2023)"
+      ],
+      "link": "D.5.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "FineWeb-2：按语言定阈值",
+      "rel": "改进",
+      "problem": "单一阈值让低资源语言几乎全被丢或混入噪声。",
+      "change": "按每种语言的 LID 分数分布自动设阈值，并逐语言消融。",
+      "effect": "1000+ 语言的统一管线，低资源语言也有可用语料。",
+      "refs": [
+       "FineWeb-2 (Penedo 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "fastText lid.176 支持 176 种语言；FineWeb 英文保留阈值为 lid 分数 ≥ 0.65。"
+     },
+     {
+      "tag": "机制",
+      "text": "CCNet 用 fastText 在段落去重后做 LID，按语言分桶再做困惑度过滤。"
+     },
+     {
+      "tag": "数字",
+      "text": "GlotLID (2023) 覆盖 1600+ 语言，FineWeb-2 用它处理 1000+ 语言并按语言单独定阈值。"
+     },
+     {
+      "tag": "坑",
+      "text": "低资源语言的 LID 误判严重：短文本、混合语种、相近语言（如马来语/印尼语）及大量“伪语言”垃圾页面会被误收。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "FineWeb-2 (2025)",
+      "m4": [],
+      "sec": "",
+      "what": "GlotLID 识别 1000+ 语言，每种语言按自身分数分布定阈值，并做逐语言消融。",
+      "why": "高资源语言用 0.65 这类固定阈值可行，低资源语言分数整体偏低，固定阈值会把它们几乎全丢。",
+      "vs": "相对 mC4 的统一粗过滤，低资源语言噪声显著降低。"
+     }
+    ],
+    "open": [
+     "代码混合文本（code-switching）与方言的 LID 仍缺可靠方法。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 LID 要放在质量过滤之前？",
+      "a": "困惑度、规则、分类器这些质量过滤都是语言相关的（参考模型、停用词表、阈值都按语言定），不先分语言就没法过滤。"
+     },
+     {
+      "q": "低资源语言用 0.65 的统一阈值会怎样？",
+      "a": "低资源语言 LID 置信度整体偏低，统一阈值会把大部分真文本丢掉；若降低阈值又会混入相近语言和垃圾页，所以要按语言定阈值并人工审计。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.5.3",
+      "why": "多语言语料构建以 LID 为第一道闸"
+     },
+     {
+      "id": "D.2.2",
+      "why": "CCNet 在 LID 分桶后逐语言做困惑度过滤"
+     },
+     {
+      "id": "D.4.5",
+      "why": "语言分好后才谈得上多语言配比"
+     },
+     {
+      "id": "F.1.6",
+      "why": "多语言切分效率影响各语言的 token 成本"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "CCNet (Wenzek 2019)",
+     "GlotLID (Kargaran 2023)",
+     "MADLAD-400 (Kudugunta 2023)",
+     "FineWeb-2 (Penedo 2025)",
+     "fastText LID (Joulin 2016)"
+    ],
+    "oss": [
+     "facebookresearch/fastText",
+     "cisnlp/GlotLID"
+    ],
+    "kw": [
+     "language identification",
+     "fastText lid.176",
+     "GlotLID",
+     "language ID threshold",
+     "语种识别",
+     "low-resource language filtering"
+    ],
+    "v1": [],
+    "essence": "给每篇文档判语言和置信度，是多语言分流和单语过滤的第一道闸。",
+    "story": "网页是各种语言混在一起的，后面的质量过滤——参考语言模型、停用词表、阈值——全都按语言定，所以第一步必须先**判语言**。就像分拣快递，先按城市分，后面每个城市再各自处理。\n\n2016 年 **fastText lid.176** 用字符 n-gram 加线性分类器，又快又覆盖 176 种语言，成为事实标准；FineWeb 英文只留分数 ≥ 0.65 的文档。CCNet 定下了“先 LID 分桶、再逐语言过滤”的顺序。2023 年 GlotLID 扩到 1600+ 语言，MADLAD-400 人工审计时发现很多低资源子集**几乎全是错语言或垃圾**。\n\n教训是低资源语言不能套统一阈值：FineWeb-2 **按每种语言的分数分布自动定阈值**，把 1000+ 语言纳入同一管线。",
+    "remember": [
+     "**lid.176**：176 种语言，FineWeb 英文阈值 0.65",
+     "**顺序**：先 LID 分桶，再逐语言做困惑度/规则过滤",
+     "**低资源要按语言定阈值**：统一阈值要么全丢要么全是噪声",
+     "**相近语言易混**：马来语/印尼语、短文本、伪语言页是误判重灾区"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.1.5",
+    "name": "URL / 域名过滤与源级屏蔽",
+    "from": [
+     "D.1.5"
+    ],
+    "dims": [
+     "数据"
+    ],
+    "core": "在内容级过滤之前按 URL 与域名先剔除成人、赌博、恶意、垃圾站点，并对高价值域名做白名单或上采样；源级操作便宜，也是去污染的第一道防线。",
+    "keypoints": [
+     "RefinedWeb/FineWeb 使用 UT1 黑名单（约 460 万域名）+ URL 中成人关键词加权打分。",
+     "单关键词黑名单误杀多（如医学页面），要组合域名列表与 URL 词打分。",
+     "评测集来源域名（题库站点）应在 URL 层屏蔽，作为去污染第一道防线（D.3.5）。",
+     "Wikipedia、arXiv、StackExchange 等高质量域名在多数配方中会重复 2–3 个 epoch。",
+     "更进一步是源级质量评分：按域名聚合内容质量，或按主题/格式组织网页再配比（WebOrganizer）。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "脏词表 URL 过滤",
+      "rel": "起点",
+      "problem": "成人与垃圾站点在网页语料中占比可观。",
+      "change": "C4 用脏词表过滤页面。",
+      "effect": "简单但误杀多，例如医学、性教育内容。",
+      "refs": [
+       "C4 / T5 (Raffel 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "域名黑名单 + URL 打分",
+      "rel": "改进",
+      "problem": "单关键词误杀多、漏网多。",
+      "change": "RefinedWeb 组合 UT1 黑名单（约 460 万域名）与 URL 中成人词的加权打分。",
+      "effect": "在内容过滤前便宜地剔除大批坏源；FineWeb 沿用。",
+      "refs": [
+       "RefinedWeb (Penedo 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "源级质量评分与网页组织",
+      "rel": "扩展",
+      "problem": "黑白名单只有两档，无法支撑细粒度配比。",
+      "change": "WebOrganizer 按主题与格式两个维度给网页分类，再按类配比。",
+      "effect": "从“删不删这个站”变成“这类内容该占多少”（D.4.3）。",
+      "refs": [
+       "WebOrganizer (Wettig 2025)"
+      ],
+      "link": "D.2.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "RefinedWeb/FineWeb 使用 UT1 黑名单（约 460 万域名）+ 成人关键词 URL 打分做 URL 过滤。"
+     },
+     {
+      "tag": "经验",
+      "text": "评测集来源域名（如题库站点）也应在 URL 层屏蔽，作为去污染的第一道防线。"
+     },
+     {
+      "tag": "数字",
+      "text": "域名级上采样：Wikipedia、arXiv、StackExchange 等高质量域名在多数配方中会被重复 2–3 个 epoch。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "RefinedWeb (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "UT1 黑名单约 460 万域名 + URL 成人词软打分，再加人工维护的高质量源排除表（避免与精选源重复）。",
+      "why": "URL 级过滤成本几乎为零，能在昂贵的内容级处理前先砍掉一批坏源。",
+      "vs": "相对 C4 的页面级脏词表，误杀更少。"
+     }
+    ],
+    "open": [
+     "域名粒度太粗：同一平台（如博客托管站）上质量差异巨大，源级决策会误伤或漏网。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么评测集来源站点要在 URL 层屏蔽？",
+      "a": "题库站常整页搬运评测题与答案，URL 层直接屏蔽成本最低，且能抓到 n-gram 去污染因格式变化漏掉的副本。"
+     },
+     {
+      "q": "只用脏词表做 URL 过滤的主要问题是什么？",
+      "a": "误杀：医学、性教育、新闻等正常页面含敏感词；同时恶意站换个 URL 就漏网，所以要用域名列表 + 加权打分。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.3.5",
+      "why": "URL 屏蔽是评测去污染的第一道防线"
+     },
+     {
+      "id": "D.2.5",
+      "why": "URL 过滤后还需内容级毒性/NSFW 过滤"
+     },
+     {
+      "id": "D.4.1",
+      "why": "高质量域名上采样属于配比决策"
+     },
+     {
+      "id": "D.2.3",
+      "why": "源级评分与文档级质量分类器互补"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "RefinedWeb (Penedo 2023)",
+     "WebOrganizer (Wettig 2025)"
+    ],
+    "oss": [
+     "huggingface/datatrove"
+    ],
+    "kw": [
+     "URL filtering",
+     "domain blocklist",
+     "UT1 blacklist",
+     "domain upsampling",
+     "域名过滤"
+    ],
+    "v1": [],
+    "essence": "按 URL 和域名先砍掉坏站、上采样好站，是最便宜的第一层过滤。",
+    "story": "内容级过滤（模型打分、去重）都很贵，而很多坏数据一看网址就知道：成人站、赌博站、垃圾农场。像门卫看工牌，先把明显不该进的人挡在外面，里面的安检压力就小多了。\n\n2019 年 C4 用脏词表过滤，误杀了不少医学和性教育页面。2023 年 RefinedWeb 换成 **UT1 黑名单（约 460 万域名）+ URL 关键词加权打分**，FineWeb 沿用至今。反过来，Wikipedia、arXiv、StackExchange 这类好站会被**重复 2–3 个 epoch**。URL 层还有一个容易忽略的用途：屏蔽题库站，作为**去污染的第一道防线**。\n\n现在的方向是从黑白名单变成**源级质量评分**：WebOrganizer 按主题和格式给网页分类，再决定每类该占多少。",
+    "remember": [
+     "**UT1 黑名单**：约 460 万域名 + URL 成人词打分（RefinedWeb/FineWeb）",
+     "**好站上采样**：Wikipedia/arXiv/StackExchange 常重复 2–3 个 epoch",
+     "**屏蔽题库站**：URL 层是评测去污染的第一道防线",
+     "**词表误杀**：单关键词会误伤医学、新闻页面，要组合打分"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.1.6",
+    "name": "预训练样本格式化：分隔、长度截断与 Packing",
+    "from": [
+     "D.1.6"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "core": "把清洗后的文档变成训练窗口：EOS 分隔、max_seq_len 截断、多文档拼接（packing）与跨文档注意力屏蔽；在“截断损失语义”与“padding 浪费算力”之间折中，并防止拼接后注意力跨文档串味。",
+    "keypoints": [
+     "max_seq_len 小则截断率飙升，大则 padding 浪费；packing 把 padding 压到接近 0。",
+     "拼接时漏放 <|endoftext|> 分隔符，注意力会跨文档混淆语义。",
+     "更严格的做法是文档内注意力掩码（块对角，FlashAttention varlen 实现），Llama 3 在 packing 时使用，长序列训练尤其重要。",
+     "贪心拼接会把长文档切碎；best-fit 装箱减少截断（Fewer Truncations）。",
+     "minimind 中文约 1.5–1.7 字符/token，mini 集推荐 max_seq_len≈768、完整集≈380。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "Packing 取代 padding",
+      "rel": "起点",
+      "problem": "逐样本 padding 到固定长度，短文档浪费大量算力。",
+      "change": "把多篇文档用 EOS 拼接填满窗口（T5 等）。",
+      "effect": "padding 接近 0，吞吐显著提升；代价是跨文档注意力。",
+      "refs": [
+       "T5 (Raffel 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "文档内注意力掩码",
+      "rel": "改进",
+      "problem": "朴素拼接让后一篇文档能看到前一篇，引入噪声。",
+      "change": "按文档边界做块对角掩码（FlashAttention varlen），位置 id 也按文档重置。",
+      "effect": "Llama 3 采用；Zhao 2024 分析显示跨文档注意力会损害效果，长窗口下更明显。",
+      "refs": [
+       "Llama 3 (Meta 2024)",
+       "Analysing The Impact of Sequence Composition (Zhao 2024)"
+      ],
+      "link": "PO.3.7",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Best-fit packing",
+      "rel": "改进",
+      "problem": "贪心拼接会把长文档截成碎片，丢失长程语义并引发幻觉。",
+      "change": "把文档按长度做最佳适配装箱，尽量让每篇完整放进一个窗口。",
+      "effect": "几乎不增加 padding 的前提下大幅减少截断，下游任务（含减少幻觉）提升。",
+      "refs": [
+       "Fewer Truncations Improve Language Modeling (Ding 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Packing 利用率",
+      "tex": "\\eta=\\frac{\\sum_i \\min(\\ell_i, L)}{B\\cdot L}",
+      "symbols": [
+       [
+        "ℓ_i",
+        "第 i 篇文档 token 数"
+       ],
+       [
+        "L",
+        "max_seq_len"
+       ],
+       [
+        "B",
+        "窗口数"
+       ]
+      ],
+      "explain": "η 是有效 token 占比。padding 方案中短文档让 η 远低于 1；packing 让 η≈1，但若用贪心切分，长文档被截成多段，语义完整性下降——best-fit 在 η≈1 的同时减少截断。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "案例",
+      "text": "minimind 预训练数据格式为每行 {\"text\": ...}；mini 集推荐 max_seq_len≈768，完整集≈380；中文约 1.5–1.7 字符/token（minimind/02）。"
+     },
+     {
+      "tag": "经验",
+      "text": "max_seq_len 在“截断损失语义”与“padding 浪费算力”间折中：128 时截断率飙升，1024 时 padding 明显增多；packing 可把 padding 压到接近 0（minimind/05）。"
+     },
+     {
+      "tag": "坑",
+      "text": "packing 时文档间漏放 <|endoftext|> 分隔符，会让注意力跨文档混淆语义；更严格的做法是文档级 attention mask（intra-document masking）。"
+     },
+     {
+      "tag": "案例",
+      "text": "Llama 3 在 packing 时使用文档内注意力掩码，长序列训练时尤为重要。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Llama 3 (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "预训练 packing 时使用文档内注意力掩码，阻止跨文档注意力。",
+      "why": "标准预训练影响有限，但在长序列继续训练时跨文档注意力的噪声变大。",
+      "vs": "相对 GPT 系早期朴素拼接只靠 EOS 分隔。"
+     }
+    ],
+    "open": [
+     "文档内掩码会让短文档拿不到“长上下文”训练信号，与长上下文能力的培养存在张力，最优拼接策略仍依任务而定。"
+    ],
+    "quiz": [
+     {
+      "q": "只加 EOS 分隔、不加文档掩码，模型会学到什么坏习惯？",
+      "a": "后一篇文档的 token 能注意到前一篇的内容，模型可能把无关上下文当证据，长窗口下尤其明显。"
+     },
+     {
+      "q": "max_seq_len 从 1024 降到 128，截断率和 padding 各怎么变？",
+      "a": "截断率飙升（大部分文档被切），padding 减少；packing 能同时把 padding 压到接近 0，但截断要靠 best-fit 装箱缓解。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.3.7",
+      "why": "SFT 阶段同样有 packing 与跨样本注意力隔离问题"
+     },
+     {
+      "id": "SYS.3.1",
+      "why": "文档掩码靠 FlashAttention varlen 高效实现"
+     },
+     {
+      "id": "D.5.5",
+      "why": "长上下文数据需要完整长文档，截断策略直接影响"
+     },
+     {
+      "id": "F.1.5",
+      "why": "EOS 等特殊 token 的定义与 chat template 对齐"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/02",
+     "minimind/05"
+    ],
+    "papers": [
+     "Fewer Truncations Improve Language Modeling (Ding 2024)",
+     "T5 (Raffel 2020)",
+     "Llama 3 (Meta 2024)",
+     "Analysing The Impact of Sequence Composition (Zhao 2024)"
+    ],
+    "oss": [
+     "jingyaogong/minimind"
+    ],
+    "kw": [
+     "sequence packing",
+     "document masking",
+     "max_seq_len truncation",
+     "best-fit packing",
+     "EOS separator",
+     "序列拼接"
+    ],
+    "v1": [],
+    "essence": "把文档拼成定长窗口：packing 消灭 padding，文档掩码防跨文档串味。",
+    "story": "训练窗口长度固定，文档却长短不一：短的补 padding 白烧算力，长的截断丢语义，像往定长箱子里装东西。\n\n**Packing** 把多篇文档用 EOS 首尾相接填满窗口，padding 几乎为 0。但拼在一起后，后一篇能“看见”前一篇，注意力会**跨文档串味**；漏放 <|endoftext|> 更糟。2024 年 Llama 3 用**文档内注意力掩码**（块对角，FlashAttention varlen 实现）把每篇隔开；同年 Fewer Truncations 用 **best-fit 装箱**，让长文档尽量完整落进一个窗口。\n\nminimind 的实测是：max_seq_len=128 截断率飙升，1024 时 padding 明显增多，中文约 1.5–1.7 字符/token，按语料长度分布选窗口。",
+    "remember": [
+     "**packing 消灭 padding**：多文档 EOS 拼接，利用率接近 100%",
+     "**别漏 EOS**：漏放分隔符会让注意力跨文档串味",
+     "**文档内掩码**：块对角 mask + 位置重置，长序列训练必备",
+     "**best-fit 装箱**：贪心拼接会切碎长文档，最佳适配减少截断"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.1.7",
+    "name": "图像感知的文本管线",
+    "from": [
+     "D.2.6"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "core": "M4 把所有文本管线（网页、书、论文、PDF）都加上图像感知处理：启发式图像过滤、图像去重、图文相关性评估、基于模型的图文质量打分，因为这些文本从预训练第一步起就和图片交错训练；四步各管一类坏样本，阈值必须在自家语料上实测确定。",
+    "keypoints": [
+     "四步分工：启发式过滤（像素统计挡跟踪像素/logo/横幅）→ pHash 去重 → CLIP 余弦评相关性 → CLIP 反义提示词打质量分。",
+     "MD5 只抓完全拷贝；pHash 抓重压缩、缩放、裁边，但对左右翻转几乎失效。",
+     "相关性与质量是两个独立维度：马赛克图配正确描述，余弦只降一点，质量分却明显偏低。",
+     "阈值不能照搬：LAION 的 CLIP 0.3 用在 COCO 上会删掉约一半正确图文对。",
+     "M4 报告 §4.1 没给任何阈值、去重率或配比数字，全部需自家实测。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "CLIP / CLIPScore：图文相关性",
+      "rel": "起点",
+      "problem": "网页图文对噪声大，“文字说 A、图片是 B”很常见。",
+      "change": "用 CLIP 图文嵌入余弦度量相关性（CLIPScore）。",
+      "effect": "成为图文数据过滤的通用尺子。",
+      "refs": [
+       "CLIP (Radford 2021)",
+       "CLIPScore (Hessel 2021)"
+      ],
+      "link": "MM.2.1",
+      "case": ""
+     },
+     {
+      "year": "2010",
+      "title": "MD5 → pHash 感知去重",
+      "rel": "改进",
+      "problem": "重压缩、缩放、裁边让 MD5 失效。",
+      "change": "感知哈希：低频 DCT 系数二值化成 64 位，汉明距离判重。",
+      "effect": "抓得住近重复图；翻转与大幅裁剪仍抓不到。",
+      "refs": [
+       "pHash (Zauner 2010)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "固定 CLIP 阈值 → 语料自适应阈值",
+      "rel": "反思",
+      "problem": "LAION-400M/5B 用固定阈值（0.28–0.3），换到短描述语料误删严重。",
+      "change": "DataComp 系统比较过滤策略；实践中按自家语料画保留率/拦截率表再定阈值。",
+      "effect": "阈值成为“随语料标定”的超参，而非常数。",
+      "refs": [
+       "LAION-5B (Schuhmann 2022)",
+       "DataComp (Gadre 2023)"
+      ],
+      "link": "MM.2.6",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "相关性之外的独立质量分",
+      "rel": "改进",
+      "problem": "配文相关不代表图像质量好。",
+      "change": "CLIP-IQA：用“Good photo.”/“Bad photo.”反义提示词的 softmax 作质量分。",
+      "effect": "无需训练即可给图像打质量分。",
+      "refs": [
+       "CLIP-IQA (Wang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：四步嵌入全部文本管线",
+      "rel": "案例",
+      "problem": "图文交错训练时只清文本，噪声会进视觉 token。",
+      "change": "网页、书、论文、PDF 管线全部加启发式过滤、去重、相关性、质量四步。",
+      "effect": "图片单独建管线 → 嵌入全部文本管线；§4.1 未给任何数字。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "pHash 与汉明判重",
+      "tex": "h=\\mathbb{1}\\big[\\mathrm{DCT}_{8\\times 8}(I_{32\\times 32})>\\mathrm{median}\\big]\\in\\{0,1\\}^{64},\\qquad \\mathrm{dup}\\iff d_H(h_a,h_b)\\le d_{\\max}",
+      "symbols": [
+       [
+        "I_{32×32}",
+        "灰度缩到 32×32 的图"
+       ],
+       [
+        "DCT_{8×8}",
+        "二维 DCT-II 左上 8×8 低频系数"
+       ],
+       [
+        "d_H",
+        "汉明距离"
+       ],
+       [
+        "d_max",
+        "判重阈值，本课 12"
+       ]
+      ],
+      "explain": "只看低频，所以对重压缩、缩放、轻微裁边稳健；异源图的期望距离约 32。d_max 取 12 时能抓到裁边 4% 再缩放的近重复（距离多在 8–12），改成 6 查全率掉到约 0.5。"
+     },
+     {
+      "title": "CLIP-IQA 质量分",
+      "tex": "q=\\frac{e^{\\cos(v,t_+)/\\tau}}{e^{\\cos(v,t_+)/\\tau}+e^{\\cos(v,t_-)/\\tau}}",
+      "symbols": [
+       [
+        "v",
+        "图像嵌入"
+       ],
+       [
+        "t_+, t_-",
+        "“Good photo.” / “Bad photo.” 的文本嵌入"
+       ],
+       [
+        "τ",
+        "温度"
+       ]
+      ],
+      "explain": "与配文无关，只问“这张图本身好不好”。本课阈值 τ_q=0.3。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【PT-01】四步：①启发式过滤只看像素统计（短边、长宽比、灰度标准差），剔除 1×1 跟踪像素、logo、横幅；②pHash 去重；③CLIP 余弦评估图文相关性；④CLIP 对“Good photo.”/“Bad photo.” 反义提示词的 softmax 作质量分（CLIP-IQA 思路）。"
+     },
+     {
+      "tag": "数字",
+      "text": "pHash：灰度 32×32 → 二维 DCT-II → 取左上 8×8 低频、与 63 个非直流系数中位数比较得 64 位哈希，汉明距离 ≤ d_max 判重；异源图期望距离约 32。本课 d_max=12，改成 6 时查全率掉到约 0.5（裁边 4% 再缩放的近重复距离多在 8–12）。"
+     },
+     {
+      "tag": "数字",
+      "text": "MD5 只抓完全拷贝：200 张 COCO 图中 10 张原样复制 + 20 张裁边/缩放/JPEG 35 重压缩，MD5 查全率仅 10/30≈0.33；pHash 对左右翻转几乎失效。"
+     },
+     {
+      "tag": "数字",
+      "text": "CLIP ViT-B/32 上 COCO 正确图文对余弦约 0.30、错配约 0.15；本课 τ_rel=0.22，照搬 LAION-400M 的 0.3 会删掉约一半正确的 COCO 图文对，阈值必须按自家语料的保留率/拦截率表定。"
+     },
+     {
+      "tag": "机制",
+      "text": "相关性和质量是两个独立维度：糊成马赛克的图配正确描述，余弦只比原图低一点，质量分却明显偏低，必须单独打质量分（本课 τ_q=0.3）。"
+     },
+     {
+      "tag": "注意",
+      "text": "M4 报告 §4.1 没有给任何过滤阈值、去重率或配比数字，所有阈值需要在自家数据上实测确定。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "PT-01"
+      ],
+      "sec": "4.1",
+      "what": "§4.1：enhance all text-data pipelines with image-aware processing——启发式图像过滤、图像去重、图文相关性评估、模型图文质量打分。",
+      "why": "从预训练第一步起就用统一的文本、代码与图文交错序列训练，坏图会直接污染视觉 token。",
+      "vs": "LAION 等是独立的图文对管线；M4 把四步嵌进所有文本管线。"
+     }
+    ],
+    "open": [
+     "真实网页坏图形态远多于实验注入的 7 类（水印、拼图、截图套截图），需持续扩充启发式与模型规则。",
+     "翻转/大幅裁剪重复 pHash 抓不到，需嵌入级语义去重补位。"
+    ],
+    "quiz": [
+     {
+      "q": "一张马赛克图配了正确描述，相关性过滤能拦住吗？",
+      "a": "基本拦不住：CLIP 余弦只比原图略低；要靠独立的质量分（反义提示词）拦截。"
+     },
+     {
+      "q": "为什么不能直接用 LAION 的 CLIP 阈值 0.3？",
+      "a": "不同语料余弦分布差很大：COCO 短描述的正确图文对余弦约 0.30，卡 0.3 会删掉约一半好样本，要在自家语料上画保留率/拦截率表定阈值。"
+     },
+     {
+      "q": "pHash 阈值从 12 改成 6 会怎样？",
+      "a": "裁边再缩放的近重复距离多在 8–12，阈值 6 时查全率掉到约 0.5。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.2.6",
+      "why": "图文预训练数据的规模、过滤与去重是同一问题的多模态侧"
+     },
+     {
+      "id": "D.3.2",
+      "why": "文本 MinHash 去重与图像 pHash 去重是并列的近重复检测"
+     },
+     {
+      "id": "D.5.4",
+      "why": "清洗后的图文进入交错与任务化视觉数据"
+     },
+     {
+      "id": "MM.3.6",
+      "why": "原生多模态联合训练是图像感知管线的动机"
+     }
+    ],
+    "m4": [
+     "PT-01"
+    ],
+    "courses": [
+     "minimax-m4/11",
+     "multimodal/02"
+    ],
+    "papers": [
+     "CLIP (Radford 2021)",
+     "CLIPScore (Hessel 2021)",
+     "LAION-5B (Schuhmann 2022)",
+     "DataComp (Gadre 2023)",
+     "MiniMax-M4 (2026)",
+     "pHash (Zauner 2010)",
+     "CLIP-IQA (Wang 2023)"
+    ],
+    "oss": [
+     "mlfoundations/open_clip",
+     "JohannesBuchner/imagehash"
+    ],
+    "kw": [
+     "image-aware data pipeline",
+     "pHash image deduplication",
+     "CLIP relevance filtering",
+     "image-text quality scoring",
+     "图文相关性过滤",
+     "interleaved image-text data cleaning"
+    ],
+    "v1": [
+     "P2.1#1"
+    ],
+    "essence": "所有文本管线加图像四步清洗：像素过滤、pHash 去重、相关性、质量分。",
+    "story": "M4 从预训练第一步就让网页、书、论文、PDF 里的图和文字交错训练。这时只清文字不够：1×1 跟踪像素、logo、横幅、文图不符的配图会直接变成噪声视觉 token。\n\n所以 M4 给**全部文本管线**加了四步：先用像素统计挡掉明显坏图；再用 **pHash** 去重——MD5 只抓完全拷贝，pHash 看低频结构，抓得住重压缩和裁边；然后用 CLIP 余弦看**图文是否相关**；最后用“Good photo / Bad photo”反义提示词打**质量分**。相关和质量是两回事：马赛克图配对的描述，余弦照样不低。\n\n报告没给任何阈值，课程实测的教训是**阈值必须自家标定**：照搬 LAION 的 0.3，COCO 上会误删约一半好图文对。",
+    "remember": [
+     "**四步各管一类**：像素过滤、pHash 去重、CLIP 相关性、反义提示词质量分",
+     "**MD5 查全率仅 0.33**：pHash 抓重压缩裁边，但抓不到翻转",
+     "**阈值要自家标定**：LAION 的 0.3 会在 COCO 上误删约一半好样本",
+     "**相关 ≠ 质量**：马赛克图配对的描述，余弦照样不低"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{dup}\\iff d_H(h_a,h_b)\\le d_{\\max}",
+     "read": "两图 64 位感知哈希差的位数够少就算重复"
+    }
+   }
+  ]
+ }
+]

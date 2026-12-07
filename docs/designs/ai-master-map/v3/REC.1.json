@@ -1,0 +1,1309 @@
+[
+ {
+  "id": "REC.1",
+  "name": "工业推荐链路与 CTR 模型",
+  "en": "Industrial Recommendation Pipeline & CTR Models",
+  "summary": "工业推荐把亿级物品逐级筛到十几条的多级漏斗，以及排序阶段的主线：特征交叉、用户兴趣建模、多任务学习、重排多样性，和支撑这一切的超大嵌入表工程。序列/图推荐归 REC.2，生成式推荐归 REC.3。",
+  "lineage": "协同过滤/MF (2001/2009) → LR+GBDT (2014) → Wide&Deep (2016)/YouTube DNN (2016) → DeepFM (2017)/DCN (2017) → DIN (2018)/DIEN (2019) → MMoE (2018)/PLE (2020) → DLRM (2019) → SIM (2020) → DCN-V2 (2021) → Monolith (2022) → OneRec 端到端生成替代级联 (2025)",
+  "tax": [
+   "rec_classic"
+  ],
+  "points": [
+   {
+    "id": "REC.1.1",
+    "name": "多级推荐漏斗：召回/粗排/精排/重排",
+    "from": [
+     "X.1.1"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "从亿级候选逐级缩到展示列表：召回（万级）多路并行，粗排（千级）轻量模型，精排（百级）复杂模型，重排考虑多样性与上下文。每级用更贵的模型处理更少的候选，总延迟控制在百毫秒内。",
+    "keypoints": [
+     "漏斗的本质是算力分配：越靠后的阶段候选越少、单条可用算力越多，模型越复杂。",
+     "召回追求覆盖率（多路：协同、向量、热门、标签），排序追求精度（CTR/CVR 等目标打分）。",
+     "粗排是两难位置：要比精排快一到两个数量级，又不能像双塔那样完全没有用户-物品交叉，COLD 用轻量交叉 + 特征裁剪折中。",
+     "级联一致性问题：各级目标、样本空间不同，后级的训练分布由前级决定，产生样本选择偏差（SSB）和误差累积。"
+    ],
+    "timeline": [
+     {
+      "year": "2016",
+      "title": "YouTube DNN 两段式",
+      "rel": "起点",
+      "problem": "百万级视频无法逐个精排。",
+      "change": "候选生成（把推荐当百万类 softmax）+ 排序网络两段，召回与排序分离。",
+      "effect": "确立“召回 + 排序”工业范式，后被扩展为四级漏斗。",
+      "refs": [
+       "Deep Neural Networks for YouTube Recommendations (Covington 2016)"
+      ],
+      "link": "REC.1.2",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "COLD 粗排轻量交叉",
+      "rel": "改进",
+      "problem": "双塔粗排无用户-物品交叉，精度上限低。",
+      "change": "粗排用带交叉特征的轻量 DNN，配合特征裁剪与工程优化控制延迟。",
+      "effect": "粗排精度向精排靠拢，阿里广告上线。",
+      "refs": [
+       "COLD (Wang 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "OneRec 端到端生成",
+      "rel": "替代",
+      "problem": "级联各级目标不一致、误差累积。",
+      "change": "单一生成式模型直接生成推荐列表，并用偏好对齐优化。",
+      "effect": "首次在大流量场景用端到端生成替代级联。",
+      "refs": [
+       "OneRec (Kuaishou 2025)"
+      ],
+      "link": "REC.3.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "典型规模：召回 1e4、粗排 1e3、精排 1e2、展示 1e1；每级延迟预算十毫秒级。"
+     },
+     {
+      "tag": "机制",
+      "text": "粗排常用双塔或 COLD 式轻量交叉模型以兼顾效率。"
+     },
+     {
+      "tag": "坑",
+      "text": "链路一致性问题：各级目标与样本空间不一致导致样本选择偏差（SSB）。"
+     },
+     {
+      "tag": "对照",
+      "text": "全链路联合/一致性的两条路：多阶段联合训练，或端到端生成式取代级联（OneRec）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "YouTube DNN (2016)",
+      "m4": [],
+      "sec": "",
+      "what": "候选生成网络从百万视频里选几百个，排序网络用更多特征精排；排序以观看时长加权的逻辑回归训练。",
+      "why": "把召回当成极多分类，用负采样训练，推理时转成向量近邻检索，满足延迟。",
+      "vs": "相对单阶段排序：用两级把算力集中到少数候选上，代价是两级目标不一致。"
+     }
+    ],
+    "open": [
+     "级联误差与样本选择偏差"
+    ],
+    "quiz": [
+     {
+      "q": "为什么不直接用精排模型对全部物品打分？",
+      "a": "精排单条打分成本高，亿级物品逐个打分远超几十毫秒预算；漏斗让贵模型只处理百级候选。"
+     },
+     {
+      "q": "什么是推荐链路里的样本选择偏差？",
+      "a": "后级模型只在前级放行（并曝光）的物品上有标签，训练分布与它在线上面对的候选分布不同。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.1.2",
+      "why": "漏斗第一级：召回的具体方法"
+     },
+     {
+      "id": "REC.1.6",
+      "why": "漏斗最后一级：重排与多样性"
+     },
+     {
+      "id": "REC.3.4",
+      "why": "OneRec 用单模型生成替代整条级联"
+     },
+     {
+      "id": "REC.1.5",
+      "why": "ESMM 处理的也是样本空间偏差"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Deep Neural Networks for YouTube Recommendations (Covington 2016)",
+     "COLD (Wang 2020)",
+     "OneRec (Kuaishou 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "recommendation funnel",
+     "retrieval pre-ranking ranking reranking",
+     "召回 粗排 精排 重排",
+     "cascade ranking",
+     "样本选择偏差",
+     "COLD"
+    ],
+    "v1": [],
+    "essence": "从亿级物品逐级筛到十几条：召回→粗排→精排→重排，用分级换延迟预算。",
+    "story": "推荐要在几十毫秒内从上亿物品里挑出十几条，不可能每件都用最贵的模型打分——就像招聘先筛简历、再笔试、再面试、最后定岗。于是有了**多级漏斗**：召回多路并行捞出万级候选，粗排用双塔或 COLD 这类轻量模型砍到千级，精排用复杂交叉模型打到百级，重排再考虑多样性和上下文排出最终列表。\n\n2016 年 YouTube DNN 把“召回 + 排序”两段式写成范式，后来各家扩成四级。级联的代价是**各级目标和样本空间不一致**：后级只见过前级放行的物品，训练样本有**样本选择偏差（SSB）**，前级漏掉的也补不回来。\n\n最新方向是**端到端生成式推荐**：快手 OneRec（2025）用一个生成模型直接产出推荐列表，替代整条级联。",
+    "remember": [
+     "**规模口诀**：召回 1e4 → 粗排 1e3 → 精排 1e2 → 展示 1e1，每级十毫秒级预算",
+     "**级联的病根**：后级只在前级放行的样本上训练，产生样本选择偏差 SSB",
+     "**粗排要轻**：双塔或 COLD 式轻量交叉，在算力和精度间折中"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "REC.1.2",
+    "name": "召回：协同过滤、双塔与向量检索",
+    "from": [
+     "X.1.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "ItemCF/矩阵分解学共现，双塔模型分别编码用户与物品、用 ANN 检索，多路召回合并。双塔因为没有用户-物品交叉，物品侧可以离线预算，是召回能跑在亿级规模上的前提。",
+    "keypoints": [
+     "矩阵分解 r_ui≈p_u·q_i 是双塔的线性特例；双塔把 ID 换成任意特征的深度编码。",
+     "YouTube DNN 把召回当成百万类 softmax，用负采样训练，推理转成内积近邻检索。",
+     "in-batch 负采样中物品被采到的概率 ∝ 流行度，不校正会系统性压低热门物品（Yi 2019 的 logQ 校正）。",
+     "ANN 是召回的工程底座：HNSW 图索引高召回、IVF-PQ 量化省内存（见 KR.2.2）。"
+    ],
+    "timeline": [
+     {
+      "year": "2001",
+      "title": "Item-based CF",
+      "rel": "起点",
+      "problem": "用户-用户协同在用户量大时计算和稳定性都差。",
+      "change": "计算物品之间的共现相似度，按用户历史物品找相似物品。",
+      "effect": "简单可解释，至今仍是强基线。",
+      "refs": [
+       "Item-based CF (Sarwar 2001)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2009",
+      "title": "矩阵分解",
+      "rel": "改进",
+      "problem": "共现统计稀疏，无法泛化到未共现的组合。",
+      "change": "把评分矩阵分解为用户和物品隐向量，r_ui≈p_u·q_i；Netflix Prize 推动 SVD++。",
+      "effect": "隐因子模型成为协同过滤主流。",
+      "refs": [
+       "Matrix Factorization Techniques (Koren 2009)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "YouTube DNN 召回",
+      "rel": "扩展",
+      "problem": "矩阵分解难用丰富特征。",
+      "change": "用户特征经 DNN 得到向量，对百万视频做 softmax 分类，负采样训练。",
+      "effect": "深度召回进入工业界。",
+      "refs": [
+       "YouTube DNN (Covington 2016)"
+      ],
+      "link": "REC.1.1",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "双塔 + logQ 校正",
+      "rel": "改进",
+      "problem": "in-batch 负采样带流行度偏差。",
+      "change": "打分减去 log 采样概率，用流式频率估计得到采样概率。",
+      "effect": "双塔召回在 YouTube 上效果提升，成为标准做法。",
+      "refs": [
+       "Sampling-Bias-Corrected Neural Modeling (Yi 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "MIND 多兴趣召回",
+      "rel": "扩展",
+      "problem": "单个用户向量难覆盖多种兴趣。",
+      "change": "胶囊网络动态路由产出多个兴趣向量，分别检索。",
+      "effect": "天猫首页上线，召回多样性提升。",
+      "refs": [
+       "MIND (Li 2019)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "矩阵分解",
+      "tex": "\\hat r_{ui}=p_u^\\top q_i,\\qquad \\min_{P,Q}\\sum_{(u,i)\\in\\Omega}(r_{ui}-p_u^\\top q_i)^2+\\lambda(\\|p_u\\|^2+\\|q_i\\|^2)",
+      "symbols": [
+       [
+        "p_u,q_i",
+        "用户、物品隐向量"
+       ],
+       [
+        "Ω",
+        "已观测的交互"
+       ],
+       [
+        "λ",
+        "L2 正则"
+       ]
+      ],
+      "explain": "只在观测到的格子上拟合，隐向量的内积给出未观测格子的预测；双塔把 p_u、q_i 换成特征的深度编码。"
+     },
+     {
+      "title": "带 logQ 校正的 in-batch softmax",
+      "tex": "\\mathcal{L}=-\\log\\frac{e^{s(u,i^+)-\\log p_{i^+}}}{\\sum_{j\\in B}e^{s(u,j)-\\log p_j}}",
+      "symbols": [
+       [
+        "s(u,j)",
+        "双塔内积"
+       ],
+       [
+        "p_j",
+        "物品 j 被采进 batch 的概率（≈流行度）"
+       ],
+       [
+        "B",
+        "batch 内物品"
+       ]
+      ],
+      "explain": "热门物品更常作为负样本出现，相当于被多罚；减去 log p_j 让采样分布对齐到均匀，得到无偏的 softmax 估计。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "矩阵分解 r_ui≈p_u·q_i；Netflix Prize 推动 SVD++。"
+     },
+     {
+      "tag": "机制",
+      "text": "YouTube DNN 召回把推荐当成百万类 softmax，负采样训练。"
+     },
+     {
+      "tag": "坑",
+      "text": "双塔 in-batch 负采样存在流行度偏差，需 logQ 校正（Yi 2019）。"
+     },
+     {
+      "tag": "工程",
+      "text": "ANN 检索：HNSW、Faiss IVF-PQ。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "YouTube 双塔 (Yi 2019)",
+      "m4": [],
+      "sec": "",
+      "what": "用户塔和视频塔分别编码，in-batch softmax + logQ 校正，流式估计物品频率。",
+      "why": "batch 内负样本免费但有偏，校正后可直接用。",
+      "vs": "相对全量 softmax：成本低得多；相对未校正版本：热门物品不再被系统性压低。"
+     }
+    ],
+    "open": [
+     "多兴趣向量数量如何自适应，以及召回与排序目标的一致性仍缺统一方案。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么召回用双塔而不用精排那种交叉模型？",
+      "a": "双塔里物品向量不依赖用户，可以离线全部算好放进 ANN 索引；交叉模型每个用户-物品对都要现算，亿级不可行。"
+     },
+     {
+      "q": "不做 logQ 校正会怎样？",
+      "a": "热门物品作为负样本出现得更多，被过度惩罚，召回结果偏向冷门、整体效果下降。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.1.1",
+      "why": "召回是漏斗第一级"
+     },
+     {
+      "id": "KR.2.2",
+      "why": "向量召回依赖的 ANN 索引"
+     },
+     {
+      "id": "KR.1.2",
+      "why": "检索里的稠密双塔与推荐双塔同构"
+     },
+     {
+      "id": "REC.3.2",
+      "why": "TIGER 用生成 Semantic ID 替代 ANN 召回"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Item-based CF (Sarwar 2001)",
+     "YouTube DNN (Covington 2016)",
+     "Matrix Factorization Techniques (Koren 2009)",
+     "Sampling-Bias-Corrected Neural Modeling (Yi 2019)",
+     "MIND (Li 2019)"
+    ],
+    "oss": [
+     "facebookresearch/faiss"
+    ],
+    "kw": [
+     "two-tower retrieval",
+     "collaborative filtering",
+     "matrix factorization",
+     "logQ correction",
+     "双塔召回",
+     "ANN",
+     "多兴趣召回"
+    ],
+    "v1": [],
+    "essence": "从海量物品里快速捞出可能相关的几千个：协同过滤学共现，双塔学向量再做近邻检索。",
+    "story": "召回只管一件事：别漏掉好东西，而且要快。最早的办法是**协同过滤**——买了 A 的人也买了 B（ItemCF，2001），以及把评分矩阵分解成用户向量和物品向量的**矩阵分解**（Netflix Prize 推动，2009）。\n\n深度学习后，主流变成**双塔**：用户塔和物品塔各自编码成向量，物品向量离线算好存进索引，线上只算一次用户向量，再用 HNSW 或 Faiss IVF-PQ 做**近似最近邻（ANN）检索**。训练常用 in-batch 负采样，但热门物品被当成负样本的次数更多，会被不公平打压，所以要减去 **logQ 校正**项。\n\n一个向量装不下一个人的多种兴趣，于是 MIND（2019）用胶囊网络给每个用户出多个兴趣向量；工业上还会多路召回合并。",
+    "remember": [
+     "**双塔的关键**：用户和物品之间没有交叉，所以物品向量能离线预算、ANN 检索",
+     "**logQ 校正**：in-batch 负采样会打压热门物品，打分要减 log(采样概率)",
+     "**多路召回**：协同、向量、热门、标签并行，召回看覆盖率不看精度"
+    ],
+    "key_formula": {
+     "tex": "s(u,i)=\\langle e_u,\\,e_i\\rangle-\\log p_i",
+     "read": "内积打分，减去物品被采成负样本的对数概率"
+    }
+   },
+   {
+    "id": "REC.1.3",
+    "name": "特征交叉 CTR 模型：Wide&Deep / DeepFM / DCN",
+    "from": [
+     "X.1.3"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "CTR 预估核心是稀疏 ID 特征的高阶交叉：显式交叉（FM、Cross 网络、自注意力）与隐式 DNN 并联。演进主线是从手工交叉走向自动交叉，从二阶走向可控的高阶。",
+    "keypoints": [
+     "FM 用隐向量分解交叉权重 w_ij=⟨v_i,v_j⟩，即使 i、j 从未同时出现也能估计，解决稀疏组合。",
+     "Wide&Deep：Wide 侧（手工交叉 + 线性）负责记忆，Deep 侧（嵌入 + MLP）负责泛化，Google Play 上线。",
+     "DeepFM 让 FM 与 DNN 共享嵌入，端到端免手工特征；DCN 显式构造有界阶数交叉，DCN-V2 用矩阵 W 并做低秩混合专家。",
+     "AutoInt 用多头自注意力学特征交叉，可解释哪些特征组合重要。"
+    ],
+    "timeline": [
+     {
+      "year": "2010",
+      "title": "FM 因子分解机",
+      "rel": "起点",
+      "problem": "LR 学不到组合，手写交叉在稀疏数据上学不动。",
+      "change": "每个特征一个 k 维隐向量，二阶权重用内积表示。",
+      "effect": "自动学全部二阶交叉，O(kn) 计算。",
+      "refs": [
+       "FM (Rendle 2010)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2014",
+      "title": "LR + GBDT",
+      "rel": "工程化",
+      "problem": "人工交叉特征成本高。",
+      "change": "GBDT 的叶子节点作为组合特征输入 LR。",
+      "effect": "Facebook 广告 CTR 的经典工业方案。",
+      "refs": [
+       "Practical Lessons from Predicting Clicks on Ads at Facebook (He 2014)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "FFM / Wide&Deep",
+      "rel": "改进",
+      "problem": "FM 每个特征只有一个隐向量；纯 DNN 记忆能力弱。",
+      "change": "FFM 按域区分隐向量；Wide&Deep 并联线性记忆与 DNN 泛化。",
+      "effect": "Wide&Deep 在 Google Play 上线，成为深度 CTR 骨架。",
+      "refs": [
+       "FFM (Juan 2016)",
+       "Wide&Deep (Cheng 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "DeepFM / DCN",
+      "rel": "改进",
+      "problem": "Wide 侧仍需手工交叉。",
+      "change": "DeepFM 用共享嵌入的 FM 替代 Wide；DCN 用 Cross 网络显式构造高阶交叉。",
+      "effect": "端到端，免手工特征工程。",
+      "refs": [
+       "DeepFM (Guo 2017)",
+       "DCN (Wang 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "AutoInt",
+      "rel": "扩展",
+      "problem": "交叉方式固定，难解释。",
+      "change": "多头自注意力在特征嵌入间学交叉。",
+      "effect": "交叉可解释、可学高阶。",
+      "refs": [
+       "AutoInt (Song 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "DCN-V2",
+      "rel": "改进",
+      "problem": "DCN 的向量交叉表达力有限。",
+      "change": "交叉权重换成矩阵 W，并用低秩混合专家控制成本。",
+      "effect": "Google 多个线上系统采用。",
+      "refs": [
+       "DCN-V2 (Wang 2021)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "FM 二阶项的 O(kn) 化简",
+      "tex": "\\sum_{i<j}\\langle v_i,v_j\\rangle x_ix_j=\\frac12\\sum_{f=1}^{k}\\left[\\Big(\\sum_i v_{i,f}x_i\\Big)^2-\\sum_i v_{i,f}^2x_i^2\\right]",
+      "symbols": [
+       [
+        "v_i",
+        "特征 i 的 k 维隐向量"
+       ],
+       [
+        "x_i",
+        "特征取值（稀疏 one-hot 多为 0/1）"
+       ]
+      ],
+      "explain": "两两求和改写成“和的平方减平方和”，只需对非零特征扫一遍，复杂度 O(kn)。"
+     },
+     {
+      "title": "DCN 与 DCN-V2 交叉层",
+      "tex": "x_{l+1}=x_0x_l^\\top w_l+b_l+x_l\\quad\\text{(DCN)},\\qquad x_{l+1}=x_0\\odot(W_lx_l+b_l)+x_l\\quad\\text{(V2)}",
+      "symbols": [
+       [
+        "x_0",
+        "原始嵌入拼接"
+       ],
+       [
+        "x_l",
+        "第 l 层输出"
+       ],
+       [
+        "W_l",
+        "V2 的交叉矩阵（可低秩分解）"
+       ]
+      ],
+      "explain": "每层都与 x_0 相乘一次，交叉阶数随层数加一，残差保留低阶项；V2 把向量 w 换成矩阵 W，表达力更强。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "FM 二阶交叉 O(kn) 计算；Wide&Deep 宽侧记忆（手工交叉）+ 深侧泛化，Google Play 上线。"
+     },
+     {
+      "tag": "机制",
+      "text": "DeepFM 共享嵌入的 FM + DNN，免手工交叉。"
+     },
+     {
+      "tag": "数字",
+      "text": "DCN 交叉层 x_{l+1}=x0·x_l^T·w+b+x_l；DCN-V2 换成矩阵 W 并低秩混合专家。"
+     },
+     {
+      "tag": "经验",
+      "text": "评估 AUC/GAUC/LogLoss；线上 0.1% AUC 提升即有显著收益。"
+     },
+     {
+      "tag": "对照",
+      "text": "FM → FFM：域感知，每个特征对不同域用不同隐向量。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Wide&Deep (Google Play 2016)",
+      "m4": [],
+      "sec": "",
+      "what": "Wide 侧是安装 App 与曝光 App 的交叉特征，Deep 侧是类别特征嵌入 + 三层 MLP，联合训练。",
+      "why": "只用 Deep 会过度泛化推不相关 App，只用 Wide 无法覆盖未见组合。",
+      "vs": "相对 LR + 人工特征：保留记忆能力的同时获得泛化。"
+     }
+    ],
+    "open": [
+     "CTR 交叉模型随参数增大很快饱和，如何让排序模型像 LLM 一样 scaling 由 HSTU/Wukong 等继续探索。"
+    ],
+    "quiz": [
+     {
+      "q": "FM 为什么能估计训练中从未共现的特征对？",
+      "a": "交叉权重被分解成两个隐向量的内积，每个隐向量由该特征与其他特征的共现学到，未共现的组合也有估计值。"
+     },
+     {
+      "q": "DCN 有 3 层交叉层，最高能表示几阶交叉？",
+      "a": "4 阶：每层与 x_0 相乘一次，x_0 本身是 1 阶。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.1.4",
+      "why": "交叉解决特征组合，兴趣建模解决行为序列"
+     },
+     {
+      "id": "REC.1.7",
+      "why": "交叉模型的参数主体是嵌入表"
+     },
+     {
+      "id": "REC.3.3",
+      "why": "HSTU/Wukong 探索排序模型的 scaling"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Wide & Deep (Cheng 2016)",
+     "DeepFM (Guo 2017)",
+     "DCN-V2 (Wang 2021)",
+     "FM (Rendle 2010)",
+     "FFM (Juan 2016)",
+     "DCN (Wang 2017)",
+     "AutoInt (Song 2019)",
+     "Practical Lessons from Predicting Clicks on Ads at Facebook (He 2014)"
+    ],
+    "oss": [
+     "shenweichen/DeepCTR"
+    ],
+    "kw": [
+     "CTR prediction",
+     "feature interaction",
+     "Wide&Deep",
+     "DeepFM",
+     "DCN",
+     "点击率预估",
+     "因子分解机 FM"
+    ],
+    "v1": [],
+    "essence": "CTR 预估靠让稀疏 ID 特征自动组合：显式交叉 + 隐式 DNN 并联。",
+    "story": "点击率预估的输入几乎全是稀疏 ID：用户 ID、物品 ID、城市、时段……单个特征信息少，有用的是**组合**——“年轻人 × 晚上 × 游戏”。早年靠人工写交叉特征喂 LR，或用 GBDT 自动造组合再接 LR（Facebook 2014）。\n\n**FM（2010）**给每个特征一个隐向量，用内积自动学所有二阶组合。2016 年 Google 的 **Wide&Deep** 把手工交叉（记忆）和 DNN（泛化）并联；DeepFM（2017）用共享嵌入的 FM 替掉手工部分；DCN（2017）的 Cross 网络每层把输入与原始特征再乘一次，层数就是交叉阶数，DCN-V2（2021）把向量换成矩阵加低秩专家。\n\n评估看 AUC、GAUC、LogLoss，经验上**线上 0.1% 的 AUC 提升就有显著收益**。",
+    "remember": [
+     "**FM 的妙处**：二阶交叉用隐向量内积，计算从 O(kn²) 化简到 O(kn)",
+     "**Wide 记忆、Deep 泛化**：两路并联是后来所有 CTR 模型的骨架",
+     "**DCN 交叉层**：每层再乘一次 x₀，L 层就是 L+1 阶交叉",
+     "**0.1% AUC**：离线这么小的提升，线上就可能是显著收益"
+    ],
+    "key_formula": {
+     "tex": "\\hat y=w_0+\\sum_i w_ix_i+\\sum_{i<j}\\langle v_i,v_j\\rangle x_ix_j",
+     "read": "一阶项加上所有特征两两组合的隐向量内积"
+    }
+   },
+   {
+    "id": "REC.1.4",
+    "name": "用户兴趣建模：DIN / DIEN / SIM",
+    "from": [
+     "X.1.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "用目标物品对用户行为序列做注意力加权，捕捉多样兴趣及其演化；超长序列先检索相关子序列再精细建模。",
+    "keypoints": [
+     "DIN 的局部激活单元以 (e_j, v_A, e_j−v_A, e_j⊙v_A) 为输入的小 MLP 打分，权重不归一化。",
+     "DIN 配套 Dice 激活（数据自适应的 PReLU）与小批量感知正则（只正则本 batch 出现的嵌入）。",
+     "DIEN：GRU 兴趣抽取层 + 辅助损失（用下一行为监督隐状态）+ AUGRU 兴趣演化层。",
+     "SIM/ETA：GSU 硬检索（同类目）或软检索（向量/LSH），ESU 对 top-K 行为做目标注意力，把上万长度行为纳入 CTR 模型。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "DIN 目标注意力",
+      "rel": "起点",
+      "problem": "用户兴趣多样，定长池化丢信息。",
+      "change": "按候选物品对历史行为加权，不做 softmax 归一化。",
+      "effect": "阿里展示广告 CTR 提升约 10%。",
+      "refs": [
+       "DIN (Zhou 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "DIEN 兴趣演化",
+      "rel": "改进",
+      "problem": "DIN 不建模兴趣随时间变化。",
+      "change": "GRU 抽兴趣 + 辅助损失监督 + AUGRU 按目标注意力更新。",
+      "effect": "效果提升，代价是串行 RNN 推理延迟。",
+      "refs": [
+       "DIEN (Zhou 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "SIM 检索式长序列",
+      "rel": "扩展",
+      "problem": "行为上万条时逐条注意力算不动。",
+      "change": "GSU 先检索相关子序列，ESU 再精细注意力。",
+      "effect": "终身行为序列进入线上 CTR 模型。",
+      "refs": [
+       "SIM (Pi 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "ETA 端到端检索",
+      "rel": "改进",
+      "problem": "SIM 的检索与模型分离，检索标准与目标不一致。",
+      "change": "用 LSH/SimHash 在嵌入上做可端到端更新的近似检索。",
+      "effect": "长序列检索与 CTR 目标对齐。",
+      "refs": [
+       "ETA (Chen 2021)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "DIN 兴趣表示",
+      "tex": "v_U(A)=f(v_A,e_1,\\dots,e_H)=\\sum_{j=1}^{H}a(e_j,v_A)\\,e_j",
+      "symbols": [
+       [
+        "v_A",
+        "候选广告嵌入"
+       ],
+       [
+        "e_j",
+        "第 j 条历史行为嵌入"
+       ],
+       [
+        "a(·)",
+        "局部激活单元（小 MLP），输出不归一化"
+       ]
+      ],
+      "explain": "同一用户面对不同候选得到不同兴趣向量；不归一化让“相关行为很多”的强兴趣能体现为更大的向量模长。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "DIN 局部激活单元：候选广告与每个历史行为算权重，不做 softmax 归一化；Dice 激活与小批量感知正则。"
+     },
+     {
+      "tag": "机制",
+      "text": "DIEN：GRU 兴趣抽取 + 辅助损失 + AUGRU 兴趣演化。"
+     },
+     {
+      "tag": "机制",
+      "text": "SIM 对上万长度行为先 GSU 检索相关子序列再 ESU 精排。"
+     },
+     {
+      "tag": "坑",
+      "text": "DIEN 的串行 RNN 带来推理延迟，工业上常改用注意力或截断序列。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "阿里展示广告 DIN (2018)",
+      "m4": [],
+      "sec": "",
+      "what": "候选广告对用户历史点击商品做目标注意力，权重不归一化。",
+      "why": "用户兴趣多样，与当前广告相关的只是少数行为。",
+      "vs": "相对 Embedding&MLP 平均池化基线：CTR 提升约 10%。"
+     }
+    ],
+    "open": [
+     "长序列建模正在从检索式两阶段转向生成式序列模型（HSTU），二者在成本与效果上的边界尚不清楚。"
+    ],
+    "quiz": [
+     {
+      "q": "DIN 的注意力为什么不做 softmax？",
+      "a": "softmax 强制权重和为 1，会抹掉兴趣强度；不归一化时相关行为越多，兴趣向量越强。"
+     },
+     {
+      "q": "SIM 的 GSU 和 ESU 分别解决什么？",
+      "a": "GSU 用便宜的检索把上万行为缩到几百条相关行为；ESU 在这几百条上做精细目标注意力。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.2.2",
+      "why": "序列推荐用自注意力建模行为序列"
+     },
+     {
+      "id": "REC.3.3",
+      "why": "HSTU 把长行为流建模推向生成式"
+     },
+     {
+      "id": "A.2.1",
+      "why": "目标注意力与 Transformer 注意力的异同"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "DIN (Zhou 2018)",
+     "DIEN (Zhou 2019)",
+     "SIM (Pi 2020)",
+     "ETA (Chen 2021)"
+    ],
+    "oss": [],
+    "kw": [
+     "target attention",
+     "DIN",
+     "DIEN",
+     "user behavior sequence",
+     "用户兴趣建模",
+     "lifelong sequence SIM",
+     "目标注意力"
+    ],
+    "v1": [],
+    "essence": "用候选物品去“问”用户历史行为，按相关度加权，抓住此刻相关的兴趣。",
+    "story": "用户点过几百个东西，兴趣五花八门。早期模型把行为序列平均池化成一个向量，等于把“爱游戏、爱母婴、爱健身”搅成一锅粥。阿里 **DIN（2018）**换了思路：**用当前候选物品去给每条历史行为打分**——要推的是奶粉，就重点看你买过的母婴用品。这就是推荐里的**目标注意力**，而且不做 softmax 归一化，保留兴趣强度；阿里展示广告 CTR 提升约 10%。\n\nDIEN（2019）再加时间维：GRU 抽兴趣、辅助损失监督、AUGRU 按目标注意力更新，刻画兴趣演化，代价是串行 RNN 拖慢推理。行为一长到上万条，逐条注意力算不动，**SIM（2020）两阶段**：先用 GSU 按类目或向量检索出相关子序列，再用 ESU 精细注意力。",
+    "remember": [
+     "**目标注意力**：候选物品当 query，历史行为当 key/value",
+     "**DIN 不做 softmax**：权重和不必为 1，保留兴趣强弱",
+     "**长序列靠检索**：SIM 先 GSU 粗筛相关行为，再 ESU 精排"
+    ],
+    "key_formula": {
+     "tex": "v_U=\\sum_{j=1}^{H}a(e_j,v_A)\\,e_j",
+     "read": "按与候选物品的相关度给每条历史行为加权求和"
+    }
+   },
+   {
+    "id": "REC.1.5",
+    "name": "多任务与多目标学习：ESMM / MMoE / PLE",
+    "from": [
+     "X.1.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "同时预测点击、转化、时长等目标，共享底层表示，同时解决任务冲突（跷跷板）与样本空间偏差（CVR 只在点击样本上有标签）。",
+    "keypoints": [
+     "ESMM 在曝光全空间建模，CVR 塔不直接受监督，靠 CTCVR = CTR × CVR 间接学，缓解样本选择偏差与数据稀疏。",
+     "MMoE：共享多个专家，任务 k 的门控 g_k(x)=softmax(W_k x) 加权专家输出，任务相关性低时也能各取所需。",
+     "PLE：每层有共享专家与任务专属专家，逐层渐进抽取，缓解跷跷板；腾讯视频上线。",
+     "多目标融合打分常用 ∏ p_k^{w_k} 形式，权重靠在线实验调。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "ESMM 全空间建模",
+      "rel": "起点",
+      "problem": "CVR 只在点击样本上训，存在样本选择偏差且样本稀疏。",
+      "change": "在曝光全空间联合建模 CTR 与 CTCVR，间接得到 CVR。",
+      "effect": "阿里淘宝推荐 CVR 预估改善，成为多任务样本空间问题的标准解。",
+      "refs": [
+       "ESMM (Ma 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "MMoE 多门控专家",
+      "rel": "改进",
+      "problem": "硬共享底层在任务相关性低时互相拖累。",
+      "change": "多个共享专家 + 每任务一个门控。",
+      "effect": "YouTube 等推荐多目标排序采用。",
+      "refs": [
+       "MMoE (Ma 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "PLE 渐进分层抽取",
+      "rel": "改进",
+      "problem": "MMoE 仍有跷跷板现象。",
+      "change": "共享专家与任务专属专家分开，多层渐进抽取。",
+      "effect": "腾讯视频多任务同时提升。",
+      "refs": [
+       "PLE (Tang 2020)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MMoE",
+      "tex": "y_k=h_k\\!\\left(\\sum_{i=1}^{n}g_k(x)_i\\,f_i(x)\\right),\\qquad g_k(x)=\\mathrm{softmax}(W_kx)",
+      "symbols": [
+       [
+        "f_i",
+        "第 i 个共享专家"
+       ],
+       [
+        "g_k",
+        "任务 k 的门控"
+       ],
+       [
+        "h_k",
+        "任务 k 的塔"
+       ]
+      ],
+      "explain": "每个任务按自己的门控组合专家；与 LLM 的 MoE 不同，这里门控是按任务分的，而不是按 token 稀疏路由（见 A.6.1）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "ESMM 在全曝光空间建模 pCTCVR=pCTR×pCVR，缓解 CVR 样本选择偏差与稀疏。"
+     },
+     {
+      "tag": "机制",
+      "text": "MMoE 多门控专家；PLE 共享+任务专属专家渐进分层，缓解跷跷板现象。"
+     },
+     {
+      "tag": "经验",
+      "text": "多目标融合打分常用加权乘积，权重靠在线实验调。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "腾讯视频 PLE (2020)",
+      "m4": [],
+      "sec": "",
+      "what": "VCR（完播率）与 VTR（观看时长）多任务，共享专家 + 任务专属专家，多层抽取。",
+      "why": "MMoE 在任务相关性复杂时出现一涨一跌。",
+      "vs": "相对 MMoE：两个任务同时提升，跷跷板缓解。"
+     }
+    ],
+    "open": [
+     "多目标融合权重依赖人工 A/B 调参，如何自动化、与长期用户价值对齐仍无通用方法。"
+    ],
+    "quiz": [
+     {
+      "q": "ESMM 为什么不直接在全曝光样本上训 CVR？",
+      "a": "未点击样本没有转化标签（也不能当负例），所以只监督有标签的 CTR 与 CTCVR，CVR 作为二者之比被间接学到。"
+     },
+     {
+      "q": "MMoE 的门控和 LLM MoE 的路由有什么不同？",
+      "a": "MMoE 门控按任务给所有专家软加权；LLM MoE 按 token 做 top-k 稀疏路由，目的是省算力。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.1.1",
+      "why": "样本选择偏差也是级联漏斗的病根"
+     },
+     {
+      "id": "A.6.1",
+      "why": "LLM 里的 MoE 路由与 MMoE 门控对照"
+     },
+     {
+      "id": "REC.1.3",
+      "why": "多任务塔下层通常就是特征交叉网络"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "MMoE (Ma 2018)",
+     "PLE (Tang 2020)",
+     "ESMM (Ma 2018)"
+    ],
+    "oss": [],
+    "kw": [
+     "multi-task recommendation",
+     "MMoE",
+     "PLE",
+     "ESMM",
+     "多目标排序",
+     "跷跷板现象",
+     "seesaw phenomenon"
+    ],
+    "v1": [],
+    "essence": "一个模型同时预测点击、转化、时长，共享底层又不互相拖累。",
+    "story": "推荐不只看点击，还要转化、时长、点赞，各训一个模型既贵又浪费共享信息。难点有两个。一是**样本空间偏差**：转化率 CVR 只能在点击过的样本上训，线上却要对全部曝光预测。阿里 **ESMM（2018）**在曝光全空间建模 pCTCVR = pCTR × pCVR，用 CTR 和 CTCVR 两个有标签的任务间接学出 CVR。\n\n二是**任务冲突**：硬共享底层时，一个任务涨另一个跌，叫**跷跷板现象**。Google **MMoE（2018）**放多个专家，每个任务用自己的门控选专家组合；腾讯 PLE（2020）再分出共享专家和任务专属专家并逐层抽取，进一步缓解跷跷板。\n\n最后多个预测值要融合成一个排序分，常用加权乘积，权重靠在线 A/B 实验调。",
+    "remember": [
+     "**ESMM 公式**：pCTCVR = pCTR × pCVR，全曝光空间训练",
+     "**跷跷板现象**：硬共享时一个任务涨、另一个跌",
+     "**MMoE → PLE**：每任务一个门控 → 加任务专属专家、分层抽取",
+     "**融合打分**：多目标常用加权乘积，权重靠在线实验调"
+    ],
+    "key_formula": {
+     "tex": "p_{\\text{CTCVR}}=p_{\\text{CTR}}\\times p_{\\text{CVR}}",
+     "read": "点击且转化的概率 = 点击率 × 点击后转化率"
+    }
+   },
+   {
+    "id": "REC.1.6",
+    "name": "重排与多样性",
+    "from": [
+     "X.1.6"
+    ],
+    "dims": [
+     "算法",
+     "产品"
+    ],
+    "core": "在精排结果上考虑列表上下文、多样性和业务约束重排序；方法从贪心去冗余（MMR）、集合概率模型（DPP）走到列表级神经网络（PRM）与生成-评估式重排。",
+    "keypoints": [
+     "MMR：next = argmax λ·rel(i) − (1−λ)·max_{j∈S} sim(i,j)，简单可调。",
+     "DPP 核 L = diag(r)·S·diag(r)，行列式同时奖励高相关 r 与低相似 S；贪心 MAP 可做到线上实时。",
+     "PRM 把精排分与个性化向量一起输入 Transformer，建模列表内物品相互影响。",
+     "生成式重排：生成器产出多个排列，评估器（列表级模型）打分选优。"
+    ],
+    "timeline": [
+     {
+      "year": "1998",
+      "title": "MMR 最大边际相关",
+      "rel": "起点",
+      "problem": "检索结果冗余。",
+      "change": "贪心选择时扣除与已选结果的最大相似度。",
+      "effect": "简单有效，至今常用。",
+      "refs": [
+       "MMR (Carbonell & Goldstein 1998)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "快速贪心 DPP",
+      "rel": "改进",
+      "problem": "精排逐点打分导致结果同质，DPP 推理太慢。",
+      "change": "用增量 Cholesky 实现贪心 MAP 推理。",
+      "effect": "兼顾相关性与多样性，可线上实时。",
+      "refs": [
+       "Fast Greedy MAP DPP (Chen 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "YouTube DPP 上线",
+      "rel": "案例",
+      "problem": "首页推荐同质化影响长期满意度。",
+      "change": "用 DPP 对候选做多样化重排。",
+      "effect": "YouTube 线上采用 DPP 做多样化。",
+      "refs": [
+       "Practical Diversified Recommendations on YouTube with DPP (Wilhelm 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "PRM 列表上下文",
+      "rel": "替代",
+      "problem": "逐点分数忽略列表内物品互相影响。",
+      "change": "Transformer 编码整张列表重打分。",
+      "effect": "淘宝推荐上线，列表级建模成为重排主流。",
+      "refs": [
+       "PRM (Pei 2019)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MMR",
+      "tex": "i^*=\\arg\\max_{i\\notin S}\\Big[\\lambda\\,\\mathrm{rel}(i)-(1-\\lambda)\\max_{j\\in S}\\mathrm{sim}(i,j)\\Big]",
+      "symbols": [
+       [
+        "S",
+        "已选集合"
+       ],
+       [
+        "λ",
+        "相关性与多样性的权衡"
+       ]
+      ],
+      "explain": "每一步选“相关但不和已选重复”的物品，λ 越小越强调多样性。"
+     },
+     {
+      "title": "DPP 核分解",
+      "tex": "L=\\mathrm{diag}(r)\\,S\\,\\mathrm{diag}(r),\\qquad P(Y)\\propto\\det(L_Y)",
+      "symbols": [
+       [
+        "r_i",
+        "物品 i 的相关性分"
+       ],
+       [
+        "S",
+        "物品相似度矩阵（PSD）"
+       ],
+       [
+        "L_Y",
+        "L 在子集 Y 上的子矩阵"
+       ]
+      ],
+      "explain": "det 等于向量张成的平行体体积平方：向量越长（越相关）、越不共线（越不相似），体积越大。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "MMR 与 DPP 行列式点过程控制多样性；YouTube DPP 上线。"
+     },
+     {
+      "tag": "机制",
+      "text": "PRM 用 Transformer 建模列表上下文；生成式重排（生成-评估器）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "淘宝 PRM (2019)",
+      "m4": [],
+      "sec": "",
+      "what": "输入精排后的候选列表，拼接个性化向量与位置编码，Transformer 编码后重打分。",
+      "why": "物品是否被点击与同列表的其他物品有关。",
+      "vs": "相对逐点精排：直接优化列表整体效果。"
+     }
+    ],
+    "open": [
+     "多样性对长期留存的收益难以在短期 A/B 中测出，离线-线上指标不一致。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 DPP 的行列式能同时度量相关性和多样性？",
+      "a": "核分解成 diag(r)·S·diag(r) 后，det 等于 Π r_i² × det(S_Y)：相关性越高、物品越不相似，值越大。"
+     },
+     {
+      "q": "MMR 中 λ=1 和 λ=0 分别退化成什么？",
+      "a": "λ=1 只按相关性排（等于不重排）；λ=0 只追求与已选不相似。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.1.1",
+      "why": "重排是漏斗最后一级"
+     },
+     {
+      "id": "REC.3.4",
+      "why": "OneRec 直接生成整段会话列表，把重排纳入生成"
+     },
+     {
+      "id": "REC.2.5",
+      "why": "多样性收益的离线评测陷阱"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "PRM (Pei 2019)",
+     "Fast Greedy MAP DPP (Chen 2018)",
+     "MMR (Carbonell & Goldstein 1998)",
+     "Practical Diversified Recommendations on YouTube with DPP (Wilhelm 2018)"
+    ],
+    "oss": [],
+    "kw": [
+     "re-ranking",
+     "diversity DPP",
+     "listwise context",
+     "重排",
+     "多样性",
+     "MMR",
+     "PRM"
+    ],
+    "v1": [],
+    "essence": "精排逐条打分会扎堆同类，重排看整张列表，兼顾相关性、多样性和业务约束。",
+    "story": "精排给每个物品单独打分，结果前十条可能全是同一类——你刚看了一个猫视频，就刷到十个猫视频。问题在于**逐点打分看不到列表里物品之间的相互影响**。\n\n早期用 **MMR**：每次选下一条时，减去它和已选物品的最大相似度。更有原则的是**行列式点过程 DPP**：把相关性和相似度放进一个核矩阵，选中集合的行列式越大，说明物品既相关又彼此不像；Hulu 的快速贪心 MAP 推理（2018）让它能线上实时跑，YouTube 也上线了 DPP。\n\n另一条路是让模型直接看整张列表：阿里 **PRM（2019）**用 Transformer 编码整个候选列表再重新打分；更进一步是**生成式重排**，生成器产出多个候选排列，评估器挑最好的。",
+    "remember": [
+     "**病根**：逐点打分忽略列表内物品互相影响，结果同质",
+     "**DPP 直觉**：行列式 = 向量张成的体积，既相关又互不相似才大",
+     "**PRM**：用 Transformer 编码整张列表，重新打分"
+    ],
+    "key_formula": {
+     "tex": "\\log\\det(L_Y)=\\sum_{i\\in Y}\\log r_i^2+\\log\\det(S_Y)",
+     "read": "选中集合得分 = 相关性之和 + 多样性（体积）"
+    }
+   },
+   {
+    "id": "REC.1.7",
+    "name": "嵌入表、特征与在线训练工程",
+    "from": [
+     "X.1.7"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "推荐模型参数主体是超大稀疏嵌入表，依赖参数服务器/分片、哈希、在线流式训练与特征一致性；稠密部分很小，工程瓶颈在查表、通信与内存。",
+    "keypoints": [
+     "DLRM：稀疏特征查嵌入 + 稠密特征过底部 MLP，两两点积交互后进顶部 MLP。",
+     "混合并行：嵌入表模型并行（按表或按行分片）+ MLP 数据并行，前后向各有一次 all-to-all。",
+     "Monolith：无冲突哈希表、特征频次过滤与过期淘汰，训练与服务参数实时同步。",
+     "压缩：QR 组合嵌入用两张小表的组合表示一个 ID；TT-Rec 用张量链分解。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "DLRM 参考架构",
+      "rel": "起点",
+      "problem": "推荐模型结构与并行方式各家不一。",
+      "change": "稀疏嵌入 + 底/顶 MLP + 点积交互，嵌入模型并行 + MLP 数据并行。",
+      "effect": "成为开源标准结构与 MLPerf 推荐基准。",
+      "refs": [
+       "DLRM (Naumov 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "组合嵌入压缩",
+      "rel": "改进",
+      "problem": "ID 数巨大，嵌入表内存爆炸。",
+      "change": "商余（QR）哈希：两张小表的组合唯一表示每个 ID。",
+      "effect": "大幅减少嵌入内存且精度损失小。",
+      "refs": [
+       "Compositional Embeddings (Shi 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "TT-Rec 张量分解",
+      "rel": "改进",
+      "problem": "嵌入表仍过大。",
+      "change": "嵌入表用张量链分解存储。",
+      "effect": "数量级压缩，训练时按需重建行。",
+      "refs": [
+       "TT-Rec (Yin 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Monolith 实时训练",
+      "rel": "工程化",
+      "problem": "批量训练无法跟上兴趣漂移，哈希冲突损伤效果。",
+      "change": "无冲突哈希表 + 流式在线训练 + 参数实时同步。",
+      "effect": "字节系推荐上线，分钟级更新。",
+      "refs": [
+       "Monolith (Liu 2022)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "嵌入表内存估算（推算）",
+      "tex": "M=N\\cdot d\\cdot b=10^9\\times128\\times4\\,\\mathrm{B}\\approx512\\,\\mathrm{GB}",
+      "symbols": [
+       [
+        "N",
+        "ID 数"
+       ],
+       [
+        "d",
+        "嵌入维度"
+       ],
+       [
+        "b",
+        "每元素字节（FP32=4）"
+       ]
+      ],
+      "explain": "示例为推算：十亿 ID、128 维 FP32 就是约 512 GB，加上优化器状态翻倍，所以必须分片到多机。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DLRM 嵌入表可达 TB 级；混合并行：嵌入模型并行 + MLP 数据并行。"
+     },
+     {
+      "tag": "工程",
+      "text": "Monolith 无冲突哈希表 + 实时训练；特征过期淘汰。"
+     },
+     {
+      "tag": "坑",
+      "text": "训练-服务特征不一致是常见线上掉点原因。"
+     },
+     {
+      "tag": "对照",
+      "text": "嵌入压缩：QR 哈希 / TT-Rec。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DLRM (Meta 2019)",
+      "m4": [],
+      "sec": "",
+      "what": "稀疏特征查表、稠密特征过 MLP，所有向量两两点积后进顶部 MLP；开源 PyTorch 实现。",
+      "why": "明确推荐模型的计算特征：内存与通信受限，而非算力受限。",
+      "vs": "相对 LLM：参数主体在稀疏表，稠密计算小，并行策略完全不同。"
+     }
+    ],
+    "open": [
+     "嵌入表随 ID 增长无界，如何与 Semantic ID 等紧凑表示（参数量与物品数解耦）结合仍在探索。"
+    ],
+    "quiz": [
+     {
+      "q": "推荐模型训练为什么常常是通信受限而不是算力受限？",
+      "a": "每个样本只做少量查表和小 MLP，计算很少；但嵌入分布在各卡，需要 all-to-all 交换查到的向量。"
+     },
+     {
+      "q": "训练-服务特征不一致通常怎么产生？",
+      "a": "离线和在线用两套代码或不同时间点的数据计算特征（如统计特征窗口不同、穿越），导致线上输入分布与训练不同。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.1",
+      "why": "嵌入并行依赖 all-to-all 集合通信"
+     },
+     {
+      "id": "REC.3.1",
+      "why": "Semantic ID 让参数量与物品数解耦"
+     },
+     {
+      "id": "REC.1.3",
+      "why": "嵌入表之上的交叉网络"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "DLRM (Naumov 2019)",
+     "Monolith (Liu 2022)",
+     "Compositional Embeddings (Shi 2020)",
+     "TT-Rec (Yin 2021)"
+    ],
+    "oss": [
+     "facebookresearch/dlrm",
+     "pytorch/torchrec"
+    ],
+    "kw": [
+     "embedding table",
+     "parameter server",
+     "DLRM",
+     "online training recommender",
+     "嵌入表",
+     "混合并行",
+     "Monolith"
+    ],
+    "v1": [],
+    "essence": "推荐模型的参数大头是 TB 级稀疏嵌入表，靠分片、哈希和实时训练撑起来。",
+    "story": "LLM 的参数在稠密矩阵里，推荐模型正相反：**参数主体是巨大的稀疏嵌入表**——每个用户 ID、物品 ID、特征值一行向量，可达 TB 级，而上面的 MLP 只有几百 MB。每个样本只碰到其中几十行，所以训练是“查表 + 小网络”。\n\nMeta 的 **DLRM（2019）**给出参考结构和**混合并行**：嵌入表按行切到各卡（模型并行），MLP 数据并行，中间用 all-to-all 交换查到的向量。ID 无穷无尽，于是要哈希：普通哈希会冲突，Monolith（字节，2022）用无冲突哈希表 + 特征过期淘汰，并做**实时流式训练**，几分钟内把新行为学进模型。压缩嵌入可用 QR 组合嵌入或 TT-Rec 张量分解。\n\n线上最常见的掉点原因不是模型，而是**训练-服务特征不一致**。",
+    "remember": [
+     "**参数在表里**：嵌入表 TB 级，MLP 只是零头",
+     "**混合并行**：嵌入模型并行 + MLP 数据并行，靠 all-to-all 交换",
+     "**头号线上坑**：训练和服务的特征计算不一致"
+    ],
+    "key_formula": {
+     "tex": "M_{\\text{emb}}=\\sum_{f}N_f\\cdot d\\cdot b",
+     "read": "嵌入表内存 = 各特征 ID 数 × 维度 × 每元素字节"
+    }
+   }
+  ]
+ }
+]

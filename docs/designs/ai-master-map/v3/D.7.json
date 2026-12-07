@@ -1,0 +1,1151 @@
+[
+ {
+  "id": "D.7",
+  "name": "Agent 轨迹数据",
+  "en": "Agent Trajectory Data & Multi-Harness Coverage",
+  "summary": "agent 轨迹在进入 mid-training 前的五段管线（过滤、去重去污染、精修、重平衡），以及轨迹的来源与形态：三轴参数化可执行环境、专家共建长程轨迹、跨 harness 渲染与 5 档推理力度标签；对应 M4 §5.1。",
+  "lineage": "单轮问答指令集 → AgentInstruct / AgentTuning (2023) → Agent-FLAN 格式/推理解耦 (2024) → SWE-agent / OpenHands 沙箱轨迹 (2024) → SWE-Gym / SWE-smith / R2E-Gym 可执行环境规模化 (2024–2025) → M4 轮次级精修 + IPF 重平衡 + 三轴参数化环境 + 专家长程轨迹 + 多 Harness + 5 档 Effort (2026)",
+  "tax": [
+   "pt_data",
+   "coding_agent"
+  ],
+  "points": [
+   {
+    "id": "D.7.1",
+    "name": "轨迹五段管线：过滤 → 去重 → 去污染 → 精修 → 重平衡",
+    "from": [
+     "D.7.1"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "core": "M4 要求所有轨迹进入 mixture 前经过过滤、去重与去污染、精修、多样性控制，形成可监控的数据闭环；前三步是现成算法，M4 的立场在第四步——不丢弃不完美样本，而是 mask 或重写。",
+    "keypoints": [
+     "① 过滤：敏感（密钥整条丢、邮箱换 <EMAIL>）、有毒、低质（assistant <2 轮、无可执行动作、≥50% 动作与上一步相同的死循环）。",
+     "② 去重：精确 + MinHash-LSH，只对 agent 文本建 5-gram shingle（K=128、b=32×r=4、θ=0.6）。",
+     "③ 去污染：SWE-bench Lite 题面与答案 patch 双索引，单题 13-gram 覆盖率 ≥0.2，64 位哈希。",
+     "④ 精修：轨迹级重写 + 轮次级 mask（D.7.2）；⑤ 重平衡：按 repo、harness、query 类型 IPF（D.7.6）。",
+     "报告本身没给任何阈值或比例；以上数字均为课程取值。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "单轮指令 → 多轮可执行轨迹",
+      "rel": "起点",
+      "problem": "单轮 QA 学不到交互、观察与纠错。",
+      "change": "AgentTuning 构造 AgentInstruct 多任务交互轨迹，与通用数据混合微调。",
+      "effect": "证明 agent 轨迹能教会开放模型做多步交互，且混通用数据防能力下降。",
+      "refs": [
+       "AgentTuning (Zeng 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "沙箱轨迹",
+      "rel": "扩展",
+      "problem": "真实软件工程任务需要可执行环境。",
+      "change": "SWE-agent、OpenHands 在 Docker 沙箱里运行模型解 GitHub issue，产出大量公开轨迹。",
+      "effect": "轨迹数据规模化，但也带来死循环、样板、泄漏等新问题。",
+      "refs": [
+       "SWE-agent (Yang 2024)",
+       "OpenHands (Wang 2025)",
+       "SWE-Gym (Pan 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "有缺陷即丢弃 → 两级精修",
+      "rel": "替代",
+      "problem": "几乎没有轨迹完全无失误，“有缺陷就整条丢”会丢掉约四分之三，且纠错轮清零。",
+      "change": "轮次级 mask + 轨迹级重写，保留纠错上下文。",
+      "effect": "课程实测：mask 只扣约两成监督 token，纠错轮全保留（D.7.2）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "D.7.2",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "静态清洗 → 份额监控与重平衡闭环",
+      "rel": "改进",
+      "problem": "清洗后各领域/harness/query 份额失衡。",
+      "change": "按 repo、harness、query 三维持续监控，用 IPF + 权重截断重平衡。",
+      "effect": "数据组成可监控、可调（D.7.6）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "D.7.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【MID-01】① 过滤：敏感（密钥/私钥整条丢，邮箱替换 <EMAIL>）、有毒、低质（assistant 少于 2 轮、无可执行动作、≥50% 动作与上一步相同的死循环——OpenHands 轨迹里大量“反复 view 同一目录”）。"
+     },
+     {
+      "tag": "M4",
+      "text": "② 去重：精确 + MinHash-LSH（只对 agent 文本建 5-gram shingle，K=128、b=32×r=4、θ=0.6）。③ 去污染：对 SWE-bench Lite 题面与答案 patch 建 13-gram 索引，单题覆盖率 ≥0.2 判污染，64 位哈希。"
+     },
+     {
+      "tag": "M4",
+      "text": "④ 精修：不丢弃不完美样本，在轨迹与轮次两级精修（详见 D.7.2）。⑤ 重平衡：按领域（repo）、agent harness、query 类型监控份额（详见 D.7.6）。"
+     },
+     {
+      "tag": "数据",
+      "text": "本课数据：COCO 2017、HF 上 nebius 的 SWE-agent 轨迹、SWE-Gym 的 OpenHands 轨迹、SWE-bench Lite 作为去污染对象；报告本身未给任何阈值或比例数字。"
+     },
+     {
+      "tag": "数字",
+      "text": "课程实测：死循环是被过滤的主体；OpenHands 那批由 gpt-4o、maxiter=30 采集，模型反复 view 同一目录直到步数耗尽；邮箱多来自 git log 与 setup.py 作者信息（minimax-m4/11）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-01"
+      ],
+      "sec": "5.1",
+      "what": "§5.1：filtering, deduplication and decontamination, refinement, and diversity control；Rather than discarding every imperfect sample, we refine...",
+      "why": "agent 轨迹几乎都有失误，丢弃会扔掉“犯错→看报错→改对”这一最该学的过程。",
+      "vs": "常见做法是有缺陷就丢；M4 把不完美样本改造后保留。"
+     }
+    ],
+    "open": [
+     "五段管线每一步都在小规模实测，跨几十亿条轨迹时的分布式实现、各步对下游效果的贡献未见公开数据。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么死循环轨迹是过滤的主体？",
+      "a": "公开轨迹（如 gpt-4o、maxiter=30 的 OpenHands）里模型常反复 view 同一目录直到步数耗尽；≥50% 动作与上一步相同即判低质。"
+     },
+     {
+      "q": "五段管线中哪一步体现 M4 的立场？",
+      "a": "第④步精修：不丢弃不完美样本，用轮次 mask 与轨迹重写保留纠错信号。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.3.2",
+      "why": "轨迹 MinHash 去重的参数与坑"
+     },
+     {
+      "id": "D.3.5",
+      "why": "覆盖率口径 + 题面/答案双索引去污染"
+     },
+     {
+      "id": "D.7.2",
+      "why": "第④步精修的细节"
+     },
+     {
+      "id": "PT.6.2",
+      "why": "清洗后的轨迹进入 M4 三阶段 mid-training"
+     }
+    ],
+    "m4": [
+     "MID-01"
+    ],
+    "courses": [
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "SWE-agent (Yang 2024)",
+     "OpenHands (Wang 2025)",
+     "SWE-Gym (Pan 2024)",
+     "MiniMax-M4 (2026)",
+     "AgentTuning (Zeng 2023)"
+    ],
+    "oss": [
+     "SWE-agent/SWE-agent",
+     "All-Hands-AI/OpenHands",
+     "SWE-Gym/SWE-Gym"
+    ],
+    "kw": [
+     "agent trajectory data pipeline",
+     "trajectory filtering deduplication",
+     "SWE-agent trajectories",
+     "trajectory decontamination",
+     "轨迹数据清洗",
+     "mid-training agent data"
+    ],
+    "v1": [
+     "P2.4#1"
+    ],
+    "essence": "轨迹进训练前过五关：过滤、去重、去污染、精修、重平衡，且不完美样本不丢。",
+    "story": "agent 轨迹比网页更脏：有死循环、密钥、作者邮箱、和评测集重合的题，而且**几乎每条都有失误**。M4 要求所有轨迹进 mixture 前过五关。\n\n前三关是现成算法：**过滤**（密钥整条丢、邮箱换 <EMAIL>、反复执行同一动作的死循环删掉）、**去重**（MinHash 只看 agent 自己写的文本）、**去污染**（题面和答案 patch 都查，覆盖率 ≥0.2 才算）。M4 的立场在第四关**精修**：不把有缺陷的轨迹整条扔掉，而是 mask 缺陷轮或重写低质片段——课程实测整条丢弃会丢掉约四分之三，恰好是“犯错→看报错→改对”的部分。第五关**重平衡**按 repo、harness、query 类型配平份额。\n\n报告没给任何阈值，上面的数字都是课程在公开轨迹上实测的取值。",
+    "remember": [
+     "**五关**：过滤 → 去重 → 去污染 → 精修 → 重平衡",
+     "**死循环是主要垃圾**：≥50% 动作与上一步相同即判低质",
+     "**不完美不丢**：整条丢弃会丢约 3/4 轨迹和全部纠错轮",
+     "**报告无数字**：阈值都是课程在公开轨迹上的实测取值"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.7.2",
+    "name": "轮次级 loss mask 与轨迹级重写",
+    "from": [
+     "D.7.2"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "core": "对轨迹中有缺陷的轮次 mask 出 loss 但保留在上下文中，让模型学“看到错误后如何纠正”而不学“复现错误”；对低质片段（如只动手不解释）做轨迹级重写，动作原样保留。",
+    "keypoints": [
+     "缺陷轮 m_u=0 仍在 x_<t 里，后续轮次能看到“刚才的编辑被拒了”并学习纠正。",
+     "缺陷规则只看可验证信号：编辑引入语法错误被环境拒绝、命令不存在、无可执行动作、与上一步动作完全相同。",
+     "丢弃 vs mask：整条丢弃轨迹只剩约四分之一、纠错轮清零；mask 只扣约两成监督 token，纠错轮全保留，监督 token 约为丢弃方案的三倍。",
+     "重写：OpenHands 中 gpt-4o 常只调工具不写理由，精修只补写解释、动作原样保留（代码断言），提示要求不得编造新事实。",
+     "harness 静默失败（不回显错误）时，mask 保不住纠错信号，需改为重写或补充观测。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "Agent-FLAN：按能力拆分与负样本",
+      "rel": "改进",
+      "problem": "agent 数据把格式遵循与推理混在一起，且模型易幻觉调用工具。",
+      "change": "把 agent 语料拆成格式/推理/理解等部分重组，并构造负样本减少工具幻觉。",
+      "effect": "按角色与能力有选择地监督，提升 agent 能力与泛化。",
+      "refs": [
+       "Agent-FLAN (Chen 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "整条丢弃 → 轮次 mask",
+      "rel": "替代",
+      "problem": "有缺陷就整条丢，纠错过程全丢。",
+      "change": "缺陷轮 m_u=0 但留在上下文。",
+      "effect": "保留纠错上下文与大部分监督 token。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "只 mask → mask + 低质片段重写",
+      "rel": "改进",
+      "problem": "缺少思考的动作轮会教模型“不思考直接动手”。",
+      "change": "LLM 依据前一轮观察补写动机，动作原样保留。",
+      "effect": "两种 harness“无解释”比例差别大，重写也在矫正 harness 间的分布偏差。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "D.7.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "轮次级 mask 的 SFT loss",
+      "tex": "\\mathcal{L}=-\\frac{\\sum_t m_{u(t)}\\,\\mathbb{1}[\\text{assistant}]\\,\\log p_\\theta(x_t\\mid x_{<t})}{\\sum_t m_{u(t)}\\,\\mathbb{1}[\\text{assistant}]}",
+      "symbols": [
+       [
+        "u(t)",
+        "token t 所属轮次"
+       ],
+       [
+        "m_u",
+        "该轮是否参与训练（缺陷轮为 0）"
+       ],
+       [
+        "x_<t",
+        "上下文，包含缺陷轮"
+       ]
+      ],
+      "explain": "缺陷轮不贡献梯度，但仍作为条件出现在后续 token 的 x_<t 中——模型学“看到错误怎么改”，不学“犯这个错”。分母只数被训练的 token。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "loss：L = −Σ_t m_{u(t)}·1[assistant]·log p(x_t|x_<t) / Σ_t m_{u(t)}·1[assistant]；m_u=0 的缺陷轮仍在 x_<t 里。"
+     },
+     {
+      "tag": "机制",
+      "text": "缺陷规则只看可验证信号：编辑引入语法错误被环境拒绝、命令不存在、无可执行动作、与上一步动作完全相同。"
+     },
+     {
+      "tag": "数字",
+      "text": "丢弃 vs mask 实测：按“有一轮缺陷就整条丢”，轨迹只剩约四分之一、纠错轮清零；mask 只扣约两成监督 token，纠错轮全保留。"
+     },
+     {
+      "tag": "M4",
+      "text": "轨迹级重写：OpenHands 中 gpt-4o 常只调工具不写理由，精修只补写自然语言解释、动作原样保留（代码断言）。"
+     },
+     {
+      "tag": "坑",
+      "text": "harness 不回显错误（静默失败）时，mask 无法保留纠错信号，需要改为重写或补充观测。"
+     },
+     {
+      "tag": "关联",
+      "text": "与 RL 中多轮 agent loop 的 response_mask 同构（verl-rl/10，RL.8.1）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-01"
+      ],
+      "sec": "5.1",
+      "what": "§5.1：rewriting low-quality segments or masking flawed turns out of the training loss。",
+      "why": "保留纠错过程，同时不训练模型复现错误。",
+      "vs": "常见做法是整条丢弃；课程实测 mask 保留约三倍监督 token 与全部 resolved 轨迹。"
+     }
+    ],
+    "open": [
+     "课程只统计了数据量，mask 对下游效果的收益未在模型上训练验证（本规模不可测）。"
+    ],
+    "quiz": [
+     {
+      "q": "mask 的缺陷轮为什么还要留在上下文？",
+      "a": "后续纠错轮需要看到“我刚才的编辑被拒/报错”作为条件，否则纠错行为失去依据。"
+     },
+     {
+      "q": "harness 静默失败时 mask 为什么不够？",
+      "a": "环境不回显错误，后续轮看不到失败信号，纠错行为无从学习；需要重写轨迹或补充观测。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.3.5",
+      "why": "SFT 侧的多轮 Agent 轨迹分段 mask"
+     },
+     {
+      "id": "RL.8.1",
+      "why": "RL 中的 response_mask 与多轮 loop"
+     },
+     {
+      "id": "D.7.1",
+      "why": "精修是五段管线的第④步"
+     },
+     {
+      "id": "D.7.5",
+      "why": "重写也矫正 harness 间“无解释”比例差"
+     }
+    ],
+    "m4": [
+     "MID-01"
+    ],
+    "courses": [
+     "minimax-m4/11",
+     "verl-rl/10"
+    ],
+    "papers": [
+     "Agent-FLAN (Chen 2024)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "turn-level loss mask",
+     "trajectory refinement",
+     "flawed turn masking",
+     "error recovery data",
+     "轮次级精修",
+     "trajectory rewriting"
+    ],
+    "v1": [
+     "P2.4#1"
+    ],
+    "essence": "缺陷轮不算 loss 但留在上下文，模型学纠错不学犯错；没解释的动作轮补写理由。",
+    "story": "agent 轨迹里的失误恰恰是宝藏：编辑被拒、看到报错、改对——这正是 agent 最该学的纠错过程。整条丢掉太浪费，原样训练又会教模型犯错。\n\nM4 的解法是**轮次级 mask**：有缺陷的那一轮不算 loss，但**仍留在上下文里**，后面的轮次能看到“我刚才错了”并学习怎么改，像看错题本时只抄正确解法、但保留错误记录做参照。缺陷只用可验证信号判定：语法错误被拒、命令不存在、没有动作、重复上一步。课程实测：整条丢弃只剩约四分之一轨迹、纠错轮清零；mask 只扣约**两成监督 token**。\n\n另一半是**轨迹级重写**：gpt-4o 常只调工具不写理由，就补写解释、**动作原样保留**。若 harness 静默失败、不回显错误，mask 就保不住纠错信号了。",
+    "remember": [
+     "**mask 但保留上下文**：模型学纠错，不学复现错误",
+     "**只用可验证信号判缺陷**：语法被拒、命令不存在、无动作、重复",
+     "**收益**：丢弃剩约 1/4 轨迹；mask 只扣约两成监督 token",
+     "**静默失败是盲区**：环境不回显错误时 mask 保不住纠错"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\textstyle\\sum_t m_{u(t)}\\log p_\\theta(x_t\\mid x_{<t})\\,/\\,\\sum_t m_{u(t)}",
+     "read": "缺陷轮权重为 0，但仍在上下文里"
+    }
+   },
+   {
+    "id": "D.7.3",
+    "name": "三轴参数化可执行环境与六大垂直",
+    "from": [
+     "D.7.3"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "core": "按 task / 文件系统 / 操作系统三轴参数化生成可执行环境并采集轨迹，验证命令退出码即 reward；覆盖面乘法增长，并按 Coding、Cowork、CUA、Design、RSI、Cyber 六大垂直组织。",
+    "keypoints": [
+     "M4 广覆盖：基础能力（指令遵循、多模态感知、通用推理、安全对齐）+ 三轴参数化可执行环境轨迹。",
+     "环境数 N=|T|·|F|·|O|，课程 3×3×3=27 种；生成器落盘真实文件，写出 Dockerfile 与验证命令。",
+     "OS 轴不能只换 base image：要同步改包管理器、shell 与命令方言（如 macOS 的 sed -i ''），否则轨迹里仍全是 bash 与 apt。",
+     "SWE-Gym、SWE-smith 等前序工作主要沿 task 一个轴扩展（更多仓库、更多 issue），文件系统与 OS 基本固定。",
+     "只造环境不验证不行：每个环境都附验证命令，退出码就是 reward。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "SWE-Gym：真实任务可执行环境",
+      "rel": "起点",
+      "problem": "agent 训练缺少带测试、可执行的真实环境。",
+      "change": "从真实 Python 仓库收集 2,438 个任务实例，配可执行环境与单测。",
+      "effect": "首个开放的 SWE agent 训练环境；只沿 task 轴扩展。",
+      "refs": [
+       "SWE-Gym (Pan 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "自动合成任务实例",
+      "rel": "扩展",
+      "problem": "人工收集任务实例慢、规模受限。",
+      "change": "SWE-smith 自动在仓库中注入 bug 合成任务；R2E-Gym 从提交历史自动构造环境。",
+      "effect": "task 轴规模提升一个量级（RL.7.2）。",
+      "refs": [
+       "SWE-smith (Yang 2025)",
+       "R2E-Gym (Jain 2025)"
+      ],
+      "link": "RL.7.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单轴 → 三轴参数化",
+      "rel": "改进",
+      "problem": "只扩 task 轴，文件系统与 OS 固定，模型对环境差异脆弱。",
+      "change": "task、文件系统、OS 三轴独立取值，组合生成环境。",
+      "effect": "覆盖面乘法增长；课程 3×3×3=27 种。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "单垂直 → 六大垂直",
+      "rel": "扩展",
+      "problem": "只做 coding，能力面窄。",
+      "change": "覆盖 Coding、Cowork、CUA、Design、RSI、Cyber。",
+      "effect": "与后训练的多领域验证器矩阵对应（RL.7.6）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "RL.7.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "环境覆盖面",
+      "tex": "N=|T|\\cdot|F|\\cdot|O|",
+      "symbols": [
+       [
+        "|T|",
+        "任务类型数"
+       ],
+       [
+        "|F|",
+        "文件系统布局数"
+       ],
+       [
+        "|O|",
+        "操作系统/工具链数"
+       ]
+      ],
+      "explain": "三轴独立，每个轴多一个取值，覆盖面按乘法增长；但有些组合天然不合理（如 Cyber 配 macOS 桌面），采样预算要按垂直权重分配。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【MID-03】广覆盖：基础能力（指令遵循、多模态感知、通用推理、安全对齐）+ 三轴参数化可执行环境轨迹；六大垂直为 Coding、Cowork、Computer-Use Agents、Design、Recursive Self-Improvement、Cyber。"
+     },
+     {
+      "tag": "数字",
+      "text": "环境数 N=|T|·|F|·|O|，本课 3×3×3=27 种；生成器落盘真实文件，写出 Dockerfile 与验证命令。"
+     },
+     {
+      "tag": "坑",
+      "text": "OS 轴不能只换 base image：需同步改包管理器、shell 与命令方言，否则轨迹里仍全是 bash 与 apt。"
+     },
+     {
+      "tag": "对照",
+      "text": "SWE-Gym、SWE-smith 等前序工作主要沿 task 一个轴扩展（更多仓库、更多 issue），文件系统与 OS 基本固定。"
+     },
+     {
+      "tag": "注意",
+      "text": "课程中 OS 轴只体现在 Dockerfile 与命令方言上，没有真的启动容器；六大垂直的实例化是课程举例（minimax-m4/11、minimax-m4/17）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-03"
+      ],
+      "sec": "5.1",
+      "what": "§5.1：executable environments parameterized along three axes (task, file system, and operating system)；six core verticals。",
+      "why": "部署环境千差万别，只在一种 OS/目录结构上训练的 agent 换环境就失灵。",
+      "vs": "SWE-Gym/SWE-smith 只扩 task 轴。"
+     }
+    ],
+    "open": [
+     "三轴组合中不合理组合的剔除与各垂直的采样预算分配，按组合均匀采还是按下游权重采，各自会让哪类能力欠训练仍无定论。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 OS 轴不能只换 base image？",
+      "a": "包管理器、shell、命令方言（如 sed -i 在 macOS 需要 ''）都会变；只换镜像，轨迹里仍是 Linux 习惯，到了别的 OS 就失败。"
+     },
+     {
+      "q": "三轴各 3 个取值，各加 1 个取值后环境数从多少变多少？",
+      "a": "27 → 64，乘法增长。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.7.1",
+      "why": "Harbor (Query, World, Verifier) 任务格式"
+     },
+     {
+      "id": "RL.7.2",
+      "why": "MSynth 从真实 PR 造 SWE 任务"
+     },
+     {
+      "id": "RL.7.6",
+      "why": "六大垂直对应的多领域验证器矩阵"
+     },
+     {
+      "id": "AG.8.4",
+      "why": "CUA 垂直对应 computer-use agent"
+     }
+    ],
+    "m4": [
+     "MID-03"
+    ],
+    "courses": [
+     "minimax-m4/11",
+     "minimax-m4/17"
+    ],
+    "papers": [
+     "SWE-Gym (Pan 2024)",
+     "SWE-smith (Yang 2025)",
+     "R2E-Gym (Jain 2025)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [
+     "SWE-Gym/SWE-Gym",
+     "SWE-bench/SWE-smith",
+     "R2E-Gym/R2E-Gym"
+    ],
+    "kw": [
+     "executable environments",
+     "environment parameterization",
+     "SWE-Gym",
+     "SWE-smith",
+     "可执行环境",
+     "computer-use agent data"
+    ],
+    "v1": [
+     "P2.4#3"
+    ],
+    "essence": "按任务、文件系统、操作系统三轴组合生成可执行环境采轨迹，退出码即 reward。",
+    "story": "agent 轨迹要在真环境里跑出来，环境的多样性决定了 agent 换个地方还灵不灵。前序工作 SWE-Gym（2,438 个真实任务）、SWE-smith 主要沿**一个轴**扩：更多仓库、更多 issue，文件系统和操作系统基本固定。\n\nM4 把环境拆成**三个独立的轴**：task 决定目标与验证方式，文件系统决定代码和测试放在哪，操作系统决定包管理器、shell 和命令方言。三轴各取一值组合，覆盖面**乘法增长**——课程里 3×3×3=27 种。每个环境附验证命令，**退出码就是 reward**。坑在 OS 轴：只换镜像不改命令方言，轨迹里仍全是 bash 和 apt。\n\n这些环境按**六大垂直**组织：Coding、Cowork、CUA、Design、RSI、Cyber，和后训练的多领域验证器一一对应。",
+    "remember": [
+     "**三轴**：task × 文件系统 × OS，覆盖面乘法增长",
+     "**退出码即 reward**：每个环境必须附验证命令",
+     "**OS 轴要改方言**：只换镜像，轨迹仍全是 bash 与 apt",
+     "**六大垂直**：Coding、Cowork、CUA、Design、RSI、Cyber"
+    ],
+    "key_formula": {
+     "tex": "N=|T|\\cdot|F|\\cdot|O|",
+     "read": "三个轴的取值数相乘，就是环境种类数"
+    }
+   },
+   {
+    "id": "D.7.4",
+    "name": "专家共建长程轨迹与探索先验",
+    "from": [
+     "D.7.4"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "core": "与领域专家共建高保真工作环境和专家级轨迹，覆盖数百轮交互的长程规划，在 mid-training 抬高每步可靠度 p，使后续 RL 在长程任务上能采到正样本——这就是“探索先验”。",
+    "keypoints": [
+     "整条成功 q=p^T；RL 每题 G 条 rollout，组内至少一条成功概率 1−(1−q)^G。",
+     "T=300：p=0.99 → q≈0.049，G=16 时约 0.55 的题有正样本；p=0.95 → q≈2×10^-7，16 条全失败、梯度为零。",
+     "公开轨迹轮数大多在 50 以内（课程冒烟 p50=12、p90=40），与“数百轮”差一个量级。",
+     "轮数很多的公开轨迹 resolved 率反而为 0（原地打转）：价值在每一步都推进，而不是步数多。",
+     "专家轨迹成本极高，如何用少量专家轨迹 + 自动扩增达到同等先验仍待研究。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "短轨迹 SFT",
+      "rel": "起点",
+      "problem": "agent SFT 数据多为几十轮内的短任务。",
+      "change": "用公开沙箱轨迹微调。",
+      "effect": "长程任务上每步可靠度不足，RL 冷启动采不到正样本。",
+      "refs": [
+       "SWE-agent (Yang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "专家长程轨迹抬 p",
+      "rel": "改进",
+      "problem": "长程任务冷启动 RL 无正样本，组相对优势为零。",
+      "change": "mid-training 加入专家级数百轮轨迹，先把每步可靠度抬上去。",
+      "effect": "p 从 0.95 到 0.99，T=300 的任务从“学不动”变成约一半的题有学习信号。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "RL.6.3",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "合成长轨迹 → 专家共建环境",
+      "rel": "替代",
+      "problem": "合成轨迹难以覆盖真实专业工作流的环境动态与任务复杂度。",
+      "change": "与领域专家共同设计高保真工作环境并整理专家轨迹。",
+      "effect": "环境与任务都贴近真实前沿挑战（AG.13.1 中的 RSI 等垂直）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "长程成功率与组内正样本",
+      "tex": "q=p^{T},\\qquad P_{\\text{组内有正样本}}=1-(1-q)^{G}",
+      "symbols": [
+       [
+        "p",
+        "每步做对概率"
+       ],
+       [
+        "T",
+        "任务所需步数"
+       ],
+       [
+        "G",
+        "RL 每题 rollout 数"
+       ]
+      ],
+      "explain": "T=300、G=16：p=0.99 时 q≈0.049、组内有正样本概率约 0.55；p=0.95 时 q≈2×10⁻⁷，几乎必然全失败，组相对优势为零、没有梯度。每步可靠度的小提升被指数放大。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【MID-04】前沿深度：complex tasks 需要跨数百轮交互的持续规划；专家轨迹为后训练提供探索先验。"
+     },
+     {
+      "tag": "数字",
+      "text": "数值账：任务 T 步、每步成功率 p，整条成功 q=p^T；RL 每题 G 条 rollout 组内至少一条成功概率 1−(1−q)^G。"
+     },
+     {
+      "tag": "数字",
+      "text": "T=300 时：p=0.99 → q≈0.049，G=16 时约 0.55 的题有正样本；p=0.95 → q≈2×10^-7，16 条全失败、梯度为零。"
+     },
+     {
+      "tag": "数字",
+      "text": "公开轨迹统计：轮数大多在 50 以内，与“数百轮”差一个量级；轮数很多的公开轨迹 resolved 率反而为 0（多为原地打转）——价值在于每一步都推进，而不是步数多。"
+     },
+     {
+      "tag": "注意",
+      "text": "课程中 MID-04 真实性为 A（推导与数值验算 + 公开轨迹轮数统计）；专家级长轨迹未公开，冒烟规模 p50=12、p90=40（minimax-m4/11）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-04"
+      ],
+      "sec": "5.1",
+      "what": "§5.1：sustained planning over hundreds of interaction turns；co-design high-fidelity working environments and curate expert-grade trajectories ... meaningful exploration priors。",
+      "why": "长程 RL 的瓶颈是正样本稀缺，先用专家轨迹把 p 抬高。",
+      "vs": "公开轨迹多在 50 轮以内，且长轨迹多为原地打转。"
+     }
+    ],
+    "open": [
+     "专家轨迹成本极高，如何用少量专家轨迹 + 自动扩增达到同等探索先验仍待研究。"
+    ],
+    "quiz": [
+     {
+      "q": "T=300、G=16，p 从 0.95 提到 0.99，组内有正样本的概率从多少变多少？",
+      "a": "从约 0（q≈2×10⁻⁷）到约 0.55（q≈0.049）。"
+     },
+     {
+      "q": "为什么“轮数多”不等于“好的长程轨迹”？",
+      "a": "公开数据里轮数很多的轨迹 resolved 率为 0，多是原地打转；专家轨迹的价值是每步都推进。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.6.3",
+      "why": "零奖励难题破局：没有正样本时的其他手段"
+     },
+     {
+      "id": "RL.8.6",
+      "why": "长视界信用分配"
+     },
+     {
+      "id": "RL.8.5",
+      "why": "超长程片段化训练"
+     },
+     {
+      "id": "D.7.3",
+      "why": "三轴环境提供广度，专家轨迹提供深度"
+     }
+    ],
+    "m4": [
+     "MID-04"
+    ],
+    "courses": [
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "MiniMax-M4 (2026)",
+     "SWE-agent (Yang 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "long-horizon trajectories",
+     "expert demonstrations",
+     "exploration prior for RL",
+     "hundreds of turns",
+     "长程轨迹",
+     "expert-built environments"
+    ],
+    "v1": [
+     "P2.4#4"
+    ],
+    "essence": "用专家级数百轮轨迹把每步可靠度抬高，让后续 RL 在长程任务上采得到成功样本。",
+    "story": "长程任务有一笔残酷的指数账：要做 300 步、每步成功率 p，整条成功就是 **p^300**。p=0.95 时约 2×10⁻⁷，RL 每题采 16 条全部失败，组内没有正样本，**梯度为零**，模型根本学不动；p=0.99 时整条成功约 5%，16 条里至少一条成功的概率约 **0.55**。每步一点点可靠度，被 300 步指数放大成天壤之别。\n\n所以 M4 在 mid-training 就和领域专家**共建高保真环境、整理专家级长轨迹**，先把每步可靠度抬上去，给后训练的 RL 一个**探索先验**——像学开长途车，先跟老司机跑几趟全程，自己上路才不至于每次半路抛锚。\n\n公开数据帮不上忙：轮数大多在 50 以内，而且轮数特别多的反而解决率为 0，多是原地打转。**价值在每步都推进**，不在步数多。",
+    "remember": [
+     "**指数账**：T=300、p=0.95 整条成功约 2×10⁻⁷，RL 无梯度",
+     "**p=0.99 时**：G=16 约 0.55 的题有正样本",
+     "**公开轨迹不够长**：大多 50 轮内，长的多是原地打转",
+     "**每步推进 > 步数多**：专家轨迹的价值在每一步都有效"
+    ],
+    "key_formula": {
+     "tex": "P=1-(1-p^{T})^{G}",
+     "read": "每步可靠度 p 被步数 T 指数放大"
+    }
+   },
+   {
+    "id": "D.7.5",
+    "name": "跨 Harness 渲染与推理力度（Effort）标签",
+    "from": [
+     "D.7.5"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "core": "把轨迹解析为协议无关的规范动作序列，再用各 harness 的渲染器渲染成不同工具协议，防止对单一协议过拟合；同时给样本打 5 档显式推理力度标签，分档必须在 harness 内部做、代理特征要与步数解耦。",
+    "keypoints": [
+     "M4 在几十种外部 harness（Claude Code、Codex、OpenCode、Pi、WorkBuddy 等）上训练，同时针对自家 MiniMax Code 优化；5 档 low/medium/high/xhigh/max。",
+     "规范动作 τ={(thought, tool, args, obs)}，D_multi=∪_h R_h(τ)；参数语义不对齐要转换（行号编辑 → old_string）。",
+     "全体按分位切 effort，标签退化成 harness 标签；必须在每个 harness 内部排名分档。",
+     "代理特征用每轮平均思考 token；用总思考 token 会让 effort 退化成步数控制。",
+     "只改 system prompt 里的工具说明、消息结构仍用一种协议，不算跨 harness 训练。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "单 harness SFT",
+      "rel": "起点",
+      "problem": "开源 agent 模型大多只在自家 harness 上训练。",
+      "change": "单一工具协议的轨迹 SFT。",
+      "effect": "换到别的 harness（参数名、编辑方式不同）就掉点。",
+      "refs": [
+       "SWE-agent (Yang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "多 harness 渲染",
+      "rel": "改进",
+      "problem": "对单一工具协议过拟合。",
+      "change": "先解析成规范动作，再用 R_h 渲染成各家协议；还原不了 old_string 时退回 Bash 行号替换并注明原因。",
+      "effect": "模型见过几十种接口与工具协议（RL.8.2 同理用于 RL）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "RL.8.2",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "长度惩罚隐式控制 → 显式 5 档标签",
+      "rel": "替代",
+      "problem": "effort 只靠后训练长度惩罚隐式控制，用户无法指定。",
+      "change": "mid-training 就放入 low/medium/high/xhigh/max 显式标签；RL 侧细节见 §6.2.3。",
+      "effect": "推理力度可控（RL.6.4、EV.2.7）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "RL.6.4",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "全局分位 → harness 内分档",
+      "rel": "反思",
+      "problem": "全体一起按分位切，OpenHands 几乎全落 low、SWE-agent 几乎全落 max。",
+      "change": "每个 harness 内部各自按排名等分 5 档。",
+      "effect": "每档里各 harness 比例与总体一致，标签才表示“想得多还是少”。",
+      "refs": [
+       "MiniMax-M4 课程实践 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "多 harness 数据与 effort 分档",
+      "tex": "\\mathcal{D}_{\\text{multi}}=\\bigcup_{h\\in\\mathcal{H}}\\{R_h(\\tau):\\tau\\in\\mathcal{D}\\},\\qquad \\mathrm{effort}(\\tau)=\\mathrm{EFFORTS}\\Big[\\Big\\lfloor\\frac{5\\cdot\\mathrm{rank}_{h(\\tau)}(\\phi(\\tau))}{n_{h(\\tau)}}\\Big\\rfloor\\Big]",
+      "symbols": [
+       [
+        "R_h",
+        "harness h 的渲染器"
+       ],
+       [
+        "φ(τ)",
+        "effort 代理特征：每轮平均思考 token"
+       ],
+       [
+        "rank_h, n_h",
+        "在同一 harness 内的排名与样本数"
+       ]
+      ],
+      "explain": "同一条规范轨迹渲染成多种协议；effort 在 harness 内部按代理特征排名等分 5 档（等分是课程假设，原文只给档位名称）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【MID-05】在几十种外部 harness（Claude Code、Codex、OpenCode、Pi、WorkBuddy 等）上训练，同时针对自家 MiniMax Code 优化；训练 low/medium/high/xhigh/max 五档显式推理力度。"
+     },
+     {
+      "tag": "机制",
+      "text": "规范动作 τ={(thought, tool, args, obs)}，D_multi=∪_h R_h(τ)；参数语义不对齐需转换：SWE-agent 按行号编辑，Claude Code 的 Edit 需要原文片段，需跟踪最近显示的带行号文件窗口还原 old_string，还原不了退回 Bash 行号替换。"
+     },
+     {
+      "tag": "坑",
+      "text": "effort 标签按 harness 内部排名分 5 档：全体一起按分位切时，OpenHands（思考 token 中位数几十）几乎全落 low，SWE-agent（中位数近 70）几乎全落 max，标签退化成 harness 标签。"
+     },
+     {
+      "tag": "坑",
+      "text": "代理特征需与步数解耦：用每轮平均思考 token；改用轨迹总思考 token 会让 effort 退化成步数控制。"
+     },
+     {
+      "tag": "坑",
+      "text": "只改 system prompt 里的工具说明而消息结构仍用一种协议，不算跨 harness 训练。"
+     },
+     {
+      "tag": "注意",
+      "text": "课程只实现了 Claude Code 风格与 Codex 风格两种协议，消息结构按公开 API 文档手写，未在两家 harness 上抓包（minimax-m4/11、minimax-m4/20、agent-harness/02）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-05"
+      ],
+      "sec": "5.1",
+      "what": "§5.1：trained on dozens of external agent harnesses ... five explicit reasoning effort levels: low, medium, high, xhigh, and max。",
+      "why": "部署时用户用什么 harness 不可控，需要协议鲁棒；推理力度需要显式可控。",
+      "vs": "前序开源 agent 模型多只在一个 harness 上 SFT，effort 靠长度惩罚隐式控制。"
+     }
+    ],
+    "open": [
+     "多协议渲染可能让模型忽略某 harness 特有约束（如必须先 Read 才能 Edit），需要按 harness 的约束检查。"
+    ],
+    "quiz": [
+     {
+      "q": "全体一起按分位切 effort 会出什么问题？",
+      "a": "不同 harness 的思考 token 分布差异大，档位会与 harness 高度相关，模型学到“看到某协议就少想”。"
+     },
+     {
+      "q": "effort 代理特征为什么不能用总思考 token？",
+      "a": "总量和步数强相关，max 档会变成“走得久”而不是“想得深”，effort 退化成步数控制。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.8.2",
+      "why": "RL 阶段的多 harness 联合训练"
+     },
+     {
+      "id": "RL.6.4",
+      "why": "推理力度档位与力度相关惩罚"
+     },
+     {
+      "id": "AG.8.2",
+      "why": "代码编辑协议差异：行号、精确替换、diff"
+     },
+     {
+      "id": "EV.2.7",
+      "why": "effort 与分数-成本 Pareto"
+     }
+    ],
+    "m4": [
+     "MID-05"
+    ],
+    "courses": [
+     "minimax-m4/11",
+     "minimax-m4/20",
+     "agent-harness/02"
+    ],
+    "papers": [
+     "MiniMax-M4 (2026)",
+     "SWE-agent (Yang 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "multi-harness training",
+     "tool protocol rendering",
+     "reasoning effort levels",
+     "effort labels",
+     "跨 harness",
+     "agent harness generalization"
+    ],
+    "v1": [
+     "P2.4#5"
+    ],
+    "essence": "一条轨迹渲染成多种工具协议防过拟合，并在 harness 内打 5 档力度标签。",
+    "story": "同样是“读文件、改一行、跑测试”，不同 harness 的协议完全不同：SWE-agent 按行号编辑，Claude Code 的 Edit 要原文片段。只在一种协议上训，换外壳就掉点。\n\nM4 的做法是先把轨迹解析成**协议无关的规范动作**（想法、工具、参数、观察），再用各 harness 的渲染器**重新渲染**——像同一份菜谱翻译成多种语言出版。M4 在几十种外部 harness 上训练，同时优化自家 MiniMax Code；难点是行号编辑要还原成 old_string。\n\n同时给样本打 **5 档 effort**（low 到 max）。课程踩到两个坑：全体一起切分位，档位就**等于 harness**；用总思考 token 当特征，effort 就**变成步数**。",
+    "remember": [
+     "**先规范化再渲染**：一条轨迹渲染成多种工具协议",
+     "**几十种 harness**：Claude Code、Codex、OpenCode、Pi、WorkBuddy 等",
+     "**effort 要 harness 内分档**：否则档位等于 harness 标签",
+     "**特征与步数解耦**：用每轮平均思考 token，不用总量"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.7.6",
+    "name": "轨迹多样性控制与 IPF 重平衡",
+    "from": [
+     "D.7.6"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "core": "按领域、harness、query 类型等多个维度同时把份额调到目标分布（π_g ∝ n_g^α），用 IPF 轮流按每个维度缩放直到收敛，并截断单样本权重防止少数样本被过度重复；维度嵌套时目标可能互相矛盾。",
+    "keypoints": [
+     "目标份额 π_g ∝ n_g^α（α=1 不动、α=0 均分，课程 α=0.5），与多语言温度采样同构。",
+     "IPF：轮流把当前份额按每个维度缩放到目标，迭代到收敛；多维目标同时满足。",
+     "反例：各维度独立加权再连乘，在 repo 维度偏离目标。",
+     "IPF 命中 repo 与 query，harness 维度受嵌套约束达不到（SWE-Gym 的仓库只出现在 OpenHands 那批）——先检查各维目标是否相容。",
+     "α=0 时“文档”类只有几条样本，单条权重撞上 10 倍截断，份额只能升到约 0.17；无截断则会被重复几十次。"
+    ],
+    "timeline": [
+     {
+      "year": "1940",
+      "title": "IPF：迭代比例拟合",
+      "rel": "起点",
+      "problem": "列联表需要同时满足多组边际总数。",
+      "change": "Deming & Stephan 提出轮流按行、列边际缩放直到收敛。",
+      "effect": "成为调查加权（raking）的标准方法。",
+      "refs": [
+       "Deming & Stephan (1940)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "温度采样做单维重平衡",
+      "rel": "扩展",
+      "problem": "多语言/多来源单维份额失衡。",
+      "change": "p ∝ n^α 拉平分布（D.4.5）。",
+      "effect": "单维有效，多维无法同时满足。",
+      "refs": [
+       "XLM-R (Conneau 2020)"
+      ],
+      "link": "D.4.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单维加权 → 多维 IPF",
+      "rel": "改进",
+      "problem": "轨迹要同时按 repo、harness、query 类型配平，连乘会偏离。",
+      "change": "对三个维度做 IPF，目标份额 n^α。",
+      "effect": "repo 与 query 精确命中；嵌套维度暴露目标不相容。",
+      "refs": [
+       "Deming & Stephan (1940)",
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "无约束重加权 → 权重截断",
+      "rel": "改进",
+      "problem": "少数样本被放大几十倍会过拟合。",
+      "change": "单条权重 ≤ 10 倍均值。",
+      "effect": "多样性与过拟合之间的显式取舍（等价 UniMax 的 epoch 上限）。",
+      "refs": [
+       "MiniMax-M4 课程实践 (2026)"
+      ],
+      "link": "D.4.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "目标份额与 IPF 迭代",
+      "tex": "\\pi_g\\propto n_g^{\\alpha},\\qquad w_i\\leftarrow w_i\\cdot\\frac{\\pi^{(d)}_{g_d(i)}}{\\sum_{j:g_d(j)=g_d(i)}w_j\\,/\\sum_j w_j}\\quad(d=1,\\dots,D\\ \\text{轮流})",
+      "symbols": [
+       [
+        "n_g",
+        "组 g 的样本数"
+       ],
+       [
+        "α",
+        "拉平程度"
+       ],
+       [
+        "g_d(i)",
+        "样本 i 在维度 d 上的组"
+       ],
+       [
+        "π^(d)",
+        "维度 d 的目标份额"
+       ]
+      ],
+      "explain": "每次只修正一个维度，使该维度份额等于目标，再换下一维；目标相容时收敛到同时满足所有维度的权重。之后对 w 做截断（≤10 倍均值）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "目标份额 π_g ∝ n_g^α（α=1 不动、α=0 均分，本课 α=0.5）；多维同时满足用 IPF（迭代比例拟合）轮流按每个维度缩放到目标直到收敛。"
+     },
+     {
+      "tag": "坑",
+      "text": "反例：各维度独立加权再连乘，在 repo 维度偏离目标；IPF 命中 repo 与 query，harness 维度受嵌套约束达不到目标。"
+     },
+     {
+      "tag": "数字",
+      "text": "α=0 时“文档”类只有几条样本，单条权重撞上 10 倍截断，份额只能升到约 0.17；无截断则这些样本会被重复几十次。"
+     },
+     {
+      "tag": "M4",
+      "text": "原文：monitor and rebalance data composition across domains, agent harnesses, and query distributions；配比目标未公开，α=0.5 是课程假设（MID-01）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-01"
+      ],
+      "sec": "5.1",
+      "what": "§5.1：monitor and rebalance data composition across domains, agent harnesses, and query distributions。",
+      "why": "清洗后的轨迹在仓库、harness、任务类型上高度不均。",
+      "vs": "报告未公开目标份额；课程用 n^α + IPF + 截断实现。"
+     }
+    ],
+    "open": [
+     "多维目标互相嵌套时，如何设定相容的目标份额、以及重平衡对下游能力的真实影响，缺乏公开数据。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么不能各维度独立加权再连乘？",
+      "a": "维度之间相关（如某些 repo 只出现在某个 harness），连乘会让某些维度偏离目标；IPF 轮流修正才能同时满足。"
+     },
+     {
+      "q": "α=0 时小类份额为什么只能升到约 0.17？",
+      "a": "小类只有几条样本，要达到均分需要把单条权重放大几十倍，撞上 10 倍截断后就停在约 0.17。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.4.5",
+      "why": "多语言温度采样与 UniMax 是同一套数学"
+     },
+     {
+      "id": "D.7.1",
+      "why": "重平衡是五段管线的第⑤步"
+     },
+     {
+      "id": "D.3.3",
+      "why": "嵌入覆盖度可做多样性监控"
+     },
+     {
+      "id": "D.4.3",
+      "why": "配比规律给出更全局的份额目标"
+     }
+    ],
+    "m4": [
+     "MID-01"
+    ],
+    "courses": [
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "MiniMax-M4 (2026)",
+     "Deming & Stephan (1940)",
+     "XLM-R (Conneau 2020)"
+    ],
+    "oss": [],
+    "kw": [
+     "iterative proportional fitting",
+     "data rebalancing",
+     "diversity control",
+     "harness distribution",
+     "重平衡",
+     "weight clipping"
+    ],
+    "v1": [
+     "P2.4#1"
+    ],
+    "essence": "多维同时配平轨迹份额：目标 ∝ n^α，IPF 迭代，权重截断。",
+    "story": "清洗后的轨迹分布很偏：某几个仓库占一大半，某种 harness 远多于其他，bug 修复题远多于文档题。重平衡要**同时**照顾好几个维度。\n\n先定目标：每组份额 **∝ n^α**，α=1 保持原样、α=0 完全均分，课程取 0.5——和多语言温度采样是同一个公式。再用 1940 年就有的 **IPF**（迭代比例拟合）：先按 repo 把份额缩放到目标，再按 harness，再按 query，轮流来直到收敛——像调一桌菜的咸甜酸，一样一样调，反复几轮。反例是各维度独立加权再连乘，repo 维度会偏。\n\n两个经验：维度有嵌套时（某些仓库只出现在某种 harness 里），**目标可能互相矛盾**，要先检查；小类权重要**截断**（≤10 倍均值），否则几条样本会被重复几十次。",
+    "remember": [
+     "**目标 ∝ n^α**：α=1 不动、α=0 均分，课程取 0.5",
+     "**IPF 轮流配平**：连乘各维权重会让 repo 维度偏离",
+     "**维度嵌套会矛盾**：先检查多维目标是否相容",
+     "**权重截断 10 倍**：防小类样本被重复几十次"
+    ],
+    "key_formula": {
+     "tex": "\\pi_g\\propto n_g^{\\alpha}",
+     "read": "每组目标份额按样本数的 α 次方分配"
+    }
+   }
+  ]
+ }
+]

@@ -1,0 +1,304 @@
+[
+ {
+  "id": "AG.7",
+  "name": "运行可靠性与运维",
+  "en": "Runtime Reliability & Operations",
+  "summary": "无人值守 Agent 的生产运维：进程内策略门禁、进程外熔断与预算、结构化遥测、故障分类退避与评测门的五层治理，以及长任务中断后的会话恢复、交接文件和持久执行。",
+  "lineage": "Circuit breaker 模式 (Nygard 2007) → Temporal 持久执行 (2019–) → 事件日志恢复会话、交接文件接力 (DeepSeek Harness / Anthropic long-running harness 2025) → 进程内门禁 + 进程外 RPC 熔断 (Pi 2026) → 单数据库 Durable Execution (absurd 2026)",
+  "tax": [
+   "coding_agent",
+   "planning"
+  ],
+  "points": [
+   {
+    "id": "AG.7.1",
+    "name": "运维超集：策略门禁、熔断、预算与故障分类",
+    "from": [
+     "AG.4.6"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "core": "无人值守 Agent 的四大事故——越权副作用、死循环烧预算、黑盒难排障、盲目重试——要求在内核外补五层治理：进程内策略门禁、进程外熔断、结构化遥测、故障分类退避、客观评测门。",
+    "keypoints": [
+     "五层落点：Policy Gate（进程内）→ Circuit Breaker（进程外 RPC）→ Telemetry（进程外消费者）→ Recovery（外层调度）→ Eval Gate（agent_settled 之后）。",
+     "实测双平面：A 平面 ops_readonly_policy.ts 拦 edit/write 与写语义 bash；B 平面 governance_monitor 捕获拦截即 rpc.steer 强制输出只读诊断报告。",
+     "熔断借鉴 Release It! 模式：连续失败阈值熔断，429 退避，两者不可混。",
+     "熔断阈值误杀与止损的平衡缺少数据驱动的设定方法。"
+    ],
+    "timeline": [
+     {
+      "year": "2007",
+      "title": "统一重试 → 熔断 + 分类",
+      "rel": "起点",
+      "problem": "死循环与限流混为一谈。",
+      "change": "死循环与限流混为一谈 → 连续失败阈值熔断、429 退避",
+      "effect": "连续失败阈值熔断，429 单独退避。",
+      "refs": [
+       "Release It! circuit breaker pattern (Nygard 2007)"
+      ],
+      "link": "AG.3.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "事后监控 → 事前同步门禁",
+      "rel": "改进",
+      "problem": "事后监控时副作用已落盘。",
+      "change": "副作用已落盘 → 进程内拦截",
+      "effect": "进程内同步门禁，落盘前拦截。",
+      "refs": [
+       "pi-agent 08 课"
+      ],
+      "link": "AG.6.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "正则 → 沙箱",
+      "rel": "替代",
+      "problem": "正则门禁可被绕过。",
+      "change": "正则可绕过 → OS/MicroVM 隔离（AG.6.1）",
+      "effect": "OS / MicroVM 隔离兜底。",
+      "refs": [
+       "earendil-works/gondolin (2026)"
+      ],
+      "link": "AG.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "五层落点：Policy Gate 放进程内 Extension tool_call（副作用落盘前同步拦）；Circuit Breaker 在进程外 RPC 监控器（跨步统计连续失败与累计费用，steer 收口或 abort）；Telemetry 在进程外消费者（子进程崩溃 trace 仍在）；Recovery 在外层调度器（区分 Provider 抖动与策略拦截）；Eval Gate 在 agent_settled 之后。"
+     },
+     {
+      "tag": "实验",
+      "text": "实测：平面 A ops_readonly_policy.ts 巡检只读，拦截 edit/write 与带写语义 bash；平面 B governance_monitor 监听 tool_execution_end，捕获拦截即 rpc.steer 强制输出只读诊断报告。"
+     },
+     {
+      "tag": "数字",
+      "text": "致命漏洞：正则拦截 bash 永远不是安全边界，python3 -c \"open('audit.txt','w').write('hi')\" 可 100% 绕过 WRITE_RE；状态全在内存，30 分钟后 OOM 即全丢（引出 AG.7.2）。"
+     },
+     {
+      "tag": "数字",
+      "text": "成本护栏：课程单格 CELL_CAP + 全课 COURSE_CAP 硬熔断；生产按租户/任务/Agent 分级配额 + 软上限人审 + 异常告警；dsh 单格 2 元、全课 60 元上限。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "熔断阈值误杀与止损的平衡缺少数据驱动的设定方法"
+    ],
+    "quiz": [
+     {
+      "q": "为什么熔断器要放在进程外，而策略门禁放在进程内？",
+      "a": "门禁要在副作用落盘前同步拦，必须在进程内；熔断要跨步统计且在进程崩溃时仍能止损，必须在进程外。"
+     },
+     {
+      "q": "只读巡检 Agent 用正则拦了 edit/write 和写语义 bash，还有什么漏洞？",
+      "a": "可以用 python3 -c 等方式写文件绕过正则；需要 OS 沙箱兜底。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.6.1",
+      "why": "正则可绕过，最终要落到沙箱"
+     },
+     {
+      "id": "AG.3.3",
+      "why": "故障分类与分层重试"
+     },
+     {
+      "id": "AG.11.2",
+      "why": "预算熔断依赖成本账本"
+     },
+     {
+      "id": "AG.7.2",
+      "why": "内存状态会丢，需要持久执行"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/08",
+     "agent-harness/00",
+     "agent-teams/00"
+    ],
+    "papers": [],
+    "oss": [
+     "earendil-works/pi"
+    ],
+    "kw": [
+     "circuit breaker",
+     "budget cap",
+     "policy gate",
+     "agent ops governance",
+     "熔断",
+     "预算上限",
+     "运维治理"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "无人值守 Agent 的五层治理：门禁、熔断、遥测、故障分类、评测门。",
+    "story": "无人值守的 Agent 会出四类事故：**越权副作用**、死循环烧预算、黑盒难排障、盲目重试。要在内核外补**五层治理**，关键是放对位置。\n\n**策略门禁**放进程内（扩展的 tool_call 拦截），在副作用落盘前同步拦；**熔断器**放进程外的 RPC 监控器，跨步统计连续失败和累计费用，必要时 steer 收口或 abort；遥测由进程外消费者收集；故障恢复放外层调度器；评测门放在收工之后。\n\n课程实测揭示了致命漏洞：正则拦截 bash **永远不是安全边界**，一句 python3 -c 就能 100% 绕过写检测；状态全在内存，30 分钟后 OOM 即全丢——由此引出沙箱和持久执行。",
+    "remember": [
+     "**正则不是安全边界**：python3 -c 写文件可 100% 绕过 WRITE_RE",
+     "**熔断放进程外**：跨步统计失败与费用，进程崩了也能止损",
+     "**预算硬熔断**：dsh 课程单格 2 元、全课 60 元上限",
+     "**生产配额分级**：按租户/任务/Agent 配额 + 软上限人审 + 异常告警"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.7.2",
+    "name": "长任务连续性与持久执行（Durable Execution）",
+    "from": [
+     "AG.4.8"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "core": "长任务必然中断（进程被杀、重启、上下文满、隔天继续）：要么从事件日志恢复同一会话，要么新会话读交接文件；工作流层面把每步结果落盘 checkpoint，崩溃后零重算续跑，外部副作用靠幂等键防重复。",
+    "keypoints": [
+     "两条路：resume（全细节、可能继承错误）vs 交接文件（干净、依赖交接质量）。",
+     "LangGraph checkpointer 每超步一张快照，SqliteSaver 让已完成工单不重做。",
+     "Durable Execution：工作流引擎记录每步结果，确定性重放跳过已完成步骤。",
+     "开放问题：LLM 步骤非确定，重放语义与确定性工作流引擎假设冲突。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "手写续跑 → Durable Execution 引擎",
+      "rel": "工程化",
+      "problem": "步骤结果不持久，崩溃要从头再来。",
+      "change": "步骤结果不持久 → 工作流引擎记录每步结果确定性重放",
+      "effect": "工作流引擎记录每步结果，确定性重放。",
+      "refs": [
+       "Temporal (2019–)",
+       "earendil-works/absurd (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "内存循环 → 事件日志恢复",
+      "rel": "起点",
+      "problem": "进程死即全丢。",
+      "change": "进程死即全丢 → 日志即状态",
+      "effect": "日志即状态，从事件日志恢复会话。",
+      "refs": [
+       "DeepSeek Harness session-persistence (2025)"
+      ],
+      "link": "AG.4.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "长会话续命 → 交接文件接力",
+      "rel": "替代",
+      "problem": "长会话上下文腐烂。",
+      "change": "长上下文腐烂 → 新会话读进度文件",
+      "effect": "新会话读进度文件接力。",
+      "refs": [
+       "Anthropic Effective harnesses for long-running agents (2025)"
+      ],
+      "link": "AG.2.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "dsh resume_session 从持久化事件日志重建状态（保留全部细节含弯路，若已走偏会接着偏）；同一会话同一时间只能被一个运行时持有（session.lock），被杀未退干净时 resume 报“被占用”。"
+     },
+     {
+      "tag": "机制",
+      "text": "新会话+交接文件（PROGRESS.md）：收工写进度/决策/下一步、开工先读，上下文清零防腐烂，依赖交接质量；对照 Anthropic《Effective harnesses for long-running agents》的 initializer agent + progress file。"
+     },
+     {
+      "tag": "机制",
+      "text": "LangGraph checkpointer：每超步一张快照，SqliteSaver 让已完成工单不重做；生产 PostgresSaver + SELECT FOR UPDATE SKIP LOCKED 防重复领取。"
+     },
+     {
+      "tag": "数字",
+      "text": "absurd（2.6k★）/packages/durable：只用一个数据库实现 Durable Execution；实验 job-42 在 Step 2 前抛 OOMKilled，重启后 Step 1 零费用 CACHE_HIT 只补跑 Step 2。"
+     },
+     {
+      "tag": "坑",
+      "text": "坑：幂等性必须由步骤自己保证——git push 或扣款后、写 checkpoint 前崩溃，重跑会重复提交/扣款，需幂等键或先查远端状态。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "LLM 步骤非确定，重放语义与确定性工作流引擎假设冲突"
+    ],
+    "quiz": [
+     {
+      "q": "Agent 在 git push 成功后、写 checkpoint 前崩溃，重启会怎样？怎么防？",
+      "a": "会重复 push；给副作用步骤加幂等键，或重跑前先查远端状态。"
+     },
+     {
+      "q": "一个跑偏了 20 步的会话，该 resume 还是开新会话读交接文件？",
+      "a": "开新会话：resume 会带着错误上下文继续偏；交接文件只保留结论与下一步。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.2.2",
+      "why": "Ralph 循环也是每轮新上下文 + 文件接力"
+     },
+     {
+      "id": "AG.4.5",
+      "why": "会话日志即状态"
+     },
+     {
+      "id": "AG.10.5",
+      "why": "工单看板的续办依赖 checkpoint"
+     },
+     {
+      "id": "SYS.7.1",
+      "why": "训练侧的 checkpoint 与故障恢复是同类问题"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/10",
+     "pi-agent/09",
+     "agent-teams/05"
+    ],
+    "papers": [],
+    "oss": [
+     "temporalio/temporal",
+     "earendil-works/absurd",
+     "langchain-ai/langgraph"
+    ],
+    "kw": [
+     "durable execution",
+     "checkpoint resume",
+     "idempotency key",
+     "handoff file",
+     "长任务续跑",
+     "持久执行"
+    ],
+    "v1": [
+     "P7.3#1",
+     "P7.3#2"
+    ],
+    "essence": "长任务必然中断：从事件日志恢复，或新会话读交接文件；每步落盘、幂等防重。",
+    "story": "长任务**一定会中断**：进程被杀、机器重启、上下文满了、隔天再继续。有两种续法。**恢复同一会话**：dsh 的 resume_session 从事件日志重建状态，细节全在，但如果之前已走偏会接着偏。**新会话读交接文件**：收工时写 PROGRESS.md（进度、决策、下一步），开工先读，上下文清零防腐烂，代价是依赖交接质量（Anthropic 2025 年长任务 harness 同一思路）。\n\n工作流层面用**持久执行**：每步结果落盘 checkpoint，崩溃后已完成的步骤零重算。absurd 只用一个数据库实现：第 2 步前被 OOMKilled，重启后只补跑第 2 步。\n\n最大的坑是**幂等**：git push 或扣款之后、写 checkpoint 之前崩溃，重跑就会重复提交。",
+    "remember": [
+     "**幂等靠步骤自己**：副作用后、checkpoint 前崩溃会重复执行，需幂等键或先查远端",
+     "**一会话一运行时**：session.lock 未释放时 resume 报“被占用”",
+     "**防重复领取**：生产用 PostgresSaver + SELECT FOR UPDATE SKIP LOCKED",
+     "**resume 会继承走偏**：已走偏的会话恢复后接着偏，不如交接文件重开"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

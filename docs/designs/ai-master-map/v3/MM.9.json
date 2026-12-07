@@ -1,0 +1,1061 @@
+[
+ {
+  "id": "MM.9",
+  "name": "语音与音频",
+  "en": "Speech & Audio",
+  "summary": "声音进出模型：ASR、离散音频 codec、TTS、音频编码器接 LLM、端到端语音对话、全双工实时交互与音乐/音效生成。",
+  "lineage": "CTC/RNN-T (2006/2012) → wav2vec 2.0 自监督 (2020) → SoundStream/EnCodec codec (2021–2022) → Whisper 弱监督 68 万小时 (2022) → VALL-E codec LM TTS / MusicGen (2023) → CosyVoice LLM+流匹配 (2024) → Moshi 全双工 (2024) → Qwen2.5-Omni Thinker-Talker (2025)",
+  "tax": [
+   "speech"
+  ],
+  "points": [
+   {
+    "id": "MM.9.1",
+    "name": "ASR：CTC、RNN-T 与 Whisper",
+    "from": [
+     "MM.7.1"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "语音识别从 CTC/RNN-T 走到大规模弱监督编解码模型。",
+    "story": "语音转文字的难点是**对齐**：一秒音频几十帧，对应的字只有几个，事先不知道哪帧对哪个字。CTC（2006）引入“空白”符号，对所有可能对齐求和，但假设帧独立，常要外接语言模型；RNN-T（2012）加入预测网络建模输出依赖，天然适合**流式**。\n\n2020 年后，wav2vec 2.0、HuBERT 先在无标注语音上自监督，Conformer 把卷积和注意力结合做编码器。**Whisper（2022）**走弱监督规模化：68 万小时多语数据、80 维 log-Mel、30 秒窗口，用任务 token 指定语言、翻译、时间戳，鲁棒性大增，但长音频**易幻觉重复**。\n\n最新趋势是**音频编码器直接接 LLM 解码**，评测仍看 WER/CER。",
+    "remember": [
+     "**CTC 假设帧独立**：需外部语言模型；RNN-T 适合流式",
+     "**Whisper**：68 万小时弱监督，80 维 log-Mel，30 秒窗口",
+     "**Whisper 的坑**：长音频易幻觉、重复",
+     "**指标**：WER / CER；趋势是编码器接 LLM 解码"
+    ],
+    "key_formula": {
+     "tex": "P(y|x)=\\sum_{\\pi\\in\\mathcal{B}^{-1}(y)}\\prod_{t}P(\\pi_t|x)",
+     "read": "把所有能折叠成这句话的对齐路径概率加起来"
+    },
+    "core": "自动语音识别从 CTC（帧独立、对齐求和）与 RNN-T（预测网络、流式）发展到 Conformer 编码器、wav2vec 2.0/HuBERT 自监督表征，再到 Whisper 这类大规模弱监督 encoder-decoder；当前趋势是音频编码器接 LLM 解码。评测指标为 WER/CER。",
+    "keypoints": [
+     "Whisper：68 万小时弱监督多语数据，log-Mel 80 维、30 秒窗口，encoder-decoder，多任务 token 指定语言/翻译/时间戳。",
+     "CTC 假设帧独立，需外部语言模型；RNN-T 适合流式。",
+     "评测指标 WER/CER；Whisper 长音频易幻觉重复。",
+     "自监督语音表征 wav2vec 2.0 / HuBERT；Conformer 卷积+注意力编码器。"
+    ],
+    "timeline": [
+     {
+      "year": "2006",
+      "title": "CTC",
+      "rel": "起点",
+      "problem": "语音帧与文字不等长、对齐未知。",
+      "change": "引入 blank，对所有对齐路径求和。",
+      "effect": "端到端 ASR 可训练；帧独立假设需外接 LM。",
+      "refs": [
+       "CTC (Graves 2006)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2012",
+      "title": "RNN-T",
+      "rel": "改进",
+      "problem": "CTC 无法建模输出间依赖。",
+      "change": "加预测网络与联合网络。",
+      "effect": "适合流式识别，成为端侧主流。",
+      "refs": [
+       "RNN-T (Graves 2012)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "wav2vec 2.0 / Conformer",
+      "rel": "改进",
+      "problem": "标注语音稀缺；纯注意力编码器局部建模弱。",
+      "change": "自监督对比预训练；卷积+注意力编码器。",
+      "effect": "低资源 ASR 大幅提升。",
+      "refs": [
+       "wav2vec 2.0 (Baevski 2020)",
+       "Conformer (Gulati 2020)",
+       "HuBERT (Hsu 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Whisper",
+      "rel": "替代",
+      "problem": "监督数据少、域外鲁棒性差。",
+      "change": "68 万小时弱监督多语多任务 encoder-decoder。",
+      "effect": "零样本鲁棒性显著提升，成为事实标准。",
+      "refs": [
+       "Whisper (Radford 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "LLM 解码 ASR",
+      "rel": "扩展",
+      "problem": "需要更强语言建模与上下文能力。",
+      "change": "音频编码器接 LLM 解码。",
+      "effect": "复杂场景识别更准，可结合上下文。",
+      "refs": [
+       "Qwen2-Audio (2024)",
+       "FireRedASR (2025)"
+      ],
+      "link": "MM.9.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Whisper：68 万小时弱监督多语数据，log-Mel 80 维、30 秒窗口，encoder-decoder，多任务 token 指定语言/翻译/时间戳。"
+     },
+     {
+      "tag": "机制",
+      "text": "CTC 假设帧独立，需外部语言模型；RNN-T 适合流式。"
+     },
+     {
+      "tag": "坑",
+      "text": "评测指标 WER/CER；Whisper 长音频易幻觉重复。"
+     },
+     {
+      "tag": "对照",
+      "text": "自监督语音表征 wav2vec 2.0 / HuBERT；大规模弱监督 Whisper；Conformer 编码器；LLM 解码 ASR（Qwen2-Audio、FireRedASR）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么流式识别多用 RNN-T 而不是 Whisper？",
+      "a": "Whisper 按 30 秒窗口整段编码、自回归解码，不天然流式；RNN-T 逐帧输出。"
+     },
+     {
+      "q": "Whisper 在长静音段输出重复文字，原因是什么？",
+      "a": "解码器在缺乏声学证据时依赖语言先验，自回归陷入重复（幻觉）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.9.4",
+      "why": "音频编码器接 LLM 做理解"
+     },
+     {
+      "id": "MM.5.3",
+      "why": "长视频流水线依赖 ASR 字幕"
+     },
+     {
+      "id": "MM.9.5",
+      "why": "级联语音对话中的 ASR 环节"
+     },
+     {
+      "id": "ML.2.2",
+      "why": "编码器预训练的经典 NLP 对照"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Whisper (Radford 2022)",
+     "Conformer (Gulati 2020)",
+     "CTC (Graves 2006)",
+     "RNN-T (Graves 2012)",
+     "wav2vec 2.0 (Baevski 2020)",
+     "HuBERT (Hsu 2021)"
+    ],
+    "oss": [
+     "openai/whisper",
+     "k2-fsa/sherpa-onnx"
+    ],
+    "kw": [
+     "ASR",
+     "Whisper",
+     "CTC",
+     "RNN-T",
+     "语音识别",
+     "WER"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.9.2",
+    "name": "语音 codec 与离散音频 token",
+    "from": [
+     "MM.7.2"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "essence": "神经 codec 把波形压成多层 RVQ token，分语义与声学两类。",
+    "story": "要让语言模型“说话”，声音也得变成离散 token。神经 codec 把波形压成低帧率向量，再用**残差向量量化（RVQ）**逐层量化：第一层抓轮廓，后面每层补上一层的误差，像先画素描再层层上色。EnCodec（2022）是 24kHz、**75Hz 帧率**、最多 32 层码本。\n\ntoken 分两类：**语义 token** 利于内容建模，**声学 token** 利于音色重建。SpeechTokenizer 和 Mimi（Moshi，2024）把语义蒸馏进第一层，Mimi 只有 12.5Hz、8 个码本；WavTokenizer、CosyVoice 2 则走**单码本低帧率**，LLM 一步只预测一个 token。\n\n帧率和码本数直接决定语音 LLM 的序列长度与生成难度。",
+    "remember": [
+     "**RVQ**：逐层量化残差，层数越多保真越高",
+     "**EnCodec**：24kHz、75Hz、最多 32 层×1024，1.5–24kbps",
+     "**Mimi**：12.5Hz、8 码本，第一层蒸馏语义",
+     "**语义 vs 声学 token**：前者管内容，后者管音色"
+    ],
+    "key_formula": {
+     "tex": "r_0=z,\\quad q_k=Q_k(r_{k-1}),\\quad r_k=r_{k-1}-q_k,\\quad \\hat z=\\sum_{k=1}^{K}q_k",
+     "read": "每层量化上一层剩下的误差，最后求和"
+    },
+    "core": "神经音频 codec 将波形编码为低帧率连续表示并以残差向量量化（RVQ）得到多层离散 token，解码器可重建波形；语义 token（自监督特征聚类）利于内容建模，声学 token 利于音色重建，新一代 codec 把语义蒸馏进第一层或采用单码本低帧率设计。",
+    "keypoints": [
+     "EnCodec 24kHz、75Hz 帧率、最多 32 层 RVQ 码本（每层 1024），码率 1.5–24kbps。",
+     "SoundStream 首提 RVQ 神经 codec；Mimi（Moshi）12.5Hz、8 码本并蒸馏语义信息到第一层。",
+     "语义 token（HuBERT k-means）利于内容建模，声学 token 利于音色重建。",
+     "单码本低帧率：WavTokenizer / CosyVoice 2 单层 FSQ。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "SoundStream：RVQ codec",
+      "rel": "起点",
+      "problem": "传统 codec 低码率音质差，且不可学习。",
+      "change": "端到端神经编解码 + 残差向量量化 + 对抗损失。",
+      "effect": "低码率高音质，奠定离散音频 token。",
+      "refs": [
+       "SoundStream (Zeghidour 2021)"
+      ],
+      "link": "MM.1.5",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "EnCodec",
+      "rel": "工程化",
+      "problem": "需要开源、多码率的通用 codec。",
+      "change": "24kHz、75Hz、最多 32 层 RVQ。",
+      "effect": "成为 VALL-E、MusicGen 等的 tokenizer。",
+      "refs": [
+       "EnCodec (Défossez 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "语义-声学融合",
+      "rel": "改进",
+      "problem": "声学 token 语义弱、LM 难建模内容。",
+      "change": "SpeechTokenizer / Mimi 把语义蒸馏进第一层码本。",
+      "effect": "第一层管内容、其余层管音色，Mimi 12.5Hz。",
+      "refs": [
+       "SpeechTokenizer (Zhang 2023)",
+       "Moshi (Kyutai 2024)"
+      ],
+      "link": "MM.9.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "单码本低帧率",
+      "rel": "替代",
+      "problem": "多码本让 LM 每步要预测多个 token，结构复杂。",
+      "change": "单层码本（WavTokenizer）或单层 FSQ（CosyVoice 2）。",
+      "effect": "语音 LM 结构与文本 LM 一致。",
+      "refs": [
+       "WavTokenizer (2024)",
+       "CosyVoice 2 (2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "EnCodec 24kHz、75Hz 帧率、最多 32 层 RVQ 码本（每层 1024），码率 1.5–24kbps。"
+     },
+     {
+      "tag": "数字",
+      "text": "SoundStream 首提 RVQ 神经 codec；Mimi（Moshi）12.5Hz、8 码本并蒸馏语义信息到第一层。"
+     },
+     {
+      "tag": "机制",
+      "text": "语义 token（HuBERT k-means）利于内容建模，声学 token 利于音色重建。"
+     },
+     {
+      "tag": "对照",
+      "text": "RVQ codec SoundStream / EnCodec；语义-声学融合 SpeechTokenizer / Mimi；单码本低帧率 WavTokenizer / 单层 FSQ（CosyVoice 2）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "EnCodec 每层 1024 码字（10 bit），75Hz，8 层，码率多少？",
+      "a": "75×8×10=6000 bit/s=6kbps。"
+     },
+     {
+      "q": "为什么语音 LLM 偏好低帧率 codec？",
+      "a": "帧率决定序列长度：12.5Hz 比 75Hz 短 6 倍，生成更快、长对话更容易装进上下文。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.5",
+      "why": "视觉侧的 VQ/RQ 量化同源"
+     },
+     {
+      "id": "MM.9.3",
+      "why": "codec token 是 VALL-E 等 TTS 的建模对象"
+     },
+     {
+      "id": "MM.9.5",
+      "why": "端到端语音对话直接生成语音 token"
+     },
+     {
+      "id": "MM.9.7",
+      "why": "MusicGen 在 codec token 上做生成"
+     },
+     {
+      "id": "F.1.3",
+      "why": "词表大小与压缩率的权衡在音频侧同样存在"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "SoundStream (Zeghidour 2021)",
+     "EnCodec (Défossez 2022)",
+     "SpeechTokenizer (Zhang 2023)",
+     "Moshi (Kyutai 2024)",
+     "WavTokenizer (2024)",
+     "CosyVoice 2 (2024)"
+    ],
+    "oss": [
+     "facebookresearch/encodec",
+     "kyutai-labs/moshi"
+    ],
+    "kw": [
+     "neural audio codec",
+     "RVQ",
+     "speech tokenizer",
+     "semantic token acoustic token",
+     "语音 token"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.9.3",
+    "name": "TTS 语音合成",
+    "from": [
+     "MM.7.3"
+    ],
+    "dims": [
+     "算法",
+     "产品"
+    ],
+    "essence": "从两段式声学模型+声码器，到 codec 语言模型零样本克隆，再到流匹配。",
+    "story": "文字转语音经历了三代。**两段式**：Tacotron2（2018）把文字变成梅尔频谱，再用 WaveNet 或 HiFi-GAN 声码器出波形；VITS（2021）把两段合成一个模型。\n\n**codec 语言模型**：VALL-E（2023）把 TTS 当语言建模，**3 秒提示**即可零样本克隆音色，AR 生成第一层码本、NAR 生成其余 7 层，像先定旋律再配和声。\n\n**LLM + 流匹配**是当前主流：CosyVoice、Seed-TTS（2024）用 LLM 生成语义 token，再用 flow matching 生成梅尔；F5-TTS 纯流匹配非自回归，速度快。选择上，**AR 擅长韵律与克隆，NAR 擅长速度与稳定**。",
+    "remember": [
+     "**两段式**：声学模型出梅尔，声码器（HiFi-GAN）出波形",
+     "**VALL-E**：3 秒提示零样本克隆，AR 第 1 层 + NAR 其余 7 层",
+     "**主流**：LLM 生成语义 token + flow matching 生成梅尔",
+     "**AR 管韵律克隆，NAR 管速度稳定**"
+    ],
+    "key_formula": null,
+    "core": "TTS 从“声学模型 + 声码器”两段式（Tacotron2 + WaveNet/HiFi-GAN）与端到端 VITS，发展到以 codec token 为目标的语言模型零样本克隆（VALL-E），再到 LLM 生成语义 token + 流匹配生成声学特征（CosyVoice、Seed-TTS）以及纯流匹配非自回归（F5-TTS）。",
+    "keypoints": [
+     "Tacotron2 + WaveNet/HiFi-GAN 两段式；VITS 端到端 VAE+flow+对抗。",
+     "VALL-E：3 秒提示零样本克隆，AR 生成第一层码本 + NAR 生成其余 7 层。",
+     "CosyVoice：LLM 生成语义 token + flow matching 生成 mel；F5-TTS 纯流匹配非自回归。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "Tacotron2 + 声码器",
+      "rel": "起点",
+      "problem": "拼接/参数式 TTS 不自然。",
+      "change": "seq2seq 生成梅尔 + WaveNet 声码器。",
+      "effect": "接近真人自然度；两段式、推理慢。",
+      "refs": [
+       "Tacotron 2 (Shen 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "VITS 端到端",
+      "rel": "改进",
+      "problem": "两段式误差累积。",
+      "change": "VAE + normalizing flow + 对抗训练单模型。",
+      "effect": "端到端高质量合成。",
+      "refs": [
+       "VITS (Kim 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "VALL-E：codec LM",
+      "rel": "替代",
+      "problem": "多说话人克隆需要大量目标说话人数据。",
+      "change": "在 EnCodec token 上做语言建模，3 秒提示零样本克隆。",
+      "effect": "零样本克隆可用；AR 有漏字/重复风险。",
+      "refs": [
+       "VALL-E (Wang 2023)"
+      ],
+      "link": "MM.9.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LLM + 流匹配",
+      "rel": "改进",
+      "problem": "纯 codec LM 稳定性与音质受限。",
+      "change": "LLM 生成语义 token，flow matching 生成 mel。",
+      "effect": "自然度与稳定性兼顾，工业主流。",
+      "refs": [
+       "CosyVoice (Du 2024)",
+       "Seed-TTS (2024)"
+      ],
+      "link": "MM.8.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "纯 NAR 流匹配",
+      "rel": "替代",
+      "problem": "自回归推理慢。",
+      "change": "F5-TTS / E2-TTS 文本直接经流匹配生成梅尔。",
+      "effect": "速度快、结构简单。",
+      "refs": [
+       "F5-TTS (Chen 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "Tacotron2 + WaveNet/HiFi-GAN 两段式；VITS 端到端 VAE+flow+对抗。"
+     },
+     {
+      "tag": "数字",
+      "text": "VALL-E：3 秒提示零样本克隆，AR 生成第一层码本 + NAR 生成其余 7 层。"
+     },
+     {
+      "tag": "机制",
+      "text": "CosyVoice：LLM 生成语义 token + flow matching 生成 mel；F5-TTS 纯流匹配非自回归。"
+     },
+     {
+      "tag": "对照",
+      "text": "端到端 VITS；codec LM 零样本 VALL-E；LLM+流匹配 CosyVoice / Seed-TTS；纯 NAR 流匹配 F5-TTS / E2-TTS。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "VALL-E 为什么第一层用 AR、其余层用 NAR？",
+      "a": "第一层承载内容与韵律，需要顺序依赖；后续层是残差细节，可在第一层条件下并行生成，节省时间。"
+     },
+     {
+      "q": "要做 3 秒克隆且低延迟流式，选哪类架构？",
+      "a": "LLM 语义 token + 流式 flow matching（CosyVoice 类），兼顾克隆能力与首包延迟。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.9.2",
+      "why": "codec token 是 TTS 的建模对象"
+     },
+     {
+      "id": "MM.8.5",
+      "why": "流匹配生成声学特征"
+     },
+     {
+      "id": "MM.9.5",
+      "why": "端到端对话中的语音生成部分"
+     },
+     {
+      "id": "SAF.5.4",
+      "why": "语音克隆带来的音频水印与溯源需求"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Tacotron 2 (Shen 2018)",
+     "VALL-E (Wang 2023)",
+     "CosyVoice (Du 2024)",
+     "VITS (Kim 2021)",
+     "Seed-TTS (2024)",
+     "F5-TTS (Chen 2024)"
+    ],
+    "oss": [
+     "FunAudioLLM/CosyVoice",
+     "SWivid/F5-TTS"
+    ],
+    "kw": [
+     "text-to-speech",
+     "zero-shot voice cloning",
+     "VALL-E",
+     "CosyVoice",
+     "语音合成",
+     "HiFi-GAN vocoder"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.9.4",
+    "name": "语音-LLM 理解：音频编码器接 LLM",
+    "from": [
+     "MM.7.4"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "essence": "音频编码器 + 适配器 + LLM，统一做识别、问答与情感理解。",
+    "story": "和 VLM 的套路一样：**音频编码器 + 适配器 + LLM**。编码器多用 Whisper 的 encoder，它已经在 68 万小时语音上学会了“听”；适配器把音频特征投影成 LLM 能读的 token，LLM 负责理解和回答。\n\n**Qwen-Audio（2023）**用 Whisper-large-v2 编码器接 Qwen LLM，用多任务标签在 **30 多种任务**上预训练，统一做识别、翻译、音频问答、情感与声音事件识别；**SALMONN（2023）**用**双编码器**（Whisper 管语音，BEATs 管一般声音）加窗口级 Q-Former 接入，像同时请了速记员和音效师。Qwen2-Audio（2024）进一步支持语音直接对话。\n\n局限：这类模型**只听不说**，输出仍是文字；要直接用语音回复，就进入端到端语音对话。",
+    "remember": [
+     "**套路**：音频编码器 + 适配器 + LLM，同 VLM",
+     "**Qwen-Audio**：Whisper-large-v2 编码器，30+ 任务多任务预训练",
+     "**SALMONN**：Whisper + BEATs 双编码器，窗口级 Q-Former",
+     "**只听不说**：输出文字，语音回复需端到端模型"
+    ],
+    "key_formula": null,
+    "core": "语音-LLM 理解模型用 Whisper 等预训练音频编码器提取特征，经适配器（投影或 Q-Former）接入 LLM，以多任务训练统一 ASR、语音翻译、音频问答、情感与声音事件理解；输出为文本。",
+    "keypoints": [
+     "Qwen-Audio 用 Whisper-large-v2 编码器 + Qwen LLM，30+ 任务多任务预训练。",
+     "SALMONN 双编码器（Whisper + BEATs）+ Q-Former 窗口级接入。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "SALMONN 双编码器",
+      "rel": "起点",
+      "problem": "单一语音编码器听不懂音乐与环境声。",
+      "change": "Whisper + BEATs 双编码器，窗口级 Q-Former 接 LLM。",
+      "effect": "语音、音频事件、音乐统一理解。",
+      "refs": [
+       "SALMONN (Tang 2023)"
+      ],
+      "link": "MM.3.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Qwen-Audio",
+      "rel": "改进",
+      "problem": "多任务标签格式不一，联合训练互相干扰。",
+      "change": "Whisper-large-v2 编码器 + 分层多任务标签，30+ 任务预训练。",
+      "effect": "通用音频理解强。",
+      "refs": [
+       "Qwen-Audio (Chu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Qwen2-Audio",
+      "rel": "扩展",
+      "problem": "需要直接语音交互。",
+      "change": "支持语音聊天与音频分析两种模式。",
+      "effect": "语音输入、文本输出的对话。",
+      "refs": [
+       "Qwen2-Audio (2024)"
+      ],
+      "link": "MM.9.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Qwen-Audio 用 Whisper-large-v2 编码器 + Qwen LLM，30+ 任务多任务预训练。"
+     },
+     {
+      "tag": "机制",
+      "text": "SALMONN 双编码器（Whisper + BEATs）+ Q-Former 窗口级接入。"
+     },
+     {
+      "tag": "对照",
+      "text": "SALMONN 双编码器语音+音频事件（Tang 2023）；Qwen-Audio 系多任务标签（Chu 2023、Qwen2-Audio 2024）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "SALMONN 为什么要加 BEATs 编码器？",
+      "a": "Whisper 针对语音训练，对音乐、环境声表征弱；BEATs 是通用音频表征模型。"
+     },
+     {
+      "q": "语音-LLM 理解模型和端到端语音对话模型的根本区别？",
+      "a": "前者输出文本，需外接 TTS；后者直接生成语音 token。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.9.1",
+      "why": "复用 Whisper 编码器"
+     },
+     {
+      "id": "MM.3.3",
+      "why": "与 VLM 相同的编码器+投影+LLM 范式"
+     },
+     {
+      "id": "MM.3.2",
+      "why": "SALMONN 用 Q-Former 接入"
+     },
+     {
+      "id": "MM.9.5",
+      "why": "进一步输出语音即端到端对话"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Qwen-Audio (Chu 2023)",
+     "SALMONN (Tang 2023)",
+     "Qwen2-Audio (2024)"
+    ],
+    "oss": [
+     "QwenLM/Qwen2-Audio"
+    ],
+    "kw": [
+     "audio LLM",
+     "speech language model",
+     "audio question answering",
+     "语音理解大模型"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.9.5",
+    "name": "端到端语音对话",
+    "from": [
+     "MM.7.5"
+    ],
+    "dims": [
+     "架构",
+     "产品"
+    ],
+    "essence": "跳过 ASR→LLM→TTS 级联，直接听说语音，降延迟保语气。",
+    "story": "传统语音助手是**级联**：ASR 转文字 → LLM 想回答 → TTS 读出来。每段都要等，**合计常超过 1 秒**，而且转成文字时语气情绪全丢了，像隔着翻译打电话。\n\n端到端模型直接听语音、出语音 token。SpeechGPT（2023）最早让 LLM 建模语音 token；GLM-4-Voice（2024）用 12.5Hz 单码本 token，文本与语音**交错输出**；Mini-Omni、LLaMA-Omni 用并行文本头和语音头边想边说；**Qwen2.5-Omni（2025）的 Thinker-Talker**：Thinker 出文本和隐状态，Talker 流式生成语音。\n\n代价是端到端模型的**推理与知识常弱于同底座文本模型**，所以多数系统先“想”出文本再“说”。",
+    "remember": [
+     "**级联延迟累加**：ASR + LLM 首字 + TTS 首包常超 1 秒，且丢语气",
+     "**Thinker-Talker**：Thinker 出文本与隐状态，Talker 流式出语音",
+     "**GLM-4-Voice**：12.5Hz 单码本，文本-语音交错输出",
+     "**短板**：推理/知识常弱于同底座文本模型"
+    ],
+    "key_formula": null,
+    "core": "端到端语音对话模型直接以语音为输入、语音 token 为输出，避免 ASR→LLM→TTS 级联的延迟累加与副语言信息丢失；代表设计有语音 token 直接建模、文本-语音交错、并行文本/语音头与 Thinker-Talker 双模块。",
+    "keypoints": [
+     "级联延迟累加（ASR+LLM 首字+TTS 首包常 >1s），且丢失语气情绪。",
+     "Qwen2.5-Omni Thinker-Talker：Thinker 产文本与隐状态，Talker 流式生成语音 token；TMRoPE 对齐音视频时间。",
+     "GLM-4-Voice 12.5Hz 单码本语音 token，文本-语音交错输出。",
+     "并行文本-语音头：Mini-Omni / LLaMA-Omni。"
+    ],
+    "timeline": [
+     {
+      "year": "—",
+      "title": "级联流水线",
+      "rel": "起点",
+      "problem": "需要语音交互。",
+      "change": "ASR + LLM + TTS。",
+      "effect": "模块成熟；延迟累加、丢副语言信息。",
+      "refs": [],
+      "link": "MM.9.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "SpeechGPT",
+      "rel": "替代",
+      "problem": "级联丢信息。",
+      "change": "LLM 直接建模离散语音 token。",
+      "effect": "首个端到端语音对话 LLM 尝试。",
+      "refs": [
+       "SpeechGPT (Zhang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "GLM-4-Voice / Mini-Omni / LLaMA-Omni",
+      "rel": "改进",
+      "problem": "直接生成语音 token 时语言能力下降。",
+      "change": "文本-语音交错输出（GLM-4-Voice 12.5Hz 单码本）；并行文本头与语音头。",
+      "effect": "边想边说，延迟降低。",
+      "refs": [
+       "GLM-4-Voice (2024)",
+       "Mini-Omni (2024)",
+       "LLaMA-Omni (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Qwen2.5-Omni Thinker-Talker",
+      "rel": "改进",
+      "problem": "全模态输入与流式语音输出需要解耦。",
+      "change": "Thinker 产文本与隐状态，Talker 流式生成语音 token；TMRoPE 对齐音视频。",
+      "effect": "全模态实时交互。",
+      "refs": [
+       "Qwen2.5-Omni (2025)"
+      ],
+      "link": "MM.9.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "级联延迟累加（ASR+LLM 首字+TTS 首包常 >1s），且丢失语气情绪。"
+     },
+     {
+      "tag": "机制",
+      "text": "Qwen2.5-Omni Thinker-Talker：Thinker 产文本与隐状态，Talker 流式生成语音 token；TMRoPE 对齐音视频时间。"
+     },
+     {
+      "tag": "数字",
+      "text": "GLM-4-Voice 12.5Hz 单码本语音 token，文本-语音交错输出。"
+     },
+     {
+      "tag": "对照",
+      "text": "级联流水线 ASR+LLM+TTS；语音 token 直接建模 SpeechGPT / GLM-4-Voice；Thinker-Talker 全模态 Qwen2.5-Omni；并行文本-语音头 Mini-Omni / LLaMA-Omni。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "端到端模型推理/知识能力常弱于同底座文本模型。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么很多端到端模型仍让文本先于语音生成？",
+      "a": "文本 token 承载推理与知识，先生成文本能复用 LLM 能力，语音再以文本为条件生成，弥补纯语音建模的能力下降。"
+     },
+     {
+      "q": "级联方案丢掉的“副语言信息”指什么？",
+      "a": "语气、情绪、语速、停顿、笑声等不在文字转写里的信息。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.9.2",
+      "why": "生成的语音 token 来自 codec"
+     },
+     {
+      "id": "MM.9.6",
+      "why": "进一步实现边听边说的全双工"
+     },
+     {
+      "id": "MM.9.4",
+      "why": "只听不说的语音理解模型"
+     },
+     {
+      "id": "MM.9.3",
+      "why": "TTS 是级联方案的最后一环"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Qwen2.5-Omni (2025)",
+     "GLM-4-Voice (2024)",
+     "SpeechGPT (Zhang 2023)",
+     "Mini-Omni (2024)",
+     "LLaMA-Omni (2024)"
+    ],
+    "oss": [
+     "QwenLM/Qwen2.5-Omni",
+     "THUDM/GLM-4-Voice"
+    ],
+    "kw": [
+     "end-to-end spoken dialogue",
+     "speech-to-speech",
+     "Thinker-Talker",
+     "omni model",
+     "端到端语音对话"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.9.6",
+    "name": "全双工与实时交互",
+    "from": [
+     "MM.7.6"
+    ],
+    "dims": [
+     "架构",
+     "工程",
+     "产品"
+    ],
+    "essence": "模型同时听和说，能处理插话、打断与附和，不依赖显式轮次切换。",
+    "story": "人打电话时**边听边说**：对方插话就停，听到“嗯嗯”就继续。传统半双工系统靠 VAD 判断轮到谁说，一停顿就抢话，被打断却停不下来。\n\n**Moshi（2024）**是第一个可用的全双工模型：用户语音流与模型语音流**并行建模**，另生成“内心独白”文本辅助思考，理论延迟 160ms、**实测约 200ms**，接近真人节奏。另一条路是时分复用：Freeze-Omni、MinMo 在 LLM 内用状态 token 控制何时听、何时说，改造成本更低。\n\nFull-Duplex-Bench 专测打断、停顿和附和。经验是：全双工的难点不在识别准确，而在**何时开口、何时闭嘴**。",
+    "remember": [
+     "**半双工靠 VAD 判轮次**：误切、打断处理差",
+     "**Moshi**：双流并行 + 内心独白，理论 160ms、实测约 200ms",
+     "**时分复用**：用状态 token 控制听/说，改造成本低",
+     "**难点在时机**：何时开口、何时闭嘴"
+    ],
+    "key_formula": null,
+    "core": "全双工语音交互让模型同时接收与生成语音，自然处理插话、打断与附和；实现方式有双流并行建模（Moshi）与 LLM 内状态 token 时分复用（Freeze-Omni、MinMo），以 Full-Duplex-Bench 等基准评测打断与停顿处理。",
+    "keypoints": [
+     "Moshi：用户流与模型流并行建模（多流 RQ-Transformer），内心独白文本 token，理论延迟 160ms、实测约 200ms。",
+     "半双工系统依赖 VAD 判断轮次，误切与打断处理差。",
+     "评测：Full-Duplex-Bench 测打断、停顿处理、附和。"
+    ],
+    "timeline": [
+     {
+      "year": "—",
+      "title": "VAD 轮次管理",
+      "rel": "起点",
+      "problem": "语音对话需要判断轮次。",
+      "change": "VAD 检测静音即切换。",
+      "effect": "实现简单；误切与打断处理差。",
+      "refs": [],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Moshi：双流并行",
+      "rel": "替代",
+      "problem": "半双工无法自然打断与附和。",
+      "change": "用户/模型两路语音流并行建模 + 内心独白文本。",
+      "effect": "首个实用全双工模型，约 200ms 延迟。",
+      "refs": [
+       "Moshi (Défossez 2024)"
+      ],
+      "link": "MM.9.2",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "时分复用全双工",
+      "rel": "改进",
+      "problem": "双流架构需从头训练。",
+      "change": "在 LLM 内以状态 token 控制听/说切换。",
+      "effect": "基于现有 LLM 低成本实现全双工。",
+      "refs": [
+       "Freeze-Omni (2024)",
+       "MinMo (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Full-Duplex-Bench",
+      "rel": "工程化",
+      "problem": "缺少全双工行为评测。",
+      "change": "测打断、停顿处理、附和。",
+      "effect": "全双工能力可量化比较。",
+      "refs": [
+       "Full-Duplex-Bench (2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Moshi：用户流与模型流并行建模（多流 RQ-Transformer），内心独白文本 token，理论延迟 160ms、实测约 200ms。"
+     },
+     {
+      "tag": "坑",
+      "text": "半双工系统依赖 VAD 判断轮次，误切与打断处理差。"
+     },
+     {
+      "tag": "对照",
+      "text": "评测：Full-Duplex-Bench 测打断、停顿处理、附和。"
+     },
+     {
+      "tag": "对照",
+      "text": "VAD 轮次管理（级联系统）；双流并行建模 Moshi；时分复用全双工：LLM 内状态 token 控制听/说（Freeze-Omni 2024、MinMo 2025）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "backchannel 是什么？为什么半双工系统处理不好？",
+      "a": "听者发出的“嗯”“对”等附和；VAD 会把它当成用户开始说话而打断模型。"
+     },
+     {
+      "q": "Moshi 的“内心独白”有什么作用？",
+      "a": "在语音流之外生成对齐的文本 token，借文本推理能力提升回复质量。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.9.5",
+      "why": "端到端语音对话是全双工的前提"
+     },
+     {
+      "id": "MM.9.2",
+      "why": "Moshi 使用 Mimi codec"
+     },
+     {
+      "id": "INF.4.5",
+      "why": "实时交互的延迟 SLA"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Moshi (Kyutai 2024)",
+     "Freeze-Omni (2024)",
+     "MinMo (2025)",
+     "Full-Duplex-Bench (2025)"
+    ],
+    "oss": [
+     "kyutai-labs/moshi"
+    ],
+    "kw": [
+     "full-duplex",
+     "barge-in interruption",
+     "backchannel",
+     "Moshi",
+     "全双工语音"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.9.7",
+    "name": "音乐与通用音频生成",
+    "from": [
+     "MM.7.7"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "文本生成音乐/音效：codec 语言模型或潜空间扩散两条路。",
+    "story": "给一句“欢快的爵士钢琴”生成音乐，套路与文生图相通，也分两条路。**codec 语言模型**：MusicGen（2023）在 EnCodec 的 4 个码本上做单阶段 Transformer，用 **codebook delay** 把各码本错开一步交错，一次前向并行出 4 个码本，像合唱各声部错开半拍进场。\n\n**潜空间扩散**：AudioLDM（2023）在 CLAP 对齐的潜空间里扩散，相当于音频版 Stable Diffusion；Stable Audio（2024）也走这条路，并支持可变时长。\n\n取舍与图像类似：**codec LM 易流式、便于与 LLM 统一**，**扩散在音质与长时一致性上更稳**。",
+    "remember": [
+     "**MusicGen**：单阶段 Transformer + codebook delay，并行 4 码本",
+     "**AudioLDM**：CLAP 对齐潜空间做扩散",
+     "**两条路**：codec LM 易流式、与 LLM 统一；扩散音质稳",
+     "**codebook delay**：各码本错开一步，免两阶段"
+    ],
+    "key_formula": null,
+    "core": "文本到音乐/音效生成有两条路线：在 codec token 上做语言建模（MusicGen 以 codebook delay 交错并行生成多码本），或在对齐的潜空间中做扩散（AudioLDM 基于 CLAP、Stable Audio）。",
+    "keypoints": [
+     "MusicGen 单阶段 Transformer + codebook delay 交错并行 4 码本。",
+     "AudioLDM 在 CLAP 对齐潜空间做扩散。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "MusicGen：codec LM",
+      "rel": "起点",
+      "problem": "多码本 token 的生成需要多阶段。",
+      "change": "单阶段 Transformer，codebook delay 交错并行生成 4 码本。",
+      "effect": "高质量文本/旋律条件音乐生成。",
+      "refs": [
+       "MusicGen (Copet 2023)"
+      ],
+      "link": "MM.9.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "AudioLDM：潜扩散",
+      "rel": "替代",
+      "problem": "需要与文本良好对齐的通用音频生成。",
+      "change": "在 CLAP 对齐潜空间做扩散。",
+      "effect": "文本到音效/音乐的潜扩散路线。",
+      "refs": [
+       "AudioLDM (Liu 2023)"
+      ],
+      "link": "MM.8.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Stable Audio",
+      "rel": "扩展",
+      "problem": "需要可变时长与高音质长音频。",
+      "change": "潜扩散 + 时长条件。",
+      "effect": "可控时长的高质量音乐生成。",
+      "refs": [
+       "Stable Audio (2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "MusicGen 单阶段 Transformer + codebook delay 交错并行 4 码本。"
+     },
+     {
+      "tag": "机制",
+      "text": "AudioLDM 在 CLAP 对齐潜空间做扩散。"
+     },
+     {
+      "tag": "对照",
+      "text": "codec LM：MusicGen（Copet 2023）；潜扩散：AudioLDM / Stable Audio（Liu 2023）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "codebook delay 如何让 4 个码本一次前向并行生成？",
+      "a": "把第 k 个码本整体延后 k 步，每步预测时第 k 层只依赖已生成的低层 token，从而各层可同步向前推进。"
+     },
+     {
+      "q": "想要可流式、能和对话 LLM 合并的音乐生成，选哪条路线？",
+      "a": "codec 语言模型，生成方式与 LLM 一致。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.9.2",
+      "why": "codec token 是 MusicGen 的建模单位"
+     },
+     {
+      "id": "MM.8.3",
+      "why": "AudioLDM 与图像 latent diffusion 同构"
+     },
+     {
+      "id": "MM.2.1",
+      "why": "CLAP 是音频版的 CLIP 对比学习"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "MusicGen (Copet 2023)",
+     "AudioLDM (Liu 2023)",
+     "Stable Audio (2024)"
+    ],
+    "oss": [
+     "facebookresearch/audiocraft"
+    ],
+    "kw": [
+     "music generation",
+     "text-to-audio",
+     "MusicGen",
+     "AudioLDM",
+     "音频生成"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

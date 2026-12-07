@@ -1,0 +1,1223 @@
+[
+ {
+  "id": "ML.2",
+  "name": "经典 NLP 与编码器预训练",
+  "en": "Classic NLP & Encoder Pretraining",
+  "summary": "LLM 之前的 NLP：词向量、序列标注、Seq2Seq 机器翻译、BERT/T5 类编码器与编解码器预训练、句向量与经典基准；很多仍是检索、抽取、分类的工业主力。预训练目标的通用原理归 PT.1，检索用嵌入模型归 KR.1。",
+  "lineage": "word2vec (2013)/GloVe (2014) → Seq2Seq+Attention (2014–2015) → BiLSTM-CRF (2015) → BPE (2016) → Transformer NMT (2017) → ELMo (2018) → BERT (2018) → RoBERTa/Sentence-BERT (2019) → T5/BART/ELECTRA (2020) → SimCSE/DeBERTa (2021) → E5/BGE (2022–2023) → ModernBERT (2024)",
+  "tax": [
+   "nlp_classic"
+  ],
+  "points": [
+   {
+    "id": "ML.2.1",
+    "name": "词向量：word2vec / GloVe / FastText",
+    "from": [
+     "X.5.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "用局部上下文预测（word2vec）或全局共现分解（GloVe）学静态词嵌入，子词 n-gram（FastText）处理未登录词；不区分多义，后被上下文化表示（ELMo/BERT）取代。",
+    "keypoints": [
+     "CBOW 用上下文预测中心词，Skip-gram 用中心词预测上下文；负采样分布取 unigram^0.75。",
+     "高频词下采样（subsampling）减少“的、the”等的训练量并提升质量。",
+     "GloVe 对共现矩阵做加权最小二乘：w_iᵀw̃_j + b_i + b̃_j ≈ log X_ij。",
+     "FastText：词向量 = 字符 3–6 gram 向量之和，形态丰富语言与拼写错误更鲁棒。"
+    ],
+    "timeline": [
+     {
+      "year": "2013",
+      "title": "word2vec",
+      "rel": "起点",
+      "problem": "one-hot 稀疏无语义。",
+      "change": "用上下文窗口预测（CBOW/Skip-gram）+ 负采样高效学稠密词向量。",
+      "effect": "词类比等语义规律出现，NLP 进入嵌入时代。",
+      "refs": [
+       "word2vec (Mikolov 2013)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2014",
+      "title": "GloVe",
+      "rel": "改进",
+      "problem": "word2vec 只用局部窗口。",
+      "change": "对全局共现矩阵对数计数做加权最小二乘分解。",
+      "effect": "词类比任务更好，统一计数法与预测法。",
+      "refs": [
+       "GloVe (Pennington 2014)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2014",
+      "title": "SGNS = 隐式矩阵分解",
+      "rel": "反思",
+      "problem": "预测式与计数式方法关系不明。",
+      "change": "证明 Skip-gram 负采样等价于分解移位 PMI 矩阵。",
+      "effect": "两类方法统一；也启发了图嵌入的 NetMF 分析。",
+      "refs": [
+       "Neural Word Embedding as Implicit Matrix Factorization (Levy 2014)"
+      ],
+      "link": "ML.3.1",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "子词 FastText",
+      "rel": "改进",
+      "problem": "未登录词与形态丰富语言无向量。",
+      "change": "用字符 n-gram 之和表示词。",
+      "effect": "OOV 词也能得到向量。",
+      "refs": [
+       "FastText (Bojanowski 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "上下文化 ELMo",
+      "rel": "替代",
+      "problem": "静态向量不分多义。",
+      "change": "BiLSTM 语言模型动态表示。",
+      "effect": "各下游任务大幅提升，开启预训练表示时代。",
+      "refs": [
+       "ELMo (Peters 2018)"
+      ],
+      "link": "ML.2.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "GloVe 目标",
+      "tex": "J=\\sum_{i,j}f(X_{ij})\\big(w_i^\\top\\tilde w_j+b_i+\\tilde b_j-\\log X_{ij}\\big)^2",
+      "symbols": [
+       [
+        "X_ij",
+        "词 i 与 j 的共现次数"
+       ],
+       [
+        "f",
+        "截断加权函数，抑制高频对"
+       ]
+      ],
+      "explain": "直接让向量内积拟合对数共现；f 防止“的、the”这类超高频共现主导损失。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Skip-gram + 负采样，king−man+woman≈queen 类比。"
+     },
+     {
+      "tag": "机制",
+      "text": "GloVe 拟合 log 共现计数；FastText 子词 n-gram 解决未登录词。"
+     },
+     {
+      "tag": "对照",
+      "text": "上下文化 ELMo：BiLSTM 语言模型动态表示。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "word2vec (Google 2013)",
+      "m4": [],
+      "sec": "",
+      "what": "Skip-gram + 负采样，在约千亿词的 Google News 上训练 300 维向量并开源。",
+      "why": "极简模型 + 采样技巧，让大语料训练可行。",
+      "vs": "相对神经语言模型（Bengio 2003）：去掉隐层和全 softmax，速度快几个数量级。"
+     }
+    ],
+    "open": [
+     "静态嵌入在低资源、可解释与轻量场景仍有价值，其与 LLM 嵌入层的关系仍值得研究。"
+    ],
+    "quiz": [
+     {
+      "q": "负采样为什么能加速训练？",
+      "a": "全 softmax 要对整个词表归一化，负采样只对 1 个正样本和 k 个噪声词做二分类，计算与词表大小无关。"
+     },
+     {
+      "q": "“苹果手机”和“苹果好吃”里的苹果，word2vec 给几个向量？",
+      "a": "一个；静态词向量不区分多义，这是被上下文化表示取代的原因。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.1.1",
+      "why": "LLM 的分词与嵌入层"
+     },
+     {
+      "id": "ML.3.1",
+      "why": "DeepWalk 把 skip-gram 用到图上"
+     },
+     {
+      "id": "ML.2.4",
+      "why": "BERT 上下文化表示取代静态词向量"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "word2vec (Mikolov 2013)",
+     "GloVe (Pennington 2014)",
+     "ELMo (Peters 2018)",
+     "FastText (Bojanowski 2017)",
+     "Neural Word Embedding as Implicit Matrix Factorization (Levy 2014)"
+    ],
+    "oss": [
+     "facebookresearch/fastText"
+    ],
+    "kw": [
+     "word embedding",
+     "word2vec skip-gram",
+     "GloVe",
+     "negative sampling",
+     "词向量",
+     "FastText",
+     "分布式假设"
+    ],
+    "v1": [],
+    "essence": "用上下文预测或共现统计，把每个词压成一个稠密向量，语义相近的词向量也相近。",
+    "story": "one-hot 表示里“猫”和“狗”毫无关系。**分布式假设**说：词义由周围的词决定。**word2vec（2013）**据此训练极简网络：用中心词预测窗口内的上下文（Skip-gram），配合**负采样**把百万类 softmax 变成几个二分类，学出的向量满足 king − man + woman ≈ queen。\n\nGloVe（2014）改从全局共现矩阵出发拟合对数计数；后来证明 Skip-gram 负采样其实也在**隐式分解 PMI 矩阵**。FastText（2017）用字符 n-gram 之和表示词，解决未登录词。\n\n静态词向量的硬伤是**一词一向量，不分多义**。ELMo（2018）用双向 LSTM 语言模型给出上下文相关表示，之后 BERT 和 LLM 接手。",
+    "remember": [
+     "**负采样**：百万类 softmax 换成 1 正 k 负的二分类，训练飞快",
+     "**本质是矩阵分解**：SGNS 隐式分解移位 PMI 矩阵",
+     "**硬伤**：一词一向量，不分多义，被 ELMo/BERT 的上下文表示取代"
+    ],
+    "key_formula": {
+     "tex": "\\log\\sigma(u_o^\\top v_c)+\\sum_{k=1}^{K}\\mathbb{E}_{w_k\\sim P_n}\\log\\sigma(-u_{w_k}^\\top v_c)",
+     "read": "真实上下文词打高分，随机采的噪声词打低分"
+    }
+   },
+   {
+    "id": "ML.2.2",
+    "name": "序列标注：BiLSTM-CRF 与 NER",
+    "from": [
+     "X.5.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "对每个 token 打标签（BIO），BiLSTM 提双向上下文特征，CRF 建模标签转移约束，用于 NER、分词、词性；BERT 后演变为 BERT+CRF，LLM 生成式 IE 在少样本下补充。",
+    "keypoints": [
+     "发射分 P_{i,y}：编码器在位置 i 给标签 y 的分数；转移分 A_{y,y'}：标签对的可学习矩阵。",
+     "训练最大化 log p(y|x) = s(x,y) − log Σ_y' exp s(x,y')，配分函数用前向算法 O(n·L²)。",
+     "维特比解码找最高分路径，非法转移（O→I）的 A 值会被学成很低。",
+     "UIE：用结构化抽取语言统一实体、关系、事件抽取为生成任务。"
+    ],
+    "timeline": [
+     {
+      "year": "2015",
+      "title": "BiLSTM-CRF",
+      "rel": "起点",
+      "problem": "逐 token softmax 会产生非法标签序列。",
+      "change": "BiLSTM 双向上下文 + CRF 全局建模标签转移。",
+      "effect": "NER 等任务无需手工特征即达到 SOTA。",
+      "refs": [
+       "Bidirectional LSTM-CRF (Huang 2015)",
+       "Neural Architectures for NER (Lample 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "Lattice LSTM 中文 NER",
+      "rel": "改进",
+      "problem": "中文先分词再 NER 有误差传播。",
+      "change": "字级 LSTM 中融入词典匹配到的所有词。",
+      "effect": "中文 NER 显著提升。",
+      "refs": [
+       "Lattice LSTM (Zhang 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "BERT + CRF",
+      "rel": "替代",
+      "problem": "LSTM 表示能力有限。",
+      "change": "预训练编码器替代 BiLSTM，CRF 可选。",
+      "effect": "成为工业 NER 标配。",
+      "refs": [
+       "BERT (Devlin 2019)"
+      ],
+      "link": "ML.2.4",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "通用 IE 生成式",
+      "rel": "扩展",
+      "problem": "实体、关系、事件抽取各自建模。",
+      "change": "UIE 用结构化生成统一信息抽取。",
+      "effect": "少样本与跨任务迁移更好。",
+      "refs": [
+       "UIE (Lu 2022)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "CRF 条件概率",
+      "tex": "p(y\\mid x)=\\frac{\\exp s(x,y)}{\\sum_{y'}\\exp s(x,y')}",
+      "symbols": [
+       [
+        "s(x,y)",
+        "路径总分（转移 + 发射）"
+       ],
+       [
+        "y'",
+        "所有可能标签序列（L^n 条）"
+       ]
+      ],
+      "explain": "分母对指数多条路径求和，用前向算法动态规划 O(n·L²) 完成；这让模型在序列级别而非逐位置做归一化。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "CRF 层维特比解码保证 B/I 合法转移。"
+     },
+     {
+      "tag": "对照",
+      "text": "BERT+CRF / BERT+Softmax 成为后续标配；中文 NER 有 Lattice LSTM 融词典。"
+     },
+     {
+      "tag": "经验",
+      "text": "LLM 生成式 IE 在少样本下有优势，但全监督专用模型仍常更准更便宜。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "BiLSTM-CRF (Lample 2016)",
+      "m4": [],
+      "sec": "",
+      "what": "字符级 LSTM + 词向量输入 BiLSTM，顶部 CRF，CoNLL-2003 英文 NER。",
+      "why": "无需手工特征与词典。",
+      "vs": "相对逐位 softmax：消除非法标签序列，F1 提升。"
+     }
+    ],
+    "open": [
+     "LLM 生成式抽取与专用标注模型的成本-精度分界随模型变小在移动。"
+    ],
+    "quiz": [
+     {
+      "q": "没有 CRF、每个位置独立 softmax 会出现什么问题？",
+      "a": "可能输出非法序列，如 O 后接 I-PER，或 B-PER 后接 I-LOC。"
+     },
+     {
+      "q": "CRF 训练中配分函数怎么高效计算？",
+      "a": "前向算法：逐位置累计到达每个标签的路径分 log-sum-exp，复杂度 O(n·L²)。"
+     }
+    ],
+    "related": [
+     {
+      "id": "ML.2.4",
+      "why": "BERT 编码器替代 BiLSTM"
+     },
+     {
+      "id": "D.1.2",
+      "why": "数据抽取管线中的结构化抽取"
+     },
+     {
+      "id": "ML.2.1",
+      "why": "输入层词向量"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Neural Architectures for NER (Lample 2016)",
+     "Bidirectional LSTM-CRF (Huang 2015)",
+     "Lattice LSTM (Zhang 2018)",
+     "UIE (Lu 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "sequence labeling",
+     "BiLSTM-CRF",
+     "named entity recognition",
+     "BIO tagging",
+     "序列标注",
+     "NER",
+     "Viterbi"
+    ],
+    "v1": [],
+    "essence": "给每个词打 BIO 标签抽出实体；CRF 管住标签之间的合法转移。",
+    "story": "NER、分词、词性标注都是**序列标注**：给每个 token 打标签，如 BIO（B-人名开头、I-人名内部、O 其他）。若每个位置独立 softmax，可能出现“O 后直接接 I-人名”这种非法序列。\n\n**BiLSTM-CRF（2015）**分两层：双向 LSTM 给每个位置打发射分，**CRF 层学标签转移分**，训练时对全部标签序列归一化，解码用**维特比算法**找全局最优，非法转移自然被压低。中文先分词再 NER 会误差传播，Lattice LSTM（2018）把词典匹配到的词融进字级 LSTM。\n\nBERT 之后 BERT + CRF 成为标配。LLM 生成式抽取在少样本下有优势，但**全监督时专用模型通常更准更便宜**。",
+    "remember": [
+     "**CRF 的作用**：学标签转移分，维特比解码保证 B/I 合法",
+     "**中文 NER**：Lattice LSTM 融词典，避免分词误差传播",
+     "**经验**：全监督抽取，专用小模型常比 LLM 更准更便宜"
+    ],
+    "key_formula": {
+     "tex": "s(x,y)=\\sum_{i}A_{y_{i-1},y_i}+\\sum_{i}P_{i,y_i}",
+     "read": "整条标签路径分 = 标签转移分 + 每位的发射分"
+    }
+   },
+   {
+    "id": "ML.2.3",
+    "name": "神经机器翻译：Seq2Seq、注意力与 Transformer",
+    "from": [
+     "X.5.3"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "编码-解码框架把源句映射为目标句；Bahdanau 注意力解决定长瓶颈；Transformer 在 WMT 上取代 RNN；BPE 与回译是至今沿用的配套工程。",
+    "keypoints": [
+     "Seq2Seq：4 层 LSTM，源句反序输入缩短首词间依赖距离。",
+     "加性注意力 e(s,h)=vᵀtanh(W s + U h)，对齐矩阵可视化出词对齐。",
+     "Transformer：编解码各 6 层，多头注意力，训练并行，成本远低于 RNN 方案。",
+     "BLEU：n-gram 精确率几何平均 × 简短惩罚；与人评相关但有限。"
+    ],
+    "timeline": [
+     {
+      "year": "2014",
+      "title": "Seq2Seq",
+      "rel": "起点",
+      "problem": "传统统计 MT 管线复杂。",
+      "change": "LSTM 编码整句为定长向量再解码，源句反序输入提升效果。",
+      "effect": "端到端神经翻译可行。",
+      "refs": [
+       "Sequence to Sequence Learning (Sutskever 2014)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2015",
+      "title": "注意力",
+      "rel": "改进",
+      "problem": "定长向量瓶颈导致长句性能下降。",
+      "change": "解码每步对编码器所有状态软对齐加权。",
+      "effect": "长句翻译显著改善，注意力机制诞生。",
+      "refs": [
+       "Bahdanau Attention (2015)",
+       "Neural Machine Translation by Jointly Learning to Align and Translate (Bahdanau 2015)"
+      ],
+      "link": "A.2.1",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "BPE 子词与回译",
+      "rel": "工程化",
+      "problem": "开放词表 OOV；平行语料有限。",
+      "change": "BPE 合并高频字符对构造子词；回译把目标语单语译回源语合成数据。",
+      "effect": "成为 NMT 标配，BPE 延续到 LLM 分词。",
+      "refs": [
+       "BPE (Sennrich 2016)",
+       "Back-Translation (Sennrich 2016)"
+      ],
+      "link": "F.1.1",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "Transformer",
+      "rel": "替代",
+      "problem": "RNN 串行难并行。",
+      "change": "纯注意力编解码。",
+      "effect": "训练更快且 BLEU 更高（base 27.3 / big 28.4）。",
+      "refs": [
+       "Attention Is All You Need (Vaswani 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "多语言 NMT",
+      "rel": "扩展",
+      "problem": "低资源语言缺数据。",
+      "change": "NLLB 单模型 200 语言，挖掘平行数据 + MoE。",
+      "effect": "低资源语言翻译大幅提升。",
+      "refs": [
+       "NLLB (Meta 2022)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "BLEU",
+      "tex": "\\mathrm{BLEU}=\\mathrm{BP}\\cdot\\exp\\Big(\\sum_{n=1}^{4}w_n\\log p_n\\Big),\\qquad \\mathrm{BP}=\\min\\big(1,e^{1-r/c}\\big)",
+      "symbols": [
+       [
+        "p_n",
+        "修正后的 n-gram 精确率"
+       ],
+       [
+        "w_n",
+        "通常 1/4"
+       ],
+       [
+        "r, c",
+        "参考与候选长度"
+       ]
+      ],
+      "explain": "只看精确率会鼓励短译文，BP 对过短输出惩罚；BLEU 对同义改写不敏感，所以现在常配合 COMET 等学习型指标。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Transformer base WMT14 En-De BLEU 27.3，big 28.4。"
+     },
+     {
+      "tag": "机制",
+      "text": "BPE 子词解决开放词表（Sennrich 2016），即 LLM 分词的源头。"
+     },
+     {
+      "tag": "机制",
+      "text": "回译（back-translation）利用单语数据。"
+     },
+     {
+      "tag": "对照",
+      "text": "多语言 NMT：NLLB 200 语言。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Transformer (2017)",
+      "m4": [],
+      "sec": "",
+      "what": "WMT14 英德/英法，base 65M 参数，8 卡 P100 训练 12 小时。",
+      "why": "去掉循环换并行，训练成本降一个数量级。",
+      "vs": "相对 GNMT 等 RNN 系统：BLEU 更高、训练成本更低。"
+     }
+    ],
+    "open": [
+     "LLM 通用翻译与专用 NMT 在低资源语言、术语一致性上的取舍。"
+    ],
+    "quiz": [
+     {
+      "q": "Seq2Seq 为什么要把源句反序？",
+      "a": "让源句开头的词与译文开头的词在时间上更近，缩短最初几步的依赖距离，便于优化。"
+     },
+     {
+      "q": "BLEU 中的 BP 防止什么？",
+      "a": "防止系统输出很短的高精确率译文刷分。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.2.1",
+      "why": "注意力与 Transformer 的通用原理"
+     },
+     {
+      "id": "F.1.1",
+      "why": "BPE 分词的演进"
+     },
+     {
+      "id": "ML.2.5",
+      "why": "编解码器预训练 T5/BART"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Neural Machine Translation by Jointly Learning to Align and Translate (Bahdanau 2015)",
+     "Attention Is All You Need (Vaswani 2017)",
+     "Sequence to Sequence Learning (Sutskever 2014)",
+     "BPE (Sennrich 2016)",
+     "NLLB (Meta 2022)"
+    ],
+    "oss": [
+     "facebookresearch/fairseq",
+     "OpenNMT/OpenNMT-py"
+    ],
+    "kw": [
+     "neural machine translation",
+     "seq2seq attention",
+     "BLEU",
+     "back-translation",
+     "机器翻译",
+     "BPE"
+    ],
+    "v1": [],
+    "essence": "编码器读源句、解码器写译文；注意力和 Transformer 都诞生于翻译。",
+    "story": "LLM 的几块基石——注意力、Transformer、BPE 分词——都诞生在**机器翻译**里。Seq2Seq（2014）用一个 LSTM 把源句编码成定长向量，另一个 LSTM 逐词解码。\n\n问题是**定长向量瓶颈**：句子一长就塞不下。**Bahdanau 注意力（2015）**让解码每一步对编码器所有状态软对齐、加权取信息，长句质量大幅改善。2017 年 **Transformer** 去掉循环只用注意力，训练完全并行，WMT14 英德 base 27.3、big 28.4 BLEU，取代 RNN。\n\n同期两项工程沿用至今：**BPE 子词（2016）**解决开放词表，是 LLM 分词的源头；回译用单语数据合成平行语料。NLLB（2022）把单模型扩到 200 种语言。",
+    "remember": [
+     "**定长向量瓶颈**：催生了注意力机制",
+     "**Transformer 成绩**：WMT14 英德 base 27.3、big 28.4 BLEU",
+     "**BPE 源自翻译**：2016 年为开放词表提出，即 LLM 分词的源头"
+    ],
+    "key_formula": {
+     "tex": "c_i=\\sum_j\\alpha_{ij}h_j,\\quad \\alpha_{ij}=\\mathrm{softmax}_j\\big(e(s_{i-1},h_j)\\big)",
+     "read": "解码每步按对齐分数加权所有源端状态"
+    }
+   },
+   {
+    "id": "ML.2.4",
+    "name": "BERT 与编码器预训练",
+    "from": [
+     "X.5.4"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "双向 Transformer 编码器用掩码语言模型（15% token）预训练，再对下游分类/抽取微调；后续改进训练配方（RoBERTa）、样本效率（ELECTRA）、注意力结构（DeBERTa）与现代化架构（ModernBERT）。",
+    "keypoints": [
+     "80/10/10 替换缓解预训练有 [MASK]、微调没有的分布不一致。",
+     "RoBERTa：去 NSP、动态掩码、大 batch、更多数据（约 160GB）更长训练。",
+     "ELECTRA：小生成器做 MLM 填词，判别器对所有 token 做“是否被替换”二分类，微调用判别器。",
+     "ModernBERT：RoPE、GeGLU、交替局部/全局注意力、去 padding，2T token 训练，8192 上下文。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "ELMo",
+      "rel": "起点",
+      "problem": "静态词向量不分多义。",
+      "change": "双向 LSTM 语言模型特征。",
+      "effect": "上下文化表示带来普遍提升。",
+      "refs": [
+       "ELMo (Peters 2018)"
+      ],
+      "link": "ML.2.1",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "BERT → RoBERTa",
+      "rel": "改进",
+      "problem": "BERT 训练配方未调优。",
+      "change": "去 NSP、动态掩码、更多数据更长训练。",
+      "effect": "同结构大幅提升，说明配方比结构重要。",
+      "refs": [
+       "BERT (Devlin 2019)",
+       "RoBERTa (Liu 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "ELECTRA 判别式",
+      "rel": "改进",
+      "problem": "MLM 只在 15% 位置学习效率低。",
+      "change": "小生成器替换 token、判别器判断每个位置是否被替换。",
+      "effect": "同算力效果更好，小模型尤其明显。",
+      "refs": [
+       "ELECTRA (Clark 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "DeBERTa",
+      "rel": "改进",
+      "problem": "内容与位置混合编码。",
+      "change": "解耦内容与相对位置注意力 + 增强掩码解码器。",
+      "effect": "SuperGLUE 超越人类基线。",
+      "refs": [
+       "DeBERTa (He 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "ModernBERT",
+      "rel": "工程化",
+      "problem": "BERT 上下文 512、架构陈旧。",
+      "change": "RoPE、GeGLU、交替局部/全局注意力、8192 上下文与 2T token 训练。",
+      "effect": "检索与分类效率和效果双升。",
+      "refs": [
+       "ModernBERT (Warner 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "ELECTRA 判别损失",
+      "tex": "\\mathcal{L}_{\\text{Disc}}=-\\sum_{t=1}^{n}\\Big[\\mathbb{1}(x^{c}_t=x_t)\\log D(x^c,t)+\\mathbb{1}(x^{c}_t\\neq x_t)\\log\\big(1-D(x^c,t)\\big)\\Big]",
+      "symbols": [
+       [
+        "x^c",
+        "生成器替换后的序列"
+       ],
+       [
+        "D(x^c,t)",
+        "判别器认为位置 t 是原词的概率"
+       ]
+      ],
+      "explain": "求和覆盖全部 n 个位置，而 MLM 只覆盖约 15%，所以同样的计算能获得更多学习信号。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "BERT-base 110M / large 340M；MLM 80/10/10 替换策略 + NSP。"
+     },
+     {
+      "tag": "对照",
+      "text": "RoBERTa 去 NSP、动态掩码、更多数据更长训练。"
+     },
+     {
+      "tag": "对照",
+      "text": "ELECTRA 替换 token 检测，样本效率高；DeBERTa 解耦注意力。"
+     },
+     {
+      "tag": "数字",
+      "text": "ModernBERT 8192 上下文、RoPE、GeGLU，用于检索/分类。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "BERT (Google 2018)",
+      "m4": [],
+      "sec": "",
+      "what": "12/24 层编码器，BooksCorpus + 英文维基预训练，MLM + NSP。",
+      "why": "双向上下文适合理解任务，预训练 + 微调统一范式。",
+      "vs": "相对 GPT-1：双向；相对 ELMo：端到端微调整个模型而非抽特征。"
+     }
+    ],
+    "open": [
+     "编码器-only 与 decoder-only 在嵌入/检索任务上的长期分工；LLM 改造的嵌入模型正在挤压 BERT 系。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 MLM 不把 15% 全部换成 [MASK]？",
+      "a": "微调和推理时没有 [MASK]，全换会造成预训练-微调不一致；10% 随机词、10% 保持原词迫使模型对每个位置都保持表示。"
+     },
+     {
+      "q": "ELECTRA 为什么样本效率更高？",
+      "a": "判别任务在所有位置都有监督信号，而 MLM 只在 15% 被遮位置计算损失。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.1.2",
+      "why": "掩码语言模型与替换检测作为预训练目标"
+     },
+     {
+      "id": "ML.2.6",
+      "why": "BERT 句向量与 Sentence-BERT"
+     },
+     {
+      "id": "KR.1.3",
+      "why": "嵌入模型训练"
+     },
+     {
+      "id": "A.5.2",
+      "why": "ModernBERT 采用的 RoPE"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "BERT (Devlin 2019)",
+     "RoBERTa (Liu 2019)",
+     "ELECTRA (Clark 2020)",
+     "DeBERTa (He 2021)",
+     "ModernBERT (Warner 2024)",
+     "ELMo (Peters 2018)"
+    ],
+    "oss": [
+     "google-research/bert",
+     "huggingface/transformers"
+    ],
+    "kw": [
+     "BERT",
+     "masked language model",
+     "RoBERTa",
+     "ELECTRA",
+     "encoder pretraining",
+     "编码器预训练",
+     "ModernBERT"
+    ],
+    "v1": [],
+    "essence": "双向 Transformer 编码器用“遮词猜词”预训练，再微调做理解任务。",
+    "story": "GPT 从左往右读，理解任务却常要看全句。**BERT（2018）**用双向编码器做**掩码语言模型**：随机选 15% 的 token，其中 80% 换 [MASK]、10% 换随机词、10% 不变，让模型凭两侧上下文猜原词。base 110M、large 340M，预训练 + 微调刷新 11 项任务。\n\n之后是配方之争：**RoBERTa** 去掉 NSP、动态掩码、多数据长训练，证明 BERT 训练不足；**ELECTRA** 嫌 MLM 只在 15% 位置学习太浪费，改为判别**每个位置**是否被替换，同算力更强；DeBERTa 解耦内容与位置注意力。\n\n生成被 LLM 接手后，编码器仍是检索、分类、嵌入的主力，ModernBERT（2024）把上下文扩到 8192。",
+    "remember": [
+     "**MLM 80/10/10**：15% 位置中 80% [MASK]、10% 随机、10% 不变",
+     "**RoBERTa 的结论**：BERT 训练不足，去 NSP、动态掩码、多数据",
+     "**ELECTRA**：每个位置都参与学习，同算力胜过 MLM",
+     "**编码器没死**：检索、分类、嵌入仍用 BERT 系，ModernBERT 上下文 8192"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}_{\\text{MLM}}=-\\sum_{i\\in\\mathcal{M}}\\log p_\\theta(x_i\\mid\\tilde x)",
+     "read": "只在被遮的位置上，用双向上下文猜原词"
+    }
+   },
+   {
+    "id": "ML.2.5",
+    "name": "编码器-解码器预训练：T5 / BART",
+    "from": [
+     "X.5.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "把所有任务统一为文本到文本，用 span corruption（T5）或去噪自编码（BART）预训练 seq2seq 模型；UL2 混合多种去噪目标。",
+    "keypoints": [
+     "T5 输入示例：Thank you <X> me to your party <Y> week → 目标：<X> for inviting <Y> last <Z>。",
+     "T5 消融结论：编解码器 + span corruption + 大规模干净数据最好；多任务预训练接近无监督预训练 + 微调。",
+     "BART 噪声：token 掩码、删除、文本填充、句子置换、文档旋转，文本填充 + 句子置换组合最好。",
+     "UL2：R（短 span 常规去噪）、S（前缀 LM）、X（长 span/高比例极端去噪）三类目标混合。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "T5 文本到文本",
+      "rel": "起点",
+      "problem": "各任务需不同头。",
+      "change": "统一为文本输入输出，系统比较预训练目标/架构/数据，确定 span corruption 配方。",
+      "effect": "多项基准 SOTA，C4 成为常用语料。",
+      "refs": [
+       "T5 (Raffel 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "BART 去噪",
+      "rel": "扩展",
+      "problem": "BERT 不适合生成。",
+      "change": "双向编码器 + 自回归解码器，以文本填充等噪声做去噪自编码。",
+      "effect": "摘要等生成任务表现突出。",
+      "refs": [
+       "BART (Lewis 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "UL2 混合去噪",
+      "rel": "改进",
+      "problem": "单一预训练目标偏科。",
+      "change": "混合 R/S/X 三类去噪器并用模式 token 切换。",
+      "effect": "同一模型兼顾理解与生成、少样本表现更好。",
+      "refs": [
+       "UL2 (Tay 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Fill-in-the-Middle",
+      "rel": "扩展",
+      "problem": "decoder-only 模型不会中间补全。",
+      "change": "把文档切成前缀/中间/后缀并重排训练。",
+      "effect": "span 去噪思想进入代码 LLM。",
+      "refs": [
+       "Efficient Training of Language Models to Fill in the Middle (Bavarian 2022)"
+      ],
+      "link": "PT.1.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "T5 span corruption 掩 15%、平均 span 长 3；C4 语料 750GB。"
+     },
+     {
+      "tag": "机制",
+      "text": "BART 多种噪声（文本填充最有效），擅长摘要。"
+     },
+     {
+      "tag": "对照",
+      "text": "UL2 混合去噪：混合 R/S/X 三类去噪器并用模式 token 切换。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "T5 (Google 2020)",
+      "m4": [],
+      "sec": "",
+      "what": "最大 11B 参数编解码器，C4 预训练，所有任务以文本前缀区分。",
+      "why": "用一个框架做大规模公平消融，给出可复用的配方。",
+      "vs": "相对 BERT：能生成、接口统一；相对 GPT：编码器双向，理解任务更强。"
+     }
+    ],
+    "open": [
+     "编解码器在同等算力下是否仍优于 decoder-only（翻译、摘要等输入长输出短的任务）。"
+    ],
+    "quiz": [
+     {
+      "q": "span corruption 相比 BERT 的逐 token 掩码有什么好处？",
+      "a": "连续片段用一个哨兵替换，输入输出序列都变短，训练更省；模型也要学会生成多 token 片段。"
+     },
+     {
+      "q": "T5 怎么用同一个模型做分类？",
+      "a": "让解码器直接输出类别名文本（如 positive/negative）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.1.3",
+      "why": "Span 去噪、混合去噪与 FIM 作为预训练目标"
+     },
+     {
+      "id": "ML.2.4",
+      "why": "编码器-only 的 BERT 对照"
+     },
+     {
+      "id": "D.2.1",
+      "why": "C4 的启发式清洗规则"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "T5 (Raffel 2020)",
+     "BART (Lewis 2020)",
+     "UL2 (Tay 2022)",
+     "Efficient Training of Language Models to Fill in the Middle (Bavarian 2022)"
+    ],
+    "oss": [
+     "google-research/text-to-text-transfer-transformer"
+    ],
+    "kw": [
+     "T5",
+     "BART",
+     "span corruption",
+     "text-to-text",
+     "seq2seq pretraining",
+     "UL2",
+     "C4"
+    ],
+    "v1": [],
+    "essence": "把所有 NLP 任务统一成“输入文本 → 输出文本”，用去噪任务预训练编解码器。",
+    "story": "BERT 不会生成，每个任务还要接不同输出头。**T5（2020）**提出极简统一：**所有任务都是文本到文本**，翻译、分类都写成“输入一句、输出一句”。它在 C4（约 750GB）上系统消融了目标、架构和数据，选出 **span corruption**：随机遮 15% 的 token、平均段长 3，用哨兵符占位，让解码器依次写出被遮片段。\n\n同期 **BART** 是双向编码器 + 自回归解码器的去噪自编码器，多种噪声中**文本填充最有效**，擅长摘要。UL2（2022）混合 R/S/X 三类去噪器，用模式 token 切换。\n\n这条线后来让位于 decoder-only LLM，但 span 去噪演变成了代码模型的 Fill-in-the-Middle。",
+    "remember": [
+     "**统一接口**：所有任务都是文本进、文本出，不再按任务换头",
+     "**span corruption**：遮 15%、平均段长 3，用哨兵符占位",
+     "**BART**：文本填充最有效，擅长摘要"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "ML.2.6",
+    "name": "句向量与文本匹配",
+    "from": [
+     "X.5.6"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "孪生编码器生成句嵌入用于语义检索/匹配，交叉编码器精排；对比学习（SimCSE、E5/BGE）解决 BERT 句向量的各向异性并成为通用嵌入模型的训练范式。",
+    "keypoints": [
+     "SBERT：BERT + 平均池化，NLI 数据上分类目标或三元组目标微调。",
+     "各向异性：BERT 表示集中在窄锥内，未微调的 [CLS] 或平均池化向量做相似度效果差。",
+     "SimCSE 无监督版：dropout 噪声作为最小数据增强；有监督版用 NLI 蕴含为正、矛盾为难负例。",
+     "E5/BGE：大规模弱监督句对（标题-正文、问答对）对比预训练 + 有监督微调，评测 MTEB。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "SBERT",
+      "rel": "起点",
+      "problem": "交叉编码器两两比较不可扩展。",
+      "change": "孪生 BERT 池化得句向量，可预计算并用余弦检索。",
+      "effect": "1 万句对比较从 65 小时降到 5 秒。",
+      "refs": [
+       "Sentence-BERT (Reimers 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "SimCSE 对比",
+      "rel": "改进",
+      "problem": "BERT 句向量各向异性。",
+      "change": "同句两次 dropout 作为正样本的对比学习。",
+      "effect": "无监督即大幅提升 STS。",
+      "refs": [
+       "SimCSE (Gao 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "通用嵌入模型",
+      "rel": "扩展",
+      "problem": "句向量模型跨任务泛化差。",
+      "change": "E5 / BGE 大规模弱监督对比训练。",
+      "effect": "通用嵌入在检索、聚类、分类上一模多用。",
+      "refs": [
+       "E5 (Wang 2022)",
+       "C-Pack/BGE (Xiao 2023)"
+      ],
+      "link": "KR.1.3",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "MTEB 评测",
+      "rel": "工程化",
+      "problem": "嵌入模型评测碎片化。",
+      "change": "统一多任务、多数据集嵌入基准。",
+      "effect": "成为嵌入模型排行标准。",
+      "refs": [
+       "MTEB (Muennighoff 2023)"
+      ],
+      "link": "KR.1.7",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Sentence-BERT 孪生结构把 1 万句对比较从 65 小时（交叉编码）降到 5 秒。"
+     },
+     {
+      "tag": "机制",
+      "text": "SimCSE 用 dropout 作为增强的对比学习；BGE/E5 大规模弱监督对比训练。"
+     },
+     {
+      "tag": "评测",
+      "text": "评测 STS、MTEB。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "BGE (BAAI 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "大规模中英弱监督句对预训练 + 难负例微调，配套 C-MTEB 中文评测与 reranker。",
+      "why": "中文检索缺少开源高质量嵌入与评测。",
+      "vs": "相对 SBERT：数据规模和难负例让通用性大幅提高。"
+     }
+    ],
+    "open": [
+     "单向量表示的信息瓶颈：长文档与多方面语义需多向量（ColBERT）或 LLM 嵌入。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么交叉编码器更准却不能用来召回？",
+      "a": "它需要两句一起编码，无法预计算，n 个候选就要跑 n 次 BERT；双塔可以离线编码全部文档。"
+     },
+     {
+      "q": "SimCSE 的正样本从哪来？",
+      "a": "同一句话两次前向，dropout 掩码不同，得到的两个表示互为正样本。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.2",
+      "why": "稠密双塔检索"
+     },
+     {
+      "id": "KR.1.5",
+      "why": "交叉编码器重排"
+     },
+     {
+      "id": "PT.1.4",
+      "why": "对比学习目标"
+     },
+     {
+      "id": "REC.1.2",
+      "why": "推荐双塔召回同构"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Sentence-BERT (Reimers 2019)",
+     "SimCSE (Gao 2021)",
+     "E5 (Wang 2022)",
+     "C-Pack/BGE (Xiao 2023)",
+     "MTEB (Muennighoff 2023)"
+    ],
+    "oss": [
+     "UKPLab/sentence-transformers",
+     "FlagOpen/FlagEmbedding"
+    ],
+    "kw": [
+     "sentence embedding",
+     "Sentence-BERT",
+     "SimCSE",
+     "bi-encoder cross-encoder",
+     "句向量",
+     "MTEB",
+     "anisotropy"
+    ],
+    "v1": [],
+    "essence": "把整句编码成一个向量做语义检索；双塔管召回、交叉编码器管精排。",
+    "story": "判断两句是否同义，最准的是把两句拼起来送进 BERT（**交叉编码器**），但每对都要跑一次：在 1 万句里找最相似的一对约需 **65 小时**。**Sentence-BERT（2019）**改成孪生结构：每句单独编码成向量，向量可预计算，比较只需余弦，同样任务约 **5 秒**。代价是两句之间没有交互，所以工业上**双塔召回、交叉编码器精排**。\n\n原生 BERT 句向量挤在狭窄锥形里（各向异性），区分度差。**SimCSE（2021）**的办法极简：同一句话过两次 dropout，两个向量互为正样本，batch 里其他句子当负样本做对比学习。E5、BGE 再用海量弱监督句对训练成通用嵌入模型，统一在 MTEB 上评测。",
+    "remember": [
+     "**孪生 vs 交叉**：1 万句找最相似对，交叉 65 小时，SBERT 5 秒",
+     "**SimCSE**：同句两次 dropout 互为正样本，治 BERT 句向量各向异性",
+     "**分工**：双塔召回、交叉编码器精排"
+    ],
+    "key_formula": {
+     "tex": "\\ell_i=-\\log\\frac{e^{\\mathrm{sim}(h_i,h_i^+)/\\tau}}{\\sum_{j}e^{\\mathrm{sim}(h_i,h_j^+)/\\tau}}",
+     "read": "拉近自己的正样本，推开 batch 里其他句子"
+    }
+   },
+   {
+    "id": "ML.2.7",
+    "name": "经典 NLP 基准与任务",
+    "from": [
+     "X.5.7"
+    ],
+    "dims": [
+     "评测"
+    ],
+    "core": "GLUE/SuperGLUE、SQuAD 等基准推动编码器时代；文本分类、阅读理解、自然语言推理是典型任务；基准快速饱和与标注伪迹是这一时期留下的评测教训。",
+    "keypoints": [
+     "GLUE 9 任务：CoLA、SST-2、MRPC、STS-B、QQP、MNLI、QNLI、RTE、WNLI。",
+     "SQuAD 1.1 答案一定在原文中；SQuAD 2.0 加入无答案问题，要求模型会拒答。",
+     "伪迹检测：hypothesis-only 基线、对抗过滤（如 SWAG/HellaSwag 的 adversarial filtering）。",
+     "饱和后的应对：换更难任务、动态基准、对抗构造（延续到 LLM 评测）。"
+    ],
+    "timeline": [
+     {
+      "year": "2016",
+      "title": "SQuAD",
+      "rel": "起点",
+      "problem": "阅读理解缺大规模数据。",
+      "change": "众包 10 万级问题，答案为原文片段，EM/F1 评分。",
+      "effect": "抽取式问答成为标准任务。",
+      "refs": [
+       "SQuAD (Rajpurkar 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "GLUE",
+      "rel": "起点",
+      "problem": "句子理解任务分散评测。",
+      "change": "9 任务统一排行榜。",
+      "effect": "推动预训练模型竞赛，BERT 后迅速饱和。",
+      "refs": [
+       "GLUE (Wang 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "伪迹分析",
+      "rel": "反思",
+      "problem": "NLI 标注者写作模式泄露标签。",
+      "change": "只用假设句的模型即可大幅超随机。",
+      "effect": "提示基准高估模型理解，催生对抗过滤数据构造。",
+      "refs": [
+       "Annotation Artifacts in NLI Data (Gururangan 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "GLUE → SuperGLUE",
+      "rel": "改进",
+      "problem": "GLUE 被 BERT 类模型迅速刷到超人类。",
+      "change": "SuperGLUE 换更难任务延长基准寿命。",
+      "effect": "约两年后再被超越（DeBERTa 等）。",
+      "refs": [
+       "SuperGLUE (Wang 2019)"
+      ],
+      "link": "EV.3.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "GLUE 9 任务，BERT 后很快饱和，SuperGLUE 接替。"
+     },
+     {
+      "tag": "评测",
+      "text": "SQuAD 1.1 抽取式问答 EM/F1；SNLI/MNLI 推理任务被发现存在标注伪迹（仅看假设即可猜标签）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "SNLI / MNLI 伪迹 (Gururangan 2018)",
+      "m4": [],
+      "sec": "",
+      "what": "只输入假设句训练分类器，在 SNLI 上明显高于 33% 随机水平（具体数值未核原文）。",
+      "why": "检查模型是否真的利用前提-假设关系。",
+      "vs": "揭示数据构造方式本身就会泄露标签。"
+     }
+    ],
+    "open": [
+     "LLM 时代基准寿命更短，如何构造不易饱和、不被污染的评测仍是开放问题。"
+    ],
+    "quiz": [
+     {
+      "q": "hypothesis-only 基线高说明什么？",
+      "a": "数据集中存在不需要理解前提就能利用的标签线索（伪迹），模型高分可能来自捷径。"
+     },
+     {
+      "q": "SQuAD 的 EM 和 F1 有什么区别？",
+      "a": "EM 要求预测答案与参考完全一致；F1 按词重叠计算部分得分。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.3.6",
+      "why": "基准生命周期：饱和、刷榜与退休"
+     },
+     {
+      "id": "EV.1.2",
+      "why": "LLM 时代的知识与综合基准"
+     },
+     {
+      "id": "EV.3.4",
+      "why": "污染检测"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "GLUE (Wang 2018)",
+     "SQuAD (Rajpurkar 2016)",
+     "SuperGLUE (Wang 2019)",
+     "Annotation Artifacts in NLI Data (Gururangan 2018)"
+    ],
+    "oss": [],
+    "kw": [
+     "GLUE benchmark",
+     "SQuAD",
+     "natural language inference",
+     "text classification",
+     "经典 NLP 基准",
+     "annotation artifacts"
+    ],
+    "v1": [],
+    "essence": "GLUE、SQuAD 等基准推动了编码器时代，也最早暴露了刷榜和标注伪迹问题。",
+    "story": "编码器时代的进步几乎都用几套基准衡量：**GLUE（2018）**打包 9 个句子级理解任务（情感、相似度、推理等）给一个总分；**SQuAD（2016）**是抽取式阅读理解，从文章里划出答案，用 EM 和 F1 评分；SNLI、MNLI 是自然语言推理（蕴含/中立/矛盾）。\n\n这些基准很快暴露了两个问题。一是**饱和快**：BERT 一出 GLUE 就逼近人类水平，于是换更难的 **SuperGLUE（2019）**，没两年也被超过。二是**标注伪迹**：Gururangan 等（2018）发现 NLI 标注者写假设句时有固定习惯（比如写“矛盾”时爱用否定词），**只看假设句、不看前提**的模型就能远超随机，说明高分不等于真懂。\n\n这些教训原样延续到 LLM 时代：基准生命周期、污染与刷榜、伪迹检查都是今天评测的核心问题。",
+    "remember": [
+     "**GLUE**：9 个任务，BERT 后迅速饱和，由 SuperGLUE 接替",
+     "**SQuAD 指标**：抽取式问答看 EM（完全匹配）与 F1（词重叠）",
+     "**伪迹警告**：只看假设句就能猜 NLI 标签，高分 ≠ 理解"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

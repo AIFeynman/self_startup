@@ -1,0 +1,942 @@
+[
+ {
+  "id": "INF.2",
+  "name": "量化感知训练 QAT",
+  "en": "Quantization-Aware Training",
+  "summary": "训练前向就用量化-反量化值（伪量化 + STE），让模型主动适应低比特格点；问题族包括 QAT 从哪个阶段开始、按模块分配精度、低精度线性与注意力 kernel 的前后向一致，以及 PTQ 掉点后的轻量自蒸馏救场。格式本身归 F.4，低精度预训练归 PT.4，FP4 RL 归 RL.4。",
+  "lineage": "STE 伪量化 (Bengio 2013 / Jacob 2018) → LLM-QAT 无数据蒸馏 (2023) → EfficientQAT (2024) → BitNet b1.58 从头三值 (2024) → FP8 训练 (DeepSeek-V3 2024) → Attn-QAT (2026) → M4 从 1M mid-training 起 FP4/FP8 QAT 贯穿 SFT、RL 与部署 (2026)",
+  "tax": [
+   "quant"
+  ],
+  "points": [
+   {
+    "id": "INF.2.1",
+    "name": "STE 伪量化与 QAT 起点选择",
+    "from": [
+     "INF.3.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "QAT 前向用“量化再反量化”的伪量化值，让 loss 直接看到量化误差；量化函数几乎处处导数为 0，反向用直通估计器（STE）把梯度当作恒等传回。工程上最关键的决定是从哪个训练阶段开始 QAT，以及训练、rollout、部署是否共用同一量化方案。",
+    "keypoints": [
+     "STE：前向 ŵ=Q(w)，反向 ∂L/∂w ≈ ∂L/∂ŵ（可带裁剪区间掩码）；两种实现——对原始权重求导，或对反量化值求导，M4 选后者（INF.2.3）。",
+     "起点谱系：PTQ（0%）→ 训练末期短 QAT → 从中期起 QAT → 从头低比特训练（100%），越早越贵、迁移损失越小。",
+     "M4 从 1M-token mid-training 起做 QAT，按 §1 mid-training 20%、RL 21% 算力比例推算约占总训练的 24%；只在 RL 做约占 15%（推算）。",
+     "三端同方案：训练前向、RL rollout、线上部署共用同一量化器，消除训推量化不一致——这对 RL 尤其重要，因为 rollout 分布直接决定梯度。"
+    ],
+    "timeline": [
+     {
+      "year": "2013",
+      "title": "直通估计器 STE",
+      "rel": "起点",
+      "problem": "离散化函数梯度几乎处处为 0，无法反传。",
+      "change": "反向把量化当恒等函数，梯度直接穿过。",
+      "effect": "成为所有 QAT 与二值网络的基础。",
+      "refs": [
+       "Estimating or Propagating Gradients Through Stochastic Neurons (Bengio 2013)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "整数推理的伪量化训练",
+      "rel": "工程化",
+      "problem": "移动端 INT8 推理与训练数值不一致。",
+      "change": "训练时插入 fake-quant 节点模拟 INT8，推理纯整数算术。",
+      "effect": "TensorFlow Lite 等标配 QAT 流程。",
+      "refs": [
+       "Quantization and Training of NNs for Integer-Arithmetic-Only Inference (Jacob 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "PTQ → 晚 QAT",
+      "rel": "改进",
+      "problem": "PTQ 在低比特掉点。",
+      "change": "训练末期短 QAT：LLM-QAT 用模型自生成数据做无数据蒸馏；EfficientQAT 分块训练再端到端调 scale。",
+      "effect": "W4A8/W2 等低比特显著好于 PTQ。",
+      "refs": [
+       "LLM-QAT (Liu 2023)",
+       "EfficientQAT (Chen 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "从头低比特训练",
+      "rel": "扩展",
+      "problem": "迁移总有损失。",
+      "change": "从头就以低比特权重训练（如三值）。",
+      "effect": "代价最高但无迁移损失。",
+      "refs": [
+       "BitNet b1.58 (Ma 2024)"
+      ],
+      "link": "INF.1.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "晚 QAT → 中期起 QAT 贯穿 RL",
+      "rel": "改进",
+      "problem": "rollout 与部署精度不同引入训推不一致。",
+      "change": "从 1M mid-training 起 QAT，SFT、RL、部署三端同方案。",
+      "effect": "约 24% 算力覆盖换来训推一致与部署零 PTQ 损失。",
+      "refs": [
+       "MiniMax-M4 §2.4.2 (2026)"
+      ],
+      "link": "RL.4.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "伪量化与 STE",
+      "tex": "\\hat w=s\\cdot\\mathrm{clip}\\!\\left(\\mathrm{round}\\!\\left(\\frac{w}{s}\\right),q_{\\min},q_{\\max}\\right),\\qquad \\frac{\\partial L}{\\partial w}\\approx\\frac{\\partial L}{\\partial \\hat w}\\cdot\\mathbf 1\\!\\left[q_{\\min}\\le \\tfrac{w}{s}\\le q_{\\max}\\right]",
+      "symbols": [
+       [
+        "s",
+        "量化 scale"
+       ],
+       [
+        "q_min,q_max",
+        "格点范围"
+       ],
+       [
+        "\\hat w",
+        "伪量化（反量化后）的权重"
+       ]
+      ],
+      "explain": "前向用 ŵ，loss 包含真实量化误差；反向 round 的导数按 1 处理，只在裁剪区间外把梯度置 0。权重本身仍以高精度保存和更新，小步更新累积到跨过格点中点时，量化值才翻转。"
+     },
+     {
+      "title": "QAT 起点的算力占比（推算）",
+      "tex": "\\frac{0.2\\times\\frac{2}{3}+0.21}{1+0.2+0.21}=\\frac{0.343}{1.41}\\approx 24\\%",
+      "symbols": [
+       [
+        "0.2",
+        "mid-training 占预训练算力"
+       ],
+       [
+        "0.21",
+        "RL 占预训练算力"
+       ],
+       [
+        "2/3",
+        "1M 阶段 + SFT 占 mid-training 的比例（假设三段均分）"
+       ]
+      ],
+      "explain": "minimax-m4/08 的账本：mid-training 分 192K、1M、SFT 三段并假设均分；从 1M 起 QAT 覆盖两段加整个 RL。只在 RL 做则为 0.21/1.41≈15%。这是算力比例，不是 token 比例。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "两种 STE：对原始权重求导 vs 对反量化值求导；M4 选后者（见 INF.2.3）。"
+     },
+     {
+      "tag": "实践",
+      "text": "起点对照（minimax-m4/08）：PTQ / 晚 QAT / M4（从 1M mid-training 起）/ 从头 QAT 五组；按 M4 §1 的 mid-training 20%、RL 21% 算力比例换算，M4 起点约占总训练的 24%。"
+     },
+     {
+      "tag": "数字",
+      "text": "【QAT-01】M4 的 QAT 从 1M-token mid-training 开始一直贯穿 SFT 与 RL，训练前向、RL rollout、线上部署三端共用同一量化方案，消除训推量化不一致。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.1#1】QAT 起点是“成本 vs 训推一致”的权衡：覆盖约 24% 已拿到大部分收益时，再往前提收益递减（课中冒烟规模差距在噪声量级）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "QAT-01"
+      ],
+      "sec": "2.4.2",
+      "what": "1M mid-training 起 FP4/FP8 QAT，一直贯穿 SFT 与 RL，rollout 与部署用同一量化方案。",
+      "why": "RL 的梯度来自 rollout 分布；若 rollout 用 FP4、训练用 BF16，就是训推不一致的来源之一。",
+      "vs": "相对常见的“BF16 训完再 PTQ”：多花约 24% 算力的 QAT 覆盖，换来部署零 PTQ 损失与 FP4 RL（RL.4.1）。"
+     }
+    ],
+    "open": [
+     "QAT 覆盖比例与最终质量的关系缺少跨规模的系统测量。"
+    ],
+    "quiz": [
+     {
+      "q": "round 的导数几乎处处为 0，QAT 为什么还能训？",
+      "a": "STE 在反向把 round 当恒等，梯度更新高精度主权重；小更新累积到跨过格点中点时量化值翻转，模型逐渐适应格点。"
+     },
+     {
+      "q": "为什么 M4 强调训练、rollout、部署三端同一量化方案？",
+      "a": "RL 的策略梯度基于 rollout 采样；rollout 数值与训练前向不同会造成 off-policy 偏差，同方案从源头消除这类不一致。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.4.1",
+      "why": "QAT 贯穿到 RL 后，rollout 直接在 FP4 下进行"
+     },
+     {
+      "id": "INF.2.3",
+      "why": "M4 选择对反量化值求导的 STE 变体"
+     },
+     {
+      "id": "PT.4.4",
+      "why": "FP4 预训练与 QAT 是同一格式的两种用法"
+     },
+     {
+      "id": "SYS.9.1",
+      "why": "量化方案一致是训推逐位对齐的一部分"
+     }
+    ],
+    "m4": [
+     "QAT-01"
+    ],
+    "courses": [
+     "minimax-m4/08"
+    ],
+    "papers": [
+     "LLM-QAT (Liu 2023)",
+     "EfficientQAT (Chen 2024)",
+     "Estimating or Propagating Gradients Through Stochastic Neurons (Bengio 2013)",
+     "Quantization and Training of NNs for Integer-Arithmetic-Only Inference (Jacob 2018)"
+    ],
+    "oss": [
+     "pytorch/ao",
+     "NVIDIA/TensorRT-Model-Optimizer"
+    ],
+    "kw": [
+     "quantization-aware training",
+     "straight-through estimator",
+     "fake quantization",
+     "QAT from mid-training",
+     "训推一致量化"
+    ],
+    "v1": [
+     "P6.1#1"
+    ],
+    "essence": "训练前向就用量化值、反向用 STE，让模型提前适应低比特。",
+    "story": "PTQ 是训完再压，模型没机会适应；QAT 则让模型**带着镣铐练**：前向用量化再反量化的值，loss 直接看到量化误差。问题是 round 几乎处处导数为 0，2013 年提出的 **STE** 干脆在反向把它当恒等，梯度更新高精度主权重，小更新攒够了量化值才翻一格。\n\n真正的工程决策是**从哪开始**：训练末期短 QAT 便宜，从头低比特训练最贵。M4 选从 **1M mid-training 起**一直做到 SFT 和 RL，推算约占总算力 **24%**。它更看重的是**三端同方案**：训练前向、RL rollout、线上部署用同一个量化器，rollout 数值和训练一致，RL 才不会因精度差异而偏。",
+    "remember": [
+     "**STE**：反向把 round 当恒等，梯度更新高精度主权重",
+     "**起点是成本权衡**：M4 从 1M mid-training 起，约占总算力 24%（推算）",
+     "**三端同方案**：训练、rollout、部署共用量化器，消除训推不一致"
+    ],
+    "key_formula": {
+     "tex": "\\frac{\\partial L}{\\partial w}\\approx\\frac{\\partial L}{\\partial \\hat w}",
+     "read": "反向把量化当恒等，梯度直通"
+    }
+   },
+   {
+    "id": "INF.2.2",
+    "name": "MoE 按模块混合精度：Routed Expert FP4、Attention/Shared FP8",
+    "from": [
+     "INF.3.2"
+    ],
+    "dims": [
+     "算法",
+     "架构",
+     "工程"
+    ],
+    "core": "按参数占比和数值敏感度给不同模块分配精度：MoE 中占绝大多数参数的 routed expert 用 1D 块缩放 FP4，省一半权重流量；参数少但敏感的 attention 投影与 shared expert 保留 FP8。M4 中 routed expert 约占 2.74T 参数的 98%。",
+    "keypoints": [
+     "精度分配看两点：哪部分参数多（决定显存与带宽收益），哪部分敏感（决定质量风险）。",
+     "routed expert 每 token 只激活少数专家，但权重总量巨大，降到 FP4 直接把专家权重流量和显存减半（相对 FP8）。",
+     "1D 块缩放（沿输入维 16 元素一块）已吸收大部分离群值，所以不加随机 Hadamard（INF.1.1）。",
+     "nano-MoE 从头 QAT 对比 1D-16、2D-16×16、1D-16+Hadamard(16) 等配置，各组量化代价都在千分位，说明 QAT 能吸收大部分误差。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "全模型统一 FP8",
+      "rel": "起点",
+      "problem": "BF16 训练与推理带宽贵。",
+      "change": "线性层统一 FP8 + 1×128/128×128 块缩放。",
+      "effect": "训练与推理都省一半，但 MoE 专家权重仍占绝对多数。",
+      "refs": [
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "PT.4.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "微缩放 FP4 硬件化",
+      "rel": "扩展",
+      "problem": "FP8 后还想再压一半。",
+      "change": "Blackwell 原生 NVFP4（16 元素块 + E4M3 scale）与 MXFP4。",
+      "effect": "FP4 GEMM 吞吐约为 FP8 的 2 倍，为专家 FP4 提供硬件基础。",
+      "refs": [
+       "OCP Microscaling Formats (2023)"
+      ],
+      "link": "F.4.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "按模块混精度",
+      "rel": "改进",
+      "problem": "全模型 FP4 风险大，全 FP8 收益不够。",
+      "change": "敏感模块（attention、shared）保 FP8，routed expert FP4。",
+      "effect": "约 98% 参数享受 FP4，质量风险集中在少量 FP8 模块上可控。",
+      "refs": [
+       "MiniMax-M4 §2.4.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【QAT-02】routed expert 线性层用 1D block-scaled FP4，不用随机 Hadamard——1D 块已吸收大部分离群值。"
+     },
+     {
+      "tag": "实践",
+      "text": "【QAT-03】FP8 作用域：attention 投影与 shared-expert 线性层；课中在 L4 用 torch._scaled_mm 验证 FP8 GEMM 速度与误差方向。"
+     },
+     {
+      "tag": "数字",
+      "text": "routed expert 约占 2.74T 参数的 98%（minimax-m4/00 参数账本）。"
+     },
+     {
+      "tag": "实践",
+      "text": "minimax-m4/08 用 9 组 nano-MoE 从头 QAT 对比 1D-16、2D-16×16、1D-16+Hadamard(16) 等配置，各组量化代价均在千分位。"
+     },
+     {
+      "tag": "对照",
+      "text": "2D 16×16 方块的权重相对 MSE 高于 1D-16，因为方块里混进了不同输出通道的数值；1D-32 与 MXFP4 依次变差，块长和 scale 格式都要紧。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.1#2】【v1 P6.1#3】MoE 精度分区原则：参数大头降到最低精度，敏感小模块保留高一档。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "QAT-02",
+       "QAT-03"
+      ],
+      "sec": "2.4.2",
+      "what": "routed expert 1D-16 块 FP4；attention 投影与 shared expert FP8。",
+      "why": "专家权重约 98%，FP4 收益最大；attention/shared 每 token 都走、参数少，保 FP8 风险最小。",
+      "vs": "相对 DeepSeek-V3 全模型 FP8：专家权重流量再减半。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 shared expert 不和 routed expert 一样用 FP4？",
+      "a": "shared expert 每个 token 都经过，影响面广、参数占比小；保 FP8 的成本很低，却能降低质量风险。"
+     },
+     {
+      "q": "2D 16×16 块的误差为什么比 1D-16 高？",
+      "a": "方块跨多个输出通道，通道间幅度差异大，共享一个 scale 后小幅值通道精度被牺牲；1D 块只在同一通道内共享 scale。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.4.3",
+      "why": "NVFP4/MXFP4 的块缩放格式"
+     },
+     {
+      "id": "INF.1.1",
+      "why": "1D 块已隔离离群，所以不加 Hadamard"
+     },
+     {
+      "id": "A.6.5",
+      "why": "细粒度专家与共享专家的结构决定精度分区"
+     },
+     {
+      "id": "INF.2.3",
+      "why": "FP4 线性 kernel 的融合与反向一致"
+     }
+    ],
+    "m4": [
+     "QAT-02",
+     "QAT-03"
+    ],
+    "courses": [
+     "minimax-m4/08"
+    ],
+    "papers": [
+     "MiniMax-M4 §2.4.2 (2026)",
+     "DeepSeek-V3 (2024)",
+     "OCP Microscaling Formats (2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "FP4 routed expert",
+     "mixed-precision MoE",
+     "block-scaled FP4 training",
+     "FP8 attention projection",
+     "专家 FP4"
+    ],
+    "v1": [
+     "P6.1#2",
+     "P6.1#3"
+    ],
+    "essence": "参数大头的专家用 FP4，敏感的 attention/shared 保 FP8。",
+    "story": "精度分配像**搬家打包**：大件多的箱子压得最狠，易碎品单独垫好。MoE 里 routed expert 是大件——M4 中约占 2.74T 参数的 **98%**；attention 投影和 shared expert 每个 token 都要过，是易碎品。\n\nM4 据此分区：**routed expert 用 1D 块缩放 FP4**，每 16 个元素一个 scale，已足以把离群关在块内，所以**不加 Hadamard**；**attention 投影和 shared expert 保留 FP8**。nano-MoE 对比 1D-16、2D 方块、加 Hadamard 等配置，QAT 后量化代价都在千分位，方块因混入不同通道略差。",
+    "remember": [
+     "**按占比和敏感度分区**：routed expert 约占 98% 参数，降 FP4 收益最大",
+     "**1D-16 块不加 Hadamard**：块已隔离离群，旋转收益很小",
+     "**2D 方块误差更高**：一个 scale 混进不同输出通道"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.2.3",
+    "name": "FP4 线性 kernel：per-token scale 融合与反向操作数一致",
+    "from": [
+     "INF.3.3"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "core": "FP4 QAT 的线性层有两处工程关键：前向把激活的 per-token scaling 与 FP4 打包融合成一个 kernel，省掉中间张量的 HBM 往返；反向用 BF16 GEMM，但操作数取前向的反量化值，使梯度对应真实的量化前向。",
+    "keypoints": [
+     "两步实现：先算 scale 写回 BF16 中间张量，再读回打包成 FP4；融合实现在寄存器里一次完成块 amax、舍入到 3 位码 + 1 位符号、两个码拼成一个字节。",
+     "M4 FC1 输入 K=7168：两步流量 3×14336+4036=47,044 字节/token，融合 14336+4036=18,372 字节，约 2.56×；融合全程 FP32 只舍入一次，避免双重舍入改码。",
+     "反向 BF16 GEMM 用 Q(x)、Q(W) 反量化值而非原始高精度值，梯度对应的是真正跑过的前向；课中用有限差分 + 两组 QAT 验证。",
+     "反向是 BF16 而非 FP4/FP8 GEMM，就不需要 2D 方块来保持转置一致性，从而可选误差更小的 1D 块。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "FP8 训练的块缩放 GEMM",
+      "rel": "起点",
+      "problem": "FP8 训练反向也用低精度 GEMM，权重要转置后量化。",
+      "change": "DeepSeek-V3 用 128×128 方块缩放权重，保证转置后块仍对齐。",
+      "effect": "反向可用 FP8，但方块限制了缩放粒度。",
+      "refs": [
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "PT.4.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "两步量化 → 融合打包",
+      "rel": "工程化",
+      "problem": "先算 scale 再打包需多一次读写。",
+      "change": "epilogue/单 kernel 内一次完成 scale 计算与 FP4 打包。",
+      "effect": "中间流量减少约 2.56×，且消除双重舍入。",
+      "refs": [
+       "MiniMax-M4 §2.4.2 (2026)"
+      ],
+      "link": "SYS.2.5",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "反向 FP8/FP4 GEMM → BF16 + 反量化操作数",
+      "rel": "替代",
+      "problem": "低精度反向需 2D 块与转置量化。",
+      "change": "BF16 反向直接复用前向的反量化值。",
+      "effect": "梯度与量化前向一致，前向可用误差更小的 1D 块。",
+      "refs": [
+       "MiniMax-M4 §2.4.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "融合前后的 HBM 流量",
+      "tex": "\\frac{3\\times 14336+4036}{14336+4036}=\\frac{47044}{18372}\\approx 2.56",
+      "symbols": [
+       [
+        "14336",
+        "K=7168 的 BF16 输入字节/token"
+       ],
+       [
+        "4036",
+        "FP4 输出 3584 B + scale 448 B + per-token scale 4 B"
+       ]
+      ],
+      "explain": "两步实现要读一次输入算 scale、写一次 BF16 中间张量、再读回来打包；融合实现只读一次输入、写一次 FP4 结果。QAT 下每个线性层每步都要量化激活，这个流量差累积很可观。"
+     },
+     {
+      "title": "反向使用反量化操作数",
+      "tex": "\\frac{\\partial L}{\\partial X}=\\frac{\\partial L}{\\partial Y}\\,Q(W),\\qquad \\frac{\\partial L}{\\partial W}=\\Big(\\frac{\\partial L}{\\partial Y}\\Big)^{\\!\\top}Q(X)",
+      "symbols": [
+       [
+        "Q(\\cdot)",
+        "量化再反量化"
+       ],
+       [
+        "Y",
+        "前向输出 Q(X)Q(W)ᵀ"
+       ]
+      ],
+      "explain": "前向真正算的是 Q(X)Q(W)ᵀ，对它求导自然应使用 Q(W)、Q(X)；若反向用原始 X、W，梯度对应的是一个没跑过的前向。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "【QAT-04】per-token scale 与 FP4 打包融合，省掉一次中间张量 HBM 往返；课中流量模型给出约 2.56× 的流量节省，并用 torch.compile 融合 vs 两步实测。"
+     },
+     {
+      "tag": "机制",
+      "text": "【QAT-05】线性层反向 BF16 GEMM 用反量化后的前向操作数，使梯度对应真实量化前向；用有限差分 + 两组 QAT 验证。"
+     },
+     {
+      "tag": "机制",
+      "text": "因反向是 BF16 而非 FP4/FP8 GEMM，不需要 2D 方块保持转置一致性，从而可选误差更小的 1D 块。"
+     },
+     {
+      "tag": "坑",
+      "text": "两步实现的中间张量是 BF16，x/g_t 先舍入一次 BF16 再舍入到 FP4，落在 FP4 中点附近的元素会被舍到另一个码；融合全程 FP32 只舍入一次。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.1#3】【v1 P6.1#4】课中“同方案部署 loss”上 deq 组不高于 raw 组，本规模差距只在千分位——Adam 对梯度小偏差不敏感，规模大时更显著。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "QAT-04",
+       "QAT-05"
+      ],
+      "sec": "2.4.2",
+      "what": "FP4 激活量化融合 kernel + BF16 反向使用反量化操作数。",
+      "why": "QAT 每步每层都要量化激活，融合省流量；反向一致让梯度对应真实前向。",
+      "vs": "相对 DeepSeek-V3 FP8 训练的 FP8 反向：反向精度更高、前向块形状更自由，代价是反向不享受低精度算力。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么反向用 BF16 就能让前向选 1D 块？",
+      "a": "低精度反向要用转置后的权重做 GEMM，1D 块转置后不对齐需重新量化，只有 2D 方块转置不变；BF16 反向没有这个约束。"
+     },
+     {
+      "q": "融合 kernel 除了省流量还有什么好处？",
+      "a": "全程 FP32 只舍入一次，避免先舍入成 BF16 再舍入成 FP4 的双重舍入误差。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.2.5",
+      "why": "算子融合消除中间张量的通用原理"
+     },
+     {
+      "id": "INF.2.1",
+      "why": "对反量化值求导是 STE 的一种实现"
+     },
+     {
+      "id": "PT.4.3",
+      "why": "FP8 训练的 2D 方块缩放与转置一致"
+     },
+     {
+      "id": "F.4.3",
+      "why": "FP4 块缩放与打包格式"
+     }
+    ],
+    "m4": [
+     "QAT-04",
+     "QAT-05"
+    ],
+    "courses": [
+     "minimax-m4/08"
+    ],
+    "papers": [
+     "DeepSeek-V3 (2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "per-token scaling fusion",
+     "FP4 packing kernel",
+     "dequantized operand backward",
+     "QAT backward consistency",
+     "融合量化"
+    ],
+    "v1": [
+     "P6.1#3",
+     "P6.1#4"
+    ],
+    "essence": "FP4 量化与打包融成一个 kernel，反向用反量化值保持一致。",
+    "story": "QAT 下每一步、每一层都要把激活量化成 FP4，**怎么量化**本身就成了性能问题。两步实现先算 scale 写出 BF16 中间张量、再读回来打包，像**快递先进中转仓再出库**；M4 把它融成一个 kernel，在寄存器里一次算完块最大值、舍入、两码拼一字节。以 FC1 为例，每 token 流量从 47,044 字节降到 18,372 字节，约 **2.56×**，还顺带消除了双重舍入。\n\n反向则反其道：不用 FP4，而用 **BF16 GEMM**，但操作数取前向的**反量化值**，梯度才对应真正跑过的前向。反向不走低精度，也就不必为转置一致而用 2D 方块，前向可以放心选**误差更小的 1D 块**。",
+    "remember": [
+     "**融合量化省 2.56× 流量**：FC1 每 token 47,044 → 18,372 字节",
+     "**反向用反量化值**：梯度要对应真实跑过的 Q(X)Q(W)ᵀ",
+     "**BF16 反向解放块形状**：无需 2D 方块，前向可用 1D 块"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.2.4",
+    "name": "注意力 QAT：FP8 qkv、FP4 indexer 与 Attn-QAT 前后向匹配",
+    "from": [
+     "INF.3.4"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "把注意力内部也纳入量化训练：qkv 用不做块缩放的 FP8 E4M3（靠 QK-Norm 约束幅值），稀疏注意力 indexer 的 q/k 用块缩放 FP4 让选块在训练中就暴露于量化误差，dV 反向复现前向概率 P 的缩放与 FP8 舍入，实现前后向精度匹配。",
+    "keypoints": [
+     "推理期量化注意力（FlashAttention-3 FP8、SageAttention INT8）与训练不一致；Attn-QAT 的思路是让训练也走同样的舍入。",
+     "qkv 不做块缩放：QK-Norm 把 q、k 幅值约束在固定范围，per-tensor FP8 E4M3 就够。",
+     "indexer 的 q、k 做块缩放 FP4 后反量化、再用 BF16 算分：训练期选块就带着索引量化误差，模型学会对它鲁棒。课中测 FP4 vs BF16 选块翻转率。",
+     "dV 反向从重算的 scores、log-sum-exp 与回放的缩放统计重建 P，复现前向的缩放与 FP8 舍入，而不是用高精度重算 P。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "FlashAttention-3 FP8",
+      "rel": "起点",
+      "problem": "FP8 注意力推理有误差。",
+      "change": "块量化 + 不相干处理（Hadamard）降低 FP8 误差。",
+      "effect": "Hopper 上 FP8 注意力接近 1.2 PFLOPS，误差比朴素 FP8 低约 2.6×。",
+      "refs": [
+       "FlashAttention-3 (Shah 2024)"
+      ],
+      "link": "SYS.3.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SageAttention INT8/FP8",
+      "rel": "改进",
+      "problem": "推理期量化注意力精度不稳。",
+      "change": "平滑 K（减去均值）+ INT8 QKᵀ，PV 用 FP16/FP8。",
+      "effect": "即插即用加速注意力，端到端几乎无损。",
+      "refs": [
+       "SageAttention (Zhang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "Attn-QAT 前后向匹配",
+      "rel": "改进",
+      "problem": "推理量化注意力与训练不一致。",
+      "change": "训练中反向复现前向舍入，让模型适应低精度注意力。",
+      "effect": "低精度注意力可从训练到部署一致使用。",
+      "refs": [
+       "Attn-QAT (Zhang 2026a)",
+       "MiniMax-M4 §2.4.2 (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "量化 indexer 进入训练",
+      "rel": "扩展",
+      "problem": "稀疏选块对 indexer 精度敏感，推理量化会翻转选块。",
+      "change": "indexer q/k 块缩放 FP4 → 反量化 → BF16 打分。",
+      "effect": "选块在训练期就暴露于索引量化误差。",
+      "refs": [
+       "MiniMax-M4 §2.4.2 (2026)"
+      ],
+      "link": "A.3.9",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "dV 反向重建 P",
+      "tex": "P_{ij}=\\mathrm{FP8}\\!\\left(\\exp\\!\\big(S_{ij}-\\mathrm{LSE}_i\\big)\\cdot\\sigma\\right),\\qquad dV=P^\\top dO",
+      "symbols": [
+       [
+        "S",
+        "重算的注意力分数"
+       ],
+       [
+        "LSE",
+        "前向保存的 log-sum-exp"
+       ],
+       [
+        "σ",
+        "回放的前向缩放统计"
+       ],
+       [
+        "dO",
+        "输出梯度"
+       ]
+      ],
+      "explain": "FlashAttention 反向本就从 S 和 LSE 重算 P；Attn-QAT 再把前向的缩放与 FP8 舍入原样回放一遍，使 dV 用的 P 与前向乘 V 的 P 逐位相同。若用高精度 P，梯度对应的是没跑过的前向。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【QAT-06】稀疏注意力 qkv 用 FP8 E4M3 不做块缩放——依赖 QK-Norm 把幅值约束住。"
+     },
+     {
+      "tag": "实践",
+      "text": "【QAT-07】indexer 的 q、k 做 block-scaled FP4 后反量化再用 BF16 算分，让训练期选块暴露在索引量化误差下；课中测选块翻转率与两种训练方式的召回（nano 模型注意力分布较平，差距偏小）。"
+     },
+     {
+      "tag": "机制",
+      "text": "【QAT-08】dV 反向从重算的 scores、log-sum-exp 与回放的缩放统计重建概率 P，复现前向缩放与 FP8 舍入，是 Attn-QAT 的前后向精度匹配。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.1#5】【v1 P6.1#6】注意力量化的风险点不在 GEMM 本身，而在 softmax 概率与选块：P 的舍入和索引误差都要进训练。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "QAT-06",
+       "QAT-07",
+       "QAT-08"
+      ],
+      "sec": "2.4.2",
+      "what": "MSA2 的 qkv FP8 E4M3 无块缩放；indexer q/k FP4 块缩放；dV 反向回放 P 的 FP8 舍入。",
+      "why": "部署时注意力与 indexer 都跑低精度，训练期同样舍入才能训推一致。",
+      "vs": "相对 FA3/SageAttention 的推理期量化：多了训练期适配，选块与概率误差都被模型吸收。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 qkv 能不做块缩放直接 FP8？",
+      "a": "QK-Norm 把 q、k 归一化后乘可学习 γ，幅值有界，per-tensor scale 不会被离群撑大。"
+     },
+     {
+      "q": "indexer 为什么要量化后再 BF16 算分，而不是直接用 FP4 GEMM？",
+      "a": "目的是让训练期的选块暴露于部署时的索引量化误差；反量化后 BF16 算分既复现误差，又不依赖 FP4 GEMM kernel。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.9",
+      "why": "压缩多头索引器是 FP4 indexer 的对象"
+     },
+     {
+      "id": "SYS.3.2",
+      "why": "FlashAttention-3 的 FP8 注意力"
+     },
+     {
+      "id": "A.3.8",
+      "why": "indexer 训练用 detach + KL，与量化误差共同决定选块"
+     },
+     {
+      "id": "INF.1.6",
+      "why": "qkv FP8 直接决定 KV cache 的存储精度"
+     }
+    ],
+    "m4": [
+     "QAT-06",
+     "QAT-07",
+     "QAT-08"
+    ],
+    "courses": [
+     "minimax-m4/08"
+    ],
+    "papers": [
+     "FlashAttention-3 (Shah 2024)",
+     "SageAttention (Zhang 2024)",
+     "Attn-QAT (Zhang 2026a)"
+    ],
+    "oss": [
+     "Dao-AILab/flash-attention",
+     "thu-ml/SageAttention"
+    ],
+    "kw": [
+     "Attn-QAT",
+     "FP8 attention",
+     "quantized indexer",
+     "FP8 softmax probability rounding",
+     "sparse attention QAT",
+     "注意力量化训练"
+    ],
+    "v1": [
+     "P6.1#5",
+     "P6.1#6"
+    ],
+    "essence": "注意力的 qkv、indexer、softmax 概率都按部署精度训练。",
+    "story": "线性层量化之后，注意力是下一块硬骨头。2024 年 **FlashAttention-3** 和 SageAttention 在推理期把注意力压到 FP8/INT8，但训练没见过这些误差，像**平时用计算器、考试只给算盘**。\n\nM4 把注意力整个搬进 QAT：qkv 直接用 **FP8 E4M3、不做块缩放**，因为 QK-Norm 已经把幅值管住；稀疏注意力的 **indexer 用 FP4** 量化 q、k 再反量化打分，让训练期选块就带着索引误差，学会不怕它；最细的一处是 **dV 反向**：从 scores、log-sum-exp 和回放的缩放统计重建 P，**复现前向的 FP8 舍入**，保证反向用的 P 和前向乘 V 的 P 一模一样。这就是 Attn-QAT 的前后向匹配。",
+    "remember": [
+     "**qkv FP8 不做块缩放**：前提是 QK-Norm 约束了幅值",
+     "**indexer FP4 进训练**：选块在训练期就暴露于索引量化误差",
+     "**dV 反向回放舍入**：P 必须与前向逐位一致，不用高精度重算"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.2.5",
+    "name": "轻量 QAT-OPD 救场（量化后自蒸馏）",
+    "from": [
+     "INF.3.6"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "PTQ 后推理掉点时不全量重训：以 BF16 原模型为 teacher，在量化模型自己生成的同分布 CoT 上用 Reverse-KL 训几十到几百步（或只训 LoRA 等轻量补偿分支），通常能捞回大部分掉点。",
+    "keypoints": [
+     "触发条件：Reasoning 模型 PPL 无损但 Pass@1 暴跌（INF.1.7），4-bit 后掉点 >2 分。",
+     "on-policy：在量化模型自身轨迹上蒸馏，纠正的是它真正会走偏的位置，恢复最快。",
+     "Reverse-KL D_KL(p_quant‖p_fp) 是 mode-seeking，逼学生不在 teacher 低概率处放质量，适合修复长链走偏。",
+     "生产建议 50–300 步可捞回 80%–95% 量化掉点；不要用静态 CrossEntropy 硬训量化权重，易遗忘。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "CE 微调 → logits 蒸馏",
+      "rel": "起点",
+      "problem": "硬标签 CE 微调量化模型易遗忘。",
+      "change": "以全精度模型 logits 为目标做蒸馏（LLM-QAT 用自生成数据）。",
+      "effect": "低比特 QAT 恢复更稳。",
+      "refs": [
+       "LLM-QAT (Liu 2023)"
+      ],
+      "link": "INF.2.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "离线 KD → on-policy Reverse-KL",
+      "rel": "改进",
+      "problem": "离线数据与学生分布不匹配。",
+      "change": "在学生自身采样轨迹上蒸馏（GKD/OPD）。",
+      "effect": "在量化模型自身轨迹上蒸馏，恢复最快。",
+      "refs": [
+       "On-Policy Distillation (Agarwal 2024)"
+      ],
+      "link": "PO.7.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "8 步现场救场",
+      "rel": "案例",
+      "problem": "课堂上演示量化恢复。",
+      "change": "Qwen2.5-0.5B MXFP4 量化后跑 8 步 QAT-OPD（LoRA r=16）。",
+      "effect": "短训即可看到推理指标回升。",
+      "refs": [
+       "EPT-15 (2026)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "QAT-OPD 目标",
+      "tex": "\\mathcal L=\\mathbb E_{y\\sim p_{\\text{quant}}}\\sum_t D_{\\mathrm{KL}}\\!\\big(p_{\\text{quant}}(\\cdot|y_{<t})\\,\\big\\|\\,p_{\\text{fp}}(\\cdot|y_{<t})\\big)",
+      "symbols": [
+       [
+        "p_quant",
+        "量化学生（可训 LoRA/补偿分支）"
+       ],
+       [
+        "p_fp",
+        "BF16 原模型 teacher"
+       ],
+       [
+        "y",
+        "学生自己采样的轨迹"
+       ]
+      ],
+      "explain": "期望在学生采样上取，所以只纠正它真会走到的状态；Reverse-KL 惩罚学生在 teacher 认为不可能的 token 上放概率，正好对应量化后“走偏一步、整题错”的症状。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "实践",
+      "text": "EPT-15：Qwen2.5-0.5B MXFP4 量化后跑 8 步 QAT-OPD（lr=3e-4、LoRA r=16、12 条 GSM8K 校准）现场恢复。"
+     },
+     {
+      "tag": "经验",
+      "text": "生产建议 50–300 步 Reverse-KL D_KL(p_quant‖p_fp) 可捞回 80%–95% 量化掉点；不要用静态 CrossEntropy 硬训量化权重。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.1#7】触发条件：Reasoning 模型 PPL 无损但 Pass@1 暴跌。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT-15 量化救场",
+      "m4": [],
+      "sec": "",
+      "what": "MXFP4 量化的 Qwen2.5-0.5B，用 BF16 原模型当 teacher 跑 8 步 QAT-OPD。",
+      "why": "展示不重训也能用极少步数修复推理掉点。",
+      "vs": "相对全量 QAT：成本低两个数量级，适合已上线模型的应急修复。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么用 Reverse-KL 而不是 Forward-KL？",
+      "a": "Reverse-KL 在学生分布上取期望、mode-seeking，重点惩罚学生走到 teacher 不会走的 token，直接修复长链走偏；Forward-KL 要求覆盖 teacher 全部质量，对容量受限的量化模型更难。"
+     },
+     {
+      "q": "为什么不直接用 CE 在标注数据上微调量化模型？",
+      "a": "硬标签只给一个 token 的信号且分布与模型自身轨迹不一致，容易遗忘其他能力；logits 蒸馏信号更密、目标就是回到原模型。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.7.5",
+      "why": "On-Policy Distillation 的一般方法"
+     },
+     {
+      "id": "PO.7.4",
+      "why": "正向/反向 KL 的方向选择"
+     },
+     {
+      "id": "INF.1.7",
+      "why": "触发救场的评测信号"
+     },
+     {
+      "id": "PO.4.2",
+      "why": "只训 LoRA 等轻量补偿分支"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/15"
+    ],
+    "papers": [
+     "On-Policy Distillation of Language Models (Agarwal 2024)",
+     "LLM-QAT (Liu 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "QAT-OPD",
+     "quantization recovery distillation",
+     "reverse KL self-distillation",
+     "量化救场",
+     "on-policy distillation quantization"
+    ],
+    "v1": [
+     "P6.1#7"
+    ],
+    "essence": "量化掉点后，用原模型当老师在自身轨迹上短训几百步捞回。",
+    "story": "PTQ 上线后发现推理掉点，又不想全量重训，最省的办法是**让原模型给量化版补课**：BF16 原模型当 teacher，量化模型自己做题生成 CoT，在这些轨迹上用 **Reverse-KL** 对齐 teacher 的 logits，只训 LoRA 这类轻量分支。\n\n为什么这样设计？**on-policy** 意味着只纠正量化模型真会走偏的地方；Reverse-KL 专门惩罚“在老师认为不可能的词上下注”，正对应长链推理一步走歪整题错的症状。2023 年 LLM-QAT 已用 logits 蒸馏替代 CE，2024 年 on-policy 蒸馏让恢复更快。经验值：**50–300 步**可捞回 80%–95% 掉点；EPT-15 用 8 步现场演示。别用 CE 硬训量化权重，容易遗忘。",
+    "remember": [
+     "**触发条件**：PPL 无损但 Pass@1 掉 >2 分",
+     "**50–300 步 Reverse-KL**：可捞回 80%–95% 量化掉点（经验值）",
+     "**别用 CE 硬训**：硬标签易遗忘，用原模型 logits 当目标"
+    ],
+    "key_formula": {
+     "tex": "D_{\\mathrm{KL}}(p_{\\text{quant}}\\,\\|\\,p_{\\text{fp}})",
+     "read": "在量化模型自身轨迹上逼近原模型"
+    }
+   }
+  ]
+ }
+]

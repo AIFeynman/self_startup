@@ -1,0 +1,1231 @@
+[
+ {
+  "id": "PO.2",
+  "name": "SFT 数据工程",
+  "en": "SFT Data Engineering",
+  "summary": "SFT 的效果大半取决于数据：怎么把对话序列化并只在回答上算 loss，怎么教思考 / 工具格式，怎么造、选、洗指令数据，多业务怎么配比、专项业务怎么配置；损失函数改造归 PO.3，预训练语料去重与合成归 D 支柱。",
+  "lineage": "InstructGPT 人工示范 (2022) → Self-Instruct / Alpaca 自举合成 (2022–2023) → LIMA 少而精、Evol-Instruct 进化难度 (2023) → AlpaGasus / Deita / IFD / LESS 数据选择 (2023–2024) → Magpie 无种子合成 (2024) → Qwen3 混合思考与工具格式统一 (2025)",
+  "tax": [
+   "sft",
+   "distill"
+  ],
+  "points": [
+   {
+    "id": "PO.2.1",
+    "name": "Chat Template 与 Loss Mask",
+    "from": [
+     "PO.2.1"
+    ],
+    "dims": [
+     "工程",
+     "数据"
+    ],
+    "essence": "用模板把对话变成 token 流，只在回答上算 loss，让模型学会回答。",
+    "story": "预训练模型只会接着写，要让它“回答”，得先用 **chat template** 把多轮对话序列化：每段加上 system / user / assistant 的角色标记，变成一条 token 流。训练时**只在 assistant 回答的 token 上算 loss**，其余位置标签置 -100，否则模型会去学用户的语气和系统提示。\n\n这一步极易出静默错误：模板改了字符而 mask 逻辑没同步，整条样本标签全是 -100，loss 直接变 nan 或 0；训练和推理模板差一个换行，推理时就喂进分布外前缀。生成与 RL rollout 要**左 padding**，训练用右 padding，混用会让首 token 错位。约 2000 条 SFT 就能教会格式，但要兼顾代码、推理、工具和多语言，仍需**百万级**数据。",
+    "remember": [
+     "**只算回答**：非 assistant 位置标签置 -100",
+     "**模板逐 token 对齐**：训推差一个换行就是分布外前缀",
+     "**padding 方向**：生成与 rollout 左 padding，训练右 padding",
+     "**格式易学能力难**：约 2000 条学会对话，全能力需百万级数据"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\frac{1}{\\sum_t m_t}\\sum_t m_t\\log p_\\theta(y_t\\mid y_{<t}),\\; m_t=\\mathbb{1}[t\\in\\text{assistant}]",
+     "read": "只在回答位置上平均负对数似然"
+    },
+    "core": "用 chat template 把多轮对话序列化成 token 流，只在 assistant 回答 token 上计算损失（其余标签置 -100），让模型从“续写”变成“回答”；训练与推理必须共用同一份模板并逐 token 对齐。",
+    "keypoints": [
+     "MiniMind 的 SFTDataset 靠精确匹配 `<|im_start|>assistant\\n` 打 mask；模板改了字符没同步，标签全 -100，loss 变 nan 或 0。",
+     "训推模板逐 token 对齐：课程 efficient-post-training/01 做逐位对齐体检。",
+     "批量生成与 RL rollout 左 padding，训练右 padding；混用导致首 token 错位（课程 01 复现）。",
+     "对指令部分也算小权重 loss（Instruction modelling）在输出短、数据少时可减轻过拟合，仍有争议。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "assistant-only mask",
+      "rel": "起点",
+      "problem": "整段对话都算 loss，模型会学用户语气与系统提示。",
+      "change": "只对回答 token 计算损失。",
+      "effect": "成为 SFT 默认做法。",
+      "refs": [
+       "InstructGPT (Ouyang 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "模板标准化",
+      "rel": "工程化",
+      "problem": "每个项目手写拼接格式，训推不一致频发。",
+      "change": "tokenizer 内置 Jinja chat_template，训练与推理共用一份。",
+      "effect": "apply_chat_template 成为事实标准，模板错位问题大幅减少。",
+      "refs": [
+       "huggingface/transformers chat templates"
+      ],
+      "link": "F.1.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Instruction modelling",
+      "rel": "反思",
+      "problem": "短回答、长指令数据上 assistant-only 容易过拟合。",
+      "change": "对指令部分也计算 loss。",
+      "effect": "输出短、数据少时泛化更好，说明 mask 不是越严越好。",
+      "refs": [
+       "Instruction Tuning With Loss Over Instructions (Shi 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "带 mask 的 SFT 损失",
+      "tex": "\\mathcal{L}_{\\text{SFT}}=-\\frac{1}{\\sum_t m_t}\\sum_{t} m_t\\,\\log p_\\theta(y_t\\mid y_{<t}),\\qquad m_t=\\begin{cases}1 & t\\in\\text{assistant}\\\\0 & \\text{otherwise}\\end{cases}",
+      "symbols": [
+       [
+        "m_t",
+        "第 t 个 token 是否计损失（labels=-100 即 m_t=0）"
+       ],
+       [
+        "y_{<t}",
+        "包含模板标记在内的全部前文"
+       ]
+      ],
+      "explain": "前文都参与注意力，只有回答位置贡献梯度。如果 Σm_t=0（mask 全错），分母为 0，PyTorch 的 CrossEntropy 返回 nan——这就是“模板改了 loss 变 nan”的来源。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "MiniMind 的 SFTDataset 依赖精确匹配 `<|im_start|>assistant\\n` 打 loss mask；模板改了字符却没同步改 mask 查找逻辑，整条样本标签全变 -100，loss 直接变 nan 或 0。"
+     },
+     {
+      "tag": "坑",
+      "text": "训练与推理模板必须逐 token 对齐：多一个换行或空格，推理时就出现分布外前缀；课程 efficient-post-training/01 做 Chat Template 逐位对齐体检。"
+     },
+     {
+      "tag": "坑",
+      "text": "Padding side：批量生成与 RL rollout 必须左 padding，训练右 padding；混用会导致生成首 token 错位（课程 01 复现）。"
+     },
+     {
+      "tag": "数字",
+      "text": "2000 条 SFT 就能立竿见影地教会对话格式（LIMA 假说），但要同时具备代码、推理、工具与多语言，仍需百万级多领域 SFT/Mid-training 数据。"
+     },
+     {
+      "tag": "对照",
+      "text": "是否在指令（user）部分也算 loss 有争议：短回答、长指令数据上对指令加小权重损失可减轻过拟合。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMind",
+      "m4": [],
+      "sec": "",
+      "what": "SFTDataset 用 `<|im_start|>assistant\\n` 定位回答区间生成 labels。",
+      "why": "实现最直接，便于看清 mask 原理。",
+      "vs": "比 TRL 的 assistant_only_loss 更脆弱：模板一改就必须同步改匹配串。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "SFT 第一步 loss 就是 nan，数据和学习率都正常，先查什么？",
+      "a": "查 labels：很可能模板与 mask 匹配串不一致，整条样本全是 -100，有效 token 数为 0。"
+     },
+     {
+      "q": "同一模型离线评测正常，RL rollout 时第一个 token 经常乱，可能原因？",
+      "a": "rollout 用了右 padding（或训推模板不一致），生成位置前面插着 pad，首 token 错位；批量生成应左 padding。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.1.5",
+      "why": "特殊 token 与训推模板逐位对齐的通用原理"
+     },
+     {
+      "id": "PO.3.5",
+      "why": "多轮与工具轨迹的分段 mask"
+     },
+     {
+      "id": "PO.3.6",
+      "why": "mask 之后的 loss 归一化与梯度累积"
+     },
+     {
+      "id": "PO.2.4",
+      "why": "LIMA：少量数据即可学会格式"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/06"
+    ],
+    "papers": [
+     "Instruction Tuning With Loss Over Instructions (Shi 2024)",
+     "LIMA (Zhou 2023)",
+     "InstructGPT (Ouyang 2022)"
+    ],
+    "oss": [
+     "jingyaogong/minimind",
+     "huggingface/trl"
+    ],
+    "kw": [
+     "chat template",
+     "loss mask",
+     "assistant-only loss",
+     "labels -100",
+     "对话模板",
+     "padding side"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.2.2",
+    "name": "思考模式与工具调用格式训练",
+    "from": [
+     "PO.2.2"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "essence": "在 SFT 中统一教会思考开关与工具调用往返格式，一个模型既能直答也能用工具。",
+    "story": "现代模型要会两种“格式动作”：一是**思考模式开关**，同一个模型遇到简单题直接答，难题先在 <think> 里推理；二是**工具调用往返**，先输出 <tool_call> 里的 JSON，拿到 <tool_response> 后继续作答。这些都靠 SFT 数据教，思考 / 非思考数据按比例混训，用 /think、/no_think 或 enable_thinking 开关控制。\n\n关键坑是 **tool_response 绝不能计入 loss**，否则模型学会自己伪造工具返回。小模型常漏右括号、多引号，推理端解析 JSON 要做容错。MiniMind 只用约 10 个模拟工具就能学会格式闭环；工业界要覆盖**上千种 API schema** 和多轮纠错轨迹，SFT 之后还要接真实环境反馈的 **Agentic RL**。",
+    "remember": [
+     "**工具返回不进 loss**：否则模型学会伪造 tool_response",
+     "**思考开关靠混训**：思考/非思考按比例混，用模板标记切换",
+     "**JSON 要容错**：小模型漏括号、多引号是常态",
+     "**格式 SFT 只是起点**：工业界接千级 API 与 Agentic RL"
+    ],
+    "key_formula": null,
+    "core": "在 SFT 中统一训练 <think> 思考块的开/关与 <tool_call>/<tool_response> 往返格式，让同一模型自适应直答或思考，并能完成一次完整工具调用；工具返回只作上下文、不计损失。",
+    "keypoints": [
+     "MiniMind 同一 SFT 模型可直答或带思考；eval_llm 用 `--historys` 测多轮、`--show_speed` 测解码速度。",
+     "tool_response 不计 loss；推理解析 `<tool_call>` 做 JSON 容错。",
+     "混合思考：思考 / 非思考数据混训，用 /think、/no_think 或 enable_thinking 控制，防简单题过度思考。",
+     "MiniMind 用约 10 个模拟工具学格式；工业界覆盖上千 API schema 与多轮纠错，再接 Agentic RL。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Toolformer：自监督插入 API 调用",
+      "rel": "起点",
+      "problem": "模型不会在合适时机调用外部工具。",
+      "change": "让模型自己在文本中插入 API 调用，保留能降低后续困惑度的调用作为训练数据。",
+      "effect": "证明工具使用可以自监督学会。",
+      "refs": [
+       "Toolformer (Schick 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "大规模 API 轨迹合成",
+      "rel": "扩展",
+      "problem": "少量工具学不到泛化的调用能力。",
+      "change": "从真实 API 文档（ToolLLM 用 16k+ RapidAPI）生成多步调用轨迹，APIGen 再加执行校验。",
+      "effect": "工具调用数据规模化，形成开源基准与数据集。",
+      "refs": [
+       "ToolLLM (Qin 2023)",
+       "APIGen (Liu 2024)"
+      ],
+      "link": "AG.3.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "混合思考统一模型",
+      "rel": "改进",
+      "problem": "思考模型与对话模型分开部署，简单问题也长篇推理。",
+      "change": "一个模型内同时具备思考与非思考模式，并支持思考预算。",
+      "effect": "Qwen3 等以模板开关切换，部署合一。",
+      "refs": [
+       "Qwen3 Technical Report (2025)"
+      ],
+      "link": "INF.9.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "MiniMind 模板支持开/关思考：同一 SFT 模型分别直答与带思考回答；评测脚本 eval_llm 用 `--historys` 测多轮、`--show_speed` 测解码速度。"
+     },
+     {
+      "tag": "坑",
+      "text": "tool_response 绝不能计入训练 loss，否则模型学会伪造工具输出；推理解析 `<tool_call>` 要做 JSON 容错，小模型漏右括号或多引号是常态。"
+     },
+     {
+      "tag": "机制",
+      "text": "多轮 Agent 轨迹 SFT：严格 Mask user 与 tool output，并对 <think> 与 <answer> 分段加权（见 PO.3.5）。"
+     },
+     {
+      "tag": "对照",
+      "text": "MiniMind 只用约 10 个模拟工具合成 SFT 学格式闭环；工业界覆盖上千种 API schema 和多轮纠错轨迹，并在 SFT 后接带真实执行环境反馈的 Agentic RL。"
+     },
+     {
+      "tag": "经验",
+      "text": "混合思考模式：思考/非思考数据按比例混训，用模板开关（如 /think、/no_think 或 enable_thinking）控制，避免模型在简单问题上过度思考。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMind",
+      "m4": [],
+      "sec": "",
+      "what": "约 10 个模拟工具合成 SFT 数据，学会 tool_call → tool_response → 回答的闭环。",
+      "why": "小数据就能把格式教会，适合演示原理。",
+      "vs": "工业模型的工具覆盖、纠错轨迹与 RL 环节都远多于此。"
+     },
+     {
+      "model": "Qwen3 (2025)",
+      "m4": [],
+      "sec": "",
+      "what": "思考 / 非思考统一模型，enable_thinking 与 /think、/no_think 切换，支持思考预算。",
+      "why": "一个权重同时服务快答与深思场景。",
+      "vs": "相比分别部署推理模型与对话模型，省一套服务。"
+     }
+    ],
+    "open": [
+     "思考长度与任务难度的自适应匹配仍靠 RL 后处理（见 RL.6.8 长思维链压缩）"
+    ],
+    "quiz": [
+     {
+      "q": "工具调用 SFT 后，模型在没有真实调用时自己写出了一段像样的 tool_response，问题出在哪？",
+      "a": "训练时 tool_response 被计入了 loss，模型把工具返回当成自己该生成的内容。"
+     },
+     {
+      "q": "为什么混合思考模型要按比例混训思考和非思考数据，而不是只训思考数据？",
+      "a": "只训思考数据模型会在所有问题上长篇推理；混训并配模板开关，才能学会按指令或难度选择是否思考。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.3.5",
+      "why": "工具轨迹的分段 mask 与 think/answer 分权"
+     },
+     {
+      "id": "AG.3.1",
+      "why": "Function calling 与工具执行器"
+     },
+     {
+      "id": "RL.8.1",
+      "why": "SFT 之后的多轮 Agentic RL"
+     },
+     {
+      "id": "RL.6.8",
+      "why": "思考长度过长时的 RL 压缩"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/07"
+    ],
+    "papers": [
+     "Toolformer (Schick 2023)",
+     "ToolLLM (Qin 2023)",
+     "Qwen3 Technical Report (2025)",
+     "APIGen (Liu 2024)"
+    ],
+    "oss": [
+     "jingyaogong/minimind",
+     "OpenBMB/ToolBench"
+    ],
+    "kw": [
+     "tool calling SFT",
+     "function calling format",
+     "think mode switch",
+     "<think> tag",
+     "工具调用格式",
+     "混合思考"
+    ],
+    "v1": [
+     "P3.1#3"
+    ]
+   },
+   {
+    "id": "PO.2.3",
+    "name": "指令数据构造：Self-Instruct、Evol-Instruct 与蒸馏数据",
+    "from": [
+     "PO.2.3"
+    ],
+    "dims": [
+     "数据"
+    ],
+    "essence": "用强模型自举、改写或蒸馏生成指令数据，代替昂贵人工标注。",
+    "story": "人工写指令-回答对又贵又慢，于是让模型自己造。2022 年 **Self-Instruct** 从 175 条种子任务自举出约 52k 条指令，Alpaca 用同法造的 52k 数据训出 LLaMA-7B 对话模型。问题很快暴露：数据多但浅。**Evol-Instruct** 改成逐轮“进化”——加约束、加推理步骤、具体化，系统性提高难度；Orca 让 GPT-4 写**逐步解释**而不只给答案；Magpie 连种子都不要，只给对齐模型一个模板前缀让它自己吐出用户问题。\n\n合成数据的三个老问题：多样性、难度、**教师偏差**。最常见的坑是异构蒸馏——拿 GPT / Claude 的长 CoT 直接灌 4B 小模型反而掉点，因为风格和分布与学生差太远。解法是先用底座或同源模型**改写 / RFT**，或用 CADFT 降权冲突样本。",
+    "remember": [
+     "**Self-Instruct**：175 条种子 → 约 52k，ROUGE-L<0.7 去重",
+     "**进化提难度**：Evol-Instruct 加约束、加步骤、具体化",
+     "**要过程不要答案**：Orca 蒸馏教师的逐步解释",
+     "**异构长 CoT 易掉点**：先同源改写/RFT，或用 CADFT 降权"
+    ],
+    "key_formula": null,
+    "core": "用强模型自举或改写生成指令-回答对，替代昂贵的人工标注；方法从扩数量（Self-Instruct）走向提难度（Evol-Instruct）、要过程（Orca）、去种子（Magpie）；核心问题是多样性、难度与教师偏差。",
+    "keypoints": [
+     "Self-Instruct：175 条种子任务 → 约 52k 指令，ROUGE-L<0.7 去重；Alpaca 用 text-davinci-003 生成 52k 训 LLaMA-7B。",
+     "Evol-Instruct：深度进化（加约束、加推理步骤、具体化）+ 广度进化（变异新主题）。",
+     "Orca：系统提示要求 GPT-4 逐步解释，小模型学推理过程。",
+     "Magpie：只给模板前缀让对齐模型补全出用户指令，无需种子。",
+     "异构蒸馏：GPT/Claude 长 CoT 硬灌 4B 小模型易掉点，先同源 Rewrite/RFT 或 CADFT。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "Self-Instruct",
+      "rel": "起点",
+      "problem": "人工标注指令数据昂贵、覆盖窄。",
+      "change": "175 条种子任务，让模型自举生成新指令与回答，ROUGE-L 去重。",
+      "effect": "约 52k 指令；Alpaca 以此法训出低成本对话模型。",
+      "refs": [
+       "Self-Instruct (Wang 2022)",
+       "Alpaca (Stanford 2023)"
+      ],
+      "link": "D.6.3",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Evol-Instruct",
+      "rel": "改进",
+      "problem": "自举数据多但简单，难度分布偏低。",
+      "change": "对指令逐轮做深度 / 广度进化。",
+      "effect": "系统性提升复杂度，WizardLM 系列验证有效。",
+      "refs": [
+       "WizardLM (Xu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "解释蒸馏 Orca",
+      "rel": "改进",
+      "problem": "只学教师答案，小模型学不到推理过程。",
+      "change": "要求教师输出逐步解释作为监督。",
+      "effect": "小模型推理能力明显提升。",
+      "refs": [
+       "Orca (Mukherjee 2023)"
+      ],
+      "link": "PO.7.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "指令回译 / 多轮合成",
+      "rel": "扩展",
+      "problem": "合成指令脱离真实文本分布。",
+      "change": "给无标注网页文本反推指令（Backtranslation）；UltraChat 用两个模型对话生成多轮数据。",
+      "effect": "数据来源更贴近真实，多轮覆盖更广。",
+      "refs": [
+       "Instruction Backtranslation (Li 2023)",
+       "UltraChat (Ding 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "无种子合成",
+      "rel": "扩展",
+      "problem": "种子任务限制多样性。",
+      "change": "Magpie 从模板前缀直接抽取指令；Persona Hub 用海量人设驱动多样性。",
+      "effect": "数据多样性不再依赖人工种子。",
+      "refs": [
+       "Magpie (Xu 2024)",
+       "Persona Hub (Ge 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Self-Instruct：175 条种子任务自举生成约 52k 指令，用 ROUGE-L<0.7 去重；Alpaca 用 text-davinci-003 以此法生成 52k 数据训 LLaMA-7B。"
+     },
+     {
+      "tag": "机制",
+      "text": "Evol-Instruct（WizardLM）：对指令做深度进化（加约束、加推理步骤、具体化）与广度进化（变异新主题），逐轮提升难度。"
+     },
+     {
+      "tag": "机制",
+      "text": "Orca：用 GPT-4 的解释性回答（系统提示要求逐步解释）做蒸馏数据，让小模型学推理过程而非仅答案。"
+     },
+     {
+      "tag": "机制",
+      "text": "Magpie：只给对齐模型输入模板前缀，让它自己补全出用户指令，再让它回答，无需种子。"
+     },
+     {
+      "tag": "坑",
+      "text": "异构蒸馏坑：直接拿 GPT/Claude 长 CoT 硬灌 4B 小模型易掉点；先用底座或同源模型 Rewrite/RFT，或用 CADFT 降权冲突样本。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Alpaca (Stanford 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "用 text-davinci-003 按 Self-Instruct 生成 52k 指令数据，微调 LLaMA-7B。",
+      "why": "以很低成本复现出可用的指令跟随模型，引爆开源 SFT。",
+      "vs": "相比 InstructGPT 的人工示范，数据全由模型合成，质量与多样性受教师限制。"
+     }
+    ],
+    "open": [
+     "合成数据的同质化与模型坍塌风险",
+     "教师许可证与数据来源合规"
+    ],
+    "quiz": [
+     {
+      "q": "Self-Instruct 生成的 52k 数据和 Evol-Instruct 的思路差别在哪？",
+      "a": "Self-Instruct 主要扩数量和覆盖；Evol-Instruct 对已有指令逐轮加约束、加步骤，系统性提高难度。"
+     },
+     {
+      "q": "拿 Claude 生成的长 CoT 直接 SFT 4B 模型掉点，两种补救？",
+      "a": "先让底座或同源模型改写 / 拒绝采样（RFT）成学生自己的表达；或用 CADFT 按序列兼容度降权冲突样本。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.6.3",
+      "why": "Self-Instruct 类合成在数据支柱中的通用做法"
+     },
+     {
+      "id": "PO.3.3",
+      "why": "异构蒸馏数据的兼容性降权"
+     },
+     {
+      "id": "PO.2.4",
+      "why": "合成之后的数据选择"
+     },
+     {
+      "id": "D.6.6",
+      "why": "合成数据比例与模型坍缩"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/02",
+     "minimind/09"
+    ],
+    "papers": [
+     "Self-Instruct (Wang 2022)",
+     "Alpaca (Stanford 2023)",
+     "WizardLM (Xu 2023)",
+     "Orca (Mukherjee 2023)",
+     "UltraChat (Ding 2023)",
+     "Magpie (Xu 2024)",
+     "Persona Hub (Ge 2024)",
+     "Instruction Backtranslation (Li 2023)"
+    ],
+    "oss": [
+     "yizhongw/self-instruct",
+     "tatsu-lab/stanford_alpaca",
+     "nlpxucan/WizardLM",
+     "magpie-align/magpie"
+    ],
+    "kw": [
+     "Self-Instruct",
+     "Evol-Instruct",
+     "synthetic instruction data",
+     "指令数据合成",
+     "distillation data",
+     "Magpie"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.2.4",
+    "name": "数据选择：LIMA、IFD 与难度/质量筛选",
+    "from": [
+     "PO.2.4"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "essence": "少而精胜过多而杂：用质量、难度、梯度影响力从大池里挑少量高价值样本。",
+    "story": "2023 年 **LIMA** 只用 1000 条精挑细选的样本微调 LLaMA-65B，就接近当时的商用模型，提出“**表层对齐假说**”：对齐主要是学格式与风格，知识在预训练里已经有了。从此 SFT 的问题从“堆多少”变成“挑哪些”。\n\n挑法一路演进：AlpaGasus 让 ChatGPT 给 52k Alpaca 打分，只留 9k 反而更好；**IFD** 用模型自己的困惑度衡量难度——比较“看了指令后回答的困惑度”和“不看指令时的困惑度”，比值接近 1 说明指令帮不上忙、样本难，超过 1 多半是指令和回答不匹配的噪声；Deita 把复杂度、质量、多样性一起算，6k 样本追上大规模数据；**LESS** 用梯度相似度挑和目标任务最像的样本，5% 数据可超全量。",
+    "remember": [
+     "**LIMA**：1000 条精选样本微调 65B 即接近当时商用模型",
+     "**IFD 甜点区**：接近 1 表示难样本，>1 多为噪声应剔除",
+     "**AlpaGasus**：52k 里只留 9k 高分样本，效果反超全量",
+     "**LESS**：按梯度相似度选 5% 数据可超过全量"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{IFD}(x,y)=\\frac{\\mathrm{PPL}(y\\mid x)}{\\mathrm{PPL}(y)}",
+     "read": "指令帮了多少忙；越接近 1 越难"
+    },
+    "core": "少而精胜过多而杂：用质量打分（LLM judge）、指令跟随难度 IFD、复杂度×质量×多样性、梯度影响力等方法从大池中选出少量高价值样本；理论依据是表层对齐假说。",
+    "keypoints": [
+     "LIMA：1000 条样本微调 LLaMA-65B 接近当时商用模型，提出表层对齐假说。",
+     "IFD = PPL(回答|指令)/PPL(回答)：越接近 1 越难；>1 通常为指令-回答不匹配噪声。",
+     "AlpaGasus：ChatGPT 打分，52k 中保留 9k，效果反超全量。",
+     "Deita：复杂度分 × 质量分 + 嵌入距离多样性过滤，6k 样本达大规模效果。",
+     "LESS：LoRA 梯度特征与目标任务梯度相似度选样，5% 数据可超全量。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "LIMA：人工精选",
+      "rel": "起点",
+      "problem": "SFT 是否需要海量数据？",
+      "change": "人工挑选 1000 条高质量多样样本。",
+      "effect": "接近当时商用模型，提出表层对齐假说。",
+      "refs": [
+       "LIMA (Zhou 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "AlpaGasus：LLM 打分",
+      "rel": "改进",
+      "problem": "人工精选不可规模化。",
+      "change": "用 ChatGPT 给每条样本打质量分，只留高分。",
+      "effect": "52k → 9k，效果反超。",
+      "refs": [
+       "AlpaGasus (Chen 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "IFD：自指导难度",
+      "rel": "改进",
+      "problem": "外部打分贵且与学生模型无关。",
+      "change": "用学生自身困惑度比值衡量样本难度，Cherry 数据选择。",
+      "effect": "无需外部模型，可选出“学生觉得难”的样本。",
+      "refs": [
+       "From Quantity to Quality / IFD (Li 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Deita：三维合选",
+      "rel": "扩展",
+      "problem": "只看质量会选出同质样本。",
+      "change": "复杂度 × 质量 + 嵌入多样性过滤。",
+      "effect": "6k 样本达到大规模数据效果。",
+      "refs": [
+       "Deita (Liu 2024)"
+      ],
+      "link": "D.3.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LESS：梯度影响力",
+      "rel": "扩展",
+      "problem": "质量高不等于对目标任务有用。",
+      "change": "用 LoRA 梯度特征与目标任务梯度相似度选样。",
+      "effect": "5% 数据可超过全量，面向目标任务定向选择。",
+      "refs": [
+       "LESS (Xia 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "指令跟随难度 IFD",
+      "tex": "\\mathrm{IFD}_\\theta(x,y)=\\frac{\\mathrm{PPL}_\\theta(y\\mid x)}{\\mathrm{PPL}_\\theta(y)},\\qquad \\mathrm{PPL}_\\theta(y\\mid x)=\\exp\\!\\Big(-\\frac{1}{|y|}\\sum_t\\log p_\\theta(y_t\\mid x,y_{<t})\\Big)",
+      "symbols": [
+       [
+        "x, y",
+        "指令与回答"
+       ],
+       [
+        "PPL(y)",
+        "不给指令、直接生成回答的困惑度"
+       ]
+      ],
+      "explain": "分母是“裸写回答”的难度，分子是“看了指令后”的难度。比值小说明指令很有帮助（样本简单）；接近 1 说明指令几乎没帮上（样本难、值得学）；大于 1 说明看了指令反而更难，通常是指令与回答不匹配。课程 02 在 GSM8K+业务集上取甜点区。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "LIMA：仅 1000 条精挑细选样本微调 LLaMA-65B 即接近当时商用模型，提出“表层对齐假说”。"
+     },
+     {
+      "tag": "机制",
+      "text": "IFD = PPL(回答|指令) / PPL(回答)：比值越接近 1 说明指令对生成帮助越小、样本越难；IFD>1 通常为指令与回答不匹配的噪声，应剔除。课程 02 在真实 GSM8K+业务集上做 IFD 甜点区筛选。"
+     },
+     {
+      "tag": "数字",
+      "text": "AlpaGasus：用 ChatGPT 给 52k Alpaca 打分，只保留 9k 高分样本训练效果反超全量。"
+     },
+     {
+      "tag": "数字",
+      "text": "Deita：复杂度分 × 质量分 + 嵌入距离多样性过滤，6k 样本达到大规模数据效果。"
+     },
+     {
+      "tag": "数字",
+      "text": "LESS：用 LoRA 梯度特征与目标任务梯度的相似度选数据，5% 数据可超过全量。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 02",
+      "m4": [],
+      "sec": "",
+      "what": "在 GSM8K + 业务集上计算 IFD，取甜点区样本训练对照。",
+      "why": "用学生自身信号选数据，不依赖外部打分模型。",
+      "vs": "相比全量训练或随机抽样，去掉了“太简单”和“不匹配”两头。"
+     }
+    ],
+    "open": [
+     "选择指标对模型规模的迁移性：小模型算的 IFD 是否适用于大模型"
+    ],
+    "quiz": [
+     {
+      "q": "一条样本 IFD=1.4，应该怎么处理？",
+      "a": "剔除或人工复核：看了指令后回答反而更难生成，多半是指令与回答不匹配的噪声。"
+     },
+     {
+      "q": "LIMA 的“表层对齐假说”对数据策略意味着什么？",
+      "a": "SFT 主要教格式与风格，知识来自预训练；所以 SFT 应追求少而精、多样，不应指望用它灌知识。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.2.5",
+      "why": "选择之前先做确定性清洗与去重"
+     },
+     {
+      "id": "PO.1.1",
+      "why": "SFT 只教格式，不负责新知识"
+     },
+     {
+      "id": "D.3.3",
+      "why": "语义去重与多样性选择"
+     },
+     {
+      "id": "PO.2.3",
+      "why": "被选择的数据从哪里来"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/02"
+    ],
+    "papers": [
+     "LIMA (Zhou 2023)",
+     "From Quantity to Quality / IFD (Li 2024)",
+     "AlpaGasus (Chen 2023)",
+     "Deita (Liu 2024)",
+     "LESS (Xia 2024)"
+    ],
+    "oss": [
+     "hkust-nlp/deita",
+     "princeton-nlp/LESS",
+     "tianyi-lab/Cherry_LLM"
+    ],
+    "kw": [
+     "IFD instruction following difficulty",
+     "data selection SFT",
+     "LIMA",
+     "数据筛选",
+     "less is more alignment",
+     "Deita"
+    ],
+    "v1": [
+     "P3.1#2"
+    ]
+   },
+   {
+    "id": "PO.2.5",
+    "name": "清洗、去重与多样性采样",
+    "from": [
+     "PO.2.5"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "essence": "格式校验 → 去重 → IFD 筛选 → 聚类采样，是生产级 SFT 清洗顺序。",
+    "story": "SFT 数据量小，每条脏数据的影响被放大：截断的 JSON、重复模板只要混进 **1%**，模型就能学会“说到一半停下”。所以清洗要按固定顺序走，先便宜后贵。\n\n第一步是**确定性校验**：JSON 能否解析、长度是否合理、有没有截断。第二步去重：精确哈希去完全重复，**MinHash LSH** 找近重复（常用 Jaccard 阈值约 0.7–0.8），语义级再用嵌入聚类去重（SemDeDup）。第三步按 IFD 留甜点区样本。最后对嵌入做 **k-means 聚类后按簇均匀采样**，防止高频任务淹没长尾。最典型的反面教材，就是把没校验过的合成数据整包喂进 SFT。",
+    "remember": [
+     "**1% 脏数据就够毒**：截断 JSON 会教会模型半路停机",
+     "**顺序**：规则校验 → 精确/MinHash 去重 → IFD → 聚类采样",
+     "**MinHash 阈值**：近重复 Jaccard 常取约 0.7–0.8",
+     "**按簇均匀采**：防高频任务淹没长尾"
+    ],
+    "key_formula": null,
+    "core": "确定性格式校验 → 精确/MinHash 去重 → IFD 甜点区 → 聚类多样性采样，是生产级 SFT 清洗顺序；SFT 数据量小，少量脏数据就会被模型学成稳定行为。",
+    "keypoints": [
+     "1% 截断 JSON、重复模板即可让模型学会“半路停机”（课程 02 真实微调验证）。",
+     "去重三级：精确哈希 → MinHash LSH 近重复（Jaccard 约 0.7–0.8）→ 嵌入语义去重（SemDeDup）。",
+     "多样性：嵌入 k-means 聚类后按簇均匀采样。",
+     "反面教材：未校验的合成数据整包进 SFT。"
+    ],
+    "timeline": [
+     {
+      "year": "1997",
+      "title": "MinHash",
+      "rel": "起点",
+      "problem": "大规模文本两两比较 Jaccard 相似度代价太高。",
+      "change": "用随机哈希签名近似 Jaccard，配合 LSH 分桶。",
+      "effect": "线性时间找近重复，至今是去重主力。",
+      "refs": [
+       "MinHash (Broder 1997)"
+      ],
+      "link": "D.3.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "语义去重 SemDeDup",
+      "rel": "改进",
+      "problem": "改写过的近义重复哈希抓不到。",
+      "change": "在嵌入空间聚类，删除簇内过近的样本。",
+      "effect": "去掉语义冗余，训练更快且效果不降。",
+      "refs": [
+       "SemDeDup (Abbas 2023)"
+      ],
+      "link": "D.3.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "规则校验前置",
+      "rel": "工程化",
+      "problem": "合成数据中截断、格式错误样本被模型学成行为。",
+      "change": "在去重之前做 JSON 可解析、长度、截断检测等确定性校验。",
+      "effect": "以最低成本挡掉最毒的一类脏数据。",
+      "refs": [
+       "课程 efficient-post-training/02"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "1% 脏数据毒药：截断 JSON、重复模板混入 1% 即可让模型学会“半路停机”，课程 02 用真实微调验证。"
+     },
+     {
+      "tag": "数字",
+      "text": "去重：精确哈希 + MinHash LSH 近重复（常用 Jaccard 阈值约 0.7–0.8）；语义级用嵌入聚类去重（SemDeDup）。"
+     },
+     {
+      "tag": "机制",
+      "text": "多样性：对嵌入做 k-means 聚类后按簇均匀采样，避免高频任务淹没长尾。"
+     },
+     {
+      "tag": "坑",
+      "text": "反面教材：直接把未校验的合成数据整包喂进 SFT。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 02",
+      "m4": [],
+      "sec": "",
+      "what": "向干净数据混入 1% 截断 JSON 后真实微调，复现“半路停机”。",
+      "why": "用实验证明清洗顺序中规则校验必须前置。",
+      "vs": "对照组不混脏数据，输出完整。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么规则校验要放在 MinHash 去重之前？",
+      "a": "规则校验成本最低且能挡掉最毒的截断/格式错误样本；先去掉它们也减少后续去重与打分的计算量。"
+     },
+     {
+      "q": "数据里 70% 是客服问答、长尾任务只有几百条，直接随机采样会怎样？怎么改？",
+      "a": "高频任务淹没长尾，模型在长尾上欠训；对嵌入聚类后按簇均匀采样。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.3.2",
+      "why": "MinHash-LSH 模糊去重的通用原理"
+     },
+     {
+      "id": "D.3.3",
+      "why": "语义去重与多样性选择"
+     },
+     {
+      "id": "PO.2.4",
+      "why": "IFD 甜点区筛选"
+     },
+     {
+      "id": "D.8.4",
+      "why": "可扩展的数据处理工具链"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/02"
+    ],
+    "papers": [
+     "SemDeDup (Abbas 2023)",
+     "MinHash (Broder 1997)"
+    ],
+    "oss": [
+     "ekzhu/datasketch",
+     "huggingface/datatrove"
+    ],
+    "kw": [
+     "MinHash dedup",
+     "数据去重",
+     "diversity sampling clustering",
+     "脏数据",
+     "data cleaning SFT",
+     "truncated JSON"
+    ],
+    "v1": [
+     "P3.1#2"
+    ]
+   },
+   {
+    "id": "PO.2.6",
+    "name": "多业务混训冲突检测与配比",
+    "from": [
+     "PO.2.6"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "essence": "训前用梯度余弦检测业务间负迁移，再决定配比、隔离还是拆专家。",
+    "story": "十个业务的数据一锅烩，上线才发现互相拖后腿——这是多业务 SFT 最常见的事故。原因是不同任务的**梯度方向打架**：一个要模型简洁，另一个要它详尽，更新互相抵消。\n\n便宜的预防是训前花几秒算一个**梯度余弦相似度矩阵**：对每个业务取一小批数据算梯度，两两求余弦，**负余弦就预示负迁移**。冲突轻的调配比（可借鉴 DoReMi 用小模型代理搜索）；冲突重的加**模式标签**（system tag）让模型区分场景，或者干脆拆成专家各自训练，再用 MOPD 或权重融合合回去。同时记得给通用能力留位置：业务与通用数据约 **7:3 或 8:2** 回放。",
+    "remember": [
+     "**负余弦 = 负迁移预警**：训前几秒就能算出来",
+     "**冲突分级处理**：调配比 → 加模式标签 → 拆专家再合并",
+     "**通用回放**：业务:通用约 7:3 或 8:2",
+     "**别一锅烩**：十个业务混训常互相拖后腿"
+    ],
+    "key_formula": {
+     "tex": "\\cos(g_i,g_j)=\\frac{g_i^\\top g_j}{\\lVert g_i\\rVert\\,\\lVert g_j\\rVert}",
+     "read": "两业务梯度同向互助，反向互拖"
+    },
+    "core": "多个业务数据一锅烩常互相拖后腿；训前用梯度余弦相似度矩阵检测负迁移，再决定配比、模式标签隔离或拆专家后合并。",
+    "keypoints": [
+     "课程 02：训前约 5 秒算多业务梯度余弦矩阵，负余弦预示负迁移。",
+     "强冲突：加模式标签（system tag）隔离，或拆专家各自训练再 MOPD / 融合合并。",
+     "通用 Replay 7:3 / 8:2（业务:通用），与 PT.7.3 防遗忘配方共用。",
+     "配比搜索可用小模型代理（DoReMi 思路）。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "PCGrad：梯度冲突",
+      "rel": "起点",
+      "problem": "多任务学习中任务梯度方向相反导致互相抵消。",
+      "change": "检测梯度余弦为负时，把一个梯度投影到另一个的法平面上。",
+      "effect": "把“任务冲突”变成可度量的梯度几何问题。",
+      "refs": [
+       "PCGrad (Yu 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "DoReMi：配比搜索",
+      "rel": "扩展",
+      "problem": "数据配比靠人拍脑袋。",
+      "change": "用小代理模型做 Group DRO 学域权重，再用于大模型。",
+      "effect": "配比可自动搜索并迁移。",
+      "refs": [
+       "DoReMi (Xie 2023)"
+      ],
+      "link": "D.4.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "拆专家再合一",
+      "rel": "替代",
+      "problem": "冲突太强时任何配比都两难。",
+      "change": "按领域拆专家独立训练，再用多教师 on-policy 蒸馏合并。",
+      "effect": "M4 用 28 个专家 + MOPD 消除异构干扰。",
+      "refs": [
+       "MiniMax-M4 §6.2–6.3 (2026)"
+      ],
+      "link": "PO.7.8",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "梯度冲突检测",
+      "tex": "S_{ij}=\\frac{\\langle \\bar g_i,\\bar g_j\\rangle}{\\lVert\\bar g_i\\rVert\\,\\lVert\\bar g_j\\rVert},\\qquad \\bar g_i=\\nabla_\\theta\\,\\mathcal{L}(\\mathcal{B}_i)",
+      "symbols": [
+       [
+        "B_i",
+        "业务 i 的一小批样本"
+       ],
+       [
+        "S_ij",
+        "业务 i、j 的梯度余弦"
+       ]
+      ],
+      "explain": "S_ij<0 表示在业务 i 上下降的方向会让业务 j 上升，混训时互相抵消。实际只需在少量参数（如最后几层或 LoRA 参数）上算梯度，几秒就能得到整张矩阵。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "课程 02：训前 5 秒计算多业务梯度余弦相似度矩阵，负余弦即预示负迁移。"
+     },
+     {
+      "tag": "经验",
+      "text": "强冲突任务处理：加模式标签（system tag）隔离，或拆成专家各自训练后用 MOPD/融合合并（PO.7.8、PO.8）。"
+     },
+     {
+      "tag": "数字",
+      "text": "通用 Replay 7:3 / 8:2（业务:通用），与 PT.7.3 共用。"
+     },
+     {
+      "tag": "坑",
+      "text": "反面：10 个业务一锅烩，上线发现互相拖后腿。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "6.2",
+      "what": "不在一个策略上混训异构任务，而是 28 个领域专家并行 RL，再 MOPD 合一。",
+      "why": "视界、交互协议、奖励结构差异大的任务混训互相干扰。",
+      "vs": "相比调配比，拆专家彻底避开梯度冲突，代价是多训多个模型与一次蒸馏。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "客服业务和代码业务的梯度余弦是 -0.3，混训前你会怎么做？",
+      "a": "不直接混：先尝试加模式标签隔离；冲突仍明显就分别训练，再用权重融合或 MOPD 合并。"
+     },
+     {
+      "q": "为什么梯度余弦只需要很小一批数据就能算？",
+      "a": "只需要估计平均梯度方向，几十到几百条样本的梯度已足够看出同向还是反向，不需要训练。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.4.2",
+      "why": "DoReMi 等配比优化方法"
+     },
+     {
+      "id": "PT.7.3",
+      "why": "通用回放比例与防遗忘配方"
+     },
+     {
+      "id": "PO.7.8",
+      "why": "拆专家后用 MOPD 合一"
+     },
+     {
+      "id": "PO.1.4",
+      "why": "多业务交付形态"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/02"
+    ],
+    "papers": [
+     "PCGrad (Yu 2020)",
+     "DoReMi (Xie 2023)",
+     "MiniMax-M4 §6.2–6.3 (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "gradient cosine similarity",
+     "negative transfer",
+     "负迁移",
+     "data mixture ratio",
+     "多任务冲突",
+     "replay ratio"
+    ],
+    "v1": [
+     "P3.1#2"
+    ]
+   },
+   {
+    "id": "PO.2.7",
+    "name": "业务专项 SFT：长上下文、MoE 路由、RAG 拒答与退火",
+    "from": [
+     "PO.2.7"
+    ],
+    "dims": [
+     "算法",
+     "数据",
+     "工程"
+    ],
+    "essence": "长上下文、MoE、RAG 拒答、退火四类专项 SFT 各有固定配置与坑。",
+    "story": "四类高频业务各有一套“照着做不会错”的配置。**长上下文扩展**（32K→128K）：用 ABF / YaRN 调位置编码，由短到长渐进 SFT，并混 30% 以上短样本，评测必看 RULER / NIAH 而不是只看困惑度。**MoE 垂直 SFT**：数据少于 2 万条直接冻结 Router；超过 10 万条再解冻并加负载均衡与 Z-Loss；挂 LoRA 要排除 gate 层，否则一个 epoch 就把通用专家路由训偏。\n\n**RAG 拒答**：放 15%–25% 同文档成对负样本（可答 / 不可答），再加**良性但含敏感词的正样本**，防误拒飙升，别只靠超长 system prompt 吓模型。**二阶段退火**：先广度混训，再用黄金集线性 Cooldown，占 10%–20% 即可。",
+    "remember": [
+     "**MoE 小数据冻结 Router**：<20k 冻结，>100k 解冻 + Aux 0.01 + Z 1e-3",
+     "**长上下文混短样本**：≥30% 短样本，评测看 RULER/NIAH",
+     "**RAG 成对负样本**：15%–25% 可答/不可答成对，加良性敏感词正样本",
+     "**Cooldown 占 10%–20%**：黄金集线性退火，不多 epoch 死记"
+    ],
+    "key_formula": null,
+    "core": "四类高频业务专项 SFT 各有特定配置：长上下文扩展（ABF/YaRN + 渐进 + 混短样本）、MoE 小数据冻结 Router、RAG 反事实成对负样本平衡幻觉与误拒、二阶段退火（广度混训 → 黄金集 Cooldown）。",
+    "keypoints": [
+     "长上下文 32K→128K：ABF / YaRN + 短→长渐进 SFT；1K token 小实验即可看到 Linear PI 伤高频；混 30%+ 短样本，Ring/Ulysses Attention，评测用 RULER/NIAH。",
+     "MoE：<20k 冻结 Router；>100k 解冻 + Aux loss 0.01 + Z-Loss 1e-3；LoRA 排除 gate/router。",
+     "RAG 忠实度：15%–25% 同文档成对负样本 + 良性含敏感词正样本防 False Refusal。",
+     "二阶段 Annealing：WSD-Stable 广度混训 → 黄金集线性 Cooldown（10%–20%）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "位置插值 PI → NTK/ABF → YaRN",
+      "rel": "改进",
+      "problem": "直接外推 RoPE 到更长序列困惑度爆炸；线性插值伤高频维。",
+      "change": "线性压缩位置（PI）→ 调基频（NTK/ABF）→ 分段频率插值 + 注意力温度（YaRN）。",
+      "effect": "逐步减少对高频维的破坏，少量长样本即可扩到 128K。",
+      "refs": [
+       "Position Interpolation (Chen 2023)",
+       "YaRN (Peng 2023)"
+      ],
+      "link": "A.5.5",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Router z-loss 与负载均衡",
+      "rel": "起点",
+      "problem": "MoE router logit 增长导致训练不稳、路由坍塌。",
+      "change": "辅助负载均衡损失 + router z-loss 约束 logit 大小。",
+      "effect": "成为 MoE 训练标配，微调解冻 router 时同样需要。",
+      "refs": [
+       "ST-MoE (Zoph 2022)"
+      ],
+      "link": "A.6.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "反事实 RAG 负样本",
+      "rel": "改进",
+      "problem": "RAG 模型要么编造答案，要么对可答问题也拒绝。",
+      "change": "训练数据中放入干扰文档与可答/不可答成对样本。",
+      "effect": "在幻觉与误拒之间找到平衡。",
+      "refs": [
+       "RAFT: Adapting LM to Domain Specific RAG (Zhang 2024)"
+      ],
+      "link": "KR.3.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "小数据冻结 Router",
+      "rel": "工程化",
+      "problem": "垂直小数据 SFT 一个 epoch 就把通用专家路由训偏。",
+      "change": "数据少时冻结 router，LoRA 显式排除 gate 层。",
+      "effect": "保住通用路由，业务效果不降。",
+      "refs": [
+       "课程 efficient-post-training/06"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "经验",
+      "text": "长上下文 32K→128K：ABF / YaRN + 短→长渐进 SFT；小实验 1K token 即可看到 Linear PI 伤高频；工业界须混 30%+ 短样本，用 Ring/Ulysses Attention，评估必测 RULER/NIAH 而非只看 PPL。"
+     },
+     {
+      "tag": "数字",
+      "text": "MoE 垂直 SFT：<20k 数据直接冻结 Router；>100k 数据解冻 + Aux loss(0.01) + Z-Loss(1e-3)；挂 LoRA 须显式排除 gate/router 层，否则小数据 1 个 epoch 就把通用专家路由训偏。"
+     },
+     {
+      "tag": "数字",
+      "text": "RAG 忠实度：15%–25% 同文档成对负样本（可答/不可答成对），并放入“良性含敏感词正样本”防 False Refusal 飙升；别只靠超长 System Prompt 吓唬模型拒答。"
+     },
+     {
+      "tag": "数字",
+      "text": "二阶段 Annealing：Stage 1 WSD-Stable 广度混训 → Stage 2 黄金集线性 Cooldown，Cooldown 10%–20%。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 06",
+      "m4": [],
+      "sec": "",
+      "what": "四类专项业务（长上下文、MoE、RAG 拒答、退火）各做一组对照实验。",
+      "why": "把散落的经验参数集中成一张配置表。",
+      "vs": "对照组分别是 Linear PI、解冻 router、只靠 system prompt 拒答、多 epoch 死记黄金集。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "1.5 万条法务数据做 MoE 模型 SFT，router 怎么处理？挂 LoRA 要注意什么？",
+      "a": "冻结 router；LoRA 的 target_modules 显式排除 gate/router 层，避免把通用专家路由训偏。"
+     },
+     {
+      "q": "RAG 模型训练后误拒率飙升，最可能漏了哪类数据？",
+      "a": "良性但含敏感词的正样本（以及可答样本与不可答样本成对出现），模型只学到“见敏感词就拒”。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.5.5",
+      "why": "YaRN 与分段频率插值的原理"
+     },
+     {
+      "id": "A.6.2",
+      "why": "负载均衡损失与 router z-loss"
+     },
+     {
+      "id": "PT.6.2",
+      "why": "长上下文继续训练的通用配方"
+     },
+     {
+      "id": "SAF.2.4",
+      "why": "过度拒答的测量与缓解"
+     },
+     {
+      "id": "PT.3.4",
+      "why": "退火 / Cooldown 与可塑性陷阱"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/06"
+    ],
+    "papers": [
+     "YaRN (Peng 2023)",
+     "Position Interpolation (Chen 2023)",
+     "ST-MoE (Zoph 2022)",
+     "RAFT: Adapting LM to Domain Specific RAG (Zhang 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "MoE router freeze SFT",
+     "RAG false refusal",
+     "long context SFT YaRN",
+     "annealing cooldown",
+     "业务专项 SFT",
+     "反事实负样本"
+    ],
+    "v1": [
+     "P3.1#5"
+    ]
+   }
+  ]
+ }
+]

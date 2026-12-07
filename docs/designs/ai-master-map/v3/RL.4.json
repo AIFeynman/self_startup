@@ -1,0 +1,906 @@
+[
+ {
+  "id": "RL.4",
+  "name": "RL 数值稳定与低精度",
+  "en": "RL Numerical Stability & Low Precision",
+  "summary": "RL 特有的数值问题：FP4 训练与 rollout、AdamW ε 与未采样词表残差、量化格吞掉小更新、精度格式与训推失配、学习率与低秩 RL；通用数值格式归 F.4，QAT 归 INF.2。",
+  "lineage": "BF16 RL (2023–2024) → FP8/低精度 rollout + TIS (2025) → FP16 回归 / 批不变 kernel (2025) → LoRA RLVR (2025) → M4 FP4 训练+rollout、AdamW ε=1e-7、SFT master 初始化与随机舍入 (2026)",
+  "tax": [
+   "reason_rl",
+   "quant"
+  ],
+  "points": [
+   {
+    "id": "RL.4.1",
+    "name": "FP4 精度下的 RL 训练与 rollout",
+    "from": [
+     "RL.4.1",
+     "INF.3.5"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "训练前向与 rollout 都用 FP4，与线上部署同一数值，减少失配并提速。",
+    "story": "rollout 占 RL 墙钟的大头，用低精度采样能明显提速。但如果**训练用 BF16、rollout 用 FP4**，两边算出的概率不同，失配 KL 明显，IS 权重偏离 1，训练变成隐性 off-policy。\n\n演进分两步：先是 **BF16 训练 + 低精度 rollout**（FlashRL 等），提速但要靠 TIS 纠偏；再到 **训练也用 FP4（QAT 对齐）**，从源头消除量化失配。M4 选了后者：**RL 训练在 FP4 下进行**，与线上 FP4 部署同一数值，课程实验里失配 KL 回到 BF16 量级。\n\n新问题随之而来：RL 学习率小，FP32 主权重上的小更新同步到 FP4 时会**被舍入吃掉**，早期提升慢。M4 用高精度 SFT master 初始化或随机舍入修复（见 RL.4.3），按领域独立开关。",
+    "remember": [
+     "**FP4 训练是为对齐部署**：训练与线上推理同一数值，失配 KL 回到 BF16 量级",
+     "**BF16 训 + FP4 采**：失配明显，必须配 TIS",
+     "**fake-quant 只证明数值**：A100/L4 无 FP4 tensor core，测不出加速",
+     "**小更新被吃掉**：用 SFT master 初始化或随机舍入，按领域开关"
+    ],
+    "key_formula": null,
+    "core": "RL 的训练前向与 rollout 都在 FP4 下进行，与线上 FP4 部署同一数值，减少训推失配并加速 rollout；代价是 FP32 master 上的小更新同步到 FP4 时可能被舍入吃掉。",
+    "keypoints": [
+     "【RL-03】M4 的 RL 训练在 FP4 精度下进行，以对齐线上推理部署并加速。",
+     "训练 BF16 + rollout FP4 → 失配 KL 明显；同一量化（QAT）→ 失配 KL 回到 BF16 量级、IS 权重回到 1 附近。",
+     "【RL-05】FP4 下小更新被量化吃掉，早期提升慢；SFT master 初始化或随机舍入修复。",
+     "FP4 格式与 QAT 细节归 F.4 / INF.2，本点只管 RL 侧收益与风险。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "BF16 RL",
+      "rel": "起点",
+      "problem": "RL 训练与 rollout 的默认精度。",
+      "change": "训练与 rollout 都用 BF16。",
+      "effect": "稳定但 rollout 慢；BF16 本身也有训推失配。",
+      "refs": [],
+      "link": "RL.4.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "BF16 训练 + 低精度 rollout",
+      "rel": "改进",
+      "problem": "rollout 占墙钟大头。",
+      "change": "rollout 用 FP8/INT8 量化。",
+      "effect": "rollout 提速，但产生失配，需 TIS。",
+      "refs": [
+       "FlashRL (2025)"
+      ],
+      "link": "RL.3.6",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "训练也 FP4（QAT 对齐）",
+      "rel": "改进",
+      "problem": "低精度 rollout 与高精度训练失配。",
+      "change": "RL 训练前向与 rollout 同为 FP4。",
+      "effect": "从源头消除量化失配，对齐线上部署。",
+      "refs": [
+       "MiniMax-M4 §6.2.2 (2026)"
+      ],
+      "link": "INF.2.2",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "FP4 小更新修复",
+      "rel": "改进",
+      "problem": "FP32 master 小更新同步到 FP4 时消失。",
+      "change": "SFT 高精度 master 初始化 / 随机舍入同步。",
+      "effect": "提高更新敏感度、加速收敛。",
+      "refs": [
+       "MiniMax-M4 §6.2.2 (2026)",
+       "Deep Learning with Limited Numerical Precision (Gupta 2015)"
+      ],
+      "link": "RL.4.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "RTN 同步吃掉小更新",
+      "tex": "Q_{\\mathrm{RTN}}(w+\\Delta w)=Q_{\\mathrm{RTN}}(w)\\quad\\text{if }|\\Delta w|<\\tfrac{\\Delta}{2},\\ w\\in\\text{grid}",
+      "symbols": [
+       [
+        "Δ",
+        "FP4 量化格间距"
+       ],
+       [
+        "Δw",
+        "单步 master 更新"
+       ]
+      ],
+      "explain": "从预量化权重出发时 w 恰好在格点上，任何小于半格的更新都被最近舍入抹掉；SFT 高精度 master 让 w 落在格内，保留“余量”，小更新累积后才能跨格。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "案例",
+      "text": "【RL-03】M4 的 RL 训练在 FP4 精度下进行，以对齐线上推理部署并加速。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimax-m4/18 第 4 步：训练 BF16 + rollout FP4 → 失配 KL 明显；训练与 rollout 同一量化（QAT）→ 失配 KL 回到 BF16 量级、IS 权重回到 1 附近。"
+     },
+     {
+      "tag": "坑",
+      "text": "fake-quant 只能证明数值行为不能证明速度；A100/L4 无 FP4 tensor core，加速不可测。"
+     },
+     {
+      "tag": "机制",
+      "text": "FP4 格式与 QAT 细节归量化支柱（F.4.3、INF.2），本点只管 RL 侧收益与风险。"
+     },
+     {
+      "tag": "机制",
+      "text": "【RL-05】FP4 RL 中 FP32 master 上的小更新同步到 FP4 时被舍入抹掉，无法传到 rollout 参数，早期提升慢；两种解法：用高精度 SFT master 初始化 master 权重，或同步到 FP4 时用随机舍入（期望无偏），提升更新敏感度、加速收敛；按领域经验独立开关。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimax-m4/08 在宽 MLP bandit 策略上跑 5 组 RL 对比方向（原文没有给数字）。"
+     },
+     {
+      "tag": "机制",
+      "text": "随机舍入：以 (x−⌊x⌋)/Δ 的概率向上舍，使 E[Q(x)]=x，小更新在期望上得以保留；RTN 同步时 |Δw| < 格点间距/2 的小更新永远消失（Gupta 2015）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进谱系：BF16 训练 + 低精度 rollout（FlashRL 2025，rollout 提速但需 TIS）→ 训练也 FP4（M4 §6.2.2，从源头消除量化失配）→ SFT 高精度 master 初始化（master 与量化权重偏差小、更新更敏感）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-03",
+       "RL-05"
+      ],
+      "sec": "6.2.2",
+      "what": "RL 训练与 rollout 在 FP4 下进行；master 用 SFT 高精度权重初始化或随机舍入同步，按领域开关。",
+      "why": "对齐线上 FP4 部署、加速 rollout，同时避免训推量化失配。",
+      "vs": "对比 BF16 训 + FP4 采：需 TIS 纠偏，失配更大。"
+     }
+    ],
+    "open": [
+     "随机舍入与 SFT master 初始化在不同领域的收益为何不同，原文仅给经验开关。",
+     "FP4 RL 对长视界 agent 任务的最终质量影响缺少公开消融。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么“训练 BF16 + rollout FP4”不如两边都 FP4？",
+      "a": "两边数值不同导致概率失配，RL 变成隐性 off-policy；两边同格式后失配回到 BF16 量级，IS 权重接近 1。"
+     },
+     {
+      "q": "在 A100 上用 fake-quant 做 FP4 RL 实验能证明什么？",
+      "a": "只能证明数值行为（失配、收敛），不能证明速度，因为没有 FP4 tensor core。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.4.3",
+      "why": "FP4 主权重冷启动与随机舍入的细节"
+     },
+     {
+      "id": "RL.3.6",
+      "why": "训推失配的算法补偿"
+     },
+     {
+      "id": "RL.2.7",
+      "why": "CISPO 截断吸收残余失配"
+     },
+     {
+      "id": "INF.2.2",
+      "why": "M4 线性层精度分区（Routed Expert FP4）"
+     },
+     {
+      "id": "F.4.3",
+      "why": "NVFP4 / MXFP4 格式"
+     },
+     {
+      "id": "PT.4.4",
+      "why": "FP4 预训练"
+     }
+    ],
+    "m4": [
+     "RL-03",
+     "RL-05"
+    ],
+    "courses": [
+     "minimax-m4/18",
+     "minimax-m4/08"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)",
+     "Deep Learning with Limited Numerical Precision (Gupta 2015)",
+     "FlashRL (2025)"
+    ],
+    "oss": [
+     "NVIDIA/TransformerEngine",
+     "volcengine/verl"
+    ],
+    "kw": [
+     "FP4 RL training",
+     "NVFP4 rollout",
+     "quantized rollout mismatch",
+     "QAT RL",
+     "stochastic rounding",
+     "低精度强化学习"
+    ],
+    "v1": [
+     "P4.2#1"
+    ]
+   },
+   {
+    "id": "RL.4.2",
+    "name": "AdamW ε 窗口与未采样词表残差漂移",
+    "from": [
+     "RL.4.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "RL 里未采样词表行只带微小残差，ε 太小会把它们放大成满幅更新。",
+    "story": "RL 每个位置只采样一个 token，只有它受直接监督。但 softmax 的梯度会给**其余约 20 万个未采样词表行**都带上一点残差 A·π(k)·h，单个可忽略，覆盖大半词表就会累积。\n\nAdamW 会按梯度自身的二阶矩归一化：**ε 太小（如预训练/SFT 常用的 1e-15），这些微小残差也被放大成满幅步长**，于是 LM head、embedding、Norm 慢慢漂移，模型出现复读循环。\n\nM4 的规则是把 ε 放进一个窗口：**高于残差梯度尺度、低于有信息梯度**，Forge V2 取 **1×10⁻⁷**。这只影响 AdamW 管的参数组（embedding、norm、LM head）；二维主干矩阵由 Muon 更新，不受影响。最优值要按本模型梯度量级定。",
+    "remember": [
+     "**ε 从 1e-15 提到 1e-7**：M4 / Forge V2 的取值",
+     "**窗口规则**：ε 高于残差梯度尺度、低于有信息梯度",
+     "**只影响 AdamW 组**：embedding、norm、LM head；Muon 管的主干不受影响",
+     "**症状**：词表与 Norm 漂移、复读循环"
+    ],
+    "key_formula": {
+     "tex": "\\Delta w_k=-\\eta\\,\\frac{\\hat m_k}{\\sqrt{\\hat v_k}+\\varepsilon}",
+     "read": "ε 盖过小梯度时，更新被压小"
+    },
+    "core": "on-policy 策略梯度里未采样词表行只带极小 softmax 残差，AdamW 的 ε 若太小会把它们归一化成满幅步长，导致 LM head/Norm 漂移与复读。",
+    "keypoints": [
+     "【RL-04】M4 RL 中 Muon 更新二维主干矩阵，AdamW 更新 embedding、norm、LM head。",
+     "LM head 未采样 token k 的梯度是 A_t·π(k)·h_t 的 softmax 残差。",
+     "【FV2-07】约 200,000 个未采样词表行；ε=1e-15 会把残差归一化成满幅步长。",
+     "ε 越小未采样行漂移越大；分析时关闭权重衰减。"
+    ],
+    "timeline": [
+     {
+      "year": "2015",
+      "title": "Adam 的 ε",
+      "rel": "起点",
+      "problem": "防止除零。",
+      "change": "ε 加在 √v 上，常取 1e-8，大模型训练常取更小。",
+      "effect": "通常被视为无关紧要的数值常数。",
+      "refs": [
+       "Adam (Kingma 2015)"
+      ],
+      "link": "PT.4.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "沿用 SFT ε=1e-15 → RL 专用 ε=1e-7",
+      "rel": "改进",
+      "problem": "RL 中未采样词表残差被放大，导致漂移与复读。",
+      "change": "ε 设在残差梯度尺度与有信息梯度之间。",
+      "effect": "过滤残差噪声，保留有效策略更新。",
+      "refs": [
+       "Forge V2 Blog (MiniMax 2026)",
+       "MiniMax-M4 §6.2.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "替代方案：易漂移参数组降 LR",
+      "rel": "扩展",
+      "problem": "不想改 ε 时如何抑制漂移。",
+      "change": "冻结或降低 LM head/Norm 的学习率。",
+      "effect": "社区替代思路，未见 M4 采用。",
+      "refs": [],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "LM head 行梯度（M4 式 23）",
+      "tex": "g_{t,k}=-A_t\\left(\\mathbb{1}[y_t=k]-\\pi_\\theta(k\\mid x,y_{<t})\\right)h_t",
+      "symbols": [
+       [
+        "k",
+        "词表中的 token"
+       ],
+       [
+        "h_t",
+        "最后一层隐状态"
+       ],
+       [
+        "A_t",
+        "优势"
+       ]
+      ],
+      "explain": "采样 token（k=y_t）拿到直接信号；未采样 token 只剩 A_t·π(k)·h_t，概率越小残差越小，但覆盖大半词表。AdamW 的 √v 很小时，ε 决定这些残差会不会被放大。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【RL-04】M4 RL 中 Muon 更新二维主干矩阵，AdamW 更新 embedding、norm、LM head；LM head 未采样 token k 的梯度是 A_t·π(k)·h_t 的 softmax 残差，单个可忽略，但覆盖大半词表会累积漂移。"
+     },
+     {
+      "tag": "数字",
+      "text": "【FV2-07】每个位置只有采样 token 受直接监督，其余约 200,000 个未采样词表行只带极小残差；沿用预训练/SFT 的极小 ε（如 1e-15）会把它们按自身范数归一化成满幅步长，造成词表与 Norm 漂移及重复循环。"
+     },
+     {
+      "tag": "数字",
+      "text": "规则：ε 设在『残差梯度尺度之上、有信息梯度之下』，M4/Forge V2 取 1×10^-7（1e-15→1e-7）。"
+     },
+     {
+      "tag": "经验",
+      "text": "minimax-m4/18 第 3 步：ε 扫描显示 ε 越小未采样行漂移越大；只影响 AdamW 组，Muon 组不受影响；原文未给最优 ε，要按本模型梯度量级定，分析时关闭权重衰减。"
+     },
+     {
+      "tag": "对照",
+      "text": "替代方案：冻结或降 LR 于 LM head/Norm，对易漂移参数组单独调 LR。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 / Forge V2",
+      "m4": [
+       "RL-04",
+       "FV2-07"
+      ],
+      "sec": "6.2.2 / Forge V2 博客",
+      "what": "Muon 管主干矩阵，AdamW 管 embedding/norm/LM head，AdamW ε 从 1e-15 提到 1e-7。",
+      "why": "约 20 万词表行的 softmax 残差在小 ε 下被放大，导致漂移与复读。",
+      "vs": "SFT/预训练每个位置都有真实标签监督，残差问题不突出。"
+     }
+    ],
+    "open": [
+     "ε 的最优值依赖词表大小与梯度量级，缺少自动设定方法。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么这个问题在 SFT 中不明显、在 RL 中突出？",
+      "a": "RL 每位置只有采样 token 有信号且优势可正可负、batch 内稀疏；未采样行长期只收到残差，小 ε 让它们被持续放大。"
+     },
+     {
+      "q": "把 ε 调大会不会伤害正常学习？",
+      "a": "只要 ε 低于有信息梯度的 √v 尺度，正常更新几乎不受影响；调过头才会压制真实信号。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.2.12",
+      "why": "Muon 在后训练中的使用与参数分组"
+     },
+     {
+      "id": "PT.4.5",
+      "why": "优化器内部计算与状态的数值精度"
+     },
+     {
+      "id": "RL.4.5",
+      "why": "RL 学习率与梯度监控"
+     },
+     {
+      "id": "PT.2.7",
+      "why": "哪些参数走 Muon、哪些走 AdamW"
+     }
+    ],
+    "m4": [
+     "RL-04",
+     "FV2-07"
+    ],
+    "courses": [
+     "minimax-m4/18",
+     "minimax-m4/26"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)",
+     "Adam (Kingma 2015)",
+     "Forge V2 Blog (MiniMax 2026)"
+    ],
+    "oss": [
+     "volcengine/verl"
+    ],
+    "kw": [
+     "AdamW epsilon",
+     "LM head drift",
+     "unsampled vocabulary residual gradient",
+     "repetition loop",
+     "Muon RL",
+     "优化器 epsilon"
+    ],
+    "v1": [
+     "P4.2#2"
+    ]
+   },
+   {
+    "id": "RL.4.3",
+    "name": "FP4 主权重冷启动：格内余量与随机舍入",
+    "from": [
+     "RL.4.3"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "RL 小更新跨不过半个 FP4 格，rollout 权重几乎不变。",
+    "story": "FP4 每个数值只有 16 个格点，格间距很大。RL 学习率又小，**FP32 主权重的单步更新往往不到半个 NVFP4 格**。如果从预量化权重冷启动，权重正好在格点上，每次最近舍入都回到原位——**同步到 rollout 的 4-bit 码字几乎不翻转**，模型“学了但 rollout 看不到”，早期提升很慢。\n\nM4 给了两个修复，按赛道收益独立开启：一是**从高精度 SFT master 初始化**，权重落在格内而非格点上，保留“余量”，小更新累积后能跨格；二是**同步时随机舍入**，以距离比例的概率向上或向下取整，E[q(x)]=x，**格内更新在期望上无偏地传到 rollout**。\n\n这是 FP4 RL 特有的问题：预训练学习率大，单步更新常能跨格。",
+    "remember": [
+     "**根因**：RL 单步更新 < 半个 NVFP4 格，4-bit 码字几乎不翻转",
+     "**规模**：M4 有 384 个 routed expert 受此影响",
+     "**修复一**：SFT 高精度 master 初始化，保留格内余量",
+     "**修复二**：同步时随机舍入，E[q(x)]=x，按赛道开启"
+    ],
+    "key_formula": {
+     "tex": "P\\left(q(x)=\\lceil x\\rceil_\\Delta\\right)=\\frac{x-\\lfloor x\\rfloor_\\Delta}{\\Delta}\\ \\Rightarrow\\ \\mathbb{E}[q(x)]=x",
+     "read": "按距离概率进位，期望无偏"
+    },
+    "core": "RL 学习率小，FP32 master 的单步更新小于半个 NVFP4 量化格，同步到 rollout 的 4-bit 码字几乎不翻转，导致早期提升慢；用高精度 SFT master 初始化或随机舍入修复。",
+    "keypoints": [
+     "【RL-05】FP32 master 小更新同步到 FP4 时被吃掉；修复：SFT master 初始化或随机舍入，按领域开关。",
+     "【FV2-06】从预量化权重冷启动时，384 个 routed expert 的 4-bit 码字几乎不翻转。",
+     "随机舍入：以 (x−⌊x⌋)/Δ 的概率向上取整，E[q(x)]=x。"
+    ],
+    "timeline": [
+     {
+      "year": "2015",
+      "title": "随机舍入",
+      "rel": "起点",
+      "problem": "低精度训练中小更新被最近舍入吞掉。",
+      "change": "按距离比例随机进位。",
+      "effect": "低精度定点训练可达全精度效果。",
+      "refs": [
+       "Deep Learning with Limited Numerical Precision (Gupta 2015)"
+      ],
+      "link": "PT.4.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "确定性最近舍入 → 随机舍入同步",
+      "rel": "改进",
+      "problem": "FP4 RL 中 rollout 权重不随 master 更新。",
+      "change": "同步到 FP4 时用随机舍入。",
+      "effect": "小更新期望无偏传递。",
+      "refs": [
+       "MiniMax-M4 §6.2.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "预量化权重初始化 → 高精度 SFT master 初始化",
+      "rel": "改进",
+      "problem": "从格点出发，小更新永远回原位。",
+      "change": "用 SFT 阶段的高精度 master 初始化。",
+      "effect": "保留格内余量，更新更敏感。",
+      "refs": [
+       "Forge V2 Blog (MiniMax 2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "随机舍入无偏性",
+      "tex": "q(x)=\\begin{cases}\\lfloor x\\rfloor_\\Delta+\\Delta & \\text{w.p. } p=\\frac{x-\\lfloor x\\rfloor_\\Delta}{\\Delta}\\\\ \\lfloor x\\rfloor_\\Delta & \\text{w.p. } 1-p\\end{cases}\\qquad \\mathbb{E}[q(x)]=x",
+      "symbols": [
+       [
+        "Δ",
+        "量化格间距"
+       ],
+       [
+        "⌊x⌋_Δ",
+        "向下取到格点"
+       ]
+      ],
+      "explain": "最近舍入下 |Δw|<Δ/2 的更新被确定性丢弃；随机舍入让它以 |Δw|/Δ 的概率跨格，多步累积后期望等于真实更新，代价是引入噪声。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【RL-05】FP32 master 小更新同步到 FP4 时被量化吃掉、无法传到 rollout 参数，早期提升慢；修复：用高精度 SFT master 初始化 master 权重，或同步到 FP4 时用随机舍入；按领域经验独立开关。"
+     },
+     {
+      "tag": "数字",
+      "text": "【FV2-06】从预量化权重冷启动时，384 个 routed expert 的 4-bit 码字几乎不翻转；高精度 SFT master 保留格内余量，随机舍入使格内更新在期望上无偏地传到 rollout；按赛道收益开启。"
+     },
+     {
+      "tag": "机制",
+      "text": "随机舍入：以 (x−⌊x⌋)/Δ 的概率向上取整，E[q(x)]=x。"
+     },
+     {
+      "tag": "对照",
+      "text": "确定性最近舍入 → 随机舍入：小更新期望无偏传递（Gupta 2015）；预量化权重初始化 → 高精度 SFT master 初始化：保留格内余量（Forge V2）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-05",
+       "FV2-06"
+      ],
+      "sec": "6.2.2 / Forge V2 博客",
+      "what": "两种修复按领域/赛道独立开关。",
+      "why": "不同赛道学习率与更新幅度不同，收益不一。",
+      "vs": "预训练学习率大，单步更新常能跨格，问题不突出。"
+     }
+    ],
+    "open": [
+     "随机舍入引入的额外噪声与收敛加速之间的平衡依赖领域，缺少统一判据。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么从预量化权重冷启动比从 SFT 高精度 master 冷启动更糟？",
+      "a": "预量化权重恰在格点上，小于半格的更新每次都舍回原位；高精度 master 在格内有余量，累积的小更新能先跨格。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.4.1",
+      "why": "FP4 RL 的整体收益与风险"
+     },
+     {
+      "id": "PT.4.2",
+      "why": "BF16 更新吞噬、FP32 主权重与随机舍入"
+     },
+     {
+      "id": "F.4.3",
+      "why": "NVFP4 块缩放格式"
+     },
+     {
+      "id": "INF.2.1",
+      "why": "QAT 起点选择"
+     }
+    ],
+    "m4": [
+     "RL-05",
+     "FV2-06"
+    ],
+    "courses": [
+     "minimax-m4/18",
+     "minimax-m4/08",
+     "minimax-m4/26"
+    ],
+    "papers": [
+     "Stochastic Rounding (Gupta 2015)",
+     "MiniMax-M4 Tech Report (2026)",
+     "Forge V2 Blog (MiniMax 2026)"
+    ],
+    "oss": [
+     "NVIDIA/TransformerEngine"
+    ],
+    "kw": [
+     "stochastic rounding",
+     "FP4 master weights",
+     "quantization grid",
+     "cold start RL",
+     "NVFP4",
+     "随机舍入"
+    ],
+    "v1": [
+     "P4.2#3"
+    ]
+   },
+   {
+    "id": "RL.4.4",
+    "name": "精度格式与训推数值选择：BF16 vs FP16 vs FP8",
+    "from": [
+     "RL.4.4"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "logprob 的微小差异直接进 IS 比率；尾数位数决定训推失配的下限。",
+    "story": "预训练对数值误差很宽容，RL 却很敏感：**logprob 的微小差异直接进入重要性比率**，几十个 token 累积就能让比率偏离 1。\n\n格式的尾数位数决定失配下限。**BF16 只有 7 位尾数**，训练与推理 kernel 的舍入顺序稍有不同就累积成失配；**改用 FP16（10 位尾数）可显著缩小失配**，代价是要 loss scaling 防溢出。FP8 rollout 提速但失配更大，需搭配 TIS。系统侧还有 batch 不变 kernel，消除结果随 batch 大小变化的非确定性。\n\nMoE 更难：路由在 top-k 边界处分数差小于精度误差时会**翻转专家**，失配远大于 Dense。M4 的选择是**训推同格式（FP4）+ 逐位对齐**，把格式差异从根上去掉。",
+    "remember": [
+     "**尾数位**：BF16 7 位、FP16 10 位；FP16 失配更小但要 loss scaling",
+     "**FP8 rollout**：提速但失配增大，需配 TIS",
+     "**MoE 更敏感**：top-k 边界分数差小于精度误差时专家翻转",
+     "**批不变 kernel**：结果不随 batch 大小变，消除系统侧非确定性"
+    ],
+    "key_formula": null,
+    "core": "RL 对 logprob 的微小差异敏感（直接进入 IS 比率），精度格式的尾数位数决定失配下限。",
+    "keypoints": [
+     "BF16 7 位尾数，训推 kernel 舍入差异累积成 logprob 失配；FP16（10 位）显著缩小失配，需 loss scaling。",
+     "FP8 rollout 提速但失配增大，需搭配 TIS。",
+     "MoE 路由在 top-k 边界的分数差小于精度误差时会翻转，失配远大于 Dense。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "BF16 RL",
+      "rel": "起点",
+      "problem": "大模型训练默认 BF16，免 loss scaling。",
+      "change": "训推都用 BF16。",
+      "effect": "方便，但 7 位尾数带来训推失配。",
+      "refs": [],
+      "link": "PT.4.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "BF16 → FP16",
+      "rel": "改进",
+      "problem": "BF16 失配导致 RL 不稳定。",
+      "change": "训推都改 FP16。",
+      "effect": "缩小失配，稳定 RL。",
+      "refs": [
+       "Defeating the Training-Inference Mismatch via FP16 (Qi 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "批不变 kernel",
+      "rel": "工程化",
+      "problem": "推理结果随 batch 大小变化，非确定。",
+      "change": "batch invariant 的 GEMM、归约、注意力 kernel。",
+      "effect": "消除 batch 依赖的非确定性（系统侧）。",
+      "refs": [
+       "Defeating Nondeterminism in LLM Inference (Thinking Machines 2025)"
+      ],
+      "link": "SYS.9.1",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "训推同格式 + 逐位对齐",
+      "rel": "替代",
+      "problem": "格式与 kernel 不同导致失配。",
+      "change": "M4 训推同为 FP4，并逐模块共用 kernel 与量化器。",
+      "effect": "失配回到 BF16 量级以下。",
+      "refs": [
+       "Forge V2 Blog (MiniMax 2026)"
+      ],
+      "link": "RL.4.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "BF16 只有 7 位尾数，训练与推理 kernel 的舍入差异累积成 logprob 失配；改用 FP16（10 位尾数）可显著缩小失配，代价是需 loss scaling 防溢出。"
+     },
+     {
+      "tag": "机制",
+      "text": "FP8 rollout 提速但失配增大，需搭配 TIS（verl-rl/07 前沿）。"
+     },
+     {
+      "tag": "坑",
+      "text": "MoE 路由在 top-k 边界的分数差小于精度误差时会翻转，失配远大于 Dense。"
+     },
+     {
+      "tag": "对照",
+      "text": "BF16 → FP16：缩小失配（Qi 2025）；批不变 kernel：消除 batch 依赖的非确定性（系统侧，Thinking Machines 2025）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-03",
+       "FV2-01"
+      ],
+      "sec": "6.2.2 / Forge V2 博客",
+      "what": "训推同为 FP4，batch invariance + 逐模块共用 kernel 与量化器。",
+      "why": "从格式和 kernel 两个源头同时去掉失配。",
+      "vs": "对比 FP16 方案：FP16 只缩小尾数误差，不解决 kernel 与路由差异。"
+     }
+    ],
+    "open": [
+     "FP16 在超大模型上的溢出风险与 BF16 的失配之间如何取舍，随 FP8/FP4 普及仍在变化。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 MoE 的训推失配远大于 Dense？",
+      "a": "路由是离散 top-k 选择；边界附近分数差小于数值误差时两侧选到不同专家，输出差异是“整块”的而非微小舍入。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.3.6",
+      "why": "失配的诊断与算法补偿"
+     },
+     {
+      "id": "RL.4.1",
+      "why": "FP4 训推同格式"
+     },
+     {
+      "id": "SYS.9.1",
+      "why": "batch invariance 与逐位对齐"
+     },
+     {
+      "id": "F.4.2",
+      "why": "FP8 E4M3 / E5M2 格式"
+     },
+     {
+      "id": "PT.4.1",
+      "why": "FP16 损失缩放与 BF16"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/07"
+    ],
+    "papers": [
+     "Defeating the Training-Inference Mismatch via FP16 (Qi 2025)",
+     "Defeating Nondeterminism in LLM Inference (Thinking Machines 2025)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "vllm-project/vllm"
+    ],
+    "kw": [
+     "BF16 vs FP16 RL",
+     "FP8 rollout",
+     "logprob mismatch precision",
+     "batch invariance",
+     "数值精度"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.4.5",
+    "name": "RL 学习率、梯度与低秩 RL（LoRA RLVR）",
+    "from": [
+     "RL.4.5"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "RL 学习率比 SFT 小一个数量级；RLVR 信息量低，低秩 LoRA 就够。",
+    "story": "RL 的学习率是生死线：手写 GRPO 用 lr=1e-5 十二轮就崩，1e-6 才稳；工业常用 **5e-7~1e-6，比 SFT 小一个数量级，宁慢勿炸**。崩溃前通常先看到 **grad_norm 突增**，要和 clipfrac、ppo_kl 一起盯。\n\n另一个反直觉结论：RLVR 每条 rollout 只回传约 1 bit 信号（对或错），本质是**对基座已有推理路径重加权**，不需要大容量更新。实验显示 **LoRA 甚至 r=1 也能学**；全线性层 rsLoRA r=4~16 可打平全量且更抗遗忘，SFT 则常需 r=32~256。\n\n关键是**必须覆盖 MLP**，只挂 Q/V 调不动推理电路。预算有限的推荐组合：rsLoRA r=8~16 + SAPO + GDPO。",
+    "remember": [
+     "**lr 量级**：工业 5e-7~1e-6；1e-5 手写 GRPO 12 轮即崩",
+     "**RLVR 只需低秩**：rsLoRA r=4~16 打平全量，SFT 常需 r=32~256",
+     "**LoRA 必须覆盖 MLP**：只挂 Q/V 调不动推理电路",
+     "**grad_norm 突增**：常先于崩溃出现"
+    ],
+    "key_formula": null,
+    "core": "RL 阶段学习率比 SFT 小一个数量级；RLVR 每条 rollout 只回传约 1 bit 信号，低秩 LoRA 即可承载。",
+    "keypoints": [
+     "lr=1e-5 12 轮即崩，lr=1e-6 稳但慢；工业 lr 5e-7~1e-6。",
+     "RLVR 是对基座已有推理路径重加权；全线性层 rsLoRA r=4~16 打平甚至抗遗忘更好。",
+     "LoRA RL 必须覆盖 gate/up/down_proj。",
+     "grad_norm 突增常先于崩溃，与 pg_clipfrac、ppo_kl 一起看。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "rsLoRA",
+      "rel": "起点",
+      "problem": "LoRA 高秩时缩放因子导致学习停滞。",
+      "change": "缩放改为 α/√r。",
+      "effect": "高秩 LoRA 可稳定学习。",
+      "refs": [
+       "rsLoRA (Kalajdzievski 2023)"
+      ],
+      "link": "PO.4.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "全量 RL → LoRA RL",
+      "rel": "改进",
+      "problem": "RL 全量更新显存大、易遗忘。",
+      "change": "RLVR 信息带宽低，用低秩 LoRA。",
+      "effect": "r=1 也能学；r=4~16 打平全量。",
+      "refs": [
+       "LoRA Without Regret (Thinking Machines 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "全线性层 rsLoRA",
+      "rel": "改进",
+      "problem": "只挂注意力层学不动推理。",
+      "change": "覆盖所有线性层（含 MLP）。",
+      "effect": "推理 RL 效果接近全量。",
+      "refs": [
+       "rsLoRA (Kalajdzievski 2023)",
+       "LoRA Without Regret (Thinking Machines 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "verl-rl/06：lr=1e-5 12 轮即崩，lr=1e-6 稳但慢；工业 lr 5e-7~1e-6，RL 学习率通常比 SFT 小 1 个数量级，宁慢勿炸。"
+     },
+     {
+      "tag": "数字",
+      "text": "efficient-post-training/11：RLVR 本质是对基座已有推理路径重加权；全线性层 rsLoRA r=4~16 可打平甚至在抗遗忘上超过高秩/全量，SFT 往往需 r=32~256。"
+     },
+     {
+      "tag": "坑",
+      "text": "LoRA RL 必须覆盖 MLP（gate/up/down_proj），只挂 Q/V 两层调不动推理电路；预算有限推荐 rsLoRA r=8~16 + SAPO + GDPO。"
+     },
+     {
+      "tag": "经验",
+      "text": "grad_norm 突增常先于崩溃出现，与 pg_clipfrac、ppo_kl 一起看（verl-rl/11）。"
+     },
+     {
+      "tag": "对照",
+      "text": "全量 RL → LoRA RL：信息带宽低，r=1 也能学（LoRA Without Regret, Thinking Machines 2025）；全线性层 rsLoRA：rank 稳定缩放（Kalajdzievski 2023）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "LoRA Without Regret（Thinking Machines）",
+      "m4": [],
+      "sec": "",
+      "what": "在 RL 上比较不同秩 LoRA 与全量微调。",
+      "why": "验证 RL 信息量低、低秩足够的假设。",
+      "vs": "对比 SFT：SFT 需要更高秩才能打平全量。"
+     }
+    ],
+    "open": [
+     "agent 长轨迹 RL 的信息量是否仍低到低秩足够，缺少公开验证。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 RLVR 用很低的 LoRA 秩就够，SFT 却不行？",
+      "a": "RLVR 每条 rollout 只有约 1 bit 结果信号，本质是重加权已有路径；SFT 每个 token 都有监督，要写入更多新信息。"
+     },
+     {
+      "q": "LoRA RL 只挂 Q/V 为什么不行？",
+      "a": "推理相关的知识与计算大量在 MLP，注意力投影无法改动这些电路。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.3.4",
+      "why": "学习率过大引发熵爆炸"
+     },
+     {
+      "id": "RL.3.8",
+      "why": "grad_norm 等诊断指标"
+     },
+     {
+      "id": "PO.4.1",
+      "why": "LoRA 基础"
+     },
+     {
+      "id": "RL.2.8",
+      "why": "SAPO 是低预算推荐组合的一部分"
+     },
+     {
+      "id": "RL.5.6",
+      "why": "GDPO 多奖励归一化"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/11",
+     "verl-rl/06",
+     "verl-rl/11"
+    ],
+    "papers": [
+     "LoRA Without Regret (Thinking Machines 2025)",
+     "rsLoRA (Kalajdzievski 2023)"
+    ],
+    "oss": [
+     "huggingface/peft",
+     "volcengine/verl"
+    ],
+    "kw": [
+     "LoRA RLVR",
+     "low-rank RL",
+     "RL learning rate",
+     "rsLoRA",
+     "gradient norm spike",
+     "低秩强化学习"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

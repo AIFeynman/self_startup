@@ -1,0 +1,1599 @@
+[
+ {
+  "id": "RL.3",
+  "name": "优势、KL / 熵控制与 Off-policy 修正",
+  "en": "Advantage, KL/Entropy Control & Off-policy Correction",
+  "summary": "策略更新的“量与方向”：优势怎么算、采样参数怎么定、KL 怎么估与放、熵怎么保、多步更新/异步/训推失配带来的 off-policy 怎么修，以及出问题时按什么顺序诊断。",
+  "lineage": "PPO 优势白化 (2017) → k3 KL 估计 (Schulman 2020) → GRPO std 归一 (2024) → Clip-Cov/KL-Cov 熵治理 (2025) → AReaL 解耦 PPO (2025) → TIS / MIS / IcePop / Routing Replay / FP16 (2025) → M4 训推逐位对齐 + FP4 + CISPO (2026)",
+  "tax": [
+   "reason_rl"
+  ],
+  "points": [
+   {
+    "id": "RL.3.1",
+    "name": "优势估计与归一化",
+    "from": [
+     "RL.3.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "优势=回报−基线再归一化；基线选法决定退化组有无梯度、有无偏差。",
+    "story": "优势回答的是“这条回答比预期好多少”，它直接决定每个 token 往哪推、推多大。基线怎么选，结果差别很大：PPO+GAE 用 Critic 逐 token 估，**全 batch 白化**；GRPO 用组均值并除 std；Dr.GRPO 不除 std；RLOO 留一；REINFORCE++ 全 batch 白化；ReMax 用贪心分数。\n\n分组方法在**全对/全错组上优势为 0**，不分组的方法则把题目难度当成信号。rollout.n 越大组均值越准、退化组越少。工程上有个硬坑：**同一题的回答必须汇到一起算基线**，不能各卡各算。\n\n更细的变体按需叠加：多奖励先各分量组内归一再加权（GDPO），带推理力度时按 **(x,b) 子组**归一（M4），树状采样在中间状态算**步级优势**。",
+    "remember": [
+     "**退化组**：分组方法在全对/全错组优势为 0，n 越大越少",
+     "**严禁分卡算 GRPO 优势**：同题回答散在不同卡，基线错乱",
+     "**多奖励先拆再合**：各分量组内归一化后再加权（GDPO）",
+     "**带力度档位按 (x,b) 分组**：否则高档天然更准，学错方向"
+    ],
+    "key_formula": {
+     "tex": "\\hat A_i=\\frac{r_i-b}{\\sigma+\\varepsilon}",
+     "read": "减基线，再按尺度缩放"
+    },
+    "core": "优势 = 回报 − 基线，再按组或全 batch 归一化；不同基线决定退化组是否有梯度、是否引入难度/长度偏差。",
+    "keypoints": [
+     "六种优势：PPO+GAE、GRPO、Dr.GRPO、RLOO、REINFORCE++、ReMax（verl-rl/03）。",
+     "分组方法在退化组上优势为 0；不分组会把题目难度当信号。",
+     "同题回答需 driver 汇聚跨卡后再算基线（verl-rl/00）。",
+     "双层归一：组内减均值后再全 batch 标准化，兼顾无偏与尺度稳定。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "PPO 优势白化",
+      "rel": "起点",
+      "problem": "GAE 优势尺度随任务变化，学习率难调。",
+      "change": "全 batch 减均值除标准差。",
+      "effect": "成为 PPO 默认实现细节。",
+      "refs": [
+       "GAE (Schulman 2016)",
+       "PPO (Schulman 2017)"
+      ],
+      "link": "RL.1.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "GRPO 组内 std 归一",
+      "rel": "改进",
+      "problem": "无 Critic 时需要尺度稳定的优势。",
+      "change": "组均值作基线、组 std 归一。",
+      "effect": "推理 RL 默认；引入难度偏差。",
+      "refs": [
+       "DeepSeekMath (Shao 2024)"
+      ],
+      "link": "RL.2.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "组内 std 归一 → 去 std",
+      "rel": "反思",
+      "problem": "除 std 放大少数派、引入难度偏差。",
+      "change": "只减均值不除 std。",
+      "effect": "去难度偏差（Dr.GRPO）。",
+      "refs": [
+       "Dr.GRPO (Liu 2025)"
+      ],
+      "link": "RL.2.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "局部组 + 全局 batch 双层归一",
+      "rel": "改进",
+      "problem": "小组统计噪声大。",
+      "change": "组内减均值后再全 batch 标准化。",
+      "effect": "兼顾无偏与尺度稳定。",
+      "refs": [
+       "REINFORCE++ (Hu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "步级 / 树状优势",
+      "rel": "扩展",
+      "problem": "整条回答一个优势，信用分配粗。",
+      "change": "分叉采样，在中间状态算局部组内优势。",
+      "effect": "多轮 agent 的步级信用分配。",
+      "refs": [
+       "TreeRL (Hou 2025)",
+       "GiGPO (Feng 2025)"
+      ],
+      "link": "RL.8.6",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "GRPO 与双层归一",
+      "tex": "\\hat A_i^{\\mathrm{GRPO}}=\\frac{r_i-\\bar r_{\\mathrm{grp}}}{\\sigma_{\\mathrm{grp}}},\\qquad \\hat A_i^{\\mathrm{2lvl}}=\\frac{(r_i-\\bar r_{\\mathrm{grp}})-\\mu_{\\mathrm{batch}}}{\\sigma_{\\mathrm{batch}}}",
+      "symbols": [
+       [
+        "r̄_grp, σ_grp",
+        "同题组内均值、标准差"
+       ],
+       [
+        "μ_batch, σ_batch",
+        "全 batch 上对“组内去均值后的值”再统计"
+       ]
+      ],
+      "explain": "先在组内减均值去掉题目难度，再在全 batch 上标准化稳定尺度；比组内除 std 更不容易放大少数派。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "六种优势对照（verl-rl/03）：PPO+GAE（Critic 逐 token V，全 batch 白化，退化组梯度非 0）、GRPO（组均值含自身、除 std）、Dr.GRPO（不除 std）、RLOO（留一）、REINFORCE++（全 batch 白化）、ReMax（贪心分数）。"
+     },
+     {
+      "tag": "机制",
+      "text": "分组方法在退化组上优势为 0；不分组的 REINFORCE++ 会把题目难度当成信号；rollout.n 越大组均值越准、退化组比例越低。"
+     },
+     {
+      "tag": "坑",
+      "text": "严禁在单卡子集上各自算 GRPO 优势：同一题的回答分到不同卡，基线错乱；需 driver 汇聚跨卡同题回答（verl-rl/00）。"
+     },
+     {
+      "tag": "机制",
+      "text": "多奖励时先各分量组内归一化再加权（GDPO，见 RL.5.6）；带力度档位时按 (x,b) 子组归一化（RL.6.4）。"
+     },
+     {
+      "tag": "对照",
+      "text": "组内 std 归一 → 去 std：去难度偏差（Dr.GRPO）；局部组+全局 batch 双层归一：组内减均值后再全 batch 标准化（REINFORCE++）；步级/树状优势：分叉采样得到中间状态的局部组内优势（TreeRL、GiGPO）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 推理力度子组",
+      "m4": [
+       "RL-06"
+      ],
+      "sec": "6.2.3",
+      "what": "同一 (x,b) 的 M 条响应组成子组 G_{x,b} 计算组相对优势。",
+      "why": "不同力度档位天然准确率不同，混在一组会让优势由档位而非质量决定。",
+      "vs": "普通 GRPO 只按 x 分组。"
+     }
+    ],
+    "open": [
+     "哪种归一化在多奖励、多力度、多轮场景下组合最稳，仍缺系统对比。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 REINFORCE++ 在全对组上仍有梯度？这是好事吗？",
+      "a": "基线是全 batch 均值，简单题高于均值得正优势；不全是好事，它奖励的是“题简单”而不是“答得好”。"
+     },
+     {
+      "q": "8 卡训练、每题 n=8，若每卡各算 GRPO 基线会怎样？",
+      "a": "同题 8 条回答可能分到不同卡，每卡只看到 1~2 条，基线等于自己或极少样本，优势几乎全错。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.2.2",
+      "why": "Critic-free 基线族"
+     },
+     {
+      "id": "RL.2.3",
+      "why": "std 归一带来的难度偏差"
+     },
+     {
+      "id": "RL.5.6",
+      "why": "GDPO 多奖励解耦归一化"
+     },
+     {
+      "id": "RL.6.4",
+      "why": "按 (x,b) 子组算优势"
+     },
+     {
+      "id": "RL.8.6",
+      "why": "步级/树状优势细化信用分配"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/03",
+     "verl-rl/00"
+    ],
+    "papers": [
+     "GAE (Schulman 2016)",
+     "DeepSeekMath (Shao 2024)",
+     "Dr.GRPO (Liu 2025)",
+     "REINFORCE++ (Hu 2025)",
+     "TreeRL (Hou 2025)",
+     "GiGPO (Feng 2025)"
+    ],
+    "oss": [
+     "volcengine/verl"
+    ],
+    "kw": [
+     "advantage normalization",
+     "group baseline",
+     "advantage whitening",
+     "degenerate group zero advantage",
+     "优势估计",
+     "优势归一化"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.3.2",
+    "name": "Rollout 采样参数与信号密度",
+    "from": [
+     "RL.3.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "温度、长度上限、每题采样数 n 决定一批 rollout 有多少有效梯度。",
+    "story": "RL 的学习信号来自组内差异：如果一组回答全对或全错，这批算力就白花了。采样参数正是控制差异的旋钮。**温度越低退化组越多**；长度上限太紧，会产生大量截断“白给的 0 分”，还逼出“强行写短”的假收敛；n 越大，**退化组概率 p^n+(1−p)^n** 越低。\n\n还有隐藏坑：模型自带的 generation_config 会**悄悄覆盖** rollout 的 top_p/top_k，必须显式检查。训练用 T=1 保证与行为策略一致，评测再用贪心。\n\n对 p=0 的难题有四种破局：SFT/RFT 冷启动抬高 p、课程与动态采样、混入提示或外部解（需 IS 修正）、用过程奖励拉开组内方差。",
+    "remember": [
+     "**退化组概率**：通过率 p、采 n 条时为 p^n+(1−p)^n",
+     "**generation_config 会覆盖采样设定**：rollout 前显式检查",
+     "**长度上限**：工业 2048~32768，太紧会产生截断假收敛",
+     "**训练 T=1、评测贪心**：网关按会话注入，保证与行为策略一致"
+    ],
+    "key_formula": {
+     "tex": "P_{\\mathrm{degen}}=p^n+(1-p)^n",
+     "read": "全对或全错的概率"
+    },
+    "core": "温度、top-p、长度上限、每题采样数 n 决定组内是否有方差、截断噪声多大，直接决定有效梯度比例。",
+    "keypoints": [
+     "verl 一批 rollout 是左填充 prompt + response_mask；模型自带 generation_config 会覆盖 rollout 设定。",
+     "温度越低退化组越多；长度上限过紧产生截断 0 分与“强行写短”的假收敛。",
+     "退化组概率 p^n+(1−p)^n，n 越大越低；自适应 n 把预算给中等难度题。",
+     "p=0 难题四类破局：冷启动、课程与动态采样、引导式采样、过程奖励。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "固定 n 组采样",
+      "rel": "起点",
+      "problem": "Critic-free 需要组内多条回答。",
+      "change": "每题固定采 n 条。",
+      "effect": "简单题和超难题都浪费 rollout。",
+      "refs": [
+       "DeepSeekMath (Shao 2024)"
+      ],
+      "link": "RL.2.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "固定 n → 自适应 n",
+      "rel": "改进",
+      "problem": "难度不同的题需要的样本数不同。",
+      "change": "按难度给中等难度题更多 rollout 预算。",
+      "effect": "提升有效梯度比例。",
+      "refs": [
+       "Kimi k1.5 (2025)"
+      ],
+      "link": "RL.6.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "DAPO 动态采样",
+      "rel": "改进",
+      "problem": "退化组浪费 batch。",
+      "change": "丢弃 std=0 的组并补采。",
+      "effect": "有效 batch 稳定，生成耗时上升。",
+      "refs": [
+       "DAPO (Yu 2025)"
+      ],
+      "link": "RL.2.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "训练温度与评测温度分离",
+      "rel": "工程化",
+      "problem": "训练采样参数与评测混用导致行为策略失真。",
+      "change": "网关按会话注入：训练 T=1，评测贪心。",
+      "effect": "保证 IS 比率基于真实行为策略。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "SYS.8.9",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "退化组概率",
+      "tex": "P_{\\mathrm{degen}}(p,n)=p^n+(1-p)^n",
+      "symbols": [
+       [
+        "p",
+        "该题当前通过率"
+       ],
+       [
+        "n",
+        "每题采样数"
+       ]
+      ],
+      "explain": "p=0.5、n=4 时 0.125；p=0.9、n=8 时约 0.43——简单题即使 n=8 也有四成组白跑，这是课程与优先采样（RL.6.2）的动因。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "verl 一批 rollout 是左填充 prompt + response_mask；生成配置（模型自带 generation_config 的 top_p/top_k）会覆盖 rollout 设定，需显式检查（verl-rl/02）。"
+     },
+     {
+      "tag": "坑",
+      "text": "温度越低退化组越多；长度上限过紧会产生大量截断『白给的 0 分』并逼出『强行写短』的假收敛。工业长度上限 2048~32768（verl-rl/06）。"
+     },
+     {
+      "tag": "数字",
+      "text": "退化组概率：通过率 p 的题采 n 条全对或全错概率 p^n+(1−p)^n，n 越大越低。"
+     },
+     {
+      "tag": "经验",
+      "text": "p=0 难题四类破局：SFT/RFT 冷启动（DeepSeek-R1）、课程与动态采样（DAPO）、引导式采样（Hint/off-policy 混入，需 IS 修正）、过程奖励拉开组内方差（verl-rl/02）。"
+     },
+     {
+      "tag": "对照",
+      "text": "固定 n → 自适应 n：按难度给更多 rollout 预算给中等难度题（Kimi k1.5）。"
+     },
+     {
+      "tag": "工程",
+      "text": "训练温度与评测温度分离：训练 T=1 保证与行为策略一致，评测贪心（网关注入，minimax-m4/20）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "M4 RL 网关",
+      "m4": [
+       "FV2-10"
+      ],
+      "sec": "6.4.4",
+      "what": "网关按会话注入采样参数（训练 T=1、评测贪心、预算取最小），同时记录 requested 与 applied 两份。",
+      "why": "harness 黑盒，采样参数必须在模型边界统一控制。",
+      "vs": "对比在训练框架里硬编码采样参数：harness 自带参数会悄悄覆盖。"
+     }
+    ],
+    "open": [
+     "n、温度、长度上限的联合最优设定依赖任务难度分布，缺少在线自动调节的成熟方法。"
+    ],
+    "quiz": [
+     {
+      "q": "通过率 0.9 的题采 8 条，退化组概率约多少？",
+      "a": "0.9^8+0.1^8≈0.43。"
+     },
+     {
+      "q": "为什么训练要用 T=1 而不是评测用的贪心？",
+      "a": "策略梯度假设样本来自当前策略分布；改温度后行为分布变了，IS 比率与梯度都有偏，贪心还完全没有探索。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.2.2",
+      "why": "组采样数 n 是 Critic-free 的成本"
+     },
+     {
+      "id": "RL.6.2",
+      "why": "课程与优先采样减少退化组"
+     },
+     {
+      "id": "RL.6.3",
+      "why": "零奖励难题的破局方法"
+     },
+     {
+      "id": "INF.7.1",
+      "why": "采样参数的一般原理"
+     },
+     {
+      "id": "SYS.8.9",
+      "why": "网关注入采样参数"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/02",
+     "verl-rl/06",
+     "minimax-m4/20"
+    ],
+    "papers": [
+     "DAPO (Yu 2025)",
+     "DeepSeek-R1 (2025)",
+     "Kimi k1.5 (2025)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "vllm-project/vllm"
+    ],
+    "kw": [
+     "rollout temperature",
+     "group size n",
+     "response length truncation",
+     "response_mask",
+     "zero-variance group",
+     "采样温度"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.3.3",
+    "name": "KL 估计器与 KL 放置方式",
+    "from": [
+     "RL.3.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "KL 只能采样估计；放进奖励还是放进损失，作用完全不同。",
+    "story": "KL 到参考模型是 RL 的“安全绳”，但它只能用采到的 token 估计。三个估计器：**k1=log ratio** 无偏但单样本常为负、方差高；k2=½(log ratio)²；**k3=ratio−1−log ratio 无偏、恒非负、方差小**。\n\n放在哪也有讲究。**放进奖励**会参与优势计算，改变组内谁更好、退化组不再全 0，此时用 k1 即可（不求导）；**放进损失**是对每个 token 的独立拉回力，不能用 k1（梯度恒为常数），应选 k3。\n\n强度随任务而变：数学/代码 β 约 0.001~0.01，通用对话约 0.05。DAPO 干脆去掉 KL，ProRL 又加回来并**定期把参考模型重置为当前策略**，支撑长时间 RL。",
+    "remember": [
+     "**损失里别用 k1**：它的梯度恒为常数，选 k3（low_var_kl）",
+     "**β 量级**：数学/代码 0.001~0.01，通用对话约 0.05，开放写作 0.04~0.1",
+     "**放奖励改变优势**：退化组不再全 0；放损失是独立拉回力",
+     "**长跑要重置参考**：ProRL 定期把 π_ref 换成当前策略"
+    ],
+    "key_formula": {
+     "tex": "k_3=\\frac{\\pi_{\\mathrm{ref}}}{\\pi_\\theta}-1-\\log\\frac{\\pi_{\\mathrm{ref}}}{\\pi_\\theta}",
+     "read": "无偏、非负、低方差的 KL 估计"
+    },
+    "core": "KL 只能用样本估计：k1=log(π/π_ref)、k2=½(log ratio)²、k3=ratio−1−log ratio；可放进奖励（参与优势）或放进损失（独立拉回力）。",
+    "keypoints": [
+     "k1、k3 都无偏，k3 恒非负且方差小；损失里优先 low_var_kl(k3)，奖励里 k1 即可。",
+     "放进奖励会改变组内谁的优势更高；放进损失是对每个 token 的独立拉回力。",
+     "自适应 KL 控制器在 KL 高于 target 时加大 β。",
+     "DAPO 去 KL；ProRL 加回 KL 并定期重置参考模型。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "固定 β → 自适应 KL",
+      "rel": "起点",
+      "problem": "固定 β 难以同时适应训练早晚期。",
+      "change": "按目标 KL 动态调整 β。",
+      "effect": "InstructGPT/PPO 采用。",
+      "refs": [
+       "InstructGPT/PPO-ptx (Ouyang 2022)"
+      ],
+      "link": "RL.2.1",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "k1 → k3",
+      "rel": "改进",
+      "problem": "k1 单样本常为负、方差高。",
+      "change": "k3=r−1−log r，无偏非负。",
+      "effect": "verl low_var_kl、GRPO 与 DeepSeek-V4 采用。",
+      "refs": [
+       "Approximating KL Divergence (Schulman 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "去 KL",
+      "rel": "反思",
+      "problem": "长推理需要远离初始模型。",
+      "change": "DAPO 关闭 KL 损失。",
+      "effect": "推理 RL 常见配置。",
+      "refs": [
+       "DAPO (Yu 2025)"
+      ],
+      "link": "RL.2.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "参考模型重置",
+      "rel": "改进",
+      "problem": "去 KL 长跑不稳，固定 KL 又限制进展。",
+      "change": "ProRL 加回 KL 并周期性把参考重置为当前策略。",
+      "effect": "支撑数千步长时间 RL。",
+      "refs": [
+       "ProRL (Liu 2025)"
+      ],
+      "link": "RL.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "三个 KL 估计器（x∼π_θ，ρ=π_ref/π_θ）",
+      "tex": "k_1=-\\log\\rho,\\qquad k_2=\\tfrac12(\\log\\rho)^2,\\qquad k_3=\\rho-1-\\log\\rho",
+      "symbols": [
+       [
+        "ρ",
+        "π_ref/π_θ 在采样 token 上的比"
+       ],
+       [
+        "k1,k3",
+        "对 KL(π_θ‖π_ref) 无偏"
+       ],
+       [
+        "k2",
+        "有偏但低方差"
+       ]
+      ],
+      "explain": "k3 = k1 + (ρ−1)，后者期望为 0，相当于加了控制变量，所以无偏且方差更小、恒非负。放进损失时 k1 对 θ 的梯度期望为 0、单样本恒为 ∇log π，起不到拉回作用。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "k1、k3 都无偏，k3 恒非负且方差小；放进损失时不要用 k1（其梯度恒为常数 1），优先 low_var_kl(k3) 或 k3+；放进奖励时 k1 即可（不求导）（verl-rl/05）。"
+     },
+     {
+      "tag": "机制",
+      "text": "放进奖励会改变组内谁的优势更高、退化组优势不再全 0；放进损失是对每个 token 的独立拉回力。"
+     },
+     {
+      "tag": "数字",
+      "text": "verl-rl/05 实测：同批数据更新 5 次，kl_loss_coef 从 0 到 1.0，k3 KL 到参考明显下降、grad_norm 上升；自适应 KL 控制器在 KL 高于 target 时加大 β。"
+     },
+     {
+      "tag": "数字",
+      "text": "efficient-post-training/10：k1 单样本常为负、方差高；DeepSeek-V4 用 k3，数学/代码 β_KL≈0.001~0.01，通用对话 β_KL≈0.05（开放写作 0.04~0.1）。"
+     },
+     {
+      "tag": "对照",
+      "text": "DAPO 去掉 KL；ProRL 又把 KL 加回并定期把参考模型重置为当前策略，以支持长时间 RL。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-V4（课程口径）",
+      "m4": [],
+      "sec": "",
+      "what": "用 k3 估计，数学/代码 β≈0.001~0.01，通用对话 β≈0.05。",
+      "why": "可验证任务 KL 可松，开放对话需更强锚定防 RM hack。",
+      "vs": "DAPO 对推理任务直接去 KL。"
+     }
+    ],
+    "open": [
+     "KL 系数与参考重置频率的设定依赖经验；去 KL 带来的通用能力退化如何度量与补偿未定。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么损失里用 k1 起不到拉回作用？",
+      "a": "k1=log π_θ−log π_ref，对 θ 的梯度就是 ∇log π_θ，其期望为 0，与 π_ref 无关。"
+     },
+     {
+      "q": "KL 放奖励与放损失，哪种会改变退化组的优势？",
+      "a": "放奖励：KL 让同组回答的总分出现差异，退化组优势不再全 0。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.2.1",
+      "why": "RLHF 中 KL 逐 token 放进奖励"
+     },
+     {
+      "id": "RL.2.4",
+      "why": "DAPO 去 KL"
+     },
+     {
+      "id": "RL.3.4",
+      "why": "KL 与熵控制共同决定分布健康度"
+     },
+     {
+      "id": "PT.7.3",
+      "why": "KL Anchor 也是防遗忘手段"
+     },
+     {
+      "id": "PO.7.4",
+      "why": "正向/反向 KL 的方向选择"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/05",
+     "efficient-post-training/10"
+    ],
+    "papers": [
+     "ProRL (NVIDIA 2025)",
+     "DAPO (Yu 2025)",
+     "Approximating KL Divergence (Schulman 2020)",
+     "InstructGPT/PPO-ptx (Ouyang 2022)"
+    ],
+    "oss": [
+     "volcengine/verl"
+    ],
+    "kw": [
+     "KL estimator k3",
+     "low_var_kl",
+     "KL in reward vs KL loss",
+     "adaptive KL controller",
+     "reference policy reset",
+     "KL 散度估计"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.3.4",
+    "name": "熵坍缩、熵爆炸与熵控制",
+    "from": [
+     "RL.3.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "RL 让策略越来越确定、探索枯竭；熵集中在少数分叉 token，要针对性保护。",
+    "story": "RL 天然会让模型越来越“自信”：好答案概率被推高，其他路径被压低，**熵持续下降、探索枯竭**，这叫熵坍缩。反过来学习率过大，分布被打乱，熵先升后崩，叫**熵爆炸**。\n\n关键发现是熵**集中在少数分叉 token** 上（约 20%），比如“wait”、换思路的连接词；标点、数字本该确定。所以给所有 token 加熵奖励会把该确定的搅乱。治理从全局转向针对性：DAPO 用 **Clip-Higher** 保护正优势低概率 token；Clip-Cov/KL-Cov 对高协方差 token 截断梯度或加 KL；只训 top 20% 高熵 token 也能匹配全量。\n\nM4 的 CISPO 不清零分叉 token 梯度，从算法上**保住了探索 token** 的学习信号。",
+    "remember": [
+     "**熵坍缩量级**：官方 PPO 熵从 0.53 塌到 0.06",
+     "**熵爆炸先兆**：lr 1e-6→1e-5 时熵升、KL 超 0.1、截断升，随后准确率归零",
+     "**别给全部 token 加熵奖励**：会搅乱标点数字；倾向 entropy_coeff=0",
+     "**只训 20% 高熵 token**：即可匹配或超过全量更新"
+    ],
+    "key_formula": {
+     "tex": "\\Delta\\mathcal{H}\\propto-\\mathrm{Cov}\\left(\\log\\pi(a),\\,A(a)\\right)",
+     "read": "高概率且高优势的 token 推动熵下降"
+    },
+    "core": "RL 使策略熵持续下降、探索枯竭（坍缩），或学习率过大时分布被打乱（爆炸）；熵集中在少数『分叉 token』，治理手段从全局熵奖励转向针对性保护。",
+    "keypoints": [
+     "熵只集中在少数分叉 token；全局 entropy_coeff 会搅散本该确定的 token。",
+     "熵变化与 logprob 和优势的协方差相关，高协方差 token 驱动坍缩。",
+     "治理：Clip-Higher、Clip-Cov/KL-Cov、只更新 top 20% 高熵 token。",
+     "熵爆炸先表现为熵升、KL 超 0.1、截断升，再准确率归零。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "全局熵奖励",
+      "rel": "起点",
+      "problem": "策略过早确定、探索不足。",
+      "change": "损失里加 entropy bonus（SAC/PPO 传统做法）。",
+      "effect": "在 LLM 上会搅乱本该确定的 token。",
+      "refs": [
+       "SAC (Haarnoja 2018)"
+      ],
+      "link": "ML.4.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "全局熵奖励 → Clip-Higher",
+      "rel": "替代",
+      "problem": "熵坍缩，低概率探索 token 涨不上去。",
+      "change": "只放宽正优势上界。",
+      "effect": "DAPO 默认，entropy_coeff=0。",
+      "refs": [
+       "DAPO (Yu 2025)"
+      ],
+      "link": "RL.2.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Clip-Cov / KL-Cov",
+      "rel": "改进",
+      "problem": "需要精准定位推动坍缩的 token。",
+      "change": "对高协方差 token 截断梯度或加 KL。",
+      "effect": "熵保持更久、性能更好。",
+      "refs": [
+       "The Entropy Mechanism of RL for Reasoning LMs (Cui 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "高熵少数 token 训练",
+      "rel": "扩展",
+      "problem": "大部分 token 的梯度对推理贡献很小。",
+      "change": "只更新 top 20% 高熵 forking token。",
+      "effect": "匹配或超过全量更新。",
+      "refs": [
+       "Beyond the 80/20 Rule (Wang 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "CISPO 保留分叉 token 梯度",
+      "rel": "改进",
+      "problem": "硬裁剪清零越界的低概率分叉 token。",
+      "change": "截断权重不丢梯度。",
+      "effect": "M4 采用。",
+      "refs": [
+       "MiniMax-M1 / CISPO (2025)"
+      ],
+      "link": "RL.2.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "熵动力学（softmax 策略近似）",
+      "tex": "\\mathcal{H}(\\pi_{k+1})-\\mathcal{H}(\\pi_k)\\approx-\\eta\\,\\mathrm{Cov}_{a\\sim\\pi_k}\\left(\\log\\pi_k(a),\\ A(a)\\right)",
+      "symbols": [
+       [
+        "η",
+        "学习率"
+       ],
+       [
+        "Cov",
+        "logprob 与优势的协方差"
+       ]
+      ],
+      "explain": "高概率动作拿到正优势（协方差为正）会让熵下降；Clip-Cov/KL-Cov 正是找出这些高协方差 token 限制其更新。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "verl-rl/05：熵只集中在少数分叉 token 上；给全部 token 加 entropy_coeff 会把本该确定的标点/数字搅散，DAPO 等倾向 entropy_coeff=0、改用 clip-higher。"
+     },
+     {
+      "tag": "数字",
+      "text": "verl-rl/08：官方 PPO 熵从 0.53 塌到 0.06，后期简单题全对导致退化组增多，需 DAPO clip-higher+动态采样续命。"
+     },
+     {
+      "tag": "坑",
+      "text": "verl-rl/06/11：lr 1e-6→1e-5 先表现为熵上升、KL 超 0.1、截断上升，然后准确率掉到 0（熵爆炸）。"
+     },
+     {
+      "tag": "机制",
+      "text": "熵动力学：熵变化与 logprob 和优势的协方差相关，高协方差 token 驱动坍缩；只在约 20% 高熵 token 上做梯度即可匹配或超过全量更新。"
+     },
+     {
+      "tag": "对照",
+      "text": "CISPO 保留 “wait” 等低概率分叉 token 梯度，minimax-m4/18 训练对比中观察到熵与被裁剪分叉 token 的关系。"
+     },
+     {
+      "tag": "对照",
+      "text": "全局熵奖励 → Clip-Higher（DAPO）；Clip-Cov/KL-Cov 对高协方差 token 截断梯度或加 KL（Cui 2025）；只更新 top 20% 高熵 forking token（Wang 2025）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "verl 官方 GSM8K PPO",
+      "m4": [],
+      "sec": "",
+      "what": "熵 0.53→0.06，后期退化组增多。",
+      "why": "典型熵坍缩：简单题全对、探索枯竭。",
+      "vs": "需要 Clip-Higher + 动态采样续命。"
+     }
+    ],
+    "open": [
+     "熵应维持在什么水平、如何随训练阶段调度仍依赖经验阈值。"
+    ],
+    "quiz": [
+     {
+      "q": "熵在上升，是好事还是坏事？",
+      "a": "要看伴随指标：若 KL 也超 0.1、截断率上升，往往是学习率过大的熵爆炸前兆；若准确率同步上升且 KL 平稳，可能是健康探索。"
+     },
+     {
+      "q": "为什么全局熵奖励在 LLM 上效果不好？",
+      "a": "熵只该集中在少数分叉 token，全局奖励会把标点、数字等本该确定的 token 也推向随机。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.2.4",
+      "why": "Clip-Higher 是主流熵保护手段"
+     },
+     {
+      "id": "RL.2.7",
+      "why": "CISPO 保留分叉 token 梯度"
+     },
+     {
+      "id": "RL.3.8",
+      "why": "熵是诊断第一层指标"
+     },
+     {
+      "id": "RL.4.5",
+      "why": "学习率过大引发熵爆炸"
+     },
+     {
+      "id": "ML.4.2",
+      "why": "最大熵 RL 的经典形式"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/05",
+     "verl-rl/08",
+     "verl-rl/06",
+     "verl-rl/11",
+     "minimax-m4/18"
+    ],
+    "papers": [
+     "The Entropy Mechanism of RL for Reasoning LMs (Cui 2025)",
+     "Beyond the 80/20 Rule (Wang 2025)",
+     "DAPO (Yu 2025)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "PRIME-RL/Entropy-Mechanism-of-RL"
+    ],
+    "kw": [
+     "entropy collapse",
+     "entropy bonus",
+     "high-entropy forking tokens",
+     "Clip-Cov KL-Cov",
+     "exploration",
+     "熵坍缩"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.3.5",
+    "name": "重要性采样与 mini-batch 多步更新的 off-policy",
+    "from": [
+     "RL.3.5"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "一批数据更新多次后，策略已偏离采样时的策略，要靠概率比修正。",
+    "story": "一批 rollout 很贵，通常拆成几个 mini-batch、甚至跑多个 epoch 来更新。问题是第二次更新时，策略已经不是采样时那个了——数据变成了**“别人采的”（off-policy）**，需要用概率比 π_θ/π_old 加权修正，再靠裁剪防止走太远。\n\n要分清两种“batch”：**mini-batch 改变优化器步数**，会产生 off-policy；**micro-batch 只是梯度累加**，数学不变，只用来调显存。\n\n生产训推分离时还有更深一层：采样引擎的概率和训练引擎重算的不一样。必须**保存 rollout 时的 logprob（行为策略）**，与训练侧的“近端策略”分开——AReaL 的解耦 PPO 就是这样做的。M4 的网关直接落盘采样 logprob 和 token id，**不对文本重新分词**。",
+    "remember": [
+     "**调显存只改 micro-batch**：梯度累加，数学不变；mini-batch 才改步数",
+     "**ppo_epochs 1→4**：clipfrac、ppo_kl 上升；ε 调小则被裁 token 更多",
+     "**行为 logprob 必须落盘**：事后重算会因温度、top-p、引擎精度失真",
+     "**训练 token 存 completion_ids**：不能对文本重新分词"
+    ],
+    "key_formula": {
+     "tex": "\\frac{\\pi_\\theta}{\\pi_{\\mathrm{behav}}}=\\underbrace{\\frac{\\pi_\\theta}{\\pi_{\\mathrm{prox}}}}_{\\text{clip}}\\cdot\\underbrace{\\frac{\\pi_{\\mathrm{prox}}}{\\pi_{\\mathrm{behav}}}}_{\\text{IS weight}}",
+     "read": "比率拆成近端更新与行为修正两段"
+    },
+    "core": "同一批 rollout 被拆成多个 mini-batch/多 epoch 更新后，后续更新的策略已偏离采样策略，需要 ratio 与裁剪修正。",
+    "keypoints": [
+     "ppo_mini_batch_size 16→4，优化器步数 1→4，后几个 mini-batch 的 pg_clipfrac/ppo_kl 才非 0。",
+     "old_log_prob 在同步实验中由训练引擎重算；训推分离时须同时保存 rollout_log_prob。",
+     "解耦 PPO：ratio=π_θ/π_prox 负责裁剪，IS 权重=π_prox/π_behav 负责行为修正。",
+     "网关必须返回并落盘采样 logprob 与 completion_ids。"
+    ],
+    "timeline": [
+     {
+      "year": "2016",
+      "title": "Retrace / V-trace",
+      "rel": "起点",
+      "problem": "离策略数据的多步回报有偏。",
+      "change": "截断重要性权重修正。",
+      "effect": "经典离策略修正。",
+      "refs": [
+       "Retrace (Munos 2016)",
+       "IMPALA (Espeholt 2018)"
+      ],
+      "link": "RL.1.3",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "PPO 多 epoch 复用",
+      "rel": "扩展",
+      "problem": "一批数据只用一次太浪费。",
+      "change": "同一批多 mini-batch/多 epoch 更新，ratio+裁剪约束。",
+      "effect": "样本效率提升，引入 mini-batch 陈旧。",
+      "refs": [
+       "PPO (Schulman 2017)"
+      ],
+      "link": "RL.1.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "单比率 → 解耦 PPO",
+      "rel": "改进",
+      "problem": "训推分离/异步时行为策略与近端策略不同。",
+      "change": "分离 π_behav 与 π_prox：ratio=π_θ/π_prox，IS 权重=π_prox/π_behav。",
+      "effect": "异步 RL 稳定收敛。",
+      "refs": [
+       "AReaL decoupled PPO (Fu 2025)"
+      ],
+      "link": "RL.3.7",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "网关落盘行为 logprob",
+      "rel": "工程化",
+      "problem": "黑盒 harness 下事后 teacher forcing 重算 logprob 失真。",
+      "change": "网关返回并落盘采样时 logprob 与 completion_ids。",
+      "effect": "IS 比率基于真实行为策略。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "SYS.8.9",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "解耦 PPO 目标",
+      "tex": "J=\\mathbb{E}_{\\pi_{\\mathrm{behav}}}\\left[\\frac{\\pi_{\\mathrm{prox}}}{\\pi_{\\mathrm{behav}}}\\min\\left(\\frac{\\pi_\\theta}{\\pi_{\\mathrm{prox}}}A,\\ \\mathrm{clip}\\left(\\frac{\\pi_\\theta}{\\pi_{\\mathrm{prox}}},1\\pm\\epsilon\\right)A\\right)\\right]",
+      "symbols": [
+       [
+        "π_behav",
+        "采样（rollout 引擎）时的策略"
+       ],
+       [
+        "π_prox",
+        "近端策略，通常是本轮更新前的训练侧策略"
+       ]
+      ],
+      "explain": "把“信赖域”锚在训练侧最近的策略上，而不是陈旧的行为策略；行为差异单独用 IS 权重（常加截断）修正。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "verl-rl/07：ppo_mini_batch_size 16→4（题数 4→1），优化器步数 1→4，后几个 mini-batch 的 pg_clipfrac/ppo_kl 才开始非 0；调显存只改 ppo_micro_batch_size_per_gpu（梯度累加，数学不变）。"
+     },
+     {
+      "tag": "数字",
+      "text": "verl-rl/04：ppo_epochs 1→4 → pg_clipfrac、ppo_kl 上升；ε 0.2→0.1 → 更多 token 被裁、总梯度下降。"
+     },
+     {
+      "tag": "坑",
+      "text": "old_log_prob 在同步同引擎实验中由训练引擎重算；生产训推分离时须同时保存 rollout_log_prob 区分『行为策略』与『近端策略』。"
+     },
+     {
+      "tag": "坑",
+      "text": "minimax-m4/20：网关必须返回并落盘采样时的 logprob（行为策略），事后 teacher forcing 重算会因温度、top-p、引擎精度偏离真实分布，系统性扭曲重要性比；训练 token 存 completion_ids，不能对文本重新分词。"
+     },
+     {
+      "tag": "对照",
+      "text": "单比率 → 解耦 PPO：分离行为策略 π_behav 与近端策略 π_prox（AReaL, Fu 2025）；V-trace / Retrace：经典截断 IS 离策略修正。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 RL 网关",
+      "m4": [
+       "FV2-10"
+      ],
+      "sec": "6.4.4",
+      "what": "网关记录训练 token 与采样 logprob，harness 只改 base_url。",
+      "why": "黑盒 harness 无法事后可靠重算行为策略。",
+      "vs": "对比同步框架里由训练引擎重算 old_log_prob。"
+     }
+    ],
+    "open": [
+     "多 epoch 复用带来的样本效率与 off-policy 偏差之间的最优折中缺少统一结论。"
+    ],
+    "quiz": [
+     {
+      "q": "把 micro-batch 从 8 改成 2，会产生 off-policy 吗？",
+      "a": "不会，micro-batch 只是梯度累加，一次优化器步内参数不变。"
+     },
+     {
+      "q": "为什么不能对 rollout 文本重新分词后再训练？",
+      "a": "重新分词可能得到与采样时不同的 token 序列，logprob 与行为策略对不上，IS 比率失真。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.1.4",
+      "why": "PPO 裁剪约束多 epoch 更新"
+     },
+     {
+      "id": "RL.3.6",
+      "why": "训推引擎数值差异是另一种 off-policy"
+     },
+     {
+      "id": "RL.3.7",
+      "why": "异步陈旧度是更大的 off-policy"
+     },
+     {
+      "id": "SYS.8.9",
+      "why": "网关落盘行为 logprob"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/04",
+     "verl-rl/07",
+     "minimax-m4/20"
+    ],
+    "papers": [
+     "IMPALA (Espeholt 2018)",
+     "AReaL (Fu 2025)",
+     "Retrace (Munos 2016)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "inclusionAI/AReaL"
+    ],
+    "kw": [
+     "importance sampling ratio",
+     "off-policy correction",
+     "mini-batch staleness",
+     "behavior policy logprob",
+     "ppo_epochs",
+     "重要性采样"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.3.6",
+    "name": "训推不一致：诊断与算法补偿（TIS / MIS / IcePop / Routing Replay）",
+    "from": [
+     "RL.3.6",
+     "SYS.8.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "推理引擎和训练引擎算出的概率不同；先诊断，再用截断或掩码的 IS 权重纠偏。",
+    "story": "RL 默认“采样的策略就是在训的策略”。但 rollout 用 vLLM/SGLang，训练用 FSDP/Megatron，**同一序列算出的概率不同**：量化、kernel 差异、MoE 路由抖动都会造成失配，比率尾部可超 6 倍，**少数毛刺 token 就能炸掉一步梯度**。\n\n先诊断：step 0 差值过大先查模板与分词，再看最大 IS 比。再补偿：**TIS** 把权重截到 C；**MIS/IcePop** 直接 mask 越界 token；MoE 用 **Routing Replay** 或 GSPO；BF16 改 FP16 也能缩小失配。\n\nM4 更彻底：**系统侧训推逐位对齐**作为日常配置，算法侧 CISPO 截断权重，FP4 训推同格式让 IS 权重回到 1 附近。",
+    "remember": [
+     "**健康线**：最大 IS 比 <1.5、超 1.5 的 token <1%；最大比 >5 一步可炸",
+     "**TIS 上限 C**：常取 1.5–2.0（宽松可到 2~5），权重必须 detach",
+     "**step 0 差值 >0.05**：先查 chat template、BOS、tokenizer",
+     "**算法补偿只修偏差不修方差**：根治靠训推逐位对齐"
+    ],
+    "key_formula": {
+     "tex": "\\hat\\rho_t=\\min\\left(\\frac{\\pi_{\\mathrm{train}}(y_t)}{\\pi_{\\mathrm{rollout}}(y_t)},\\,C\\right)",
+     "read": "训推概率比，截到上限 C"
+    },
+    "core": "推理引擎（vLLM/SGLang，BF16/FP8/FP4）与训练引擎（FSDP/Megatron）对同一序列算出的概率不同，使 on-policy 假设失效、重要性比爆炸；先诊断再用截断或掩码的重要性权重在损失里纠偏，或从系统侧对齐。",
+    "keypoints": [
+     "失配来源：量化误差、RoPE/attention kernel 差异、MoE 路由边界抖动；异步还叠加 2–4 步权重陈旧。",
+     "TIS：梯度乘 min(π_train/π_rollout, C)；MIS/IcePop：越界 token 直接 mask。",
+     "GSPO 序列级比率治 MoE 单 token 抖动，TIS 治逐 token 精度偏差，二者互补。",
+     "诊断指标：max_importance_ratio、ratio_gt_1_5_pct、mean_abs_lp_diff。",
+     "M4：系统侧逐位对齐 + 算法侧 CISPO + FP4 QAT。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "忽略失配 → TIS",
+      "rel": "起点",
+      "problem": "高效 RL 框架训推分离后，暗中变成 off-policy 训练。",
+      "change": "梯度乘截断的训推概率比。",
+      "effect": "显著稳定训练。",
+      "refs": [
+       "Your Efficient RL Framework Secretly Brings You Off-Policy RL Training (Yao 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "TIS → MIS / IcePop",
+      "rel": "改进",
+      "problem": "截断仍让极端 token 参与梯度。",
+      "change": "比率落在 [1/α, α] 外的 token 直接 mask；也可按序列丢弃。",
+      "effect": "更保守，Ring-1T 采用。",
+      "refs": [
+       "IcePop / Ring-1T (inclusionAI 2025)",
+       "verl rollout correction (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Rollout Routing Replay",
+      "rel": "改进",
+      "problem": "MoE 训推激活不同专家。",
+      "change": "训练时重放 rollout 记录的路由。",
+      "effect": "消除路由不一致。",
+      "refs": [
+       "Stabilizing MoE RL by Aligning Training and Inference Routers (2025)"
+      ],
+      "link": "A.6.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "BF16 → FP16",
+      "rel": "替代",
+      "problem": "BF16 尾数仅 7 位，舍入差异累积。",
+      "change": "训推都用 FP16（10 位尾数）。",
+      "effect": "直接缩小失配。",
+      "refs": [
+       "Defeating the Training-Inference Mismatch via FP16 (Qi 2025)"
+      ],
+      "link": "RL.4.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "训推逐位对齐",
+      "rel": "替代",
+      "problem": "算法补偿只修偏差不修方差。",
+      "change": "batch invariance + 逐模块共用 kernel 与量化器。",
+      "effect": "M4 日常生产配置。",
+      "refs": [
+       "Forge V2 Blog (MiniMax 2026)"
+      ],
+      "link": "SYS.9.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "TIS 修正的策略梯度",
+      "tex": "\\nabla J\\approx\\mathbb{E}_{y\\sim\\pi_{\\mathrm{rollout}}}\\left[\\sum_t\\mathrm{sg}\\left[\\min\\left(\\frac{\\pi_{\\mathrm{train,old}}(y_t)}{\\pi_{\\mathrm{rollout}}(y_t)},C\\right)\\right]\\nabla\\log\\pi_\\theta(y_t)\\,A_t\\right]",
+      "symbols": [
+       [
+        "π_rollout",
+        "推理引擎给出的采样概率"
+       ],
+       [
+        "π_train,old",
+        "训练引擎对同一 token 重算的概率"
+       ],
+       [
+        "C",
+        "截断上限"
+       ]
+      ],
+      "explain": "权重必须 detach，梯度只从新策略回传。MIS 把 min(·,C) 换成指示函数：越界则该 token 权重为 0。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "失配来源：量化误差、RoPE/attention kernel 差异、MoE 路由边界抖动；异步 rollout 还叠加 2–4 步权重陈旧（verl-rl/07）。"
+     },
+     {
+      "tag": "数字",
+      "text": "TIS：梯度乘 min(π_train/π_rollout, C)，C 通常取 2~5；verl-rl/07 仿真 σ≥0.30 时原始比率尾部 >2x 甚至 >6x，少数毛刺 token 即可炸毁一步梯度。"
+     },
+     {
+      "tag": "数字",
+      "text": "efficient-post-training/12 指标：max_importance_ratio 健康值 <1.5、>5.0 时单个离群 token 可炸掉整步梯度；ratio_gt_1_5_pct 健康值 <1%；TIS 截断上限 C 默认 1.5–2.0。"
+     },
+     {
+      "tag": "机制",
+      "text": "TIS 权重 ρ̂_t = min(π_train_old/π_rollout, C)，必须 detach，梯度只从新策略比率回传。"
+     },
+     {
+      "tag": "机制",
+      "text": "MIS/IcePop：比率落在 [1/α, α] 之外的 token 直接 mask（不参与梯度），比截断更保守；序列级几何平均比率（GSPO）与 TIS 互补，前者治 MoE 单 token 抖动，后者治逐 token 精度偏差。"
+     },
+     {
+      "tag": "坑",
+      "text": "efficient-post-training/12 排障：step 0 mean_abs_lp_diff > 0.05 时先核对 chat template / BOS / tokenizer，再对齐精度；训到 200 步 grad norm 爆炸时查 max_importance_ratio 并切 SAPO + TIS。"
+     },
+     {
+      "tag": "机制",
+      "text": "Routing Replay：训练时重放 rollout 记录的 MoE 路由选择，消除路由不一致（efficient-post-training/09 MoE 建议）；MoE 还需防 rollout 与训练激活不同专家，必要时开 Routing Replay 或用 GSPO。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 路线：系统侧做训推逐位对齐（batch invariance、共用量化器，见 SYS.9.1 / FV2-01/02），算法侧 CISPO 截断 IS 权重、FP4 QAT 使失配 KL 回到 BF16 量级、IS 权重回到 1 附近（minimax-m4/18）。"
+     },
+     {
+      "tag": "对照",
+      "text": "【FV2-01】逐位对齐是比 TIS 更彻底的方案，M4 把它作为日常生产配置。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进谱系：忽略失配 → TIS（Yao 2025）→ MIS / IcePop / 序列级掩码（inclusionAI 2025；verl rollout correction）→ BF16→FP16（Qi 2025）→ Rollout Routing Replay → 逐位对齐（Forge V2）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 / Forge V2",
+      "m4": [
+       "FV2-01",
+       "FV2-02",
+       "RL-02",
+       "RL-03"
+      ],
+      "sec": "6.2.2 / Forge V2 博客",
+      "what": "训推逐位对齐作为日常生产配置，叠加 CISPO 截断与 FP4 训推同格式。",
+      "why": "在 2.74T MoE + FP4 上，算法补偿不足以压住失配方差。",
+      "vs": "对比 TIS/MIS：只在损失端修偏差；逐位对齐从源头消除。"
+     },
+     {
+      "model": "Ring-1T (IcePop)",
+      "m4": [],
+      "sec": "",
+      "what": "对越界 token 做掩码而非截断。",
+      "why": "万亿 MoE 上训推失配严重，截断仍会让极端 token 影响梯度。",
+      "vs": "比 TIS 更保守，代价是丢掉部分 token。"
+     }
+    ],
+    "open": [
+     "算法补偿只修偏差不修方差；逐位对齐的系统成本与算法补偿的收益如何折中，随低精度普及仍在变化。"
+    ],
+    "quiz": [
+     {
+      "q": "训练第 0 步 mean_abs_lp_diff=0.2，第一步该查什么？",
+      "a": "先查 chat template、BOS、tokenizer 是否一致——这种量级通常是输入不一致，不是数值精度问题。"
+     },
+     {
+      "q": "TIS 与 GSPO 分别治什么失配？",
+      "a": "TIS 治逐 token 的精度偏差；GSPO 用序列级平均吸收 MoE 路由造成的单 token 抖动，两者互补。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.3.5",
+      "why": "行为策略与近端策略的区分"
+     },
+     {
+      "id": "RL.2.6",
+      "why": "GSPO 序列级比率治 MoE 抖动"
+     },
+     {
+      "id": "RL.4.4",
+      "why": "精度格式决定失配下限"
+     },
+     {
+      "id": "RL.4.1",
+      "why": "FP4 训推同格式缩小失配"
+     },
+     {
+      "id": "SYS.9.1",
+      "why": "训推逐位对齐的系统实现"
+     },
+     {
+      "id": "RL.3.8",
+      "why": "失配指标进入诊断清单"
+     }
+    ],
+    "m4": [
+     "FV2-01"
+    ],
+    "courses": [
+     "verl-rl/07",
+     "efficient-post-training/09",
+     "minimax-m4/18",
+     "efficient-post-training/12",
+     "verl-rl/11"
+    ],
+    "papers": [
+     "Truncated IS for RL (Yao 2025)",
+     "Defeating the Training-Inference Mismatch via FP16 (Qi 2025)",
+     "GSPO (Zheng 2025)",
+     "IcePop / Ring-1T (inclusionAI 2025)",
+     "Stabilizing MoE RL by Aligning Training and Inference Routers (2025)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "THUDM/slime"
+    ],
+    "kw": [
+     "training-inference mismatch",
+     "truncated importance sampling TIS",
+     "masked importance sampling",
+     "IcePop",
+     "routing replay",
+     "importance ratio explosion",
+     "训推不一致"
+    ],
+    "v1": [
+     "P5.4#11"
+    ]
+   },
+   {
+    "id": "RL.3.7",
+    "name": "异步 RL 的陈旧度控制",
+    "from": [
+     "RL.3.7"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "rollout 与训练并行时样本来自旧策略；限制最大陈旧度并配合 IS 修正。",
+    "story": "同步 RL 里，训练要等最慢的那条 rollout 跑完，GPU 大量空等。**异步 RL** 让 rollout 和训练流水并行：采样一直在跑，训练拿到就用。代价是样本来自**若干步之前的旧策略**，这就是陈旧度（staleness）。\n\n算法侧两招：**限制最大陈旧度 η**（太旧的样本丢弃），再用解耦 PPO 或截断 IS 修正。选损失也要跟着变：**步差≥2 时 token 硬裁剪会切死超 40% 的 token**，有效 batch 大幅缩水，应换 CISPO 或 SAPO+TIS。\n\n部署形态上，同卡 Hybrid 同步模式无陈旧偏差、利用率高；异卡 Separate 异步吞吐稳但必须控陈旧度。部分 rollout、快车道等系统实现归 SYS.8.5，本点只管**算法侧的上限与修正**。",
+    "remember": [
+     "**步差≥2 别用硬裁剪**：会切死 >40% token，换 CISPO 或 SAPO+TIS",
+     "**共卡显存**：gpu_memory_utilization 设 0.4~0.6，设 0.9 切回训练会 OOM",
+     "**同步 vs 异步**：Hybrid 无陈旧偏差；Separate 吞吐稳但要控 η 并上 TIS",
+     "**一步异步最常用**：rollout 与训练重叠一步，偏差小、收益大"
+    ],
+    "key_formula": null,
+    "core": "rollout 与训练流水并行时，样本来自若干步前的旧策略；需限制最大陈旧度并配合 IS 修正以保持收敛。",
+    "keypoints": [
+     "同卡 Hybrid 同步模式利用率高、无陈旧偏差；异卡 Separate 异步吞吐稳但需控 staleness 并上 TIS。",
+     "trainer.use_v1=True 时数据走 TransferQueue/replay buffer。",
+     "异步步差≥2 时 token 硬裁剪切死 >40% token。",
+     "陈旧度感知采样：限制 max staleness η + decoupled PPO 修正。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "IMPALA 异步 actor-learner",
+      "rel": "起点",
+      "problem": "actor 与 learner 解耦后策略滞后。",
+      "change": "V-trace 截断 IS 修正。",
+      "effect": "分布式 RL 的离策略修正范式。",
+      "refs": [
+       "IMPALA (Espeholt 2018)"
+      ],
+      "link": "RL.1.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "同步 → 一步异步",
+      "rel": "改进",
+      "problem": "同步 RL 被最长 rollout 拖住。",
+      "change": "rollout 与训练重叠一步。",
+      "effect": "吞吐提升、偏差可控。",
+      "refs": [
+       "AReaL (Fu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "陈旧度感知采样",
+      "rel": "改进",
+      "problem": "完全异步时样本过旧。",
+      "change": "限制 max staleness η 并用 decoupled PPO 修正。",
+      "effect": "AReaL 全异步训练稳定收敛。",
+      "refs": [
+       "AReaL (Fu 2025)"
+      ],
+      "link": "RL.3.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "Forge 异步 + 快车道",
+      "rel": "工程化",
+      "problem": "长尾轨迹阻塞训练窗口。",
+      "change": "Semi-Async 快车道与部分 rollout（系统侧）。",
+      "effect": "见 SYS.8.5。",
+      "refs": [
+       "Forge V2 Blog (MiniMax 2026)"
+      ],
+      "link": "SYS.8.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "verl-rl/07：同卡 Hybrid 同步模式卡利用率高、无陈旧度偏差；异卡 Separate 异步吞吐稳但需控制 staleness 并上 TIS；trainer.use_v1=True 时数据走 TransferQueue/replay buffer。"
+     },
+     {
+      "tag": "坑",
+      "text": "共卡模式 gpu_memory_utilization 一般设 0.4~0.6，设 0.9 会在切回训练时 OOM。"
+     },
+     {
+      "tag": "数字",
+      "text": "efficient-post-training/09：异步步差≥2 时 token 硬裁剪切死 >40% token，有效 batch 缩水，应换 CISPO 或 SAPO+TIS。"
+     },
+     {
+      "tag": "机制",
+      "text": "系统实现（部分 rollout、Semi-Async 快车道、长尾调度）归 SYS 支柱（SYS.8.5）；本知识点只管算法侧的陈旧度上限与修正。"
+     },
+     {
+      "tag": "对照",
+      "text": "同步 → 一步异步：rollout 与训练重叠一步；陈旧度感知采样：限制 max staleness η 并用 decoupled PPO 修正（AReaL, Fu 2025）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "AReaL",
+      "m4": [],
+      "sec": "",
+      "what": "全异步 RL：rollout 不等训练，限制最大陈旧度并用解耦 PPO。",
+      "why": "长推理 rollout 长度差异大，同步严重空等。",
+      "vs": "对比同步 verl：吞吐显著更高，需额外陈旧度修正。"
+     }
+    ],
+    "open": [
+     "最大陈旧度 η 与学习率、裁剪方式的联合设定缺少理论指导。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么异步训练中硬裁剪比 CISPO 更伤？",
+      "a": "陈旧策略让大量 token 比率越界，硬裁剪把它们梯度清零，有效 batch 缩水；CISPO 只截断权重，梯度仍在。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.3.5",
+      "why": "解耦 PPO 修正行为策略与近端策略"
+     },
+     {
+      "id": "RL.3.6",
+      "why": "TIS 同时治训推失配与陈旧"
+     },
+     {
+      "id": "RL.2.8",
+      "why": "高 off-policy 场景的损失选型"
+     },
+     {
+      "id": "SYS.8.5",
+      "why": "异步 rollout、部分 rollout 与快车道的系统实现"
+     },
+     {
+      "id": "SYS.8.2",
+      "why": "共置 vs 分离部署形态"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/07",
+     "efficient-post-training/09"
+    ],
+    "papers": [
+     "AReaL (Fu 2025)",
+     "IMPALA (Espeholt 2018)"
+    ],
+    "oss": [
+     "inclusionAI/AReaL",
+     "volcengine/verl",
+     "THUDM/slime"
+    ],
+    "kw": [
+     "asynchronous RL staleness",
+     "off-policy lag",
+     "async rollout",
+     "max staleness",
+     "异步强化学习"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.3.8",
+    "name": "RL 训练诊断与监控指标",
+    "from": [
+     "RL.3.8"
+    ],
+    "dims": [
+     "评测",
+     "工程"
+    ],
+    "essence": "曲线异常时按“分布健康→信号密度→更新幅度→分数→原文”顺序排查。",
+    "story": "RL 曲线出问题时，最常见的错误是盯着奖励曲线猜原因。可靠做法是**按固定顺序逐层排查**：先看分布健康度（KL、熵），再看长度与截断，再看信号密度（退化组比例、优势极值），然后是更新激进度（clipfrac、ppo_kl、grad_norm），之后才是分数与固定验证集，最后**读 rollout 原文**。\n\n三条铁律：**不靠单步训练分数下结论**，换题带来的方差远大于单步增益；**分数涨不等于能力涨**，要排查格式投机、截断投机、工具幻觉；**一次只改一个超参**并保持固定验证集。\n\n典型陷阱是前期涨分：GSM8K PPO 前几十步的暴涨多半是学会答案格式，必须对照初始模型的 strict 与 flexible 判分基线才能分清。",
+    "remember": [
+     "**排查顺序**：KL/熵 → 长度/截断 → 信号 → 更新幅度 → 分数 → 原文",
+     "**别信单步分数**：换题方差远大于单步增益",
+     "**分数涨≠能力涨**：查格式投机、截断投机、工具幻觉",
+     "**报警线示例**：KL>0.1、grad_norm 突增常先于崩溃出现"
+    ],
+    "key_formula": null,
+    "core": "一条 RL 曲线异常时按『分布健康度→信号密度→更新幅度→分数→原文』顺序排查。",
+    "keypoints": [
+     "①KL/熵 ②长度与截断 ③退化组比例与优势极值 ④pg_clipfrac/ppo_kl/grad_norm ⑤分数与固定验证集 ⑥rollout 原文。",
+     "不靠单步分数下结论；分数涨不等于能力涨；一次只改一个超参。",
+     "前期涨分要对照 strict 与 flexible 判分基线，区分格式与能力。",
+     "把清单写成阈值报警函数（如 KL>0.1）。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "PPO 实现细节与监控",
+      "rel": "起点",
+      "problem": "RL 训练不稳定、难复现。",
+      "change": "监控 KL、clipfrac、value loss 等。",
+      "effect": "成为 RLHF 的基础监控项。",
+      "refs": [
+       "The 37 Implementation Details of PPO (Huang 2022)"
+      ],
+      "link": "RL.1.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "单一 reward 曲线 → 多指标报警函数",
+      "rel": "改进",
+      "problem": "只看奖励曲线无法定位原因。",
+      "change": "把排查清单写成阈值报警函数。",
+      "effect": "问题定位前移，避免长跑浪费。",
+      "refs": [],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "固定验证集 + 原文抽检",
+      "rel": "改进",
+      "problem": "训练分数被判分器漏洞抬高。",
+      "change": "固定验证集评估 + 读 rollout_data_dir 原文。",
+      "effect": "识别判分器被骗与格式投机。",
+      "refs": [],
+      "link": "RL.5.7",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "经验",
+      "text": "排查顺序（verl-rl/11）：①KL/熵（actor/kl_loss、critic/kl、actor/entropy）②长度与截断（response_length/mean、clip_ratio）③信号（退化组比例、advantages max/min）④更新激进度（pg_clipfrac、ppo_kl、grad_norm）⑤分数与固定验证集 ⑥读 rollout_data_dir 原文。"
+     },
+     {
+      "tag": "经验",
+      "text": "铁律：不靠单步训练分数下结论（换题方差远大于单步增益）；分数涨不等于能力涨，要排查格式投机、截断投机、工具幻觉；一次只改一个超参并保持固定验证集。"
+     },
+     {
+      "tag": "坑",
+      "text": "verl-rl/08：前期涨分归因于格式——对照初始模型 strict 与 flexible 判分基线，别把学格式当能力暴涨。"
+     },
+     {
+      "tag": "工程",
+      "text": "verl-rl/07：compute_data_metrics / compute_timing_metrics 产出官方日志指标名，需新增检查时在此扩展。"
+     },
+     {
+      "tag": "经验",
+      "text": "单一 reward 曲线 → 多指标报警函数：把清单写成阈值报警函数（如 KL>0.1）；固定验证集 + 原文抽检：识别判分器被骗。"
+     },
+     {
+      "tag": "经验",
+      "text": "minimind/11：RL 的 loss 不单调下降，监控 Var(r)、ClipFrac、Reward、KL_ref 与生成抽检。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "verl 官方 GSM8K PPO",
+      "m4": [],
+      "sec": "",
+      "what": "前 30 步 1%→46%，熵 0.53→0.06。",
+      "why": "涨分大头是格式，熵坍缩预示后期退化组增多。",
+      "vs": "用 strict/flexible 双判分基线区分格式与能力。"
+     }
+    ],
+    "open": [
+     "训推失配、陈旧度、奖励 hack 等新问题的指标仍在增加，缺少统一的监控标准与报警阈值。"
+    ],
+    "quiz": [
+     {
+      "q": "奖励在涨、固定验证集不涨、回答长度和 KL 同涨，最可能是什么？",
+      "a": "奖励欺骗或格式/长度投机；第一时间读 rollout 原文。"
+     },
+     {
+      "q": "为什么一次只改一个超参？",
+      "a": "RL 曲线方差大、超参耦合强，同时改多个无法归因。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.3.4",
+      "why": "熵是第一层指标"
+     },
+     {
+      "id": "RL.3.6",
+      "why": "训推失配指标"
+     },
+     {
+      "id": "RL.5.7",
+      "why": "奖励欺骗的监控信号"
+     },
+     {
+      "id": "RL.4.5",
+      "why": "grad_norm 突增先于崩溃"
+     },
+     {
+      "id": "EV.2.1",
+      "why": "评测统计严谨性"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/11",
+     "verl-rl/08",
+     "verl-rl/06",
+     "verl-rl/07",
+     "minimind/11"
+    ],
+    "papers": [],
+    "oss": [
+     "volcengine/verl"
+    ],
+    "kw": [
+     "RL training diagnostics",
+     "pg_clipfrac",
+     "KL monitoring",
+     "entropy curve",
+     "reward curve sanity check",
+     "训练诊断"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

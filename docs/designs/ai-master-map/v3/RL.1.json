@@ -1,0 +1,897 @@
+[
+ {
+  "id": "RL.1",
+  "name": "RL 基础理论",
+  "en": "Reinforcement Learning Foundations",
+  "summary": "LLM RL 用到的全部基础概念：MDP 与价值函数、策略梯度与基线、Actor-Critic 与 GAE、信赖域与 PPO-clip；经典值方法、连续控制、离线 RL、搜索博弈归 ML.4。",
+  "lineage": "Bellman 方程 (1957) → TD(λ) (1988) → REINFORCE (1992) → 策略梯度定理 (2000) → 自然梯度 (2001) → TRPO (2015) → GAE / A3C (2016) → PPO (2017) → IMPALA V-trace (2018) → RLOO 回归 LLM (2024) → VC-PPO / VAPO、CISPO (2025)",
+  "tax": [
+   "rl",
+   "reason_rl"
+  ],
+  "points": [
+   {
+    "id": "RL.1.1",
+    "name": "MDP、回报与价值函数",
+    "from": [
+     "RL.1.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "用状态-动作-奖励描述序贯决策，价值函数衡量“从这里往后能拿多少分”。",
+    "story": "强化学习要解决的是“一连串决定、最后才知道好坏”的问题，像下棋：每一步都不直接给分，赢了才算数。MDP 用 (S,A,P,R,γ) 把它写清楚：**回报 G 是未来奖励的折扣和**，状态价值 V 和动作价值 Q 是回报的期望，**优势 A=Q−V** 衡量“这个动作比平均好多少”。\n\n它们满足 **Bellman 方程**（1957）：当前价值 = 即时奖励 + 下一状态价值。表格情形值迭代就能收敛；换成神经网络后，函数逼近 + 自举 + 离策略会发散（致命三角）。\n\nLLM 生成也是 MDP：状态是 prompt 加已生成前缀，动作是下一个 token，**奖励只在结尾给、γ 取 1**。把整条回答当一个动作就退化成 bandit——GRPO/RLOO 正是这个视角，PPO+GAE 则保留 token 级 MDP。",
+    "remember": [
+     "**优势的期望为 0**：E_a[A^π]=0，所以它天然可当“好于平均”的信号",
+     "**LLM 是稀疏终局奖励**：转移确定、γ=1、只有 EOS 处有奖励",
+     "**致命三角**：函数逼近 + 自举 + 离策略同时出现就可能发散",
+     "**两种视角**：整条回答=bandit（GRPO/RLOO），逐 token=MDP（PPO+GAE）"
+    ],
+    "key_formula": {
+     "tex": "V^\\pi(s)=\\mathbb{E}_\\pi\\left[r+\\gamma V^\\pi(s')\\right],\\quad A^\\pi=Q^\\pi-V^\\pi",
+     "read": "当前价值=即时奖励+下一步价值"
+    },
+    "core": "用 (S,A,P,R,γ) 描述序贯决策，状态价值 V^π、动作价值 Q^π 与优势 A=Q−V 满足 Bellman 方程，是所有 RL 目标与基线的定义来源。",
+    "keypoints": [
+     "回报 G_t=Σ_k γ^k r_{t+k}；V^π(s)=E[G_t|s]，Q^π(s,a)=E[G_t|s,a]，A^π=Q^π−V^π，且 E_a[A^π]=0。",
+     "Bellman 期望方程 V^π(s)=E[r+γV^π(s′)]；最优方程 V*(s)=max_a E[r+γV*(s′)]；表格情形值迭代/策略迭代收敛。",
+     "MC 回报无偏高方差，TD(0) 自举低方差有偏，TD(λ) 在两者之间插值——这条偏差-方差主线一直延续到 GAE。",
+     "LLM 生成写成 token 级 MDP：状态=prompt+前缀，动作=下一个 token，转移确定，奖励多在 EOS（稀疏），γ 通常取 1。"
+    ],
+    "timeline": [
+     {
+      "year": "1957",
+      "title": "Bellman 方程与动态规划",
+      "rel": "起点",
+      "problem": "序贯决策需要把“长期收益”拆成可递推的形式。",
+      "change": "定义价值函数并写出 Bellman 递推，表格情形用值迭代/策略迭代求解。",
+      "effect": "奠定 V、Q、最优性的全部定义。",
+      "refs": [
+       "Dynamic Programming (Bellman 1957)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "1988",
+      "title": "TD 学习替代蒙特卡洛",
+      "rel": "改进",
+      "problem": "MC 回报无偏但方差大，要等一整条轨迹结束才能学。",
+      "change": "TD(0) 用 r+γV(s′) 自举；TD(λ) 在 MC 与 TD 之间插值。",
+      "effect": "降方差、可在线学习，代价是引入偏差；λ 的思想后来进入 GAE。",
+      "refs": [
+       "Sutton TD(λ) (1988)"
+      ],
+      "link": "RL.1.3",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "函数逼近与致命三角",
+      "rel": "反思",
+      "problem": "表格换成神经网络后，值方法经常发散。",
+      "change": "总结出函数逼近 + 自举 + 离策略同时出现会发散（deadly triad）。",
+      "effect": "催生目标网络、经验回放等稳定化技巧（DQN 谱系）。",
+      "refs": [
+       "Sutton & Barto RL Book (2018)"
+      ],
+      "link": "ML.4.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LLM 的 token 级 MDP / bandit 视角",
+      "rel": "扩展",
+      "problem": "LLM 生成如何套进 RL 框架。",
+      "change": "状态=前缀、动作=token、奖励在 EOS；或把整条回答当一个动作（上下文 bandit）。",
+      "effect": "GRPO/RLOO 走 bandit 蒙特卡洛估计，PPO+GAE 保留 token 级视角（verl-rl/03 对照）。",
+      "refs": [
+       "DeepSeekMath (Shao 2024)"
+      ],
+      "link": "RL.2.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "回报、价值与优势",
+      "tex": "G_t=\\sum_{k\\ge 0}\\gamma^k r_{t+k},\\quad V^\\pi(s)=\\mathbb{E}[G_t\\mid s],\\quad Q^\\pi(s,a)=\\mathbb{E}[G_t\\mid s,a],\\quad A^\\pi=Q^\\pi-V^\\pi",
+      "symbols": [
+       [
+        "γ",
+        "折扣因子，LLM 常取 1"
+       ],
+       [
+        "G_t",
+        "从 t 开始的累积回报"
+       ],
+       [
+        "A^π",
+        "优势：动作比平均好多少"
+       ]
+      ],
+      "explain": "优势对动作取期望为 0，因此它是“相对好坏”的信号，策略梯度用它而不是原始回报来降方差（RL.1.2）。"
+     },
+     {
+      "title": "Bellman 期望与最优方程",
+      "tex": "V^\\pi(s)=\\mathbb{E}_{a\\sim\\pi,s'}\\left[r+\\gamma V^\\pi(s')\\right],\\qquad V^*(s)=\\max_a\\mathbb{E}_{s'}\\left[r+\\gamma V^*(s')\\right]",
+      "symbols": [
+       [
+        "s′",
+        "下一状态"
+       ],
+       [
+        "V*",
+        "最优价值"
+       ]
+      ],
+      "explain": "价值的递推结构让 TD、Q-learning、GAE 都能“用估计更新估计”（自举）。LLM 场景转移确定、奖励只在末尾，Bellman 递推退化为把终局奖励沿 token 往前传。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "回报 G_t=Σ_k γ^k r_{t+k}；V^π(s)=E[G_t|s]，Q^π(s,a)=E[G_t|s,a]，A^π=Q^π−V^π，期望 E_a[A^π]=0。"
+     },
+     {
+      "tag": "机制",
+      "text": "Bellman 期望方程 V^π(s)=E[r+γV^π(s′)]；最优方程 V*(s)=max_a E[r+γV*(s′)]；值迭代/策略迭代在表格情形收敛。"
+     },
+     {
+      "tag": "机制",
+      "text": "LLM 生成可写成 token 级 MDP：状态=prompt+已生成前缀，动作=下一个 token，转移确定，奖励多数只在 EOS 处给出（稀疏），γ 通常取 1。"
+     },
+     {
+      "tag": "对照",
+      "text": "把整条回答当一个动作时退化为上下文 bandit：RLVR 的 GRPO/RLOO 本质是 bandit 视角的蒙特卡洛估计，PPO+GAE 则保留 token 级 MDP 视角（verl-rl/03 对照）。"
+     },
+     {
+      "tag": "对照",
+      "text": "TD 学习替代蒙特卡洛：MC 回报无偏但方差大；TD(0) 用 r+γV(s′) 自举，降方差但引入偏差；TD(λ) 在两者间插值（Sutton 1988）。"
+     },
+     {
+      "tag": "坑",
+      "text": "函数逼近与致命三角：表格→神经网络近似后，函数逼近+自举+离策略同时出现会发散（deadly triad），催生目标网络/经验回放等稳定化技巧（Sutton & Barto 2018）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GSM8K PPO / GRPO（verl）",
+      "m4": [],
+      "sec": "",
+      "what": "同一道题的回答：PPO 把它看成逐 token 决策并用 Critic 估 V，GRPO 把整条回答看成一个动作、用组均值当基线。",
+      "why": "LLM 转移确定、奖励只在末尾，两种视角都成立；选哪种决定要不要训 Critic。",
+      "vs": "PPO+GAE 有 token 级信用分配但多一个模型；GRPO 省模型但所有 token 共享一个优势。"
+     }
+    ],
+    "open": [
+     "LLM 场景下 γ=1、终局奖励的 token MDP 中，价值函数难学（VAPO/VC-PPO 讨论的价值初始化偏差）仍是开放问题。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么策略梯度里用优势 A 而不是原始回报 G？",
+      "a": "A 对动作的期望为 0，减掉了与动作无关的部分，期望梯度不变但方差显著下降。"
+     },
+     {
+      "q": "LLM 生成的 MDP 与 Atari 游戏的 MDP 最大的两点区别？",
+      "a": "转移是确定的（拼接 token），奖励极度稀疏只在 EOS；动作空间是 ~10^5 的词表。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.1.2",
+      "why": "优势与基线是策略梯度降方差的核心"
+     },
+     {
+      "id": "RL.1.3",
+      "why": "TD 误差与 λ 插值发展成 GAE"
+     },
+     {
+      "id": "ML.4.1",
+      "why": "值函数方法（DQN）直接拟合 Q*，致命三角的典型战场"
+     },
+     {
+      "id": "RL.2.2",
+      "why": "LLM 的 bandit 视角对应 Critic-free 组基线族"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/11",
+     "verl-rl/00",
+     "verl-rl/03"
+    ],
+    "papers": [
+     "Reinforcement Learning: An Introduction (Sutton & Barto 2018)",
+     "Learning to Predict by the Methods of Temporal Differences (Sutton 1988)"
+    ],
+    "oss": [
+     "vwxyzjn/cleanrl",
+     "DLR-RM/stable-baselines3"
+    ],
+    "kw": [
+     "Markov decision process",
+     "Bellman equation",
+     "value function",
+     "advantage function",
+     "token-level MDP",
+     "马尔可夫决策过程",
+     "价值函数"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.1.2",
+    "name": "策略梯度定理、REINFORCE 与基线",
+    "from": [
+     "RL.1.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "把“提高好动作概率”写成可采样的梯度；减基线不改期望只降方差。",
+    "story": "想让模型多做好动作，但回报对参数不可导——环境是黑箱。**对数似然技巧**绕开它：∇J = E[∇log π(a|s) · A]，只需采样、算 log 概率的梯度、乘上“这个动作有多好”。这就是 REINFORCE（Williams 1992），策略梯度定理（Sutton 2000）保证不用对状态分布求导。\n\n问题是方差大：稀疏终局奖励下所有 token 共享一个分数。**减一个与动作无关的基线 b(s) 不改期望只降方差**，于是有了 Critic 的 V(s)、GRPO 的组均值、RLOO 的留一均值、ReMax 的贪心分数。\n\n今天的 xxPO 都是 **Σ 权重 × ∇log π**：PPO、GRPO、DPO、M4 用的 CISPO，区别只在**权重是否被裁剪/截断/求导**、按序列还是按 token 归一化。",
+    "remember": [
+     "**一个公式看懂所有 xxPO**：都是 Σ 权重 × ∇log π，区别只在权重怎么算",
+     "**基线只要不依赖当前动作就无偏**：组均值、留一均值、V(s) 都行",
+     "**LLM 策略梯度≈奖励加权的 SFT**：好回答加权做最大似然，坏回答反向",
+     "**方差来源**：稀疏终局奖励+长序列；靠基线、优势归一化、更大组 n、Critic 压"
+    ],
+    "key_formula": {
+     "tex": "\\nabla_\\theta J=\\mathbb{E}\\left[\\nabla_\\theta\\log\\pi_\\theta(a\\mid s)\\,\\big(G-b(s)\\big)\\right]",
+     "read": "好于基线就提高它的概率"
+    },
+    "core": "∇J=E[∇log π(a|s)·A]：用对数似然技巧把回报梯度写成可采样形式，减去与动作无关的基线 b(s) 不改期望只降方差。",
+    "keypoints": [
+     "REINFORCE：∇J≈Σ_t ∇log π(a_t|s_t)(G_t−b)，b 只要不依赖 a_t 就无偏。",
+     "LLM 中的基线：组均值（GRPO）、留一均值（RLOO）、贪心分数（ReMax）、Critic 的 V(s)（PPO）。",
+     "理论最优基线 b=E[‖∇log π‖²G]/E[‖∇log π‖²]，实践常用 V(s) 近似。",
+     "自然策略梯度用 Fisher 信息预条件，使更新对参数化不变，是 TRPO 的前身。"
+    ],
+    "timeline": [
+     {
+      "year": "1992",
+      "title": "REINFORCE",
+      "rel": "起点",
+      "problem": "回报不可导，没法直接对策略参数求梯度。",
+      "change": "对数似然技巧：∇E[G]=E[G∇log π]，用采样估计。",
+      "effect": "第一个通用的无模型策略梯度算法，但方差很大。",
+      "refs": [
+       "REINFORCE (Williams 1992)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2000",
+      "title": "策略梯度定理",
+      "rel": "扩展",
+      "problem": "策略变化会改变状态分布，梯度似乎要对它求导。",
+      "change": "证明梯度只需 E[∇log π·Q]，与状态分布的导数无关。",
+      "effect": "为 Actor-Critic 与函数逼近下的策略梯度提供理论保证。",
+      "refs": [
+       "Policy Gradient Methods (Sutton et al. 2000)"
+      ],
+      "link": "RL.1.3",
+      "case": ""
+     },
+     {
+      "year": "2001",
+      "title": "自然策略梯度",
+      "rel": "改进",
+      "problem": "普通梯度依赖参数化方式，步长难设。",
+      "change": "用 Fisher 信息矩阵预条件，使更新对参数化不变。",
+      "effect": "成为 TRPO 的前身。",
+      "refs": [
+       "Kakade NPG (2001)"
+      ],
+      "link": "RL.1.4",
+      "case": ""
+     },
+     {
+      "year": "2004",
+      "title": "最优基线",
+      "rel": "改进",
+      "problem": "基线怎么选方差最小。",
+      "change": "理论最优 b=E[‖∇log π‖²G]/E[‖∇log π‖²]。",
+      "effect": "实践中用 V(s) 近似，开启 Critic 作为基线的路线。",
+      "refs": [
+       "Greensmith et al. (2004)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "留一基线 RLOO 回归 LLM",
+      "rel": "改进",
+      "problem": "PPO 的 Critic 在 LLM 上昂贵且冷启动不准。",
+      "change": "同题采 n 条，基线取其余 n−1 条均值，严格无偏。",
+      "effect": "成为 Critic-free 主流之一。",
+      "refs": [
+       "Back to Basics: RLOO (Ahmadian 2024)"
+      ],
+      "link": "RL.2.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "策略梯度与基线",
+      "tex": "\\nabla_\\theta J(\\theta)=\\mathbb{E}_{\\tau\\sim\\pi_\\theta}\\left[\\sum_t\\nabla_\\theta\\log\\pi_\\theta(a_t\\mid s_t)\\,\\big(G_t-b(s_t)\\big)\\right]",
+      "symbols": [
+       [
+        "G_t",
+        "从 t 起的回报"
+       ],
+       [
+        "b(s_t)",
+        "与动作无关的基线"
+       ],
+       [
+        "∇log π",
+        "得分函数（score function）"
+       ]
+      ],
+      "explain": "因为 E_a[∇log π(a|s)]=0，任何不依赖 a 的 b(s) 乘上去期望为 0，所以减基线无偏；选得好（接近 V(s)）方差大幅下降。LLM 中 G_t 常是同一个终局分数。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "REINFORCE：∇J≈Σ_t ∇log π(a_t|s_t)(G_t−b)，b 只要不依赖 a_t 就无偏；LLM 中 b 可取组均值（GRPO）、留一均值（RLOO）、贪心分数（ReMax）。"
+     },
+     {
+      "tag": "机制",
+      "text": "策略梯度定理（Sutton 2000）保证梯度不需对状态分布求导；LLM 里等价于“奖励加权的 SFT”，minimind/11 用『一个公式看懂所有 xxPO』统一 PPO/GRPO/DPO：都是 Σ 权重×∇log π。"
+     },
+     {
+      "tag": "坑",
+      "text": "方差来源：稀疏终局奖励+长序列，所有 token 共享一个标量；方差缩减手段=基线、优势归一化、更大组 n、critic。"
+     },
+     {
+      "tag": "对照",
+      "text": "minimax-m4/18 第一步把 REINFORCE→PPO→GRPO→DAPO→GSPO→CISPO 六种策略损失并排，区别只在『权重是否被裁剪/截断/求导』与『按序列还是按 token 归一化』。"
+     },
+     {
+      "tag": "数字",
+      "text": "最优基线 b=E[‖∇logπ‖²G]/E[‖∇logπ‖²]，实践常用 V(s) 近似（Greensmith 2004）。"
+     },
+     {
+      "tag": "对照",
+      "text": "自然策略梯度用 Fisher 信息矩阵预条件，使更新对参数化不变，是 TRPO 的前身（Kakade 2001）。"
+     },
+     {
+      "tag": "对照",
+      "text": "留一基线 RLOO：基线排除自身样本使估计严格无偏，回归 LLM 后成为 Critic-free 主流（Ahmadian 2024）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimax-m4/18 六损失并排",
+      "m4": [
+       "RL-02"
+      ],
+      "sec": "6.2.2",
+      "what": "REINFORCE、PPO、GRPO、DAPO、GSPO、CISPO 写成同一个 Σ 权重×∇log π 框架逐项对比。",
+      "why": "看清各算法的差异只在权重：是否裁剪、截断后是否还求导、序列还是 token 归一化。",
+      "vs": "M4 选 CISPO：权重被截断并 stop-gradient，不丢 token 梯度（见 RL.2.7）。"
+     }
+    ],
+    "open": [
+     "终局稀疏奖励下的高方差仍主要靠“多采样”硬扛，如何不训 Critic 也拿到低方差 token 级信号仍在探索（见 RL.2.2、RL.8.6）。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么减去基线 b(s) 不改变梯度期望？",
+      "a": "E_a[∇log π(a|s)]=Σ_a ∇π(a|s)=∇1=0，b(s) 与动作无关可提到期望外，乘积期望为 0。"
+     },
+     {
+      "q": "GRPO 的组均值基线包含自身样本，RLOO 不包含，差别在哪？",
+      "a": "含自身时基线与该样本相关，估计略有偏且少数派优势被压缩；留一基线与自身独立，严格无偏。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.1.1",
+      "why": "优势与价值函数的定义来源"
+     },
+     {
+      "id": "RL.1.4",
+      "why": "自然梯度 → TRPO → PPO 的信赖域路线"
+     },
+     {
+      "id": "RL.2.2",
+      "why": "LLM 中各种组基线（GRPO/RLOO/ReMax）"
+     },
+     {
+      "id": "RL.2.7",
+      "why": "CISPO 是截断权重的 REINFORCE 变体"
+     },
+     {
+      "id": "PO.5.2",
+      "why": "DPO 也能写成 Σ 权重×∇log π 的形式"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/11",
+     "minimax-m4/18",
+     "verl-rl/03"
+    ],
+    "papers": [
+     "REINFORCE (Williams 1992)",
+     "Policy Gradient Methods (Sutton et al. 2000)",
+     "Kakade NPG (2001)",
+     "Back to Basics: RLOO (Ahmadian 2024)"
+    ],
+    "oss": [
+     "vwxyzjn/cleanrl"
+    ],
+    "kw": [
+     "policy gradient theorem",
+     "REINFORCE",
+     "baseline variance reduction",
+     "log-derivative trick",
+     "策略梯度",
+     "基线"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.1.3",
+    "name": "Actor-Critic、TD 误差与 GAE",
+    "from": [
+     "RL.1.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "Critic 学 V(s) 给每步当基线，GAE 用 λ 调节偏差与方差。",
+    "story": "REINFORCE 要等整条轨迹结束、用一个总分评价每一步，方差大。**Actor-Critic** 加一个 Critic 学 V(s)，每步打分：**TD 误差 δ=r+γV(s′)−V(s)** 就是“这一步比预期好多少”。**GAE**（Schulman 2016）把多步 δ 按 (γλ)^l 加权求和：λ=1 退化为 MC 回报减基线（无偏高方差），λ=0 只看一步（低方差但依赖 V 准不准）。\n\n后续有 A3C 并行采样、IMPALA 的 V-trace 截断 IS（异步 LLM RL 的祖先）。\n\n在 LLM 上 Critic 是累赘：**显存算力近翻倍**，冷启动 V 不准还会带偏 Actor，这是社区转向 GRPO/CISPO 的直接动因；VC-PPO/VAPO 则尝试**修好价值模型**再拿回 token 级信用分配。",
+    "remember": [
+     "**λ 控制信号往前传多远**：λ=1 每个 token 都有优势，λ=0 集中在最后一个 token",
+     "**Critic 很贵**：verl 日志里 update_critic 耗时与 update_actor 相当",
+     "**冷启动 V 不准会带偏 Actor**：社区转向 GRPO/CISPO 的直接原因",
+     "**VC-PPO 解耦 λ**：critic λ=1 求无偏，actor 用较小或自适应 λ"
+    ],
+    "key_formula": {
+     "tex": "\\hat A_t^{\\mathrm{GAE}}=\\sum_{l\\ge 0}(\\gamma\\lambda)^l\\delta_{t+l},\\ \\ \\delta_t=r_t+\\gamma V(s_{t+1})-V(s_t)",
+     "read": "多步“比预期好多少”的加权和"
+    },
+    "core": "Critic 学 V(s) 给每步提供基线，GAE 用 λ 加权的多步 TD 误差估计优势，在偏差与方差之间连续调节。",
+    "keypoints": [
+     "δ_t=r_t+γV(s_{t+1})−V(s_t)；Â_t=Σ_l (γλ)^l δ_{t+l}；λ=1 为 MC 回报减基线，λ=0 为单步 TD。",
+     "LLM 中奖励只在末尾，λ 决定终局奖励沿 token 往前传多远。",
+     "PPO+GAE 需要 Critic，显存/算力近翻倍；Critic 冷启动噪声大，会带偏 Actor。",
+     "IMPALA 的 V-trace 用截断 IS 修正 actor-learner 解耦后的策略滞后，是异步 LLM RL 的祖先。"
+    ],
+    "timeline": [
+     {
+      "year": "2016",
+      "title": "A3C / A2C 并行 Actor-Critic",
+      "rel": "改进",
+      "problem": "在线 Actor-Critic 样本强相关，不稳定。",
+      "change": "多 worker 异步采样去相关，取代经验回放。",
+      "effect": "单机多线程训练 Atari 达到强基线。",
+      "refs": [
+       "A3C (Mnih 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "GAE",
+      "rel": "起点",
+      "problem": "优势估计在 MC（无偏高方差）和 TD（低方差有偏）间只能二选一。",
+      "change": "用 λ 对多步 TD 误差几何加权，连续调节偏差-方差。",
+      "effect": "成为 PPO 的默认优势估计，沿用到 LLM 的 PPO-RLHF。",
+      "refs": [
+       "GAE (Schulman 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "IMPALA V-trace",
+      "rel": "扩展",
+      "problem": "分布式 actor 与 learner 解耦后，样本来自旧策略。",
+      "change": "用截断重要性权重修正多步回报（V-trace）。",
+      "effect": "高吞吐分布式 RL；现代异步 LLM RL 的离策略修正都可追溯到这里。",
+      "refs": [
+       "IMPALA (Espeholt 2018)"
+      ],
+      "link": "RL.3.7",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "VC-PPO / VAPO：LLM 价值模型修复",
+      "rel": "改进",
+      "problem": "长 CoT 下价值模型由 RM 初始化，EOS 前系统性偏差。",
+      "change": "价值预训练 + 解耦 λ（critic λ=1、actor 自适应 λ）。",
+      "effect": "让 PPO 在长 CoT 上重新有竞争力（见 RL.2.5）。",
+      "refs": [
+       "VC-PPO (Yuan 2025)",
+       "VAPO (Yue 2025)"
+      ],
+      "link": "RL.2.5",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "TD 误差与 GAE",
+      "tex": "\\delta_t=r_t+\\gamma V(s_{t+1})-V(s_t),\\qquad \\hat A_t^{\\mathrm{GAE}(\\gamma,\\lambda)}=\\sum_{l=0}^{\\infty}(\\gamma\\lambda)^l\\,\\delta_{t+l}",
+      "symbols": [
+       [
+        "δ_t",
+        "TD 误差：一步“比预期好多少”"
+       ],
+       [
+        "λ",
+        "0~1，越大越接近 MC"
+       ],
+       [
+        "V",
+        "Critic 估计的状态价值"
+       ]
+      ],
+      "explain": "λ=1 时求和得 G_t−V(s_t)，无偏但方差大；λ=0 时只剩 δ_t，方差小但完全依赖 V 的准确度。LLM 中奖励在末尾，λ<1 时离末尾越远的 token 拿到的终局信号越少（verl-rl/03）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "δ_t=r_t+γV(s_{t+1})−V(s_t)；Â_t^GAE=Σ_l (γλ)^l δ_{t+l}；λ=1 退化为 MC 回报减基线，λ=0 退化为单步 TD。"
+     },
+     {
+      "tag": "机制",
+      "text": "verl-rl/03：GAE 的 λ 从 1 调到 0，优势从『每个 token 都有』变成『集中在最后一个 token』，λ 控制 TD 误差往前传多远。"
+     },
+     {
+      "tag": "数字",
+      "text": "PPO+GAE 需要 Critic，显存/算力近翻倍；verl-rl/08 官方日志中 values+update_critic 每步耗时与 update_actor 相当。"
+     },
+     {
+      "tag": "坑",
+      "text": "minimind/11：Critic 冷启动噪声大，前期 V 不准会带偏 Actor，这是社区转向 GRPO/CISPO 的直接动因。"
+     },
+     {
+      "tag": "对照",
+      "text": "A3C/A2C：多 worker 异步采样去相关，取代经验回放（Mnih 2016）。"
+     },
+     {
+      "tag": "对照",
+      "text": "IMPALA V-trace：分布式 actor-learner 解耦后用截断 IS 修正策略滞后，是现代异步 LLM RL 的祖先（Espeholt 2018）。"
+     },
+     {
+      "tag": "对照",
+      "text": "LLM 价值模型修复：VC-PPO 价值预训练+解耦 λ（critic λ=1、actor 自适应 λ）解决长 CoT 价值偏差（Yuan 2025；VAPO Yue 2025）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "verl 官方 GSM8K PPO",
+      "m4": [],
+      "sec": "",
+      "what": "Actor + Critic + Ref + RM 共同训练，GAE 估优势。",
+      "why": "有 token 级信用分配，适合稠密或多步奖励。",
+      "vs": "GRPO 去掉 Critic，用每题 n≥4 条 rollout 换掉价值网络的开销（RL.2.2）。"
+     }
+    ],
+    "open": [
+     "长轨迹 agent 任务中，训练 Critic 的成本与 Critic-free 方法多倍 rollout 的成本如何权衡尚无共识。"
+    ],
+    "quiz": [
+     {
+      "q": "GAE 里 λ 从 1 调到 0，LLM 回答中靠前 token 的优势怎么变？",
+      "a": "λ=1 时每个 token 都拿到“终局回报−V”；λ 变小后终局信号衰减更快，靠前 token 主要只剩 V 差值，优势集中到最后几个 token。"
+     },
+     {
+      "q": "为什么 Critic 冷启动不准会伤害 Actor？",
+      "a": "优势 = 回报 − V；V 偏差大时优势符号可能出错，Actor 会被推向错误方向。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.1.2",
+      "why": "Critic 的 V(s) 是最常用的策略梯度基线"
+     },
+     {
+      "id": "RL.2.5",
+      "why": "VC-PPO/VAPO 在长 CoT 中修复价值模型"
+     },
+     {
+      "id": "RL.3.1",
+      "why": "GAE 与组基线等优势估计并排对照"
+     },
+     {
+      "id": "RL.8.6",
+      "why": "多轮任务中逐 token 基线比整条一个基线重要得多"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/11",
+     "verl-rl/03",
+     "verl-rl/08"
+    ],
+    "papers": [
+     "GAE (Schulman 2016)",
+     "A3C (Mnih 2016)",
+     "IMPALA (Espeholt 2018)",
+     "VC-PPO (Yuan 2025)",
+     "VAPO (Yue 2025)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "vwxyzjn/cleanrl"
+    ],
+    "kw": [
+     "actor-critic",
+     "generalized advantage estimation",
+     "GAE lambda",
+     "TD error",
+     "critic value model",
+     "广义优势估计"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.1.4",
+    "name": "信赖域：TRPO 与 PPO-clip",
+    "from": [
+     "RL.1.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "每次更新别离旧策略太远；PPO 用概率比裁剪把信赖域做成一行代码。",
+    "story": "策略梯度一步走太大，策略就可能崩掉、再也采不到好样本——就像开车急打方向盘。**TRPO**（2015）用 KL 硬约束加共轭梯度限制每步距离，有效但难实现。**PPO**（2017）换成一阶近似：**概率比 r=π_θ/π_old 超出 [1−ε,1+ε] 且方向有利时梯度清零**，代码简单、一批数据能多 epoch 复用。\n\n关键认知：**ratio 只在同一批数据多次更新后才偏离 1**，单 mini-batch 单 epoch 时裁剪根本不触发。之后的改进围绕边界展开：Dual-clip 给 A<0 的损失封顶，DAPO 的 **Clip-Higher** 放宽上界保护低概率探索 token。\n\nM4 不用 PPO 的硬裁剪，而用 CISPO：**超界不丢梯度，只截断权重**。",
+    "remember": [
+     "**默认 ε=0.2**：A>0 且 r>1+ε、或 A<0 且 r<1−ε 时梯度清零",
+     "**单 epoch 单 mini-batch 时 ratio≡1**：裁剪不触发，clipfrac 为 0",
+     "**clipfrac 量级**：16 条回答更新 4 次约 0.1，官方 PPO 约 0.003",
+     "**四模型同驻显存**：Actor/Critic/Ref/RM，是 PPO 的工程痛点"
+    ],
+    "key_formula": {
+     "tex": "L=\\mathbb{E}\\left[\\min\\left(r_tA_t,\\ \\mathrm{clip}(r_t,1-\\epsilon,1+\\epsilon)A_t\\right)\\right]",
+     "read": "概率比走出安全区就不再推"
+    },
+    "core": "限制新旧策略差异防止单步更新毁掉策略：TRPO 用 KL 硬约束+共轭梯度，PPO 用概率比裁剪 min(rA, clip(r,1±ε)A) 一阶近似。",
+    "keypoints": [
+     "PPO-clip：r_t=π_θ/π_old，默认 ε=0.2；A>0 且 r>1+ε 或 A<0 且 r<1−ε 时梯度清零。",
+     "ratio 只有在同一批数据多次更新（ppo_epochs>1 或多个 mini-batch）后才偏离 1（verl-rl/04）。",
+     "Dual-clip 用 c=3 给 A<0、r>c 的损失封顶；DAPO 非对称 ε_high=0.28 保留低概率探索 token。",
+     "实现细节（优势白化、价值裁剪、学习率退火、正交初始化等 37 项）对结果影响巨大。"
+    ],
+    "timeline": [
+     {
+      "year": "2015",
+      "title": "TRPO",
+      "rel": "起点",
+      "problem": "策略梯度步长难控，一步过大策略崩溃。",
+      "change": "KL(π_old‖π_θ)≤δ 硬约束，用共轭梯度 + 线搜索求解。",
+      "effect": "单调改进的理论保证；但二阶约束难实现、难与 dropout/共享参数兼容。",
+      "refs": [
+       "TRPO (Schulman 2015)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "PPO-clip",
+      "rel": "替代",
+      "problem": "TRPO 实现复杂、计算重。",
+      "change": "用概率比裁剪的一阶代理目标，一批数据多 epoch 复用。",
+      "effect": "代码简单、成为 RLHF 与 LLM RL 的默认基线。",
+      "refs": [
+       "PPO (Schulman 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "Dual-clip PPO",
+      "rel": "改进",
+      "problem": "A<0 时 r 可无界增大导致损失爆炸。",
+      "change": "加下界 c 封顶：A<0 且 r>c 时损失固定。",
+      "effect": "verl 中 clip_ratio_c=3。",
+      "refs": [
+       "Dual-Clip PPO (Ye 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "PPO 实现细节复盘",
+      "rel": "反思",
+      "problem": "PPO 复现结果差异巨大。",
+      "change": "系统梳理 37 个实现细节；Engstrom 2020 显示代码级优化比算法本身影响更大。",
+      "effect": "优势白化、价值裁剪等成为默认配置。",
+      "refs": [
+       "The 37 Implementation Details of PPO (Huang 2022)",
+       "Implementation Matters in Deep Policy Gradients (Engstrom 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "非对称 Clip-Higher",
+      "rel": "改进",
+      "problem": "对称裁剪把低概率 token 的上涨空间卡死，导致熵坍缩。",
+      "change": "放宽上界 ε_high=0.28，下界保持 0.2。",
+      "effect": "保护探索，DAPO 四件套之一。",
+      "refs": [
+       "DAPO (Yu 2025)"
+      ],
+      "link": "RL.2.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "CISPO：截断权重不丢梯度",
+      "rel": "替代",
+      "problem": "硬裁剪把越界 token 的梯度清零，分叉 token 学不到。",
+      "change": "把 IS 权重截到 c 并 stop-gradient，用它缩放 REINFORCE 梯度。",
+      "effect": "M4 的基础算法。",
+      "refs": [
+       "MiniMax-M1 / CISPO (2025)"
+      ],
+      "link": "RL.2.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "PPO-clip 代理目标",
+      "tex": "L^{\\mathrm{CLIP}}(\\theta)=\\mathbb{E}_t\\left[\\min\\left(r_t(\\theta)A_t,\\ \\mathrm{clip}\\left(r_t(\\theta),1-\\epsilon,1+\\epsilon\\right)A_t\\right)\\right],\\quad r_t=\\frac{\\pi_\\theta(a_t\\mid s_t)}{\\pi_{\\mathrm{old}}(a_t\\mid s_t)}",
+      "symbols": [
+       [
+        "r_t",
+        "新旧策略概率比"
+       ],
+       [
+        "ε",
+        "裁剪半径，默认 0.2"
+       ],
+       [
+        "A_t",
+        "优势"
+       ]
+      ],
+      "explain": "min 取保守下界：A>0 时 r 涨过 1+ε 就不再给奖励，A<0 时 r 跌过 1−ε 就不再惩罚，相当于软信赖域。注意被裁的 token 梯度为 0，这正是 CISPO 要改的地方。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "PPO-clip：L=E[min(r_t A_t, clip(r_t,1−ε,1+ε)A_t)]，r_t=π_θ/π_old，默认 ε=0.2；A>0 且 r>1+ε 或 A<0 且 r<1−ε 时梯度清零。"
+     },
+     {
+      "tag": "坑",
+      "text": "verl-rl/04：ratio 只有在同一批数据多次更新（ppo_epochs>1 或多个 mini-batch）后才偏离 1；单 mini-batch 单 epoch 时 ratio≡1，裁剪根本不触发。"
+     },
+     {
+      "tag": "坑",
+      "text": "verl 中 clip_ratio_low/high 默认都是 0.2，只改旧键 clip_ratio 不覆盖它们；dual-clip 用 clip_ratio_c=3 在 A<0、r>c 时给损失封顶。"
+     },
+     {
+      "tag": "数字",
+      "text": "verl-rl/04 实测：lr=1e-6、16 条回答更新 4 次后 pg_clipfrac≈0.1；官方 PPO（256 条、mini-batch 64）约 0.003。"
+     },
+     {
+      "tag": "机制",
+      "text": "minimind/11 的 ppo_update_iters 决定同一批 rollout 更新几次；PPO 工程痛点是 Actor/Critic/Ref/RM 四模型同驻显存。"
+     },
+     {
+      "tag": "对照",
+      "text": "TRPO → PPO：TRPO 二阶约束难实现、难与 dropout/共享参数兼容；PPO 用裁剪一阶近似，代码简单、样本复用多 epoch。"
+     },
+     {
+      "tag": "对照",
+      "text": "Dual-clip PPO：A<0 时 r 可无界增大导致损失爆炸，加下界 c 封顶（Ye 2020）。"
+     },
+     {
+      "tag": "对照",
+      "text": "非对称 Clip-Higher：LLM 中放宽上界 ε_high=0.28 保留低概率探索 token（DAPO 2025）。"
+     },
+     {
+      "tag": "经验",
+      "text": "PPO 实现细节：优势白化、价值裁剪、学习率退火、正交初始化等 37 个细节对结果影响巨大（Huang 2022）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "InstructGPT / verl PPO",
+      "m4": [],
+      "sec": "",
+      "what": "PPO-clip + GAE + KL 惩罚，四模型同驻。",
+      "why": "在线采样有探索，裁剪保证多 epoch 复用不崩。",
+      "vs": "Critic-free 的 GRPO 去掉 Critic，但沿用 PPO 的 clip 目标。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-02"
+      ],
+      "sec": "6.2.2",
+      "what": "不用 PPO 硬裁剪，改用 CISPO：IS 权重截断 + stop-gradient。",
+      "why": "硬裁剪会清零低概率分叉 token 的梯度，且 FP4 训推失配下越界 token 更多。",
+      "vs": "PPO 丢梯度，CISPO 只缩放（见 RL.2.7）。"
+     }
+    ],
+    "open": [
+     "裁剪半径 ε 与学习率、mini-batch 数共同决定实际信赖域大小，缺少统一的自适应设定方法。"
+    ],
+    "quiz": [
+     {
+      "q": "单 epoch、单 mini-batch 的 PPO 中 pg_clipfrac 为什么是 0？",
+      "a": "π_old 就是当前参数，第一次前向时 r≡1，永远在 [1−ε,1+ε] 内。"
+     },
+     {
+      "q": "A<0 时为什么需要 Dual-clip？",
+      "a": "min 在 A<0 时取 r·A 与 clip 项中更小者，r 越大损失越负且无下界，少数 token 可炸毁梯度；c 给它封顶。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.1.2",
+      "why": "自然梯度是 TRPO 的前身"
+     },
+     {
+      "id": "RL.2.4",
+      "why": "DAPO 的 Clip-Higher 修改裁剪上界"
+     },
+     {
+      "id": "RL.2.7",
+      "why": "CISPO 把“丢梯度”改为“截断权重”"
+     },
+     {
+      "id": "RL.3.5",
+      "why": "多 mini-batch/多 epoch 才产生 off-policy 与 ratio 偏离"
+     },
+     {
+      "id": "RL.2.8",
+      "why": "SAPO 用软门控替代硬裁剪的全景选型"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/11",
+     "verl-rl/04",
+     "minimax-m4/18"
+    ],
+    "papers": [
+     "TRPO (Schulman 2015)",
+     "PPO (Schulman 2017)",
+     "Implementation Matters in Deep Policy Gradients (Engstrom 2020)",
+     "Dual-Clip PPO (Ye 2020)",
+     "The 37 Implementation Details of PPO (Huang 2022)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "vwxyzjn/cleanrl",
+     "openai/baselines"
+    ],
+    "kw": [
+     "PPO clip",
+     "TRPO trust region",
+     "probability ratio clipping",
+     "dual-clip",
+     "clip fraction",
+     "信赖域",
+     "近端策略优化"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

@@ -1,0 +1,958 @@
+[
+ {
+  "id": "KR.6",
+  "name": "幻觉",
+  "en": "Hallucination",
+  "summary": "模型为什么会自信地编造、怎么测、怎么在不查资料时发现、怎么缓解，以及视觉语言模型特有的物体幻觉。",
+  "lineage": "CHAIR (2018) → TruthfulQA、NLG 幻觉综述 (2021–22) → FActScore、SelfCheckGPT、CoVe、DoLa、R-Tuning、POPE、VCD (2023) → 语义熵、SimpleQA、SAFE、OPERA、RLHF-V (2024) → 评测激励成因 (2025)",
+  "tax": [
+   "hallucination"
+  ],
+  "points": [
+   {
+    "id": "KR.6.1",
+    "name": "幻觉分类与成因",
+    "from": [
+     "KR.6.1"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "幻觉分事实性（违背世界）与忠实性（违背输入）；成因横跨数据到评分激励。",
+    "story": "“幻觉”是一个筐，先分两类才好治：**事实性幻觉**是说的和世界不符（“爱因斯坦 1950 年获诺贝尔奖”）；**忠实性幻觉**是说的和给它的材料不符——RAG 里检索到了却不用，或资料不相关时自己编，就属于这一类。\n\n成因分布在整条链路上：预训练里**长尾知识见得少**，模型只记住个模糊轮廓；SFT 引入模型不知道的知识，会教它“没把握也要答”（KR.5.5）；生成时的曝光偏差和采样随机性又让小错滚成大错。2025 年 OpenAI 的分析点出一个常被忽视的根源：**评分激励**。二元对错评分不给“我不知道”任何分，就像选择题不倒扣分时人人都会蒙，模型也被训练和评测**激励去猜**。\n\n所以治理要两头抓：一头改数据和训练，一头**改评分规则**，让弃答比瞎猜得分更高。",
+    "remember": [
+     "**两类幻觉**：事实性（违背世界知识）vs 忠实性（违背输入材料）",
+     "**评分激励是根源之一**：二元对错评分下猜总比弃答划算",
+     "**SFT 引入未知知识**会教模型自信地编",
+     "**长尾知识**见得少，最容易被编造"
+    ],
+    "key_formula": {
+     "tex": "\\mathbb{E}[\\text{score}]=p-(1-p)\\frac{t}{1-t}>0\\iff p>t",
+     "read": "答错要扣分，只有把握超过 t 才该作答"
+    },
+    "core": "幻觉分为事实性（与世界知识不符）与忠实性（与输入或上下文不符）两类；成因涉及预训练长尾知识稀疏、SFT 引入未知知识、曝光偏差与采样随机性，以及训练与评测采用二元对错评分而激励猜测；把弃答纳入评分可减少幻觉激励。",
+    "keypoints": [
+     "事实性幻觉：与可验证世界事实冲突，常见于长尾实体、数字、日期、引用文献。",
+     "忠实性幻觉：与提供的上下文、指令或前文自相矛盾，摘要与 RAG 中最常见。",
+     "Kalai 2025：即使训练数据完全正确，对只出现一次的任意事实（如生日），预训练目标也会导致一定错误率；后训练与评测的二元评分进一步奖励猜测。",
+     "置信度阈值评分：答错扣 t/(1−t) 分、弃答 0 分，最优策略是仅在正确概率超过 t 时作答。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "NLG 幻觉综述",
+      "rel": "起点",
+      "problem": "幻觉概念在各任务中定义不一。",
+      "change": "区分内在（与源矛盾）与外在（源无法验证）幻觉并梳理各任务。",
+      "effect": "建立幻觉研究的基本术语。",
+      "refs": [
+       "Survey of Hallucination in NLG (Ji et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "LLM 幻觉分类",
+      "rel": "改进",
+      "problem": "LLM 场景下源与世界知识的关系不同。",
+      "change": "按事实性与忠实性两大类细分，梳理数据、训练、推理成因。",
+      "effect": "成为 LLM 幻觉分析的常用框架。",
+      "refs": [
+       "A Survey on Hallucination in LLMs (Huang et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SFT 新知识诱发幻觉",
+      "rel": "扩展",
+      "problem": "微调对幻觉的影响机制不明。",
+      "change": "控制 SFT 中未知知识比例。",
+      "effect": "未知知识被学会后幻觉线性上升。",
+      "refs": [
+       "Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations? (Gekhman et al. 2024)"
+      ],
+      "link": "KR.5.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "评测激励成因",
+      "rel": "反思",
+      "problem": "为什么前沿模型仍自信地编造。",
+      "change": "统计学习视角分析预训练错误下界，并指出二元评分奖励猜测。",
+      "effect": "主张在主流基准中引入弃答友好的置信度阈值评分。",
+      "refs": [
+       "Why Language Models Hallucinate (Kalai et al. 2025)"
+      ],
+      "link": "KR.7.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数据",
+      "text": "预训练长尾知识见得少、SFT 引入未知知识（KR.5.5）、曝光偏差与采样随机性都会诱发幻觉。"
+     },
+     {
+      "tag": "机制",
+      "text": "二元对错评分不给「我不知道」分，会激励模型猜测；把弃答纳入评分可减少幻觉激励。"
+     },
+     {
+      "tag": "机制",
+      "text": "RAG 中检索到却不用、或资料不相关时编造，属于忠实性幻觉。"
+     },
+     {
+      "tag": "对照",
+      "text": "事实性幻觉靠外部知识核查，忠实性幻觉靠与输入比对（NLI、faithfulness 判官）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Why Language Models Hallucinate (OpenAI 2025)",
+      "m4": [],
+      "sec": "",
+      "what": "从预训练统计与评测激励两方面解释幻觉，建议基准改为置信度阈值评分。",
+      "why": "把幻觉从“模型缺陷”部分转为“激励设计”问题。",
+      "vs": "相对数据与解码层面的解释，强调评测规则对模型行为的塑造。"
+     }
+    ],
+    "open": [
+     "幻觉能否完全消除，还是只能在覆盖率与正确率之间权衡。"
+    ],
+    "quiz": [
+     {
+      "q": "RAG 中检索到资料却给出与资料矛盾的回答，属于哪类幻觉？",
+      "a": "忠实性幻觉：与输入上下文不符。"
+     },
+     {
+      "q": "为什么二元对错评分会激励幻觉？",
+      "a": "弃答得 0 分，猜测有正概率得分，期望得分总是猜更高。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.6.2",
+      "why": "事实性评测基准"
+     },
+     {
+      "id": "KR.7.4",
+      "why": "知识边界与弃答"
+     },
+     {
+      "id": "KR.5.5",
+      "why": "微调新知识诱发幻觉"
+     },
+     {
+      "id": "KR.3.2",
+      "why": "RAG 中的忠实性失败"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Survey of Hallucination in Natural Language Generation (Ji et al. 2022)",
+     "Why Language Models Hallucinate (Kalai et al. 2025)",
+     "A Survey on Hallucination in LLMs (Huang et al. 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "hallucination taxonomy",
+     "factuality hallucination",
+     "faithfulness hallucination",
+     "幻觉成因"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.6.2",
+    "name": "事实性评测基准",
+    "from": [
+     "KR.6.2"
+    ],
+    "dims": [
+     "评测",
+     "数据"
+    ],
+    "essence": "用短答事实题、长文原子事实核查和“常见误解”题，测模型说的是不是真的。",
+    "story": "测事实性有三种题型。**模仿性错误**：2021 年的 TruthfulQA 用 817 道针对人类常见误解的题（“打碎镜子会倒霉七年吗”），发现当时**较大的模型反而更不真实**——它们更擅长模仿网上的错误说法。\n\n**短答事实**：2024 年 OpenAI 的 SimpleQA 有 4,326 道答案唯一的短答题，专门对抗前沿模型收集，同时报告**正确、错误、未作答**三项，衡量模型“知道自己不知道”的能力。**长文核查**：2023 年的 FActScore 把一篇传记拆成原子事实，逐条对照维基检索打分；2024 年的 SAFE/LongFact 用搜索引擎自动核查。\n\n还有一个评测设计技巧：**注入幻觉验证指标灵敏度**。在回答末尾加一句资料里没有的承诺，faithfulness 应明显下降；如果没降，说明指标本身不可信。",
+    "remember": [
+     "**TruthfulQA 817 题**：针对常见误解，大模型曾更不真实",
+     "**SimpleQA 4,326 题**：报正确/错误/未作答三项",
+     "**FActScore**：拆原子事实逐条核查；SAFE 用搜索自动核查",
+     "**注入幻觉测指标灵敏度**：加一句编造内容，指标应下降"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{FActScore}(y)=\\frac{1}{|A_y|}\\sum_{a\\in A_y}\\mathbf{1}\\left[a\\text{ 被知识源支持}\\right]",
+     "read": "拆成原子事实，算被证据支持的比例"
+    },
+    "core": "事实性评测覆盖三类题型：模仿性错误（TruthfulQA）、短答事实（SimpleQA，正确/错误/未作答分开报告）、长文原子事实核查（FActScore、SAFE/LongFact）；评测前用注入幻觉验证指标灵敏度。",
+    "keypoints": [
+     "TruthfulQA：38 个类别（健康、法律、阴谋论等），生成式与选择题两种设定，判官需与人工对齐。",
+     "SimpleQA：题目经多名标注者独立回答一致才保留，答案不随时间变化；报告 correct、incorrect、not attempted 与“尝试题正确率”。",
+     "FActScore：LLM 把长文拆成原子事实，用检索 + LLM 判断每条是否被维基支持。",
+     "HaluEval：在问答、对话、摘要中构造带幻觉的样本，测模型识别幻觉的能力。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "TruthfulQA",
+      "rel": "起点",
+      "problem": "模型会复述人类常见误解。",
+      "change": "817 道诱导常见误解的问题。",
+      "effect": "较大模型曾更不真实（模仿性错误）。",
+      "refs": [
+       "TruthfulQA (Lin et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "FActScore",
+      "rel": "改进",
+      "problem": "长文生成的事实性难以整体打分。",
+      "change": "拆原子事实逐条检索核查。",
+      "effect": "长文事实性可细粒度量化。",
+      "refs": [
+       "FActScore (Min et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "HaluEval",
+      "rel": "扩展",
+      "problem": "模型识别幻觉的能力缺乏评测。",
+      "change": "构造问答、对话、摘要中的幻觉样本。",
+      "effect": "多数模型难以识别幻觉。",
+      "refs": [
+       "HaluEval (Li et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SAFE / LongFact",
+      "rel": "工程化",
+      "problem": "FActScore 依赖维基，覆盖有限。",
+      "change": "LLM 拆事实 + 搜索引擎逐条核查。",
+      "effect": "长文事实核查自动化，与人工一致性高。",
+      "refs": [
+       "Long-form Factuality in LLMs (Wei et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SimpleQA",
+      "rel": "改进",
+      "problem": "事实性基准被饱和、不区分弃答。",
+      "change": "4,326 道对抗收集的短答题，正确/错误/未作答分开报。",
+      "effect": "衡量“知道自己不知道”，前沿模型正确率仍不高。",
+      "refs": [
+       "Measuring Short-Form Factuality: SimpleQA (Wei et al. 2024)"
+      ],
+      "link": "KR.7.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "SimpleQA 三项与尝试题正确率",
+      "tex": "\\mathrm{acc}_{\\text{attempted}}=\\frac{N_{\\text{correct}}}{N_{\\text{correct}}+N_{\\text{incorrect}}}",
+      "symbols": [
+       [
+        "N_correct",
+        "答对数"
+       ],
+       [
+        "N_incorrect",
+        "答错数"
+       ],
+       [
+        "N_not attempted",
+        "弃答数（不进分母）"
+       ]
+      ],
+      "explain": "总体正确率衡量覆盖面，尝试题正确率衡量“答了就准”。弃答多的模型总体正确率低、尝试题正确率高；两项需一起看，或合成 F 分数。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "TruthfulQA 817 题针对人类常见误解，较大模型曾更不真实（模仿性错误）。"
+     },
+     {
+      "tag": "数字",
+      "text": "SimpleQA 4,326 道短答题，答案唯一、对抗前沿模型收集，同时报告正确、错误、未作答，衡量「知道自己不知道」。"
+     },
+     {
+      "tag": "机制",
+      "text": "FActScore 把长文拆成原子事实逐条对照维基检索打分；LongFact/SAFE 用搜索自动核查。"
+     },
+     {
+      "tag": "课程",
+      "text": "评测中注入幻觉验证指标敏感性：回答末尾加一句资料中没有的承诺，faithfulness 应明显下降（llm-eval 第 6 课）。"
+     },
+     {
+      "tag": "坑",
+      "text": "长文核查依赖知识源覆盖：知识源里没有的真事实会被判为不支持，导致低估。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "llm-eval 第 6 课",
+      "m4": [],
+      "sec": "",
+      "what": "在 RAG 回答末尾注入一句资料中没有的承诺，检查 faithfulness 是否下降。",
+      "why": "评测指标本身也需要验证灵敏度。",
+      "vs": "相对直接相信指标，先做注入测试再用于门禁。"
+     }
+    ],
+    "open": [
+     "事实性基准随时间被训练吸收与饱和，如何持续构造对抗性新题。"
+    ],
+    "quiz": [
+     {
+      "q": "SimpleQA 为什么单独报告“未作答”？",
+      "a": "区分“不知道就不答”与“不知道还乱答”，衡量模型的知识边界意识。"
+     },
+     {
+      "q": "为什么要用注入幻觉的方法验证评测指标？",
+      "a": "确认指标对已知幻觉敏感；若注入编造内容后分数不降，指标不可信。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.6.3",
+      "why": "无参考的幻觉检测"
+     },
+     {
+      "id": "KR.7.4",
+      "why": "SimpleQA 用于知识边界评测"
+     },
+     {
+      "id": "EV.5.3",
+      "why": "RAG 中的 faithfulness 评测"
+     },
+     {
+      "id": "EV.1.2",
+      "why": "知识类基准的饱和与生命周期"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/06"
+    ],
+    "papers": [
+     "TruthfulQA (Lin et al. 2021)",
+     "FActScore (Min et al. 2023)",
+     "SimpleQA (Wei et al. 2024)",
+     "HaluEval (Li et al. 2023)",
+     "Long-form Factuality in LLMs (Wei et al. 2024)"
+    ],
+    "oss": [
+     "shmsw25/FActScore",
+     "openai/simple-evals"
+    ],
+    "kw": [
+     "factuality benchmark",
+     "TruthfulQA",
+     "SimpleQA",
+     "FActScore",
+     "atomic fact verification",
+     "事实性评测"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.6.3",
+    "name": "无参考幻觉检测",
+    "from": [
+     "KR.6.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "不查外部知识，靠多次采样是否一致、语义熵或内部状态来判断模型是不是在编。",
+    "story": "没有标准答案、也不方便查外部资料时，怎么知道模型在编？一个直觉：**真知道的事，问几遍答案都一样；编出来的，每次编得不同**。2023 年的 **SelfCheckGPT** 就基于这个想法：同一问题多次采样，如果某句话和其他样本对不上，它很可能是幻觉。\n\n难点在于“对不上”怎么算：“巴黎”和“法国首都巴黎”字面不同但意思一样。2024 年发表在 Nature 上的**语义熵**先用双向蕴含把采样答案**按意思聚类**，再在簇上算熵——意思五花八门熵就高，说明是虚构（confabulation）。它比 token 级熵更准，但要采样 5–10 次，成本高。\n\n降本方向是**读内部状态**：语义熵探针用一个线性探针从单次前向的隐状态里预测语义熵，成本接近于零，与可解释性里的真值方向研究衔接。",
+    "remember": [
+     "**采样一致性**：真知道的问几遍都一样，编的每次不同",
+     "**语义熵**：按双向蕴含聚类后求熵，比 token 熵准",
+     "**成本**：需多次采样；探针可单次前向近似",
+     "**检测的是虚构**：模型一贯答错（系统性错误）测不出"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{SE}(x)=-\\sum_{c}p(c\\mid x)\\log p(c\\mid x)",
+     "read": "按意思分组后算熵，意思越散越可能在编"
+    },
+    "core": "无参考幻觉检测不依赖外部知识：SelfCheckGPT 以多次采样间的一致性判断，语义熵先按双向蕴含将采样答案聚为语义簇再求熵以检测虚构，语义熵探针从单次前向隐状态预测语义熵以降成本；对模型一贯持有的错误（非随机）无效。",
+    "keypoints": [
+     "SelfCheckGPT 变体：BERTScore、问答一致性、n-gram、NLI、LLM 提示判断等打分方式。",
+     "语义熵：采样 M 个答案，用 NLI 模型判断两两是否双向蕴含，聚成语义簇，以簇概率求熵。",
+     "离散近似：没有 token 概率时，用簇内样本数比例作为 p(c|x)。",
+     "局限：若模型稳定地给出同一个错误答案，一致性高、熵低，检测不到。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "SelfCheckGPT",
+      "rel": "起点",
+      "problem": "黑盒模型无法获取外部知识或概率。",
+      "change": "多次采样，按句检查与其他样本的一致性。",
+      "effect": "零资源检测幻觉句子，优于基于概率的基线。",
+      "refs": [
+       "SelfCheckGPT (Manakul et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "语义不确定性",
+      "rel": "改进",
+      "problem": "token 级熵把同义不同形当作不确定。",
+      "change": "按语义等价聚类后求熵。",
+      "effect": "不确定性估计更贴近“意思是否一致”。",
+      "refs": [
+       "Semantic Uncertainty (Kuhn et al. 2023)"
+      ],
+      "link": "KR.7.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "语义熵检测虚构",
+      "rel": "扩展",
+      "problem": "需要通用、可扩展的幻觉检测。",
+      "change": "双向蕴含聚类 + 熵，跨数据集与模型验证。",
+      "effect": "在多领域检测虚构优于基线，发表于 Nature。",
+      "refs": [
+       "Detecting Hallucinations Using Semantic Entropy (Farquhar et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "语义熵探针",
+      "rel": "工程化",
+      "problem": "多次采样成本高。",
+      "change": "线性探针从隐状态预测语义熵。",
+      "effect": "单次前向近似检测，成本大降。",
+      "refs": [
+       "Semantic Entropy Probes (Kossen et al. 2024)"
+      ],
+      "link": "EV.8.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "SelfCheckGPT：对同一问题多次采样，句子与其他样本不一致则可能是幻觉。"
+     },
+     {
+      "tag": "机制",
+      "text": "语义熵先按双向蕴含把采样答案聚成语义簇再算熵，比 token 熵更能检测虚构（confabulation）。"
+     },
+     {
+      "tag": "工程",
+      "text": "隐状态探针（语义熵探针、真值方向）可单次前向近似检测，成本低（与 EV.8.1 衔接）。"
+     },
+     {
+      "tag": "坑",
+      "text": "温度过低时采样几乎相同，一致性虚高；检测用的采样温度需与实际部署区分。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "语义熵 (Farquhar et al. 2024, Nature)",
+      "m4": [],
+      "sec": "",
+      "what": "在问答、传记生成等任务上用语义熵检测虚构。",
+      "why": "提供不依赖任务、不需要外部知识的通用检测信号。",
+      "vs": "相对 SelfCheckGPT 的逐句一致性，语义熵在意思层面聚合不确定性。"
+     }
+    ],
+    "open": [
+     "系统性错误（模型自信地一贯答错）如何在无参考条件下检测。"
+    ],
+    "quiz": [
+     {
+      "q": "语义熵为什么比 token 熵更适合检测幻觉？",
+      "a": "token 熵把表述不同但意思相同的答案算作不确定；语义熵只关心意思是否分散。"
+     },
+     {
+      "q": "一致性类检测的盲区是什么？",
+      "a": "模型稳定地给出同一个错误答案时，一致性高，检测不到。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.7.3",
+      "why": "语义熵也是不确定性量化方法"
+     },
+     {
+      "id": "EV.8.1",
+      "why": "线性探针读取内部状态"
+     },
+     {
+      "id": "KR.6.4",
+      "why": "检测后的缓解手段"
+     },
+     {
+      "id": "INF.9.1",
+      "why": "并行采样与自洽投票共享采样成本"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "SelfCheckGPT (Manakul et al. 2023)",
+     "Detecting Hallucinations in LLMs Using Semantic Entropy (Farquhar et al. 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "hallucination detection",
+     "SelfCheckGPT",
+     "semantic entropy",
+     "sampling consistency",
+     "幻觉检测"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.6.4",
+    "name": "幻觉缓解：检索、验证链与解码",
+    "from": [
+     "KR.6.4"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "用检索 grounding、生成后自我验证、对比解码与弃答训练降低幻觉。",
+    "story": "缓解幻觉有四类手段，作用在不同环节。**检索 grounding**：RAG 加“只依据资料作答”的约束，减少事实性幻觉，但受检索质量制约。**生成后验证**：2023 年 Meta 的 Chain-of-Verification 让模型先答，再列验证问题、**独立回答**（不看原答案以免被带偏），最后修订，长列表类问答幻觉显著减少。\n\n**解码层**：同年的 DoLa 发现事实知识在后层才“浮现”，用后层减前层的 logit 放大事实信号，TruthfulQA 提升数个点。**训练层**：R-Tuning 按已知/未知拆分数据，教模型对未知问题说“我不知道”；FactTune 用自动事实性信号构造偏好对做 DPO。\n\n经验是组合使用：检索补知识缺失，验证链抓编造，弃答训练管知识边界。",
+    "remember": [
+     "**CoVe**：先答 → 列验证问题 → 独立回答 → 修订",
+     "**DoLa**：后层减前层 logit，放大事实信号，TruthfulQA 提升数个点",
+     "**R-Tuning**：按已知/未知拆数据，教模型说“我不知道”",
+     "**检索受制于检索质量**：资料错了 grounding 也没用"
+    ],
+    "key_formula": {
+     "tex": "\\hat p(x_t)\\propto\\exp\\left(\\log q_N(x_t)-\\log q_M(x_t)\\right)",
+     "read": "后层比前层更“确定”的词，往往是事实"
+    },
+    "core": "幻觉缓解分四层：检索 grounding（RAG + 只依据资料）、生成后自我验证（Chain-of-Verification 独立回答验证问题后修订）、解码对比（DoLa 层对比放大事实知识）、训练（R-Tuning 弃答训练、基于自动事实性信号的 DPO）；各方法互补，宜组合使用。",
+    "keypoints": [
+     "CoVe 的关键是“分解式独立验证”：验证问题单独回答，不把原回答放进上下文，避免复述原错误。",
+     "DoLa：动态选择与最后一层分布差异最大的前层作为对比层，并对低概率 token 做可行集约束。",
+     "R-Tuning：用模型对训练问题的回答是否正确划分已知/未知，未知样本标签加上“我不确定”。",
+     "FactTune：对同一问题采样多个回答，用 FActScore 或模型自身置信度排序构造偏好对做 DPO。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "DoLa 层对比解码",
+      "rel": "起点",
+      "problem": "事实知识在模型中被不相关信号掩盖。",
+      "change": "后层与前层 logit 对比解码。",
+      "effect": "无需训练提升 TruthfulQA 数个点。",
+      "refs": [
+       "DoLa (Chuang et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Chain-of-Verification",
+      "rel": "改进",
+      "problem": "模型难以发现自己回答中的错误。",
+      "change": "规划验证问题并独立回答后修订。",
+      "effect": "列表类与长文问答幻觉显著减少。",
+      "refs": [
+       "Chain-of-Verification (Dhuliawala et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "R-Tuning",
+      "rel": "扩展",
+      "problem": "模型对未知问题也自信作答。",
+      "change": "已知/未知拆分数据，训练拒答。",
+      "effect": "未知问题上更会弃答，已知问题准确率保持。",
+      "refs": [
+       "R-Tuning (Zhang et al. 2023)"
+      ],
+      "link": "KR.7.4",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "事实性偏好优化",
+      "rel": "扩展",
+      "problem": "人工标注事实性偏好昂贵。",
+      "change": "用自动事实性信号构造偏好对做 DPO。",
+      "effect": "长文事实错误率显著下降。",
+      "refs": [
+       "Fine-tuning Language Models for Factuality (Tian et al. 2023)"
+      ],
+      "link": "PO.5.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "RAG grounding 成为默认",
+      "rel": "工程化",
+      "problem": "参数知识难以覆盖长尾与时效。",
+      "change": "检索 + 只依据资料的约束 + 引用。",
+      "effect": "事实性幻觉下降，但受检索质量制约。",
+      "refs": [
+       "Self-RAG (Asai et al. 2023)"
+      ],
+      "link": "KR.3.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Chain-of-Verification：先答 → 规划验证问题 → 独立回答验证问题 → 修订，长列表类问答幻觉显著减少。"
+     },
+     {
+      "tag": "数字",
+      "text": "DoLa 用后层与前层 logit 对比放大事实知识，TruthfulQA 提升数个点。"
+     },
+     {
+      "tag": "机制",
+      "text": "R-Tuning 等训练模型对未知问题说「我不知道」；RAG + 「只依据资料」约束减少事实性幻觉，但会受检索质量制约。"
+     },
+     {
+      "tag": "坑",
+      "text": "自我验证可能“修错为对”也可能“修对为错”；需测修订前后的净收益。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Chain-of-Verification (Meta 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "在 Wikidata 列表问答、长文传记等任务上验证。",
+      "why": "利用模型回答短而具体的验证问题时更准确的特点。",
+      "vs": "相对外部检索，CoVe 只靠模型自身，成本是额外的多次调用。"
+     }
+    ],
+    "open": [
+     "各缓解方法的收益是否可叠加，以及对推理模型（长 CoT）是否仍有效。"
+    ],
+    "quiz": [
+     {
+      "q": "CoVe 为什么要独立回答验证问题？",
+      "a": "若把原回答放进上下文，模型倾向复述原错误；独立回答才能得到不受影响的核查结果。"
+     },
+     {
+      "q": "DoLa 的直觉是什么？",
+      "a": "事实知识在后层才显现，后层相对前层概率显著上升的 token 更可能是事实。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.6.3",
+      "why": "先检测再缓解"
+     },
+     {
+      "id": "KR.3.3",
+      "why": "自适应检索也是 grounding 手段"
+     },
+     {
+      "id": "KR.7.4",
+      "why": "弃答训练与知识边界"
+     },
+     {
+      "id": "EV.8.2",
+      "why": "logit lens 揭示知识在各层的浮现"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Chain-of-Verification (Dhuliawala et al. 2023)",
+     "DoLa (Chuang et al. 2023)",
+     "R-Tuning (Zhang et al. 2023)",
+     "Fine-tuning Language Models for Factuality (Tian et al. 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "hallucination mitigation",
+     "chain-of-verification",
+     "DoLa contrastive decoding",
+     "abstention training",
+     "幻觉缓解"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.6.5",
+    "name": "多模态幻觉",
+    "from": [
+     "KR.6.5",
+     "MM.4.7"
+    ],
+    "dims": [
+     "评测",
+     "算法"
+    ],
+    "essence": "VLM 描述或回答出图中不存在的物体、属性、数量，多因语言先验压过视觉证据。",
+    "story": "VLM 最典型的幻觉是**说出图里没有的东西**：看到餐桌就说有叉子，因为训练数据里二者总一起出现。根子是**语言先验压过视觉证据**；长回复后段视觉注意力衰减、SFT 描述细节超出图像，都会加剧它。\n\n测量上，2018 年的 CHAIR 统计描述中不存在物体的比例；2023 年的 **POPE** 改成“图里有没有 X”的二元问答，负样本分 random、popular、adversarial 三档。课上 65M 的 minimind-v 准确率约 0.6、yes 比例偏高；对近满分的 Qwen3-VL，提示“不确定就说 no”几乎无变化——**评测集太容易时任何改进都测不出**。\n\n缓解上，VCD 对比原图与加噪图的分布，OPERA 惩罚过度聚集的注意力并回滚，RLHF-V 用细粒度纠错反馈做偏好对齐。",
+    "remember": [
+     "**根因**：语言先验压过视觉证据，长回复后段视觉注意力衰减",
+     "**POPE 三档负样本**：random < popular < adversarial",
+     "**小模型 yes 偏高**：65M minimind-v 准确率约 0.6",
+     "**评测太易测不出改进**：近满分模型上提示干预几乎无变化"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{logit}_{\\text{VCD}}=(1+\\alpha)\\,\\mathrm{logit}(y\\mid v,x)-\\alpha\\,\\mathrm{logit}(y\\mid v',x)",
+     "read": "减去“看模糊图也会说的”，剩下的才靠视觉"
+    },
+    "core": "多模态幻觉指 VLM 输出图中不存在的物体、属性、数量或关系，主要源于语言先验压过视觉证据、长回复中视觉注意力衰减与 SFT 数据细节超出图像；以 CHAIR、POPE 等评测，推理侧用 VCD、OPERA 缓解，训练侧用 RLHF-V 等偏好对齐。",
+    "keypoints": [
+     "CHAIR_i：描述中幻觉物体数 / 提到的物体总数；CHAIR_s：含幻觉的描述句比例。",
+     "POPE：random 随机采负类，popular 采高频物体，adversarial 采与图中物体常共现的物体；同时报 yes 比例检测偏向。",
+     "VCD：加噪图 v' 保留语言先验但削弱视觉证据，对比后抑制只靠先验产生的 token。",
+     "OPERA：beam search 中检测注意力在摘要 token 上过度聚集的模式，施加惩罚并回滚到聚集前重新选择。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "CHAIR",
+      "rel": "起点",
+      "problem": "图像描述中的物体幻觉缺乏度量。",
+      "change": "用标注物体集合统计描述中不存在的物体比例。",
+      "effect": "物体幻觉可量化。",
+      "refs": [
+       "Object Hallucination in Image Captioning (Rohrbach et al. 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "POPE",
+      "rel": "改进",
+      "problem": "CHAIR 受描述长度与指令影响。",
+      "change": "“图里有没有 X”二元问答 + 三档负样本。",
+      "effect": "稳定、可比的物体幻觉评测。",
+      "refs": [
+       "POPE (Li et al. 2023)"
+      ],
+      "link": "EV.1.8",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "HallusionBench",
+      "rel": "扩展",
+      "problem": "物体幻觉之外的视觉错觉与知识冲突。",
+      "change": "图像-问题对检验语言幻觉与视觉错觉。",
+      "effect": "揭示强 VLM 的系统性推理错误。",
+      "refs": [
+       "HallusionBench (Guan et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "视觉对比解码 VCD",
+      "rel": "改进",
+      "problem": "推理时语言先验主导。",
+      "change": "对比原图与加噪图的输出分布。",
+      "effect": "无需训练降低物体幻觉。",
+      "refs": [
+       "Visual Contrastive Decoding (Leng et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "OPERA",
+      "rel": "扩展",
+      "problem": "长回复后段幻觉集中。",
+      "change": "beam 中惩罚注意力过度聚集并回滚。",
+      "effect": "长描述幻觉下降。",
+      "refs": [
+       "OPERA (Huang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "RLHF-V 细粒度偏好对齐",
+      "rel": "改进",
+      "problem": "整体偏好信号难以定位幻觉片段。",
+      "change": "人工逐段纠正幻觉，构造细粒度偏好对齐。",
+      "effect": "以少量数据显著降低幻觉。",
+      "refs": [
+       "RLHF-V (Yu et al. 2023)",
+       "RLHF-V (2024)"
+      ],
+      "link": "MM.4.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "课程：POPE 与提示干预",
+      "rel": "案例",
+      "problem": "小模型与强模型的幻觉表现与改进可测性。",
+      "change": "65M minimind-v 与 Qwen3-VL 跑 POPE 三档，测提示“不确定就说 no”。",
+      "effect": "小模型准确率约 0.6、yes 偏高；近满分模型上提示几乎无变化。",
+      "refs": [
+       "multimodal 第 10 课"
+      ],
+      "link": "",
+      "case": "multimodal/10"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "CHAIR 指标",
+      "tex": "\\mathrm{CHAIR}_i=\\frac{|\\{\\text{幻觉物体}\\}|}{|\\{\\text{提到的物体}\\}|},\\qquad \\mathrm{CHAIR}_s=\\frac{|\\{\\text{含幻觉的描述}\\}|}{|\\{\\text{全部描述}\\}|}",
+      "symbols": [
+       [
+        "幻觉物体",
+        "描述中出现但不在图像标注中的物体"
+       ],
+       [
+        "CHAIR_i",
+        "实例级幻觉率"
+       ],
+       [
+        "CHAIR_s",
+        "句子级幻觉率"
+       ]
+      ],
+      "explain": "依赖标注物体词表与同义词映射；描述越长、提到物体越多，CHAIR_s 往往越高，比较时需控制描述长度。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "POPE 的 random/popular/adversarial 负样本：65M minimind-v 准确率约 0.6、yes 比例偏高，popular/adversarial 下更易误答。"
+     },
+     {
+      "tag": "评测",
+      "text": "系统提示「不确定就说 no」对已近满分的 Qwen3-VL 几乎无变化——评测集太容易时任何改进都测不出。"
+     },
+     {
+      "tag": "坑",
+      "text": "计数（1–8 个物体）是 VLM 老大难；CHAIR 用图像标注统计描述中不存在物体的比例。"
+     },
+     {
+      "tag": "工程",
+      "text": "描述质量用 DeepSeek 当裁判对照人工参考描述打分并找幻觉，按 usage 记账。"
+     },
+     {
+      "tag": "评测",
+      "text": "POPE 用「图里有没有 X」二元问答量化物体幻觉；CHAIR 统计描述中不在标注里的物体比例。"
+     },
+     {
+      "tag": "机制",
+      "text": "成因：视觉 token 注意力在长回复后段衰减、语言先验、SFT 数据中细节超出图像。"
+     },
+     {
+      "tag": "机制",
+      "text": "推理侧缓解：对比解码（VCD 扰动图对比）、OPERA 惩罚过度信任摘要 token。"
+     },
+     {
+      "tag": "对照",
+      "text": "VCD 改解码分布，OPERA 改 beam 搜索，RLHF-V 改模型参数；前两者免训练但增加推理成本。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "multimodal 第 10 课",
+      "m4": [],
+      "sec": "",
+      "what": "65M minimind-v 与 Qwen3-VL 在 POPE 三档负样本上对比，并用 DeepSeek 作裁判对照人工参考描述找幻觉。",
+      "why": "让学生看到小模型的 yes 偏向和评测集饱和问题。",
+      "vs": "近满分模型需要更难的评测集（adversarial、计数、HallusionBench）才能看出改进。"
+     }
+    ],
+    "open": [
+     "计数（1–8 个物体）等细粒度视觉能力的幻觉如何从架构层面解决。"
+    ],
+    "quiz": [
+     {
+      "q": "POPE 为什么要同时报 yes 比例？",
+      "a": "模型若倾向回答 yes，准确率会掩盖偏向；yes 比例高说明语言先验主导。"
+     },
+     {
+      "q": "VCD 为什么用加噪图做对比？",
+      "a": "加噪图保留语言先验但削弱视觉证据，减去它的分布可抑制只靠先验生成的 token。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.1.8",
+      "why": "多模态评测中的 POPE 与计数"
+     },
+     {
+      "id": "MM.4.6",
+      "why": "多模态偏好对齐与强化学习"
+     },
+     {
+      "id": "KR.6.4",
+      "why": "文本侧的对比解码 DoLa"
+     },
+     {
+      "id": "MM.6.1",
+      "why": "视觉 token 预算影响细节感知"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/10"
+    ],
+    "papers": [
+     "POPE (Li et al. 2023)",
+     "CHAIR (Rohrbach et al. 2018)",
+     "Visual Contrastive Decoding (Leng et al. 2023)",
+     "HallusionBench (Guan et al. 2023)",
+     "POPE (Li 2023)",
+     "CHAIR (Rohrbach 2018)",
+     "VCD (Leng 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "multimodal hallucination",
+     "object hallucination",
+     "POPE",
+     "CHAIR",
+     "VCD",
+     "多模态幻觉",
+     "visual contrastive decoding",
+     "OPERA"
+    ],
+    "v1": [
+     "P7.1#2"
+    ]
+   }
+  ]
+ }
+]

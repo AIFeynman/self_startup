@@ -1,0 +1,1280 @@
+[
+ {
+  "id": "PT.1",
+  "name": "训练目标",
+  "en": "Pre-training Objectives",
+  "summary": "模型靠什么自监督信号学习：自回归 next-token、掩码与 span 去噪、FIM、对比学习、离散扩散与多 token 辅助目标；主线是“同一份无标注语料，怎样出题能让模型学得更多、更快”。",
+  "lineage": "Word2Vec (2013) → GPT 自回归 (2018) / BERT MLM (2018) → T5 span (2019) / ELECTRA (2020) → CLIP 对比 (2021) → UL2 混合去噪 (2022) / FIM (2022) → MTP 辅助目标 (Gloeckle 2024 / DeepSeek-V3 2024) → 离散扩散 LM: SEDD/MDLM (2024) → LLaDA (2025) → M4 next-token + 1 个 MTP 模块 (2026)",
+  "tax": [
+   "pt_obj"
+  ],
+  "points": [
+   {
+    "id": "PT.1.1",
+    "name": "自回归 Next-Token 预测与交叉熵",
+    "from": [
+     "F.4.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "因果掩码下最大化每个位置下一个 token 的对数似然，loss = −ln p(正确 token)，是 decoder-only LLM 的唯一主目标；一段 T 个 token 的序列一次前向就给出 T 个监督信号。",
+    "keypoints": [
+     "均匀猜测时 loss = ln V：minimind V=6400 → 8.76，是检查初始化是否正常的基准线。",
+     "交叉熵对所有位置等权；训练后期容易 token 已接近 0 loss，梯度主要来自难预测 token。",
+     "ppl = e^loss 随词表与分词粒度变化；跨分词器比较要换算成 bits-per-byte（bpb）。",
+     "常见补丁：z-loss 稳 logits（PaLM）、按 token 重要性加权（Rho-1）、多 token 辅助（MTP）。"
+    ],
+    "timeline": [
+     {
+      "year": "2003",
+      "title": "神经概率语言模型",
+      "rel": "起点",
+      "problem": "n-gram 统计语言模型维度灾难，无法泛化到没见过的词组合。",
+      "change": "用神经网络把前 n−1 个词的嵌入映射成下一个词的 softmax 分布，最大化对数似然。",
+      "effect": "确立“嵌入 + softmax + 交叉熵预测下一个词”的训练范式。",
+      "refs": [
+       "A Neural Probabilistic Language Model (Bengio 2003)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "GPT：Transformer 解码器 + 自回归预训练",
+      "rel": "替代",
+      "problem": "RNN 语言模型难以并行、长依赖弱。",
+      "change": "因果掩码 Transformer 在大规模无标注文本上做 next-token 预训练，再微调到下游任务。",
+      "effect": "“预训练 + 微调”成为主流，next-token 成为 decoder-only LLM 的唯一主目标。",
+      "refs": [
+       "Improving Language Understanding by Generative Pre-Training / GPT (Radford 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "z-loss 稳定 logits",
+      "rel": "改进",
+      "problem": "softmax 归一化因子 Z 在长训练中漂移，logit 越来越大，BF16 下数值不稳。",
+      "change": "加 log²Z 惩罚（系数 10⁻⁴），把 log Z 拉向 0。",
+      "effect": "输出 logit 尺度受控，PaLM 等大规模训练采用。",
+      "refs": [
+       "PaLM (2022)"
+      ],
+      "link": "A.1.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "按 token 重要性加权",
+      "rel": "改进",
+      "problem": "语料里大量 token 要么太简单要么是噪声，等权交叉熵浪费算力。",
+      "change": "Rho-1 用参考模型打分，只在高价值 token 上算 loss。",
+      "effect": "同等 token 下数学等任务提升，说明“不是所有 token 都值得学”。",
+      "refs": [
+       "Rho-1: Not All Tokens Are What You Need (Lin 2024)"
+      ],
+      "link": "D.2.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "多 token 辅助目标",
+      "rel": "扩展",
+      "problem": "每个位置只预测 1 个 token，监督信号稀疏、偏短视。",
+      "change": "额外预测后续多个 token 提供更密集监督。",
+      "effect": "大模型代码任务提升，并可兼作投机解码草稿（见 PT.1.6）。",
+      "refs": [
+       "Gloeckle (2024)"
+      ],
+      "link": "PT.1.6",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "自回归交叉熵",
+      "tex": "\\mathcal{L}=-\\frac{1}{T}\\sum_{t=1}^{T}\\ln p_\\theta(x_t\\mid x_{<t}),\\qquad \\mathcal{L}_{\\text{init}}\\approx\\ln V",
+      "symbols": [
+       [
+        "x_t",
+        "第 t 个 token"
+       ],
+       [
+        "p_θ",
+        "模型给出的 softmax 概率"
+       ],
+       [
+        "V",
+        "词表大小"
+       ]
+      ],
+      "explain": "每个位置都是一道“猜下一个词”的题，罚分是猜对概率的负对数。随机初始化模型对 V 个 token 均匀猜，p=1/V，loss=ln V：V=6400 时 8.76，所以 minimind 开训 loss≈8.8 说明初始化正常（minimind/04）。"
+     },
+     {
+      "title": "z-loss",
+      "tex": "\\mathcal{L}_z=10^{-4}\\,\\log^2 Z,\\qquad Z=\\sum_{v=1}^{V}e^{z_v}",
+      "symbols": [
+       [
+        "z_v",
+        "第 v 个词的 logit"
+       ],
+       [
+        "Z",
+        "softmax 归一化因子"
+       ]
+      ],
+      "explain": "交叉熵对整体平移 logit 不敏感，Z 可以无约束漂移；z-loss 把 log Z 拉向 0，让 logit 保持在 BF16 能精确表示的范围内（细节见 A.1.3）。"
+     },
+     {
+      "title": "bits-per-byte",
+      "tex": "\\text{bpb}=\\frac{\\mathcal{L}_{\\text{token}}\\cdot N_{\\text{token}}}{N_{\\text{byte}}\\cdot\\ln 2}",
+      "symbols": [
+       [
+        "N_token",
+        "文本切出的 token 数"
+       ],
+       [
+        "N_byte",
+        "文本的 UTF-8 字节数"
+       ]
+      ],
+      "explain": "把“每 token 的 nats”换算成“每字节的 bits”，消掉分词粒度的影响；M4 课程小实验用 val bpb 比较注意力变体。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "随机初始化模型对 V 个 token 均匀猜，loss ≈ ln V：minimind V=6400 时 ln 6400 ≈ 8.76，训练开始 loss≈8.8 说明初始化正常；若初始 loss 是 20 说明 logits 尺度出错（minimind/04）。"
+     },
+     {
+      "tag": "数字",
+      "text": "p=0.5 时 loss 0.69，p=0.01 时 loss 4.61；交叉熵对所有位置等权，训练后期梯度主要来自难预测 token。"
+     },
+     {
+      "tag": "机制",
+      "text": "困惑度 ppl = e^loss；跨分词器比较应换算成 bits-per-byte（bpb），M4 课程小实验用 val bpb 比较注意力变体。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：z-loss 加 log²Z 惩罚防 softmax 归一化因子漂移（PaLM 2022）；Rho-1 只在高价值 token 上算 loss（Lin 2024）；多 token 辅助额外预测后续多个 token 提供更密集监督（Gloeckle 2024，见 PT.1.6 / INF.8.4）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind",
+      "m4": [],
+      "sec": "",
+      "what": "V=6400 的小模型从零预训练，开训 loss≈8.8，随后快速下降。",
+      "why": "用 ln V 校验初始化：loss 与 ln 6400≈8.76 吻合说明 logits 尺度正常。",
+      "vs": "若开局 loss 远高于 ln V（如 20），通常是输出层初始化或缩放出错，而不是数据问题。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "DRAFT-01"
+      ],
+      "sec": "2.4.3",
+      "what": "主目标仍是 next-token 交叉熵，额外挂 1 个 MTP 模块从零联合训练。",
+      "why": "MTP 提供更密集监督、加速主模型收敛（DRAFT-01）。",
+      "vs": "相对纯 next-token：多一个辅助损失；推理时 MTP 被换成 DSpark 草稿模型（INF.8.5）。"
+     }
+    ],
+    "open": [
+     "next-token 交叉熵对所有 token 等权，哪些 token 值得学（Rho-1 类加权）在万亿 token 规模的收益仍缺系统验证。"
+    ],
+    "quiz": [
+     {
+      "q": "V=32000 的模型开训 loss 应该在多少附近？",
+      "a": "ln 32000 ≈ 10.37；明显更高说明 logits 尺度或初始化有问题。"
+     },
+     {
+      "q": "两个分词器不同的模型，val loss 分别是 2.1 和 2.4，能直接说前者更好吗？",
+      "a": "不能。token 粒度不同，每 token loss 不可比；要换算成 bits-per-byte 再比。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.1.6",
+      "why": "多 token 预测是 next-token 目标的直接扩展"
+     },
+     {
+      "id": "A.1.3",
+      "why": "z-loss 与 soft-capping 控制输出 logit 漂移"
+     },
+     {
+      "id": "F.1.3",
+      "why": "词表大小决定 ln V 基准线与每 token loss 的可比性"
+     },
+     {
+      "id": "EV.1.1",
+      "why": "loglikelihood 打分直接复用交叉熵"
+     },
+     {
+      "id": "D.2.4",
+      "why": "Rho-1 式 token 选择属于数据选择的细粒度版本"
+     }
+    ],
+    "m4": [
+     "DRAFT-01"
+    ],
+    "courses": [
+     "minimind/04"
+    ],
+    "papers": [
+     "Improving Language Understanding by Generative Pre-Training / GPT (Radford 2018)",
+     "A Neural Probabilistic Language Model (Bengio 2003)",
+     "PaLM (2022)",
+     "Rho-1: Not All Tokens Are What You Need (Lin 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "next-token prediction",
+     "causal language modeling",
+     "cross-entropy loss",
+     "perplexity bits per byte",
+     "自回归",
+     "交叉熵"
+    ],
+    "v1": [],
+    "essence": "看前文猜下一个 token，罚 −ln p；decoder LLM 唯一主目标。",
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\frac{1}{T}\\sum_{t=1}^{T}\\ln p_\\theta(x_t\\mid x_{<t})",
+     "read": "每个位置罚 −ln(猜对概率)，再取平均"
+    },
+    "story": "语言模型预训练只做一件事：**看前文、猜下一个 token**。猜对的概率 p 越高罚得越少，罚分是 −ln p，这就是交叉熵。它不需要人工标注——互联网文本本身就是题库，因果掩码让一段 T 个 token 的文本一次前向同时出 T 道题。\n\n这个目标从 GPT（2018）沿用至今，改进都是“打补丁”：PaLM（2022）加 **z-loss** 防 softmax 归一化项漂移；Rho-1（2024）只在值得学的 token 上算 loss；多 token 预测（2024）一次多猜几个。\n\n读 loss 有个**体检口诀**：随机初始化时应约等于 **ln V**，偏太多说明 logits 尺度错了；跨分词器比较要换成 **bits-per-byte**。M4 也以 next-token 为主目标，外加 1 个 MTP 辅助模块。",
+    "remember": [
+     "**初始 loss≈ln V**：V=6400 时约 8.76；开局 loss 是 20 说明 logits 尺度出错",
+     "**loss↔概率**：p=0.5 时 0.69，p=0.01 时 4.61；后期梯度主要来自难 token",
+     "**跨分词器比 bpb**：ppl=e^loss 依赖词表，换算成 bits-per-byte 才公平"
+    ]
+   },
+   {
+    "id": "PT.1.2",
+    "name": "掩码语言模型与判别式替换检测",
+    "from": [
+     "F.4.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "MLM 随机遮盖约 15% token 并用双向上下文预测；ELECTRA 改为判别每个 token 是否被生成器替换，所有位置都产生损失，提升样本效率。",
+    "keypoints": [
+     "BERT 掩码策略 80/10/10 缓解预训练/微调不一致；NSP 被 RoBERTa 证明无益而删除。",
+     "MLM 每条样本只有 15% 位置有监督，样本效率低于自回归；ELECTRA 用替换检测把监督扩到全部位置。",
+     "ELECTRA 总损失 = 生成器 MLM 损失 + λ·判别损失（论文 λ=50），训练后只保留判别器。",
+     "双向编码器在嵌入、分类、重排上仍是主力；ModernBERT 用 RoPE、GeGLU、8K 长度、交替局部/全局注意力现代化。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "BERT：掩码语言模型 + NSP",
+      "rel": "起点",
+      "problem": "自回归 LM 只看左侧上下文，理解类任务吃亏。",
+      "change": "随机遮 15% token，用双向 Transformer 预测；附加下一句预测 NSP。",
+      "effect": "GLUE/SQuAD 大幅刷新，开启“双向预训练 + 微调”时代。",
+      "refs": [
+       "BERT (Devlin 2018)"
+      ],
+      "link": "ML.2.4",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "RoBERTa：静态 → 动态掩码 + 去 NSP",
+      "rel": "改进",
+      "problem": "BERT 训练不充分，静态掩码让每条样本永远遮同一批位置。",
+      "change": "动态掩码、删 NSP、更大 batch 与更多数据、训更久。",
+      "effect": "同架构效果显著提升，说明 BERT 是“没训够”。",
+      "refs": [
+       "RoBERTa (Liu 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "ELECTRA：生成 → 判别",
+      "rel": "替代",
+      "problem": "MLM 只有 15% 位置有监督，[MASK] 在微调时不存在。",
+      "change": "小生成器替换部分 token，主模型对每个位置做“原词/被替换”二分类（替换 token 检测）。",
+      "effect": "全位置监督，同算力下 GLUE 显著优于 BERT，小模型尤甚。",
+      "refs": [
+       "ELECTRA (Clark 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "ModernBERT：现代化编码器",
+      "rel": "改进",
+      "problem": "经典 BERT 只有 512 长度、绝对位置、慢。",
+      "change": "RoPE + GeGLU + 8K 长上下文 + 交替局部/全局注意力 + Flash 注意力。",
+      "effect": "检索、分类速度与效果同时提升，编码器重新跟上 LLM 时代的工程。",
+      "refs": [
+       "ModernBERT (Warner 2024)"
+      ],
+      "link": "KR.1.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MLM 损失",
+      "tex": "\\mathcal{L}_{\\text{MLM}}=-\\sum_{i\\in\\mathcal{M}}\\ln p_\\theta(x_i\\mid x_{\\setminus\\mathcal{M}})",
+      "symbols": [
+       [
+        "M",
+        "被选中遮盖的位置集合（约 15%）"
+       ],
+       [
+        "x_{\\M}",
+        "遮盖后的输入序列"
+       ]
+      ],
+      "explain": "只在被遮位置上计交叉熵，模型可以同时看左右两边。代价是每条样本只有约 15% 的位置在出题。"
+     },
+     {
+      "title": "ELECTRA 联合损失",
+      "tex": "\\mathcal{L}=\\mathcal{L}_{\\text{MLM}}(G)+\\lambda\\sum_{t=1}^{T}\\mathrm{BCE}\\big(D(\\tilde x)_t,\\;\\mathbb{1}[\\tilde x_t\\ne x_t]\\big)",
+      "symbols": [
+       [
+        "G",
+        "小生成器，负责替换 token"
+       ],
+       [
+        "D",
+        "判别器（最终保留的模型）"
+       ],
+       [
+        "λ",
+        "判别损失权重，论文取 50"
+       ]
+      ],
+      "explain": "判别器对每个位置都做二分类，监督密度从 15% 提到 100%；生成器只是出题器，训练完丢弃。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "BERT：15% 位置中 80% 换 [MASK]、10% 随机词、10% 不变，缓解预训练/微调不一致；NSP 后被 RoBERTa 证明无益而删除。"
+     },
+     {
+      "tag": "数字",
+      "text": "ELECTRA：所有 token 都参与判别损失，同算力下 GLUE 显著优于 BERT，小模型尤甚。"
+     },
+     {
+      "tag": "对照",
+      "text": "MLM 编码器仍是检索嵌入、分类与 reranker 的主力（ModernBERT 2024 引入 RoPE、8K 长度、交替局部/全局注意力）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：静态 → 动态掩码 + 去 NSP（RoBERTa 动态掩码、更大 batch 与更多数据）；生成 → 判别（替换 token 检测，全位置监督）；现代化编码器（RoPE + GeGLU + 长上下文 + Flash）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "BERT / RoBERTa",
+      "m4": [],
+      "sec": "",
+      "what": "BERT-base 12 层、BERT-large 24 层编码器，MLM 预训练后接任务头微调。",
+      "why": "双向上下文天然适合分类、抽取与匹配。",
+      "vs": "相对 GPT：理解任务更强，但不能直接自回归生成。"
+     },
+     {
+      "model": "ModernBERT",
+      "m4": [],
+      "sec": "",
+      "what": "2024 年的编码器重做：RoPE、GeGLU、8K 长度、交替局部/全局注意力。",
+      "why": "检索与 RAG 需要又快又长的编码器。",
+      "vs": "相对 BERT：长度 16 倍、推理更快，仍用 MLM 目标。"
+     }
+    ],
+    "open": [
+     "把 decoder LLM 直接改造成双向编码器（LLM2Vec 等）与专门训练的 MLM 编码器，谁在检索/分类上更划算仍随规模变化。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 BERT 不把选中的位置 100% 换成 [MASK]？",
+      "a": "微调和推理时输入里没有 [MASK]，全部替换会造成训练/使用分布不一致；10% 随机、10% 不变迫使模型对每个位置都保持表示能力。"
+     },
+     {
+      "q": "ELECTRA 为什么比 BERT 样本效率高？",
+      "a": "判别任务在所有 T 个位置都有损失，而 MLM 只在约 15% 位置有损失，同样的数据产生的监督信号多数倍。"
+     }
+    ],
+    "related": [
+     {
+      "id": "ML.2.4",
+      "why": "BERT 与编码器预训练的经典 NLP 视角"
+     },
+     {
+      "id": "KR.1.3",
+      "why": "检索嵌入模型多以 MLM 编码器为底座再做对比训练"
+     },
+     {
+      "id": "PT.1.3",
+      "why": "span 去噪把单 token 遮盖推广到连续片段"
+     },
+     {
+      "id": "PT.1.5",
+      "why": "掩码扩散 LM 的 ELBO 等价于不同遮盖率下 MLM 损失的加权积分"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "BERT (Devlin 2018)",
+     "RoBERTa (Liu 2019)",
+     "ELECTRA (Clark 2020)",
+     "ModernBERT (Warner 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "masked language modeling",
+     "BERT MLM",
+     "replaced token detection ELECTRA",
+     "掩码语言模型",
+     "bidirectional encoder"
+    ],
+    "v1": [],
+    "essence": "遮词让模型看两侧补全（MLM），或判断每个词是否被换过（ELECTRA）。",
+    "key_formula": {
+     "tex": "\\mathcal{L}_{\\text{MLM}}=-\\sum_{i\\in\\mathcal{M}}\\ln p_\\theta(x_i\\mid x_{\\setminus\\mathcal{M}})",
+     "read": "只在被遮位置上算交叉熵"
+    },
+    "story": "做理解类任务（分类、检索）时，模型应该**同时看左右两边**，而 next-token 只能看左边。BERT（2018）的办法是做完形填空：随机挑 15% 的位置遮住，让模型用双向上下文还原；被挑中的位置 **80% 换 [MASK]、10% 换随机词、10% 不变**。\n\n但每条样本只有 15% 位置在出题。RoBERTa（2019）改动态掩码、删掉无益的 NSP；ELECTRA（2020）换成**判别题**：小生成器先替换一些词，主模型判断每个 token 是否被换过，**所有位置都有监督**，同算力下 GLUE 明显更强，小模型尤甚。\n\n生成式 LLM 已全面转向自回归，但 MLM 编码器仍是**检索嵌入、分类和 reranker 的主力**，ModernBERT（2024）给它换上了 RoPE 和 8K 长度。",
+    "remember": [
+     "**80/10/10**：选中的 15% 位置里 80% 换 [MASK]、10% 随机词、10% 不变",
+     "**MLM 只学 15%**：ELECTRA 让所有 token 参与判别，同算力更强、小模型尤甚",
+     "**NSP 无益**：RoBERTa 删掉 NSP、改动态掩码，效果不降反升",
+     "**编码器没过时**：检索嵌入、分类、reranker 仍以双向编码器为主"
+    ]
+   },
+   {
+    "id": "PT.1.3",
+    "name": "Span 去噪、混合去噪与 Fill-in-the-Middle",
+    "from": [
+     "F.4.3"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "T5 用 span corruption（遮连续片段，用哨兵 token 生成被遮内容）；UL2 混合多种去噪；FIM 把文档切成前/中/后并重排，让自回归模型学会补全中间。",
+    "keypoints": [
+     "span corruption 的目标序列只含被遮片段，序列短、训练比 MLM 更省。",
+     "UL2 用 R/S/X 三种去噪器混合，加模式 token 让一个模型兼顾理解与生成。",
+     "FIM 是纯数据变换，不改模型结构，50% 变换率下 left-to-right 能力几乎无损。",
+     "PSM（前缀-后缀-中间）与 SPM（后缀-前缀-中间）两种排列都要训练，推理时按需选用。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "T5：span corruption",
+      "rel": "起点",
+      "problem": "MLM 单 token 遮盖太简单，且目标序列与输入等长、浪费算力。",
+      "change": "遮盖 15% token、平均 span 长度 3，每段替换成一个哨兵 token，目标只输出被遮片段。",
+      "effect": "统一的 text-to-text 框架下效果更好、训练更省。",
+      "refs": [
+       "T5 (Raffel 2019)"
+      ],
+      "link": "ML.2.5",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "UL2：span → 混合去噪",
+      "rel": "改进",
+      "problem": "单一去噪目标偏向理解或偏向生成，难以兼顾。",
+      "change": "R（短 span）、S（前缀 LM）、X（长 span / 高遮盖率）三种去噪器混合，用模式 token 切换。",
+      "effect": "统一理解与生成，少样本与生成任务都受益。",
+      "refs": [
+       "UL2 (Tay 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "FIM：自回归 + 中间补全",
+      "rel": "扩展",
+      "problem": "自回归模型只能续写，不会根据后文补中间，而代码补全恰恰需要。",
+      "change": "按 50% 概率把文档切成 prefix/middle/suffix，重排成 PSM 或 SPM，用普通 next-token 训练。",
+      "effect": "左到右能力几乎零损失（FIM-for-free），成为代码补全模型标配。",
+      "refs": [
+       "Efficient Training of LMs to Fill in the Middle (Bavarian 2022)"
+      ],
+      "link": "D.5.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "FIM 数据变换（PSM）",
+      "tex": "(P,\\,M,\\,S)\\;\\longmapsto\\;\\langle\\mathrm{PRE}\\rangle P\\,\\langle\\mathrm{SUF}\\rangle S\\,\\langle\\mathrm{MID}\\rangle M",
+      "symbols": [
+       [
+        "P, M, S",
+        "文档切出的前缀、中间、后缀"
+       ],
+       [
+        "⟨PRE⟩⟨SUF⟩⟨MID⟩",
+        "标记三段位置的特殊 token"
+       ]
+      ],
+      "explain": "把“补中间”改写成“看完前缀和后缀再续写”，于是普通自回归 loss 就能学会中间补全；SPM 把后缀放在前面，便于前缀增量缓存。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "T5：遮盖 15% token、平均 span 长度 3，目标序列只含被遮片段，训练比 MLM 更省。"
+     },
+     {
+      "tag": "机制",
+      "text": "UL2：R（短 span）、S（前缀 LM）、X（长 span/高遮盖率）三种去噪器混合，并用模式 token 切换。"
+     },
+     {
+      "tag": "数字",
+      "text": "FIM：以 50% 等概率把样本变换成 PSM/SPM 格式，对左到右能力几乎零损失（FIM-for-free），是代码补全模型标配。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：span → 混合去噪（UL2 统一理解与生成）；自回归 + FIM（数据变换实现中间补全，不改架构）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "代码补全模型（Code Llama、StarCoder 等）",
+      "m4": [],
+      "sec": "",
+      "what": "预训练或继续训练时混入 FIM 变换样本。",
+      "why": "IDE 补全需要同时参考光标前后的代码。",
+      "vs": "相对纯自回归：多了中间补全能力，几乎不损失续写能力。"
+     }
+    ],
+    "open": [
+     "FIM 的最优变换率与 span 切分分布随数据领域（代码 vs 自然语言）如何变化，公开系统研究较少。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 FIM 能做到“几乎免费”？",
+      "a": "它只是重排了训练样本、用的仍是同一个 next-token 目标；50% 样本保持原序，模型的左到右分布基本不受影响。"
+     },
+     {
+      "q": "T5 的 span corruption 比 BERT MLM 省在哪里？",
+      "a": "目标序列只包含被遮片段（加哨兵），比输出整句短得多，解码端计算量小。"
+     }
+    ],
+    "related": [
+     {
+      "id": "ML.2.5",
+      "why": "T5 编码器-解码器预训练的完整介绍"
+     },
+     {
+      "id": "PT.1.2",
+      "why": "span 去噪是单 token MLM 的推广"
+     },
+     {
+      "id": "D.5.1",
+      "why": "代码数据管线里 FIM 变换是标准步骤"
+     },
+     {
+      "id": "PT.1.1",
+      "why": "FIM 仍用自回归交叉熵，只改数据顺序"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "T5 (Raffel 2019)",
+     "UL2 (Tay 2022)",
+     "Fill-in-the-Middle (Bavarian 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "span corruption",
+     "denoising objective",
+     "fill-in-the-middle FIM",
+     "prefix LM",
+     "UL2 mixture of denoisers",
+     "去噪目标"
+    ],
+    "v1": [],
+    "essence": "遮连续片段让模型生成被遮内容；FIM 把文档前中后重排，让自回归模型学会补中间。",
+    "key_formula": null,
+    "story": "单个 token 的完形填空太简单，真实需求常是**补一整段**：补全函数体、续写段落中间。T5（2019）的 span corruption 遮掉连续片段（平均长 3），用哨兵 token 标位置，目标序列**只含被遮片段**，比 MLM 更省算力。UL2（2022）再把短 span、前缀续写、长 span/高遮盖率三种去噪器混在一起，用模式 token 切换，统一理解和生成。\n\n自回归模型怎么学“补中间”？FIM（2022）不改架构，只**改数据**：把文档切成前/中/后，重排成“前缀+后缀→中间”的顺序，按 50% 概率变换样本。实验发现这对从左到右的能力几乎**零损失（FIM-for-free）**，于是成了代码补全模型的标配——IDE 光标处的补全就是典型 FIM 场景。",
+    "remember": [
+     "**T5 配方**：遮 15% token、平均 span 长 3，目标只含被遮片段",
+     "**UL2 三去噪器**：R 短 span、S 前缀 LM、X 长 span/高遮盖率，用模式 token 切换",
+     "**FIM 只改数据**：50% 样本转成 PSM/SPM 格式，左到右能力几乎不掉"
+    ]
+   },
+   {
+    "id": "PT.1.4",
+    "name": "对比学习与嵌入表示",
+    "from": [
+     "F.4.4"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "用 InfoNCE 拉近正样本对、推远批内负样本，学到可度量的表示；是 CLIP 图文对齐、句向量与检索嵌入的核心目标。",
+    "keypoints": [
+     "InfoNCE 等价于“批内 N 选 1”的 softmax 分类；温度 τ 与批大小（负样本数）显著影响效果。",
+     "负样本来源三条路：大 batch（SimCLR/CLIP）、记忆队列 + 动量编码器（MoCo）、sigmoid 逐对损失（SigLIP）。",
+     "文本嵌入：SimCSE 用 dropout 作增强；E5/GTE 弱监督对比预训练 + 有监督微调。",
+     "decoder LLM 作嵌入需改双向注意力或 last-token 池化（LLM2Vec）；原生多模态的视觉-文本对齐细节归 MM 支柱。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "CPC / InfoNCE",
+      "rel": "起点",
+      "problem": "自监督表示缺少统一、可扩展的目标。",
+      "change": "把预测未来表示写成“从一批候选中认出正样本”的 softmax 分类损失。",
+      "effect": "InfoNCE 成为对比学习的通用损失，可解释为互信息下界。",
+      "refs": [
+       "CPC / InfoNCE (Oord 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "MoCo：大 batch → 记忆队列",
+      "rel": "改进",
+      "problem": "负例数量受 batch 和显存限制。",
+      "change": "动量编码器产生稳定的 key，放进先进先出队列提供大量负样本。",
+      "effect": "小 batch 也能有数万负例。",
+      "refs": [
+       "MoCo (He 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "SimCLR",
+      "rel": "改进",
+      "problem": "对比学习效果不稳定，设计空间不清楚。",
+      "change": "强数据增强 + 投影头 + 大 batch。",
+      "effect": "自监督视觉表示接近有监督水平。",
+      "refs": [
+       "SimCLR (Chen 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "CLIP 图文对比",
+      "rel": "扩展",
+      "problem": "视觉模型依赖固定类别标注，迁移差。",
+      "change": "图像编码器与文本编码器在海量图文对上做双向 InfoNCE，32K batch、可学习温度。",
+      "effect": "零样本分类与图文检索成为可能，成为多模态模型的视觉底座。",
+      "refs": [
+       "CLIP (Radford 2021)"
+      ],
+      "link": "MM.2.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "SigLIP：softmax → sigmoid",
+      "rel": "改进",
+      "problem": "softmax 对比需要全局归一化，跨卡 all-gather 成本高，小 batch 效果差。",
+      "change": "每个图文对独立做二分类（sigmoid 损失）。",
+      "effect": "摆脱全局归一化，小 batch 也稳，成为新一代视觉编码器常用目标。",
+      "refs": [
+       "SigLIP (Zhai 2023)"
+      ],
+      "link": "MM.2.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LLM2Vec：LLM 转嵌入",
+      "rel": "扩展",
+      "problem": "decoder LLM 的因果注意力只看左侧，直接取向量效果差。",
+      "change": "改双向注意力 + 掩码 next-token 预测适配 + 对比微调。",
+      "effect": "把通用 LLM 变成强文本嵌入模型。",
+      "refs": [
+       "LLM2Vec (BehnamGhader 2024)"
+      ],
+      "link": "KR.1.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 视觉编码器：CoCa 联合目标",
+      "rel": "案例",
+      "problem": "原生多模态模型需要既能对齐又能描述的视觉编码器。",
+      "change": "ViT 按 CoCa 框架预训练：图文对比 + 自回归描述联合优化，并逐步提高输入分辨率。",
+      "effect": "编码器再进 VLM 训练后迁移给 M4，ViT 学习率为 LLM 的 1/10。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "MM.2.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "InfoNCE",
+      "tex": "\\mathcal{L}=-\\log\\frac{\\exp\\big(s(q,k^+)/\\tau\\big)}{\\sum_{j=1}^{N}\\exp\\big(s(q,k_j)/\\tau\\big)}",
+      "symbols": [
+       [
+        "q",
+        "查询表示（如图像）"
+       ],
+       [
+        "k⁺",
+        "与之配对的正样本（如对应文本）"
+       ],
+       [
+        "k_j",
+        "批内全部候选，含 N−1 个负例"
+       ],
+       [
+        "τ",
+        "温度"
+       ]
+      ],
+      "explain": "N 选 1 的 softmax 分类。N 越大题越难、表示越细；τ 越小越只关注最难的负例。CLIP 32K batch、τ 可学习。"
+     },
+     {
+      "title": "SigLIP 逐对损失",
+      "tex": "\\mathcal{L}=-\\frac{1}{N}\\sum_{i,j}\\log\\sigma\\!\\big(z_{ij}\\,(t\\,s_{ij}+b)\\big),\\qquad z_{ij}=\\begin{cases}1&i=j\\\\-1&i\\ne j\\end{cases}",
+      "symbols": [
+       [
+        "s_ij",
+        "第 i 张图与第 j 段文本的相似度"
+       ],
+       [
+        "t, b",
+        "可学习温度与偏置"
+       ],
+       [
+        "σ",
+        "sigmoid"
+       ]
+      ],
+      "explain": "每对独立判断“配/不配”，不需要对整批做归一化，跨卡通信和 batch 大小的约束都变弱。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "InfoNCE：L = −log exp(s(q,k⁺)/τ) / Σ exp(s(q,k)/τ)；温度 τ 与批大小（负样本数）显著影响效果，CLIP 用 32K batch、可学习 τ。"
+     },
+     {
+      "tag": "机制",
+      "text": "SimCLR：强数据增强 + 投影头 + 大 batch；SimCSE 用 dropout 作为句子增强。"
+     },
+     {
+      "tag": "机制",
+      "text": "LLM 嵌入：E5/GTE 等用弱监督对比预训练 + 有监督微调；decoder LLM 作嵌入需改双向注意力或 last-token 池化（LLM2Vec）。"
+     },
+     {
+      "tag": "边界",
+      "text": "原生多模态模型的视觉-文本对齐细节归 MM 支柱。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 §4.2：ViT 先按 CoCa 框架在内部图文数据上预训练（对比 + 自回归描述联合），逐步提高分辨率；再进 VLM 训练（绝对位置换成 3D RoPE），最终只迁移视觉编码器权重，projector 从零初始化，ViT 学习率为 LLM 的 1/10。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "CLIP",
+      "m4": [],
+      "sec": "",
+      "what": "图像与文本双塔，在 4 亿图文对上做双向 InfoNCE，32K batch。",
+      "why": "不依赖固定类别标注，用自然语言作监督。",
+      "vs": "相对有监督 ImageNet 预训练：零样本迁移强，但属性绑定、计数等组合推理弱（MM.2.5）。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "4.2",
+      "what": "视觉编码器用 CoCa（对比 + 描述）预训练后迁移，预训练期间继续用 AdamW。",
+      "why": "对比提供对齐、描述提供细粒度语义，两者互补。",
+      "vs": "相对纯 CLIP 式对比：多了生成式描述监督；优化器选择见 PT.2.7。"
+     }
+    ],
+    "open": [
+     "对比目标学到的表示在组合性（属性绑定、计数）上的盲区，靠数据还是靠目标改造解决仍有争论。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么对比学习的效果强烈依赖 batch 大小？",
+      "a": "负例来自批内，batch 越大候选越多，N 选 1 的题越难，表示被迫更细；所以才有 MoCo 队列和 SigLIP 去归一化等补救。"
+     },
+     {
+      "q": "直接拿 decoder LLM 最后一层的平均向量当句向量有什么问题？",
+      "a": "因果注意力下前面的 token 看不到后文，平均池化混入大量不完整表示；需改双向注意力或取 last-token，并做对比微调。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.2.1",
+      "why": "CLIP 与 InfoNCE 在多模态侧的完整展开"
+     },
+     {
+      "id": "MM.2.2",
+      "why": "SigLIP sigmoid 损失细节"
+     },
+     {
+      "id": "MM.2.3",
+      "why": "CoCa 对比 + 描述联合预训练与 M4 视觉编码器迁移"
+     },
+     {
+      "id": "KR.1.3",
+      "why": "检索 Embedding 模型的训练配方"
+     },
+     {
+      "id": "ML.2.6",
+      "why": "句向量与文本匹配的经典方法"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "CPC / InfoNCE (Oord 2018)",
+     "SimCLR (Chen 2020)",
+     "CLIP (Radford 2021)",
+     "SimCSE (Gao 2021)",
+     "E5 (Wang 2022)",
+     "MoCo (He 2019)",
+     "SigLIP (Zhai 2023)",
+     "LLM2Vec (BehnamGhader 2024)"
+    ],
+    "oss": [
+     "openai/CLIP",
+     "UKPLab/sentence-transformers"
+    ],
+    "kw": [
+     "contrastive learning InfoNCE",
+     "CLIP image-text contrastive",
+     "sentence embeddings",
+     "对比学习",
+     "representation learning",
+     "temperature negatives"
+    ],
+    "v1": [],
+    "essence": "拉近配对、推远批内其他样本，学出能直接算相似度的向量。",
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\log\\frac{e^{s(q,k^+)/\\tau}}{\\sum_{k}e^{s(q,k)/\\tau}}",
+     "read": "在一批候选里把正确配对认出来"
+    },
+    "story": "检索、去重、图文匹配都要求“**两个东西像不像**”能用向量距离直接算。对比学习这样出题：给一个正样本对（图和它的说明），让模型在一批候选里**把配对认出来**，批内其他样本都当负例。这就是 InfoNCE（2018），本质是带温度 τ 的 softmax 分类。\n\n演进围绕“负例从哪来”：SimCLR（2020）靠强增强和大 batch；MoCo（2019）用动量编码器加队列；CLIP（2021）用 **32K batch、可学习 τ** 做图文对齐；SigLIP（2023）换成**逐对 sigmoid**，小 batch 也稳。文本侧 E5/GTE 先弱监督对比再精调，LLM2Vec 把 decoder 改成**双向注意力**再对比。\n\nM4 的视觉编码器用 CoCa 框架预训练：对比损失与描述损失联合优化。",
+    "remember": [
+     "**负例来自批内**：batch 越大负例越多，CLIP 用 32K batch、可学习 τ",
+     "**温度 τ 是关键超参**：τ 太小只盯最难负例，太大区分度不够",
+     "**SigLIP 改 sigmoid**：逐对二分类、无全局归一化，小 batch 也稳",
+     "**decoder 当嵌入**：要改双向注意力或用 last-token 池化（LLM2Vec）"
+    ]
+   },
+   {
+    "id": "PT.1.5",
+    "name": "扩散语言模型（离散扩散）",
+    "from": [
+     "F.4.5"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "把文本生成建模为从全掩码（或噪声）逐步去噪的离散扩散过程，支持并行解码与双向上下文，是自回归之外的另一条预训练范式。",
+    "keypoints": [
+     "吸收态（masked）扩散是主流：前向把 token 逐步替换为 [MASK]，反向预测被遮 token。",
+     "MDLM：掩码扩散的 ELBO 等价于不同遮盖率下 MLM 损失的加权积分；SEDD 用 score entropy 学离散分布比值。",
+     "LLaDA 8B 从零按扩散训练 2.3T token，多项基准与 Llama 3 8B 相当，并缓解“反转诅咒”。",
+     "块扩散在块间自回归、块内扩散，兼顾 KV cache 与并行；DFlash 用块扩散生成投机解码草稿。",
+     "商用 Mercury、Gemini Diffusion（2025）宣称千 token/s 级解码；长链推理与 RL 后训练仍是短板。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "D3PM：离散扩散统一框架",
+      "rel": "起点",
+      "problem": "连续扩散在图像上成功，但文本是离散符号，无法直接加高斯噪声。",
+      "change": "在离散状态上定义转移矩阵（均匀、吸收态等）的前向加噪与反向去噪。",
+      "effect": "统一离散扩散框架，吸收态（掩码）扩散后来成为主流。",
+      "refs": [
+       "D3PM (Austin 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SEDD：score entropy",
+      "rel": "改进",
+      "problem": "离散空间没有梯度意义上的 score，扩散 LM 困惑度远落后自回归。",
+      "change": "用 score entropy 学相邻状态的概率比值，做离散空间的 score matching。",
+      "effect": "GPT-2 规模困惑度接近自回归。",
+      "refs": [
+       "SEDD (Lou 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MDLM：掩码扩散 = 加权 MLM",
+      "rel": "改进",
+      "problem": "离散扩散训练目标复杂、难调。",
+      "change": "证明吸收态扩散的 ELBO 是不同遮盖率下 MLM 损失的加权积分，训练可直接用简化目标。",
+      "effect": "训练配方大幅简化，掩码扩散成主流（D3PM → MDLM）。",
+      "refs": [
+       "D3PM (Austin 2021)",
+       "MDLM (Sahoo 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "LLaDA：规模化扩散 LM",
+      "rel": "扩展",
+      "problem": "扩散 LM 只在小规模验证，是否能与自回归 LLM 正面竞争未知。",
+      "change": "8B 从零训练 2.3T token + SFT。",
+      "effect": "多项基准与 Llama 3 8B 相当，并缓解反转诅咒。",
+      "refs": [
+       "LLaDA (Nie 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "块扩散 BD3-LM",
+      "rel": "改进",
+      "problem": "纯扩散不支持变长生成，也用不上 KV cache。",
+      "change": "块间自回归、块内扩散。",
+      "effect": "支持变长与 KV 缓存；DFlash 用块扩散生成投机草稿。",
+      "refs": [
+       "Block Diffusion / BD3-LM (Arriola 2025)"
+      ],
+      "link": "INF.8.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "掩码扩散训练目标（LLaDA 形式）",
+      "tex": "\\mathcal{L}(\\theta)=-\\mathbb{E}_{t\\sim U(0,1),\\,x_0,\\,x_t}\\Big[\\frac{1}{t}\\sum_{i=1}^{L}\\mathbb{1}[x_t^i=\\mathrm{M}]\\,\\ln p_\\theta(x_0^i\\mid x_t)\\Big]",
+      "symbols": [
+       [
+        "t",
+        "遮盖率，均匀采样"
+       ],
+       [
+        "x_t",
+        "按比例 t 随机遮盖后的序列"
+       ],
+       [
+        "M",
+        "[MASK] token"
+       ],
+       [
+        "L",
+        "序列长度"
+       ]
+      ],
+      "explain": "和 BERT 的 MLM 几乎一样，差别只有两点：遮盖率不固定在 15%，而是 0–1 随机；损失按 1/t 加权。这正是 MDLM “ELBO = 加权 MLM 积分”的结论，也是负对数似然的上界。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "吸收态（masked）扩散：前向把 token 逐步替换为 [MASK]，反向预测被遮 token；MDLM 证明其 ELBO 等价于不同遮盖率下 MLM 损失的加权积分。"
+     },
+     {
+      "tag": "对照",
+      "text": "SEDD 用 score entropy 学离散分布比值，GPT-2 规模困惑度接近自回归。"
+     },
+     {
+      "tag": "数字",
+      "text": "LLaDA 8B 从零按扩散训练 2.3T token，多项基准与 Llama 3 8B 相当，并缓解「反转诅咒」。"
+     },
+     {
+      "tag": "机制",
+      "text": "块扩散（Block Diffusion）在块间自回归、块内扩散，兼顾 KV cache 与并行；推理草稿模型 DFlash 用块扩散生成草稿（见 INF.8.2 / INF.8.4）。"
+     },
+     {
+      "tag": "案例",
+      "text": "商用：Inception Mercury（2025）、Gemini Diffusion（2025）宣称千 token/s 级解码（未核原文）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "LLaDA 8B",
+      "m4": [],
+      "sec": "",
+      "what": "8B 掩码扩散模型，从零训练 2.3T token，再做 SFT。",
+      "why": "验证扩散范式能否在 LLM 规模与自回归正面竞争。",
+      "vs": "相对 Llama 3 8B：多项基准相当，反转类任务更好；推理需要多轮去噪，生成长度需预设。"
+     }
+    ],
+    "open": [
+     "扩散 LM 在长推理链、RL 后训练与可变长度生成上仍不如自回归成熟"
+    ],
+    "quiz": [
+     {
+      "q": "掩码扩散 LM 与 BERT 的训练目标差在哪？",
+      "a": "遮盖率从固定 15% 变为 0–1 随机采样，并按 1/t 加权；这样得到的是似然的变分上界，模型可以从全遮盖开始生成。"
+     },
+     {
+      "q": "块扩散为什么能用 KV cache？",
+      "a": "块与块之间仍是从左到右生成，已完成的块不再改变，其 K/V 可以缓存；只有当前块内部做并行去噪。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.1.2",
+      "why": "掩码扩散目标就是不同遮盖率下的加权 MLM"
+     },
+     {
+      "id": "INF.8.2",
+      "why": "块扩散草稿（DFlash）等免/轻草稿投机路线"
+     },
+     {
+      "id": "INF.8.4",
+      "why": "MTP / DFlash / DSpark 草稿的横向比较"
+     },
+     {
+      "id": "MM.8.2",
+      "why": "连续扩散（DDPM）的原理是离散扩散的源头"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "D3PM (Austin 2021)",
+     "SEDD (Lou 2024)",
+     "MDLM (Sahoo 2024)",
+     "LLaDA (Nie 2025)",
+     "Block Diffusion / BD3-LM (Arriola 2025)"
+    ],
+    "oss": [
+     "ML-GSAI/LLaDA",
+     "kuleshov-group/mdlm"
+    ],
+    "kw": [
+     "diffusion language model",
+     "masked diffusion",
+     "discrete diffusion LLaDA",
+     "block diffusion",
+     "扩散语言模型",
+     "parallel decoding"
+    ],
+    "v1": [],
+    "essence": "从全遮盖逐步去噪生成文本，可并行解码、看双向上下文；自回归之外的另一条范式。",
+    "key_formula": {
+     "tex": "\\mathcal{L}=\\mathbb{E}_{t}\\Big[\\frac{1}{t}\\sum_{i:\\,x_t^i=\\mathrm{M}}-\\ln p_\\theta(x_0^i\\mid x_t)\\Big]",
+     "read": "随机遮比例 t，只在被遮处算交叉熵并按 1/t 加权"
+    },
+    "story": "自回归一次只吐一个 token，**解码被串行卡死**。扩散语言模型换个思路：先把整段全部遮住，再分几轮逐步“揭开”，每轮**并行预测多个位置**，还能看双向上下文。\n\n难点在文本是离散的。D3PM（2021）给出离散扩散框架，“吸收态”（逐步换成 [MASK]）成为主流；MDLM（2024）证明其目标**等价于不同遮盖率下 MLM 损失的加权积分**。LLaDA（2025）做到 8B、从零训 2.3T token，多项基准与 Llama 3 8B 相当。块扩散（2025）折中：**块间自回归、块内扩散**，保住 KV cache。\n\nGemini Diffusion 等商用模型宣称千 token/s 级解码，但在长推理链、RL 后训练和变长生成上，扩散 LM 仍**不如自回归成熟**。",
+    "remember": [
+     "**本质是加权 MLM**：随机遮盖率 t，被遮位置的交叉熵按 1/t 加权",
+     "**LLaDA 8B**：从零训 2.3T token，多项基准与 Llama 3 8B 相当，缓解反转诅咒",
+     "**块扩散折中**：块间自回归保 KV cache，块内并行；DFlash 用它做投机草稿",
+     "**短板**：长推理链、RL 后训练、变长生成仍不如自回归成熟"
+    ]
+   },
+   {
+    "id": "PT.1.6",
+    "name": "多 Token 预测作为预训练辅助目标",
+    "from": [
+     "F.4.6"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "在共享主干上额外预测未来第 2…n 个 token，提供更密集的监督、促进规划型表示，并可兼作推理草稿（结构细节见 INF.8.4）。",
+    "keypoints": [
+     "并行头（Gloeckle）：n=4 个独立输出头共享主干；收益随规模增大，小模型可能为负。",
+     "顺序模块（DeepSeek-V3）：每个 MTP 模块接收上一深度表示，保持因果；深度 1，权重 0.3→0.1。",
+     "训练期辅助头在推理时可直接用于投机解码（DeepSeek-V3、M4）。",
+     "M4：1 个 MTP 模块从零联合训练加速收敛；1M 阶段起换成 5 层 DSpark 草稿，stop-gradient 不扰动主干。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "并行多头 MTP",
+      "rel": "起点",
+      "problem": "next-token 监督稀疏、偏短视，生成型能力（代码）提升慢。",
+      "change": "n=4 个独立输出头共享主干，同时预测后 1…4 个 token。",
+      "effect": "13B 模型 HumanEval +12%、MBPP +17%；小模型收益小甚至为负。",
+      "refs": [
+       "Better & Faster LLMs via Multi-token Prediction (Gloeckle 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "并行头 → 顺序模块",
+      "rel": "改进",
+      "problem": "并行头彼此独立，预测第 k 个 token 时看不到前 k−1 个的预测，破坏因果链。",
+      "change": "DeepSeek-V3 每个 MTP 模块接收上一深度的表示与对应 token embedding，保持因果；深度 1。",
+      "effect": "loss 权重前 10T token 0.3、之后 0.1；推理时 MTP 头用作投机草稿。",
+      "refs": [
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "INF.8.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MTP → 推理草稿（M4）",
+      "rel": "案例",
+      "problem": "训练期辅助头若不承担推理加速就是额外开销；而草稿模型若回传梯度会扰动主干。",
+      "change": "M4 预训练用 1 个 MTP 模块从零联合训练；从 1M 阶段起换成 5 层 dense DSpark 草稿，DSpark 损失不回传主模型。",
+      "effect": "预训练期获得收敛加速，后期草稿独立优化、不扰动主干表示。",
+      "refs": [
+       "DeepSeek-V3 (2024)",
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "INF.8.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MTP 总损失（DeepSeek-V3 形式）",
+      "tex": "\\mathcal{L}=\\mathcal{L}_{\\text{main}}+\\frac{\\lambda}{D}\\sum_{k=1}^{D}\\mathcal{L}_{\\text{MTP}}^{(k)},\\qquad \\mathcal{L}_{\\text{MTP}}^{(k)}=-\\frac{1}{T}\\sum_{i}\\ln p^{(k)}(x_{i+k+1}\\mid h_i^{(k)})",
+      "symbols": [
+       [
+        "D",
+        "MTP 深度（DeepSeek-V3 取 1）"
+       ],
+       [
+        "λ",
+        "辅助损失权重：前 10T token 0.3，之后 0.1"
+       ],
+       [
+        "h_i^{(k)}",
+        "第 k 个模块在位置 i 的表示"
+       ]
+      ],
+      "explain": "第 k 个模块预测位置 i 之后第 k+1 个 token。λ 后期调小，避免辅助目标抢主目标的容量。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Gloeckle 2024：n=4 独立输出头共享主干，13B 模型 HumanEval +12%、MBPP +17%，小模型收益小甚至为负。"
+     },
+     {
+      "tag": "数字",
+      "text": "DeepSeek-V3 MTP：顺序模块保持因果链，深度 1，loss 权重前 10T token 0.3 之后 0.1。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 预训练用 1 个 MTP 模块从零联合训练，梯度回传主干以加速收敛（DRAFT-01，详见 INF.8.4）；需按步数和按算力两种口径评估收益。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 §2.4.3：之后把 MTP 换成 5 层 dense DSpark 草稿模型，从 1M 长上下文阶段起与主模型联合训练直到全部后训练阶段；沿用 DeepSeek-V4.1-Flash 的做法，DSpark 损失梯度不回传主模型。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：并行头 → 顺序模块（DeepSeek-V3 每个 MTP 模块接收上一深度表示，保持因果）；MTP → 推理草稿（训练期辅助头在推理时用于投机解码，DeepSeek-V3 / MiniMax-M4）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-V3",
+      "m4": [],
+      "sec": "",
+      "what": "1 个顺序 MTP 模块，权重 0.3→0.1；推理时作投机草稿。",
+      "why": "更密监督 + 免费草稿。",
+      "vs": "相对 Gloeckle 并行头：保持因果链，草稿接受率更高。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "DRAFT-01"
+      ],
+      "sec": "2.4.3",
+      "what": "预训练 1 个 MTP 模块从零联合训练；1M 阶段起换 5 层 DSpark，stop-gradient。",
+      "why": "前期要收敛加速，后期要不扰动主干的高质量草稿。",
+      "vs": "相对 DeepSeek-V3 一直用 MTP 当草稿：M4 把“辅助目标”和“推理草稿”拆成两个模型。"
+     }
+    ],
+    "open": [
+     "MTP 在万亿 token 规模下的收益有多少来自“更密监督”、多少来自“规划型表示”，以及按算力口径是否仍为正，公开对照有限。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 M4 在 1M 阶段后让草稿模型 stop-gradient？",
+      "a": "此时草稿只为推理加速服务；若其损失回传主干，会为了迁就草稿而扰动主模型表示，得不偿失。"
+     },
+     {
+      "q": "小模型上 MTP 为什么可能负收益？",
+      "a": "额外预测远处 token 会占用有限容量，小模型连 next-token 都没学好时，辅助目标与主目标争资源。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.8.4",
+      "why": "MTP 草稿与块并行草稿的结构细节"
+     },
+     {
+      "id": "INF.8.5",
+      "why": "M4 后期换上的 5 层 DSpark 草稿"
+     },
+     {
+      "id": "INF.8.6",
+      "why": "草稿 stop-gradient 与在线联合训练"
+     },
+     {
+      "id": "PT.1.1",
+      "why": "MTP 是 next-token 目标的扩展"
+     }
+    ],
+    "m4": [
+     "DRAFT-01"
+    ],
+    "courses": [
+     "minimax-m4/09"
+    ],
+    "papers": [
+     "Better & Faster LLMs via Multi-token Prediction (Gloeckle 2024)",
+     "DeepSeek-V3 (2024)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "multi-token prediction auxiliary loss",
+     "MTP pretraining objective",
+     "denser supervision",
+     "多 token 预测",
+     "DeepSeek-V3 MTP"
+    ],
+    "v1": [],
+    "essence": "主干额外预测后面第 2…n 个 token，监督更密，还能兼作草稿。",
+    "key_formula": {
+     "tex": "\\mathcal{L}=\\mathcal{L}_{\\text{main}}+\\frac{\\lambda}{D}\\sum_{k=1}^{D}\\mathcal{L}_{\\text{MTP}}^{(k)}",
+     "read": "主损失 + 后几步预测损失的加权平均"
+    },
+    "story": "next-token 只看一步，容易**学得短视**，每个位置也只有一个监督信号。多 token 预测（MTP）让主干**额外预测后续几个 token**：信号更密，表示被迫提前想好后几步。\n\nGloeckle（2024）用 4 个并行输出头共享主干，13B 模型 HumanEval +12%、MBPP +17%，但**小模型收益小甚至为负**。DeepSeek-V3（2024）改成**顺序模块**：第 k 个模块接收上一深度的表示，保持因果链；深度 1，loss 权重前 10T token 取 0.3、之后 0.1。MTP 头还能当**投机解码草稿**。\n\nM4 沿用 M2 系列：预训练挂 **1 个 MTP 模块从零联合训练**，梯度回传主干、加速收敛；从 1M 长上下文阶段起换成 5 层 DSpark 草稿模型，梯度不再回传主干。",
+    "remember": [
+     "**规模门槛**：13B 上 HumanEval +12%、MBPP +17%，小模型收益小甚至为负",
+     "**DSV3 配方**：顺序模块、深度 1，权重前 10T token 0.3、之后 0.1",
+     "**M4 两段式**：预训练 MTP 回传梯度助收敛；1M 阶段起换 DSpark 且不回传",
+     "**两种口径**：MTP 多花算力，收益要按步数和按算力分别评估"
+    ]
+   }
+  ]
+ }
+]

@@ -1,0 +1,1242 @@
+[
+ {
+  "id": "INF.8",
+  "name": "投机解码",
+  "en": "Speculative Decoding",
+  "summary": "用便宜的草稿一次猜多个 token、主模型一次前向并行验证，按拒绝采样保证输出分布不变的无损加速：接受规则与 EAL 口径、免训练草稿（N-gram/Lookahead/块扩散）、主干挂头与特征级草稿（Medusa/EAGLE）、原生 MTP 与块级草稿（DSpark），以及草稿与主模型的联合训练、stop-gradient 与 RL 中的在线更新（RAR）。",
+  "lineage": "Blockwise Parallel Decoding (2018) → Speculative Decoding/Sampling (2023) → SpecInfer 树验证 (2023) → Prompt Lookup / Lookahead (2023–2024) → Medusa (2024) → EAGLE-1/2 (2024) → MTP 草稿 (DeepSeek-V3 2024) → EAGLE-3 (2025) → DSpark 5 层块级草稿 + stop-grad + RL 在线联合训练与 RAR (M4 2026) / DFlash 块扩散草稿 (2026)",
+  "tax": [
+   "accel",
+   "arch"
+  ],
+  "points": [
+   {
+    "id": "INF.8.1",
+    "name": "投机解码原理：draft-verify、无损拒绝采样与 EAL 口径",
+    "from": [
+     "INF.8.3",
+     "A.8.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "小草稿一次猜 k 个 token，大模型单次前向并行验证；按 min(1,p/q) 接受、在第一个拒绝处从残差分布 (p−q)₊ 重采样，保证输出分布与大模型严格一致。加速比取决于单步接受率 α、草稿成本比 c 与 batch 大小。",
+    "keypoints": [
+     "能加速的前提是 decode 带宽受限：验证 k+1 个位置与生成 1 个位置读的权重几乎一样多。",
+     "接受全部时一次前向产出 k+1 个 token（含 bonus token）；期望接受长度 EAL 含 bonus 为 (1−α^{k+1})/(1−α)。",
+     "EAL 口径要统一：含 bonus 每轮最多 n+1，不含的数字比论文小 1；温度=1 用 min(1,p/q) 与贪心比 argmax 的接受率不同，必须记录采样设置；Qwen 默认 top-k/top-p/重复惩罚要关掉，否则目标分布不是 p。",
+     "低并发（batch 1–8，访存受限）可提速 2.5×–3.5×；高并发（batch 128，计算受限）加速比急剧缩水甚至负优化，需按 batch_size 阈值自动关闭投机。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "Blockwise Parallel Decoding",
+      "rel": "起点",
+      "problem": "自回归逐 token 生成太慢。",
+      "change": "并行预测未来多个 token，再用主模型验证最长正确前缀。",
+      "effect": "贪心下无损加速，奠定“猜-验”框架。",
+      "refs": [
+       "Blockwise Parallel Decoding (Stern 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "独立小模型草稿 + 无损拒绝采样",
+      "rel": "改进",
+      "problem": "贪心验证无法用于采样解码。",
+      "change": "min(1,p/q) 接受 + 残差重采样，证明输出分布严格等于目标模型。",
+      "effect": "T5-XXL 等 2–3× 无损加速；但需同词表小模型、对齐差。",
+      "refs": [
+       "Fast Inference via Speculative Decoding (Leviathan 2023)",
+       "Speculative Sampling (Chen 2023)",
+       "Fast Inference from Transformers via Speculative Decoding (Leviathan 2023)",
+       "Accelerating LLM Decoding with Speculative Sampling (Chen 2023)",
+       "Speculative Decoding (Leviathan 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "树形验证",
+      "rel": "改进",
+      "problem": "单链接受率低。",
+      "change": "token 树 + 树注意力一次验证多分支，Sequoia 优化树形状。",
+      "effect": "同样一次前向接受更多 token。",
+      "refs": [
+       "SpecInfer (Miao 2023)",
+       "Sequoia (Chen 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "长上下文/高 batch 投机",
+      "rel": "扩展",
+      "problem": "大 batch 下收益消失。",
+      "change": "长上下文时 KV 读取主导，用稀疏 KV 草稿让验证重新变访存受限。",
+      "effect": "长上下文 + 大 batch 下仍有加速。",
+      "refs": [
+       "MagicDec (Chen 2024)",
+       "TriForce (Sun 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "无损接受规则",
+      "tex": "\\text{接受 }x\\sim q\\ \\text{的概率}=\\min\\!\\Big(1,\\frac{p(x)}{q(x)}\\Big),\\qquad \\text{拒绝时 }x'\\sim\\frac{(p-q)_+}{\\lVert(p-q)_+\\rVert_1}",
+      "symbols": [
+       [
+        "p",
+        "目标（大）模型分布"
+       ],
+       [
+        "q",
+        "草稿分布"
+       ],
+       [
+        "(·)_+",
+        "取正部分"
+       ]
+      ],
+      "explain": "可以证明最终每个位置的 token 分布恰好是 p：草稿猜中“p 比 q 大”的 token 全收，猜到“q 过高”的 token 按比例收，缺的那部分概率由残差分布补上。贪心时退化为比较 argmax 是否一致。"
+     },
+     {
+      "title": "期望接受长度与加速比",
+      "tex": "\\mathrm{EAL}=\\frac{1-\\alpha^{k+1}}{1-\\alpha},\\qquad \\text{speedup}\\approx\\frac{\\mathrm{EAL}}{k\\,c+1}",
+      "symbols": [
+       [
+        "α",
+        "单步接受率（假设独立同分布）"
+       ],
+       [
+        "k",
+        "每轮草稿长度"
+       ],
+       [
+        "c",
+        "草稿单步成本 / 主模型单步成本"
+       ]
+      ],
+      "explain": "α=0.8、k=4 时 EAL≈3.36；若 c=0.05，加速约 2.8×。高并发时主模型验证 k+1 个位置不再“免费”，分母实际变大，加速消失甚至为负。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "接受全部时一次前向产出 k+1 个 token；期望加速取决于单步接受率 α 与草稿成本比 c。"
+     },
+     {
+      "tag": "数字",
+      "text": "低并发（batch 1–8，访存受限）可提速 2.5×–3.5×；高并发（batch 128，计算受限）加速比急剧缩水甚至负优化，需按 batch_size 阈值自动降级关闭投机（EPT-16）。"
+     },
+     {
+      "tag": "机制",
+      "text": "温度=1 时用 min(1,p/q) 接受 + 残差 (p−q)+ 重采样；贪心时比较 argmax；两种设置接受率不同，必须记录采样设置（minimax-m4/09）。"
+     },
+     {
+      "tag": "坑",
+      "text": "EAL（期望接受长度）口径：含 bonus token 时每轮为 n+1，不含的数字比论文小 1，不能直接对比。"
+     },
+     {
+      "tag": "坑",
+      "text": "Qwen 默认 top-k/top-p/重复惩罚要关掉，否则目标分布不是 p。"
+     },
+     {
+      "tag": "实践",
+      "text": "batch=1 + 主模型带 KV cache 测速；草稿无 cache 时加速比是保守值。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.4#3】投机解码是低并发场景的首选无损加速，高并发要能自动降级。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT-16 投机解码实验",
+      "m4": [],
+      "sec": "",
+      "what": "同一模型对比不同 batch 下开关投机的加速比。",
+      "why": "让学员看到“batch 小提速 2.5–3.5×、batch 大负优化”的分界。",
+      "vs": "生产上要按 batch_size 阈值自动开关。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么投机解码在 batch=128 时可能变慢？",
+      "a": "大 batch 时 decode 已计算受限，验证 k+1 个位置的计算不再被带宽掩盖，加上草稿开销，总时间反而增加。"
+     },
+     {
+      "q": "论文报 EAL=4.4，你测到 3.4，一定是实现差吗？",
+      "a": "先对口径：是否含 bonus token、温度=1 还是贪心、是否关掉了 top-k/top-p/重复惩罚。含不含 bonus 就差 1。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.5",
+      "why": "投机加速成立的前提是 decode 带宽受限"
+     },
+     {
+      "id": "INF.8.3",
+      "why": "Medusa/EAGLE 等更准的草稿提升 α"
+     },
+     {
+      "id": "INF.8.4",
+      "why": "MTP 原生草稿免去独立草稿模型"
+     },
+     {
+      "id": "INF.7.1",
+      "why": "采样参数改变目标分布，测 EAL 前要统一"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/16",
+     "minimax-m4/09"
+    ],
+    "papers": [
+     "Fast Inference from Transformers via Speculative Decoding (Leviathan 2023)",
+     "Accelerating LLM Decoding with Speculative Sampling (Chen 2023)",
+     "SpecInfer (Miao 2023)",
+     "Speculative Decoding (Leviathan 2023)",
+     "Speculative Sampling (Chen 2023)",
+     "Blockwise Parallel Decoding (Stern 2018)",
+     "Sequoia (Chen 2024)",
+     "MagicDec (Chen 2024)",
+     "TriForce (Sun 2024)"
+    ],
+    "oss": [
+     "vllm-project/vllm",
+     "sgl-project/sglang"
+    ],
+    "kw": [
+     "speculative decoding",
+     "draft model verification",
+     "lossless rejection sampling",
+     "acceptance rate",
+     "expected acceptance length",
+     "投机解码"
+    ],
+    "v1": [
+     "P6.4#3"
+    ],
+    "essence": "草稿先猜多个 token，大模型一次并行验证，拒绝采样保证分布不变。",
+    "story": "decode 时 GPU 大部分时间在搬权重，算力闲着；验证 5 个位置和生成 1 个位置，读的权重几乎一样多。**投机解码**利用这一点：让便宜的草稿先猜 k 个词，大模型一次前向全部验证，像**秘书先起草、老板一次批改**。\n\n2023 年 Leviathan 和 Chen 给出**无损**规则：草稿词按 min(1,p/q) 接受，第一个被拒处从残差分布重采样，最终分布与大模型严格一致。全接受时一轮产出 k+1 个词（多出的叫 bonus token）。比较实验数字时要先对齐 **EAL 口径**：含不含 bonus 差 1，温度=1 和贪心不同，还要关掉 top-k/top-p。\n\n收益看并发：batch 1–8 可提速 **2.5–3.5×**，batch 128 已经算力受限，可能**负优化**，要按 batch 自动关闭。",
+    "remember": [
+     "**无损**：min(1,p/q) 接受 + 残差重采样，输出分布严格不变",
+     "**EAL 先对口径**：含 bonus 多 1；还要统一温度与截断设置",
+     "**只在低并发有效**：batch 1–8 提速 2.5–3.5×，batch 128 可能变慢"
+    ],
+    "key_formula": {
+     "tex": "\\min\\!\\Big(1,\\frac{p(x)}{q(x)}\\Big)",
+     "read": "草稿词按目标/草稿概率比接受"
+    }
+   },
+   {
+    "id": "INF.8.2",
+    "name": "免训练与并行草稿：N-gram / Prompt Lookup / Lookahead / 块扩散",
+    "from": [
+     "INF.8.4",
+     "A.8.7"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "不训练独立的自回归草稿模型也能投机：从上下文里抄 n-gram（Prompt Lookup）、从数据存储检索续写（REST）、用 Jacobi 迭代自己并行猜（Lookahead），或用块扩散模型一步生成整块草稿（DFlash），把草稿的串行成本从 k 步降到常数。",
+    "keypoints": [
+     "Prompt Lookup：匹配输出末尾 n-gram 在 prompt 里的出现，复制其后续 token 作草稿；零参数，vLLM/SGLang 即开。",
+     "适用场景决定命中率：代码重构、RAG 引用改写、多轮 Agent 编辑（输出大量复制输入）命中高；自由创作命中低。",
+     "Lookahead Decoding：Jacobi 迭代并行生成 n-gram 池再验证，不需要草稿模型。",
+     "块扩散草稿（DFlash）：一次去噪步并行生成整块 k 个草稿 token，长 CoT 下理论加速上限更高；高并发计算受限区收益尚待验证。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Prompt lookup",
+      "rel": "起点",
+      "problem": "训练草稿模型有成本。",
+      "change": "从 prompt 中匹配末尾 n-gram 复制后续 token。",
+      "effect": "零成本利用输入重复，代码编辑/RAG 场景接受率高。",
+      "refs": [
+       "Prompt Lookup Decoding (Saxena 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "检索式草稿",
+      "rel": "扩展",
+      "problem": "prompt 里没有的常见续写也想复用。",
+      "change": "从外部数据存储检索续写作为草稿。",
+      "effect": "零训练，代码与对话场景加速。",
+      "refs": [
+       "REST (He 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Jacobi/Lookahead",
+      "rel": "改进",
+      "problem": "无草稿模型时如何并行猜。",
+      "change": "Jacobi 迭代生成 n-gram 池，并行验证。",
+      "effect": "无需草稿模型的自草稿加速。",
+      "refs": [
+       "Break the Sequential Dependency: Lookahead Decoding (Fu 2024)",
+       "Lookahead Decoding (Fu 2024)",
+       "Break the Sequential Dependency / Lookahead Decoding (Fu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "多头 Medusa",
+      "rel": "替代",
+      "problem": "独立草稿难部署。",
+      "change": "主干最后隐状态上挂多个预测头（见 INF.8.3）。",
+      "effect": "单模型部署，2.2–3.6× 加速。",
+      "refs": [
+       "Medusa (Cai 2024)",
+       "Hydra (Ankner 2024)"
+      ],
+      "link": "INF.8.3",
+      "case": ""
+     },
+     {
+      "year": "2025–2026",
+      "title": "自回归草稿 → 块扩散草稿",
+      "rel": "改进",
+      "problem": "草稿 k 步串行，k 大时草稿成本可观。",
+      "change": "用块扩散模型少量去噪步并行生成整块草稿。",
+      "effect": "草稿串行成本从 k·c 降到约 1·c。",
+      "refs": [
+       "DFlash (2026)",
+       "Block Diffusion (Arriola 2025)"
+      ],
+      "link": "PT.1.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "N-gram Prompt Lookup 零训练，适合代码重构、RAG 引用改写、多轮 Agent 编辑（输出片段常出现在输入中），vLLM/SGLang 即开；自由创作命中率低。"
+     },
+     {
+      "tag": "机制",
+      "text": "Lookahead decoding 用 Jacobi 迭代生成 n-gram 池并行验证；Medusa 在最后隐藏层挂多个头各预测未来第 i 个 token，配合树注意力验证。"
+     },
+     {
+      "tag": "对照",
+      "text": "对比 2026 现役草稿路线：EAGLE-3、DFlash（块扩散并行草稿）、N-gram / Prompt Lookup（P1.6#4）。"
+     },
+     {
+      "tag": "机制",
+      "text": "Prompt Lookup：从 prompt 中匹配末尾 n-gram 复制后续 token，代码编辑/RAG 场景接受率高、零参数。"
+     },
+     {
+      "tag": "机制",
+      "text": "块扩散草稿把草稿块生成从 n 步串行降为少量去噪步（见 PT.1.5 扩散 LM）。"
+     },
+     {
+      "tag": "实践",
+      "text": "EPT-16 用 ss.sweep 对比不同 α 下串行草稿 vs 块并行 vs N-gram 的有效加速比。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Agent 代码编辑",
+      "m4": [],
+      "sec": "",
+      "what": "编辑文件时输出大段复制输入中的原代码，只改几行。",
+      "why": "复制段 n-gram 命中率极高，Prompt Lookup 零成本就能大幅加速。",
+      "vs": "相对 EAGLE：无需训练、无额外显存；但自由生成段落几乎无收益。"
+     }
+    ],
+    "open": [
+     "块扩散草稿在高并发计算受限区的收益尚待验证"
+    ],
+    "quiz": [
+     {
+      "q": "什么任务上 Prompt Lookup 几乎没用？",
+      "a": "开放式创作、翻译等输出很少逐字复制输入的任务，n-gram 匹配不到。"
+     },
+     {
+      "q": "块扩散草稿相对自回归草稿省在哪？",
+      "a": "自回归草稿生成 k 个 token 要串行 k 步；块扩散少量去噪步并行出整块，草稿成本与 k 基本无关。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.8.1",
+      "why": "所有草稿都走同一套无损验证"
+     },
+     {
+      "id": "INF.8.3",
+      "why": "Medusa/EAGLE 是训练过的轻量草稿"
+     },
+     {
+      "id": "PT.1.5",
+      "why": "块扩散草稿基于离散扩散语言模型"
+     },
+     {
+      "id": "AG.4.1",
+      "why": "Agent 编辑场景大量复制输入"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/16",
+     "minimax-m4/09"
+    ],
+    "papers": [
+     "Medusa (Cai 2024)",
+     "Lookahead Decoding (Fu 2024)",
+     "REST (He 2023)",
+     "Break the Sequential Dependency / Lookahead Decoding (Fu 2024)",
+     "DFlash (2026)",
+     "Prompt Lookup Decoding (Saxena 2023)",
+     "Block Diffusion (Arriola 2025)"
+    ],
+    "oss": [
+     "FasterDecoding/Medusa",
+     "hao-ai-lab/LookaheadDecoding",
+     "apoorvumang/prompt-lookup-decoding",
+     "vllm-project/vllm"
+    ],
+    "kw": [
+     "prompt lookup decoding",
+     "n-gram speculation",
+     "lookahead decoding",
+     "Jacobi decoding",
+     "block diffusion drafter",
+     "DFlash"
+    ],
+    "v1": [
+     "P1.6#4"
+    ],
+    "essence": "不训草稿模型：从上下文抄、Jacobi 自猜或块扩散一步出整块。",
+    "story": "训练和部署一个草稿模型有成本，于是有了**免训练**的路子。最朴素的是 **Prompt Lookup**：看输出末尾几个词在 prompt 里出现过没有，有就把后面那段直接抄来当草稿，像**抄作业先看前面写过的答案**。代码重构、RAG 引用改写、Agent 改文件时，输出大段复制输入，命中率极高；写小说就几乎无用。REST 从外部语料检索，**Lookahead** 用 Jacobi 迭代让模型自己并行猜一批 n-gram。\n\n另一个方向是让草稿**并行生成**：自回归草稿猜 k 个词要串行 k 步，2026 年的 **DFlash** 用块扩散模型少量去噪步一次出整块，草稿成本几乎与 k 无关，长 CoT 下上限更高，但高并发下的收益还没验证。",
+    "remember": [
+     "**Prompt Lookup 零参数**：代码编辑、RAG 改写命中高，自由创作几乎无用",
+     "**Lookahead 自草稿**：Jacobi 迭代并行猜 n-gram 池",
+     "**块扩散草稿**：一次出整块，草稿成本与 k 基本无关"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.8.3",
+    "name": "多头与特征级草稿：Medusa 与 EAGLE-1/2/3",
+    "from": [
+     "INF.8.5",
+     "A.8.3"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "在主模型隐状态上挂极轻量的草稿：Medusa 并行接 K 个头分别预测 +1…+K token，用树注意力验证；EAGLE 在特征层自回归外推下一隐状态再映射 token，EAGLE-2 用置信度动态草稿树，EAGLE-3 改为融合低/中/高层特征并用 training-time test 直接预测 token。",
+    "keypoints": [
+     "Medusa-1 冻结主干只训头，Medusa-2 联合训练；2.2–3.6× 加速。各头独立预测，后面的头不知道前面猜了什么，接受率随距离快速下降。",
+     "EAGLE：1 层自回归头预测下一特征，输入是上一步特征 + 前移一位的采样 token 嵌入，解决特征不确定性。",
+     "EAGLE-3：去掉特征回归损失，融合多层特征，训练时模拟多步推理（training-time test），数据越多加速越涨，最高约 6.5×。",
+     "防坑：块内展开时用草稿自己的特征，注意力只能看真前缀 ≤ 锚点与本块已展开位置；草稿本身仍串行跑 k 步。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "多头 Medusa",
+      "rel": "起点",
+      "problem": "独立草稿模型难部署、分布不对齐。",
+      "change": "主干最后隐状态挂 K 个头 + 树注意力验证。",
+      "effect": "单模型部署，2.2–3.6× 加速。",
+      "refs": [
+       "Medusa (Cai 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "EAGLE-1：特征级自回归",
+      "rel": "改进",
+      "problem": "token 级草稿不准、独立多头不知前文。",
+      "change": "在特征层自回归外推，并输入采样 token 消除特征不确定性。",
+      "effect": "接受率显著高于 Medusa。",
+      "refs": [
+       "EAGLE (Li 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "EAGLE-2：动态草稿树",
+      "rel": "改进",
+      "problem": "静态草稿树浪费验证预算。",
+      "change": "按草稿置信度动态扩展树。",
+      "effect": "同预算接受更多 token。",
+      "refs": [
+       "EAGLE-2 (Li 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "EAGLE-3：多层融合 + TTT",
+      "rel": "改进",
+      "problem": "特征回归限制了随数据扩展。",
+      "change": "去掉特征回归，融合低/中/高层特征，training-time test 直接预测 token。",
+      "effect": "最高约 6.5×，加速随训练数据增长。",
+      "refs": [
+       "EAGLE-3 (Li 2025)"
+      ],
+      "link": "INF.8.6",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "EAGLE 特征级草稿",
+      "tex": "\\hat f_{t+1}=g_\\phi\\big(f_t,\\ e(y_{t+1})\\big),\\qquad \\hat y_{t+2}\\sim\\mathrm{softmax}(W_{\\text{head}}\\hat f_{t+1})",
+      "symbols": [
+       [
+        "f_t",
+        "主模型第 t 位顶层特征"
+       ],
+       [
+        "e(y_{t+1})",
+        "已采样 token 的嵌入（前移一位）"
+       ],
+       [
+        "g_φ",
+        "1 层 Transformer 草稿头"
+       ],
+       [
+        "W_head",
+        "复用主模型输出头"
+       ]
+      ],
+      "explain": "特征序列比 token 序列更平滑、更好外推；但同一特征可能对应不同采样 token，所以把已采样 token 也喂进去。EAGLE-3 进一步把低/中/高层特征拼接作为输入，并在训练时用草稿自己预测的特征展开多步，模拟推理时的误差累积。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "EAGLE-1 以上一步特征 + 采样 token 为输入解决特征不确定性；EAGLE-2 按草稿置信度动态扩展树；EAGLE-3 用训练时测试（training-time test）融合低/中/高层特征，随数据量扩展加速比提升。"
+     },
+     {
+      "tag": "数字",
+      "text": "EPT-16：EAGLE-3 单卡低并发可提速 2.5×–3.5×，但草稿本身仍需串行跑 k 步。"
+     },
+     {
+      "tag": "数字",
+      "text": "Medusa-1 冻结主干只训头，Medusa-2 联合训练；2.2–3.6× 加速。"
+     },
+     {
+      "tag": "机制",
+      "text": "EAGLE：用 1 层自回归头预测下一特征 + 输入前移一位的 token 嵌入解决特征不确定性；EAGLE-2 用置信度动态草稿树。"
+     },
+     {
+      "tag": "数字",
+      "text": "EAGLE-3：去掉特征回归损失，融合低/中/高层特征，训练时模拟多步推理（training-time test），数据越多加速越涨，最高约 6.5×。"
+     },
+     {
+      "tag": "坑",
+      "text": "块内展开时用草稿自己的特征（training-time test），注意力只能看真前缀 ≤ 锚点和本块已展开位置（minimax-m4/09 防坑）。"
+     },
+     {
+      "tag": "实践",
+      "text": "SpecForge（SGLang 团队）提供 EAGLE-3 草稿训练流水线，产物直接给 SGLang 使用。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EAGLE-3 + SGLang",
+      "m4": [],
+      "sec": "",
+      "what": "为目标模型训练 EAGLE-3 草稿，SGLang 原生加载做投机解码。",
+      "why": "开源生态里加速比最高、部署最成熟的草稿路线之一。",
+      "vs": "相对 Medusa：自回归特征草稿接受率高得多；相对 MTP：可后加到任意已训好的模型上。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "Medusa 的第 3 个头为什么接受率明显低？",
+      "a": "各头独立预测 +3 位置，不知道 +1、+2 实际猜了什么，误差无法条件化；EAGLE 自回归展开解决了这点。"
+     },
+     {
+      "q": "EAGLE 为什么要把采样 token 也喂给草稿头？",
+      "a": "同一特征在采样下可能接不同 token，只看特征无法确定后续走向；加入已采样 token 消除这种不确定性。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.8.1",
+      "why": "接受规则与 EAL 口径"
+     },
+     {
+      "id": "INF.8.5",
+      "why": "DSpark 在特征级草稿基础上做块内展开"
+     },
+     {
+      "id": "INF.8.4",
+      "why": "MTP 与 EAGLE 都读主干隐状态，但训练时机不同"
+     },
+     {
+      "id": "INF.8.6",
+      "why": "草稿在 RL 中需要随策略更新"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/16",
+     "minimax-m4/09"
+    ],
+    "papers": [
+     "EAGLE (Li 2024)",
+     "EAGLE-2 (Li 2024)",
+     "EAGLE-3 (Li 2025)",
+     "Medusa (Cai 2024)"
+    ],
+    "oss": [
+     "SafeAILab/EAGLE",
+     "sgl-project/SpecForge",
+     "FasterDecoding/Medusa",
+     "sgl-project/sglang"
+    ],
+    "kw": [
+     "Medusa heads",
+     "EAGLE-3",
+     "EAGLE-2 dynamic draft tree",
+     "feature-level draft head",
+     "training-time test",
+     "草稿模型"
+    ],
+    "v1": [],
+    "essence": "在主模型隐状态上挂轻量草稿：Medusa 多头并猜，EAGLE 特征级自回归。",
+    "story": "独立草稿模型要单独部署、词表还得对齐，更省事的办法是**直接借主模型的隐状态**。2024 年 Medusa 在最后一层挂 K 个头，分别猜后面第 1、2…K 个词，用树注意力一次验证，加速 2.2–3.6×；但各头互不知道彼此猜了什么，越远越不准。\n\n同年 **EAGLE** 改成在特征层**自回归**：1 层小 Transformer 根据当前特征和刚采样的词，外推下一个特征再映射成词，像**接龙时看着上一句往下编**。EAGLE-2 按置信度动态长树；2025 年 **EAGLE-3** 去掉特征回归、融合低中高三层特征，训练时让草稿用**自己的预测**展开多步，加速最高约 6.5×，且数据越多越快。\n\n注意它仍要串行跑 k 步，块内展开时注意力只能看真前缀和本块已展开的位置。",
+    "remember": [
+     "**Medusa 多头独立猜**：2.2–3.6×，越远的头越不准",
+     "**EAGLE 特征级自回归**：输入特征 + 已采样 token",
+     "**EAGLE-3 用 training-time test**：最高约 6.5×，随数据扩展"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.8.4",
+    "name": "MTP：多 token 预测模块作为训练辅助与原生草稿",
+    "from": [
+     "INF.8.6",
+     "A.8.2"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "在主干后接若干轻量顺序模块，第 d 个模块用前一深度表示与第 i+d 个 token 嵌入预测第 i+d+1 个 token：训练时给主干更密的监督，推理时直接兼作投机草稿，无需外挂模型；M4 进一步把投机解码融进持久化 megakernel。",
+    "keypoints": [
+     "DeepSeek-V3：MTP 深度 1，与主模型共享 embedding 与输出头；推理兼作草稿，第 2 token 接受率 85–90%，TPS 1.8×。DeepSeek-V3/V4、Qwen3.5 原生内置。",
+     "收益要按步数和按算力两种口径看：MTP 每步多一个块和一次输出头（nano 6 层时约多 20% FLOPs），同 loss 步数要省 20% 以上才划算；小模型收益可能很小甚至为负。",
+     "M4 预训练用单 MTP 模块从零与主模型联合训练（沿用 M2 系列）加速收敛；论文未给加速数字；1M 长上下文阶段起换成 5 层 DSpark 草稿（INF.8.5）。",
+     "MTP 回传梯度到主干，专用草稿不回传（INF.8.6）——两者目标不同。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "并行独立头 → 顺序模块",
+      "rel": "起点",
+      "problem": "Gloeckle 式并行多头打破因果链。",
+      "change": "顺序 MTP 模块，每一深度条件于前一深度表示。",
+      "effect": "保持因果链，训练与推理都可用。",
+      "refs": [
+       "Better & Faster LLMs via Multi-token Prediction (Gloeckle 2024)",
+       "Better & Faster Large Language Models via Multi-token Prediction (Gloeckle 2024)",
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "PT.1.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "训练目标 MTP → 推理草稿",
+      "rel": "扩展",
+      "problem": "需要外挂草稿模型。",
+      "change": "MTP 头直接作投机草稿。",
+      "effect": "DeepSeek-V3 第 2 token 接受率 85–90%，TPS 1.8×。",
+      "refs": [
+       "DeepSeek-V3 Technical Report (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MTP → 专用草稿",
+      "rel": "替代",
+      "problem": "单层 MTP 草稿接受长度有限，长上下文与后训练阶段要更强草稿。",
+      "change": "1M 长上下文阶段起换成 5 层 DSpark 块级草稿（INF.8.5）。",
+      "effect": "接受长度提高并贯穿后训练。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "INF.8.5",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "串行草稿 → 块扩散并行草稿",
+      "rel": "改进",
+      "problem": "草稿 k 步串行。",
+      "change": "一步出整块。",
+      "effect": "草稿成本从 k·c 降到约 1·c。",
+      "refs": [
+       "DFlash (2026)"
+      ],
+      "link": "INF.8.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "投机解码融入 megakernel",
+      "rel": "工程化",
+      "problem": "草稿/验证切换带调度开销。",
+      "change": "静态执行图内融合稀疏注意力、MoE 与 DSpark 投机解码。",
+      "effect": "EAL=5 时单请求 >835 tok/s、32 并发 4,550 tok/s，长尾 −60%。",
+      "refs": [
+       "MiniMax Forge V2 (2026)"
+      ],
+      "link": "SYS.2.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "顺序 MTP 模块",
+      "tex": "h_i^{(d)}=\\mathrm{TRM}_d\\Big(W_d\\big[\\mathrm{RMSNorm}(h_i^{(d-1)});\\ \\mathrm{RMSNorm}(e(t_{i+d}))\\big]\\Big),\\quad p_{i+d+1}^{(d)}=\\mathrm{softmax}\\big(W_{\\text{head}}h_i^{(d)}\\big)",
+      "symbols": [
+       [
+        "h^{(0)}",
+        "主干最后一层表示"
+       ],
+       [
+        "e(t_{i+d})",
+        "真实第 i+d 个 token 的嵌入（共享 embedding）"
+       ],
+       [
+        "TRM_d",
+        "第 d 个 MTP 模块（1 个 Transformer 块）"
+       ]
+      ],
+      "explain": "第 d 个模块拿上一深度的表示加上“再往后一个真 token”的嵌入，预测再往后一个 token，保持因果链。训练时这个损失回传主干，等于每个位置多一个“隔一个 token”的监督信号（序列 512、batch 16 时多出 8,176 个）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "MTP（DeepSeek-V3/V4、Qwen3.5 原生内置）训练期带多预测头，无需外挂模型，部署极简。"
+     },
+     {
+      "tag": "对照",
+      "text": "DFlash（2026 块扩散并行草稿）一次生成 k 个草稿 token，长 CoT 下理论加速上限更高（EPT-16 用 ss.sweep 对比不同 α 下串行草稿 vs 块并行 vs N-gram 的有效加速比）。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4 Fast MegaEngine 把 DSpark 投机解码融进持久化 megakernel：EAL=5 时单请求 >835 tok/s、32 并发 4,550 tok/s、长尾 −60%（FV2-03，见 SYS.2.7）。"
+     },
+     {
+      "tag": "机制",
+      "text": "【DRAFT-01】M4 预训练阶段单 MTP 模块从零与主模型联合训练（沿用 M2 系列），提供多步监督信号加速主干收敛（P1.6#1）；论文未给加速数字。"
+     },
+     {
+      "tag": "坑",
+      "text": "收益要按步数和按算力两种口径看：MTP 每步多一个块和一次输出头；nanolm 6 层规模收益可能很小甚至为负（Gloeckle 2024 发现小模型收益小）（minimax-m4/09）。"
+     },
+     {
+      "tag": "数字",
+      "text": "DeepSeek-V3：MTP 深度 1，与主模型共享 embedding 与输出头；推理兼作草稿，第 2 token 接受率 85–90%，TPS 1.8×。"
+     },
+     {
+      "tag": "对照",
+      "text": "草稿与 MTP 目标不同：MTP 要回传梯度，草稿不能回传（INF.8.6）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-V3 (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "1 个 MTP 模块，共享 embedding 与输出头；推理时兼作草稿。",
+      "why": "训练期加密监督，推理期零额外模型实现投机。",
+      "vs": "相对 EAGLE：随模型一起训练、无需后加；但只有 1 层，接受长度有限。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "DRAFT-01",
+       "FV2-03"
+      ],
+      "sec": "2.4.3",
+      "what": "预训练单 MTP 模块加速收敛；1M 阶段换 DSpark；部署时 DSpark 投机融进 Fast MegaEngine。",
+      "why": "MTP 负责训练期收益，专用草稿负责推理期接受长度。",
+      "vs": "相对 DeepSeek-V3 直接用 MTP 作草稿：M4 把两件事拆开，各用最合适的结构。"
+     }
+    ],
+    "open": [
+     "块扩散草稿在高并发计算受限区的收益尚待验证"
+    ],
+    "quiz": [
+     {
+      "q": "MTP 在 6 层小模型上为什么可能不划算？",
+      "a": "每步多 1 个块 + 1 次输出头，约多 20% FLOPs；小模型从额外监督中获益小，同 loss 省的步数不足以抵消算力。"
+     },
+     {
+      "q": "DeepSeek-V3 MTP 草稿 TPS 1.8× 是怎么来的？",
+      "a": "第 2 token 接受率 85–90%，每轮平均多产出约 0.85–0.9 个 token，扣除验证开销约 1.8×。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.1.6",
+      "why": "MTP 作为预训练辅助目标"
+     },
+     {
+      "id": "INF.8.5",
+      "why": "M4 用 DSpark 替换 MTP 作草稿"
+     },
+     {
+      "id": "SYS.2.7",
+      "why": "Fast MegaEngine 把投机解码融进 megakernel"
+     },
+     {
+      "id": "INF.8.1",
+      "why": "草稿接受率与加速比的关系"
+     }
+    ],
+    "m4": [
+     "DRAFT-01",
+     "FV2-03"
+    ],
+    "courses": [
+     "efficient-post-training/16",
+     "minimax-m4/26",
+     "minimax-m4/09"
+    ],
+    "papers": [
+     "Better & Faster Large Language Models via Multi-token Prediction (Gloeckle 2024)",
+     "DeepSeek-V3 Technical Report (2024)",
+     "Better & Faster LLMs via Multi-token Prediction (Gloeckle 2024)",
+     "DeepSeek-V3 (2024)",
+     "DFlash (2026)"
+    ],
+    "oss": [
+     "deepseek-ai/DeepSeek-V3"
+    ],
+    "kw": [
+     "multi-token prediction module",
+     "MTP speculative decoding",
+     "MTP DeepSeek-V3",
+     "auxiliary prediction heads",
+     "DSpark",
+     "多 token 预测"
+    ],
+    "v1": [
+     "P1.6#1"
+    ],
+    "essence": "训练时多预测几个 token 加密监督，推理时这些头直接当草稿。",
+    "story": "**MTP** 一鱼两吃：训练时在主干后接一个小模块，用当前表示加上“下一个真词”去预测“再下一个词”，每个位置多一份监督，主干收敛更快；推理时这个模块天然就是投机草稿，不用另外部署模型。像**练听写时顺便练预判**，考试时预判就成了提速工具。\n\n2024 年 DeepSeek-V3 用 1 个 MTP 模块，第 2 个 token 接受率 **85–90%**，吞吐 1.8×。但要按算力算账：MTP 每步多一个块和一次输出头，小模型上可能得不偿失。\n\nM4 把两件事拆开：预训练用**单 MTP 模块**加速收敛，1M 长上下文阶段起换成更强的 **5 层 DSpark 草稿**；部署时把投机解码融进持久化 megakernel，单请求超过 **835 tok/s**，长尾时间降约 60%。",
+    "remember": [
+     "**一鱼两吃**：训练加密监督，推理兼作草稿",
+     "**DeepSeek-V3 MTP**：第 2 token 接受率 85–90%，TPS 1.8×",
+     "**按算力算账**：每步多约一个块，小模型收益可能为负"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.8.5",
+    "name": "DSpark：读主干隐状态的 5 层块级草稿",
+    "from": [
+     "A.8.4"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "M4 从 1M 长上下文训练阶段起把单层 MTP 换成 5 层 dense 的 DSpark 草稿：读取主干隐状态、以块为单位生成草稿，与主模型联合训练并贯穿全部后训练，部署时配合 megakernel 达到 EAL≈4.4–5。",
+    "keypoints": [
+     "更深的草稿提升接受长度：单层 MTP 表达力有限，5 层 dense 草稿在长上下文与推理任务上猜得更准。",
+     "块级草稿：从锚点出发块内展开多个 token，展开时用草稿自己的特征；注意力只看真前缀 ≤ 锚点与本块已展开位置。",
+     "论文：冻结草稿 EAL（含 bonus）前 10 步平均 4.42 → 后 10 步 4.23；联合训练 + RAR 稳在 4.4–4.6（INF.8.6）。",
+     "课程对比 1/3/5 层草稿的 EAL 与 tokens/s；0.5B 主模型只有 24 层，5 层草稿相对更贵；DSpark 的半自回归与置信度调度细节未复现。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "1 层 MTP 草稿",
+      "rel": "起点",
+      "problem": "需要原生草稿。",
+      "change": "MTP 模块兼作草稿（INF.8.4）。",
+      "effect": "部署简单，接受长度有限。",
+      "refs": [
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "INF.8.4",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "特征级草稿 EAGLE",
+      "rel": "改进",
+      "problem": "token 级草稿不准。",
+      "change": "读主干特征的自回归草稿（INF.8.3）。",
+      "effect": "接受率大幅提升。",
+      "refs": [
+       "EAGLE-3 (Li 2025)"
+      ],
+      "link": "INF.8.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "1 层 MTP → 5 层块级草稿",
+      "rel": "改进",
+      "problem": "长上下文与后训练阶段需要更强草稿。",
+      "change": "5 层 dense 读主干隐状态，块级展开，与主模型联合训练贯穿后训练。",
+      "effect": "EAL 稳定在 4.4–4.6（配合 RAR）。",
+      "refs": [
+       "DSpark (Cheng 2026)",
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【DRAFT-02】1M 长上下文阶段起将 MTP 升级为 5 层 Dense 的 DSpark 草稿模型，读主干隐状态，贯穿全部后训练联合更新（P1.6#2）。"
+     },
+     {
+      "tag": "实践",
+      "text": "课程对比 1/3/5 层草稿的 EAL 与 tokens/s；0.5B 主模型只有 24 层，5 层草稿相对更贵；DSpark 的半自回归与置信度调度细节未复现（minimax-m4/09）。"
+     },
+     {
+      "tag": "数字",
+      "text": "论文：冻结草稿 EAL（含 bonus）前 10 步平均 4.42 → 后 10 步 4.23；联合训练 + RAR 稳在 4.4–4.6（INF.8.6）。"
+     },
+     {
+      "tag": "坑",
+      "text": "草稿层数的性价比取决于主模型深度：5 层对 68 层主干很便宜，对 24 层小模型就占比高，加速比可能反而下降。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "DRAFT-02"
+      ],
+      "sec": "2.4.3",
+      "what": "1M 阶段起 5 层 dense DSpark 替换 MTP，读主干隐状态，联合训练贯穿后训练。",
+      "why": "长上下文与 Agent 任务需要更高接受长度；草稿随主模型一起后训练才能跟上分布变化。",
+      "vs": "相对 EAGLE-3 后加草稿：从训练中期起联合训练，草稿与主模型分布始终匹配。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 5 层草稿在 M4 上划算、在 0.5B 课程模型上不一定？",
+      "a": "草稿成本比 c≈草稿层数/主干层数：68 层主干时 5 层约 7%，24 层时约 21%，后者吃掉更多加速。"
+     },
+     {
+      "q": "为什么 DSpark 要从 1M 阶段起联合训练，而不是训完再蒸馏？",
+      "a": "后训练会持续改变主模型分布，联合训练让草稿一直跟着主模型走，避免部署时失配。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.8.4",
+      "why": "DSpark 替换的是预训练阶段的 MTP"
+     },
+     {
+      "id": "INF.8.6",
+      "why": "stop-gradient 与 RL 中的在线联合训练"
+     },
+     {
+      "id": "INF.8.3",
+      "why": "同为读主干隐状态的特征级草稿"
+     },
+     {
+      "id": "SYS.2.7",
+      "why": "部署时融进 Fast MegaEngine"
+     }
+    ],
+    "m4": [
+     "DRAFT-02"
+    ],
+    "courses": [
+     "minimax-m4/09"
+    ],
+    "papers": [
+     "DSpark (Cheng 2026)",
+     "MiniMax-M4 Tech Report (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "DSpark draft model",
+     "block-level draft",
+     "hidden state conditioned drafter",
+     "5-layer dense draft",
+     "块级草稿"
+    ],
+    "v1": [
+     "P1.6#2"
+    ],
+    "essence": "5 层 dense 草稿读主干隐状态按块生成，与主模型一起训到后训练结束。",
+    "story": "单层 MTP 当草稿，接受长度有限。M4 从 **1M 长上下文训练阶段**起，把它换成 **5 层 dense 的 DSpark** 草稿：读取主干的隐状态，从一个锚点出发在块内连续展开多个词，像**有经验的速记员顺着主讲人的思路一口气记下半句**。\n\n关键是**联合训练贯穿全部后训练**：主模型每经历一轮 SFT、RL，草稿跟着更新，始终和主模型分布对齐。论文的对照很直观：冻结草稿在 RL 中 EAL 从前 10 步的 4.42 掉到后 10 步的 4.23；联合训练加 RAR 后**稳在 4.4–4.6**。\n\n层数要和主干比：5 层对 68 层主干只是零头，对课程里 24 层的 0.5B 模型就偏贵了，**草稿成本比**会吃掉加速。",
+    "remember": [
+     "**1M 阶段起换 DSpark**：5 层 dense，读主干隐状态，块级展开",
+     "**联合训练贯穿后训练**：冻结草稿 EAL 4.42→4.23，联合+RAR 稳 4.4–4.6",
+     "**层数看主干比例**：5/68 便宜，5/24 偏贵"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.8.6",
+    "name": "草稿联合训练：stop-gradient、RL 在线更新与 Rollout Anchor Replay",
+    "from": [
+     "A.8.5",
+     "A.8.6",
+     "SYS.8.7"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "草稿与主模型一起训练时有两条纪律：草稿损失对主干 stop-gradient，不让草稿目标扰动主模型表征；RL 中策略不断漂移，草稿要复用策略前向的隐状态在线联合更新、每步随新权重同步，并用 RAR 从 rollout 真实投机锚点位置采样监督，维持接受长度。",
+    "keypoints": [
+     "stop-gradient：DSpark 损失不回传主干（学 DeepSeek-V4.1-Flash），共享的 embedding 与输出头也要 detach；梯度裁剪按参数组分别做。",
+     "漂移：草稿最初从起始策略蒸馏，RL 更新策略后分布偏离，冻结草稿 EAL 从 4.42 降到 4.23；只做均匀联合训练几乎贴着冻结基线。",
+     "RAR：草稿多在目标策略高熵位置被拒，这些位置也是下一草稿块的起点，真实锚点分布不均匀；均匀采样把监督浪费在已高接受的低熵位置，RAR 记录真实锚点并从中采样。",
+     "效果：联合训练 + RAR 让 EAL 稳在 4.4–4.6。EAL 噪声大，要看前后若干步平均；只用自己这组 rollout 的锚点；预算大时 RAR 与均匀差异变小。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "离线蒸馏草稿",
+      "rel": "起点",
+      "problem": "需要一个跟目标模型对齐的草稿。",
+      "change": "一次蒸馏得到草稿（如 EAGLE-3 训练流程）。",
+      "effect": "部署时有效，但 RL 中逐渐失配。",
+      "refs": [
+       "EAGLE-3 (Li 2025)"
+      ],
+      "link": "INF.8.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "回传 → stop-gradient",
+      "rel": "改进",
+      "problem": "草稿梯度经隐状态回传，主干被改造成“更好猜”。",
+      "change": "草稿损失对主干（含共享 embedding 与输出头）detach。",
+      "effect": "主模型与草稿解耦，草稿独立优化。",
+      "refs": [
+       "DeepSeek-V4.1-Flash (2026)",
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "冻结草稿 → 在线联合",
+      "rel": "改进",
+      "problem": "RL 中策略漂移使接受长度下降。",
+      "change": "复用主干隐状态、加权辅助损失，每 step 与新策略权重一起同步。",
+      "effect": "跟随策略漂移，但均匀监督效果有限。",
+      "refs": [
+       "MiniMax-M4 §6.4.2 (2026)",
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "SYS.8.6",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "均匀锚点 → 真实锚点回放 (RAR)",
+      "rel": "改进",
+      "problem": "均匀锚点把监督浪费在低熵高接受位置。",
+      "change": "记录 rollout 中真实投机锚点，从中采样监督。",
+      "effect": "EAL 稳定在 4.4–4.6。",
+      "refs": [
+       "MiniMax-M4 RAR (2026)",
+       "MiniMax-M4 §6.4.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "带 stop-gradient 的联合损失",
+      "tex": "\\mathcal L=\\mathcal L_{\\text{main}}(\\theta)+\\lambda\\,\\mathcal L_{\\text{draft}}\\big(\\phi;\\ \\mathrm{sg}[h_\\theta]\\big),\\qquad a\\sim\\mathcal U(\\mathcal A_{\\text{rollout}})",
+      "symbols": [
+       [
+        "θ,φ",
+        "主模型与草稿参数"
+       ],
+       [
+        "sg[·]",
+        "stop-gradient"
+       ],
+       [
+        "λ",
+        "辅助损失权重"
+       ],
+       [
+        "A_rollout",
+        "rollout 中真实投机锚点集合（RAR）"
+       ]
+      ],
+      "explain": "草稿只更新 φ，主干参数只看主损失，与“没有草稿”的训练在数学上等价。RAR 改的是监督位置的采样分布：从真实被拒、需要新起块的高熵位置采锚点，而非均匀撒点。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【DRAFT-03】DSpark 损失对主干 stop-gradient（学 DeepSeek-V4.1-Flash），草稿独立优化不扰动主模型表征（P1.6#3）。"
+     },
+     {
+      "tag": "坑",
+      "text": "共享的 embedding 与输出头也要 detach；梯度裁剪按参数组分别做（minimax-m4/09 防坑）。"
+     },
+     {
+      "tag": "实践",
+      "text": "课程对比 stop-grad 组主 loss 与无草稿基线之差、回传组的偏离量；课程是从零联合训练，M4 是在已训好的主模型上接入草稿。"
+     },
+     {
+      "tag": "机制",
+      "text": "【FORGE-15】DSpark 在线联合训练：草稿最初从起始策略蒸馏，RL 中分布偏离使接受长度下降；DSpark 复用策略前向的主干隐状态，加权辅助损失，每 step 与新策略权重一起同步到推理引擎。"
+     },
+     {
+      "tag": "机制",
+      "text": "【FORGE-16】RAR：rollout 中草稿多在目标策略高熵位置被拒，这些位置也是下一草稿块起点，真实锚点分布不均匀；固定锚点预算下均匀采样把监督浪费在已高接受的低熵位置；RAR 记录真实投机锚点位置并从中采锚点。"
+     },
+     {
+      "tag": "数字",
+      "text": "论文：联合训练不加 RAR 几乎贴着冻结基线；加 RAR EAL 稳在 4.4–4.6（minimax-m4/09）。"
+     },
+     {
+      "tag": "坑",
+      "text": "EAL 噪声大，要看前后若干步平均；只用自己这组 rollout 的锚点；预算大时 RAR 与均匀差异变小。"
+     },
+     {
+      "tag": "对照",
+      "text": "效果：平均接受长度 EAL 稳定在 4.4–4.6；投机解码推理机制本身归 INF 支柱，草稿模型架构见 minimax-m4/09。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P5.4#7】RL 中的草稿是训推协同的一环：rollout 产生锚点、训练消费锚点、权重同步把新草稿送回 rollout。"
+     },
+     {
+      "tag": "坑",
+      "text": "看到回传组 EAL 更高不要以为回传更好：主模型被改造成“更好猜”可能意味着分布更平滑、信息更少，要同时看主 loss；nano 规模下回传组主 loss 甚至可能更低（类似 MTP 辅助作用），不改变 M4 选 stop-grad 的理由。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 Forge",
+      "m4": [
+       "DRAFT-03",
+       "FORGE-15",
+       "FORGE-16"
+      ],
+      "sec": "6.4.2",
+      "what": "DSpark stop-grad 联合训练；RL 中复用策略隐状态在线更新、每步同步；RAR 采锚点。",
+      "why": "Agent RL rollout 的长尾决定墙钟，投机解码接受长度掉一点，rollout 就慢一截。",
+      "vs": "相对冻结草稿：EAL 不再随 RL 衰减；相对均匀联合训练：监督集中在真正被拒的位置。"
+     }
+    ],
+    "open": [
+     "RAR 在多任务混合 RL（各任务熵分布差异大）下的锚点预算分配缺少分析。"
+    ],
+    "quiz": [
+     {
+      "q": "草稿损失回传主干有什么风险？",
+      "a": "主干表示被改造成方便草稿猜的样子，可能牺牲主模型质量；且在后训练中这种扰动难以控制。"
+     },
+     {
+      "q": "为什么均匀锚点的联合训练几乎没效果？",
+      "a": "大部分位置低熵、草稿早已猜得准，均匀采样把监督花在这里；真正被拒的高熵锚点只占少数，得不到足够训练。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.8.6",
+      "why": "草稿权重随策略权重一起同步到推理引擎"
+     },
+     {
+      "id": "SYS.9.1",
+      "why": "训推协同的其他机制"
+     },
+     {
+      "id": "INF.8.5",
+      "why": "DSpark 草稿结构"
+     },
+     {
+      "id": "RL.3.6",
+      "why": "RL 中训推不一致的其他来源与补偿"
+     }
+    ],
+    "m4": [
+     "DRAFT-03",
+     "FORGE-15",
+     "FORGE-16"
+    ],
+    "courses": [
+     "minimax-m4/09"
+    ],
+    "papers": [
+     "EAGLE-3 (Li 2025)",
+     "MiniMax-M4 §6.4.2 (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "stop-gradient draft loss",
+     "online draft training RL",
+     "rollout anchor replay",
+     "speculative decoding policy drift",
+     "draft acceptance length RL",
+     "草稿模型联合训练"
+    ],
+    "v1": [
+     "P1.6#3",
+     "P5.4#7"
+    ],
+    "essence": "草稿对主干 stop-grad；RL 中随策略在线更新，并按真实拒绝点采监督。",
+    "story": "草稿和主模型一起训练，第一条纪律是**单向依赖**：草稿读主干的隐状态，但损失**不回传主干**，连共享的 embedding 和输出头也要 detach。否则主干会被悄悄改造成“方便草稿猜”的样子，为几个点的接受率牺牲主模型。\n\n第二个难题出在 RL：策略每步都在变，冻结草稿越来越猜不准，EAL 从 4.42 掉到 4.23。M4 让草稿**在线联合训练**，复用策略前向的隐状态、每步随新权重同步。但光这样几乎没用，因为监督均匀撒在早已猜得准的低熵位置。**RAR** 只从 rollout 里**真实被拒的锚点**采样，像**错题本只练做错的题**，EAL 稳在 4.4–4.6。",
+    "remember": [
+     "**草稿 stop-grad**：共享 embedding 与输出头也要 detach",
+     "**RL 会让草稿失配**：冻结草稿 EAL 4.42→4.23",
+     "**RAR 只练真实拒绝点**：联合训练 + RAR 让 EAL 稳在 4.4–4.6"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

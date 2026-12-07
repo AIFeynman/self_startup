@@ -1,0 +1,810 @@
+[
+ {
+  "id": "PT.6",
+  "name": "Mid-Training 与长上下文继续训练",
+  "en": "Mid-training & Long-Context Continued Training",
+  "summary": "预训练与后训练之间的中训练阶段：数据切换、阶段划分、长度扩展的训练配方（YaRN 缩放相对原始长度、多阶段渐进、长短混合）、阶段切换时的优化器状态与长度桶采样、退火实验评估数据价值；位置编码机制本身归 A.5，长文数据构造归 D.5.5。",
+  "lineage": "预训练直接接 SFT → PI / ABF 位置插值继续训练 (2023) → Llama 3 退火 + 6 阶段长上下文 (2024) → OLMo 2 Dolmino mid-training (2024) → ProLong 长短混合配方 (2024) → M4 三阶段 24K→192K→1M + 轨迹主导 SFT，缩放相对 24K、每阶段重置优化器 (2026)",
+  "tax": [
+   "pt_data",
+   "long_ctx"
+  ],
+  "points": [
+   {
+    "id": "PT.6.1",
+    "name": "Mid-training 的定义与数据",
+    "from": [
+     "PT.6.1"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "在大规模预训练之后、SFT/RL 之前，用高质量代码、数学、长上下文、指令与 agent 轨迹数据继续训练，把底座的推理与长程能力先拉起来。",
+    "keypoints": [
+     "现代大模型在预训练和 SFT 之间常夹一层“中期训练”（minimind 第 02 课工业界补充）。",
+     "OLMo 2：预训练末段用 Dolmino Mix 做学习率退火到 0 的 mid-training，并对多个退火结果做权重平均。",
+     "M4 mid-training 同时承担扩长度（24K→1M）、引入 agent 轨迹、以 ChatML 轨迹完成 SFT 过渡。",
+     "M4 轨迹入混前经过滤、精确/模糊去重、去污染、轨迹级与轮次级精修、多样性重平衡（数据细节见 D.7）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "预训练直接 SFT → 插入 mid-training",
+      "rel": "起点",
+      "problem": "预训练语料与 SFT 数据分布差异大，直接切换跳变剧烈。",
+      "change": "OLMo 2 在预训练末段用 Dolmino Mix 做退火式中训练，并做退火 soup。",
+      "effect": "缩小分布跳变，底座能力提升。",
+      "refs": [
+       "OLMo 2 (OLMo Team 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "通用退火 → 能力定向 mid-training",
+      "rel": "改进",
+      "problem": "通用高质量数据对特定能力（数学、代码、长文）提升有限。",
+      "change": "Llama 3 用定向数据退火，并在中训练阶段扩长上下文。",
+      "effect": "数学/代码与长上下文能力定向提升。",
+      "refs": [
+       "Llama 3 (Meta 2024)"
+      ],
+      "link": "PT.6.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：扩长 + 轨迹 + SFT 一体化",
+      "rel": "案例",
+      "problem": "agent 能力需要长上下文与交互结构，后训练从零教格式代价大。",
+      "change": "三阶段：192K 引入轨迹 → 1M 扩展 → ChatML 轨迹主导 SFT。",
+      "effect": "后训练可集中于轨迹质量与覆盖，而不必从零教格式。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "PT.6.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "minimind 第 02 课工业界补充：现代大模型在预训练和 SFT 之间常夹一层“中期训练”，用高质量代码、数学、长上下文和 Agent 交互轨迹先拉起底座能力。"
+     },
+     {
+      "tag": "案例",
+      "text": "OLMo 2：在预训练末段用 Dolmino Mix（高质量网页 + 数学 + 指令类数据）做学习率退火到 0 的 mid-training，并对不同数据顺序的多个退火结果做权重平均。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 的 mid-training 同时承担三件事：扩长度（24K→1M）、引入 agent 轨迹、以 ChatML 轨迹完成 SFT 过渡。"
+     },
+     {
+      "tag": "数据",
+      "text": "M4 §5.1：轨迹入混前依次经过滤（敏感/有毒/低质）、精确与模糊去重、对评测集去污染、轨迹级与轮次级精修（重写低质片段或把有缺陷的轮次从 loss 中 mask 掉）、按领域/harness/query 分布重平衡；围绕长上下文理解、能力与环境广覆盖、前沿深度与长程规划、跨 harness 与推理力度泛化四个目标构建；覆盖 Coding、Cowork、CUA、Design、RSI、Cyber 六大垂直，训练于 Claude Code、Codex 等数十个外部 harness，并有 low/medium/high/xhigh/max 五档推理力度（详见 D.7）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：预训练直接 SFT → 插入 mid-training（缩小数据分布跳变，OLMo 2）；通用退火 → 能力定向 mid-training（数学/代码/agent 能力定向，Llama 3、MiniMax-M4）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "OLMo 2",
+      "m4": [],
+      "sec": "",
+      "what": "Dolmino Mix 退火到 0，多次退火结果做 soup。",
+      "why": "把高质量数据集中在退火段，最大化其影响。",
+      "vs": "相对预训练直接 SFT：底座更强，SFT 起点更高。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-06"
+      ],
+      "sec": "5.1 / 5.2",
+      "what": "三阶段 mid-training：扩长度、引入轨迹、ChatML 轨迹 SFT。",
+      "why": "agent 能力依赖长上下文与交互结构。",
+      "vs": "相对“预训练 → SFT → RL”三段式：把扩长与轨迹学习前移到 mid-training。"
+     }
+    ],
+    "open": [
+     "mid-training 与预训练退火、SFT 的边界越来越模糊，数据配比与阶段划分仍缺系统方法论。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 M4 在 Stage3 才做 SFT，而不是 mid-training 结束后单独做？",
+      "a": "Stage1/2 已经让模型学会了长上下文与轨迹结构，Stage3 只需在同一 YaRN 配置下集中于轨迹质量与覆盖，衔接更平滑。"
+     },
+     {
+      "q": "mid-training 和预训练末段退火有什么区别？",
+      "a": "退火主要是降 lr + 换高质量数据；mid-training 还承担扩长度、引入新格式（轨迹、ChatML）等任务，可能包含多个阶段和不同调度。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.6.2",
+      "why": "M4 三阶段长上下文配方"
+     },
+     {
+      "id": "PT.3.4",
+      "why": "退火与可塑性陷阱"
+     },
+     {
+      "id": "D.7.1",
+      "why": "Agent 轨迹五段管线"
+     },
+     {
+      "id": "D.4.4",
+      "why": "课程学习与阶段式配比"
+     }
+    ],
+    "m4": [
+     "MID-06"
+    ],
+    "courses": [
+     "minimind/02",
+     "minimax-m4/10",
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "OLMo 2 (OLMo Team 2024)",
+     "Llama 3 (Meta 2024)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [
+     "allenai/OLMo"
+    ],
+    "kw": [
+     "mid-training",
+     "Dolmino mix",
+     "annealing mid-training data",
+     "trajectory mid-training",
+     "中训练",
+     "pre-SFT continued training"
+    ],
+    "v1": [],
+    "essence": "预训练后、SFT 前，用代码、数学、长文与 agent 轨迹继续训，先拉起底座能力。",
+    "key_formula": null,
+    "story": "预训练语料是全网大杂烩，SFT 数据却是精挑细选的对话，直接跳过去**分布跳变太大**。所以现代大模型在两者之间夹一层 **mid-training**：用高质量代码、数学、长上下文和 agent 轨迹继续训练，**先把推理与长程能力拉起来**。\n\n它从“退火”演化而来：OLMo 2（2024）在预训练末段用 Dolmino Mix 把学习率退火到 0，再对多次退火结果做权重平均；Llama 3 做能力定向的退火与扩长。\n\nM4 的 mid-training 一口气做**三件事**：上下文从 24K 扩到 1M；大规模引入 agent 轨迹（六大垂直、数十个外部 harness）；最后用 ChatML 轨迹完成 **SFT 过渡**——它的 SFT 其实就是 mid-training 的 Stage3。",
+    "remember": [
+     "**夹层的作用**：缩小预训练 → SFT 的分布跳变，先拉起推理与长程能力",
+     "**OLMo 2**：Dolmino Mix 退火到 0，多种数据顺序退火后做权重平均",
+     "**M4 一阶段三件事**：扩长度 24K→1M、引入轨迹、ChatML 轨迹 SFT 过渡"
+    ]
+   },
+   {
+    "id": "PT.6.2",
+    "name": "长上下文继续训练的通用配方",
+    "from": [
+     "PT.6.2",
+     "PT.6.3",
+     "A.6.8"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "在短上下文预训练后分阶段扩长度：调整 RoPE 频率（ABF/PI/YaRN），用长短混合数据继续训练，长度逐级增加；每阶段 YaRN 缩放因子都相对原始长度设置，并配合数据配比、学习率与优化器状态策略。M4 预训练只在 24K 上做，mid-training 三阶段：Stage1 扩到 192K 并大规模引入轨迹；Stage2 扩到 1M；Stage3 用 ChatML 轨迹主导 SFT。",
+    "keypoints": [
+     "Llama 3：8K 分 6 阶段扩到 128K，约 800B token，每阶段确认短上下文指标恢复且 needle 满分后再扩。",
+     "ProLong：代码仓库与书籍是最好的长数据；须与高质量短数据混合；训练长度超过评测长度有助于长上下文表现。",
+     "Fu 2024：约 1–5B token 长度上采样数据即可把 7B 扩到 128K，关键是保持领域平衡、按域上采样长文档。",
+     "M4：Stage1 192K + 轨迹，lr warmup 后线性衰减；Stage2 1M，lr 保持 Stage1 末值、配比不变、重调长度分布；Stage3 ChatML 轨迹主导 SFT，同 YaRN 配置，短 warmup + cosine。",
+     "每阶段 YaRN 缩放因子相对原始 24K（192K/24K=8，1M/24K≈42.67），叠乘会在中频产生非零误差。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "直接外推 → 位置插值继续训练",
+      "rel": "起点",
+      "problem": "直接在超出训练长度的位置上推理，RoPE 角度超出见过的范围，困惑度爆炸。",
+      "change": "PI 线性压缩位置 / ABF 调大 RoPE 基频后少量继续训练。",
+      "effect": "少量 token 即可把上下文扩数倍。",
+      "refs": [
+       "Position Interpolation (Chen 2023)",
+       "Effective Long-Context Scaling (Xiong 2023)"
+      ],
+      "link": "A.5.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "单阶段扩长 → 多阶段渐进扩长",
+      "rel": "改进",
+      "problem": "一次扩太多倍，分布跳变大、短任务退化。",
+      "change": "Llama 3 从 8K 分 6 阶段扩到 128K（约 800B token），每阶段验收后再扩。",
+      "effect": "长短能力兼顾。",
+      "refs": [
+       "Llama 3 (Meta 2024)",
+       "LongRoPE (2024)",
+       "Llama 3 (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "纯长数据 → 长短混合",
+      "rel": "改进",
+      "problem": "只用长数据训练，短任务能力明显下降。",
+      "change": "ProLong：代码仓库 + 书籍作长数据，混入高质量短数据；Fu 2024 按域上采样长文档。",
+      "effect": "保住短任务，1–5B token 即可扩到 128K。",
+      "refs": [
+       "ProLong (Gao 2024)",
+       "Data Engineering for Scaling LMs to 128K (Fu 2024)"
+      ],
+      "link": "D.5.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "YaRN 分段频率插值",
+      "rel": "改进",
+      "problem": "PI 均匀压缩损伤高频局部分辨率。",
+      "change": "按频率分段：高频不动、低频按 1/s 插值、中间线性过渡，并加注意力温度。",
+      "effect": "扩长后局部能力保留更好。",
+      "refs": [
+       "YaRN (Peng 2024)"
+      ],
+      "link": "A.5.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "叠乘缩放 → 相对原始长度缩放",
+      "rel": "改进",
+      "problem": "多阶段扩长若在上一阶段已缩放的频率上再套 YaRN，ramp 不满足结合律，中频产生误差，阶段越多误差越大。",
+      "change": "每阶段缩放因子都相对原始 24K 设置（PE-04）。",
+      "effect": "避免 ramp 不可结合误差（课程算例：M4 形状下最大相对误差约 10%）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "扩长与 SFT 分离 → 扩长阶段同步引入轨迹",
+      "rel": "案例",
+      "problem": "长上下文能力与 agent 能力分开训练，衔接成本高。",
+      "change": "M4 Stage1 引入轨迹、Stage2 扩到 1M、Stage3 轨迹主导 SFT；每阶段重置优化器、长度桶重采样 + 回放。",
+      "effect": "1M 上下文与 agent 交互结构一并学会。",
+      "refs": [
+       "MiniMax-M4 (2026)",
+       "Data Engineering for Scaling LMs to 128K (Fu 2024)"
+      ],
+      "link": "PT.6.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "相对原始长度 vs 叠乘",
+      "tex": "\\text{相对：}\\Theta^{(k)}=\\mathrm{YaRN}\\Big(\\Theta,\\;s=\\tfrac{L_k}{L_0},\\;L_0\\Big)\\qquad\\text{叠乘：}\\Theta^{(2)}=\\mathrm{YaRN}\\Big(\\mathrm{YaRN}\\big(\\Theta,\\tfrac{L_1}{L_0},L_0\\big),\\tfrac{L_2}{L_1},L_1\\Big)",
+      "symbols": [
+       [
+        "Θ",
+        "原始 RoPE 频率"
+       ],
+       [
+        "L_0, L_1, L_2",
+        "24K、192K、1M"
+       ],
+       [
+        "s",
+        "缩放因子：8、42.67"
+       ]
+      ],
+      "explain": "两种做法总倍数相同（8×5.33=42.67），但 YaRN 按每个频率在 L 内转的圈数决定插值比例；叠乘时第二次按“已缩放频率 + L_1”算 ramp，中频落入的分段不同。课程算例：某频率相对做法缩到 0.525，叠乘停在 0.62，高 18%；若保留温度，叠乘还会让 logit 乘子偏大约 5%。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Llama 3：从 8K 分 6 个阶段逐步扩到 128K，约 800B token，每阶段确认短上下文指标恢复且 needle 检索满分后再扩。"
+     },
+     {
+      "tag": "数据",
+      "text": "ProLong (Gao 2024)：代码仓库与书籍是最好的长数据；长数据需与高质量短数据混合；训练长度超过评测长度有助于长上下文表现。"
+     },
+     {
+      "tag": "数字",
+      "text": "Fu 2024：约 1–5B token 的长度上采样数据即可把 7B 模型扩到 128K，关键是保持领域平衡、对长文档按域上采样。"
+     },
+     {
+      "tag": "案例",
+      "text": "【PE-04】多阶段扩展时每阶段 YaRN 缩放因子均相对原始 24K 设置（192K/24K=8，1M/24K≈42.67），绝不在上一阶段基础上叠乘（P1.4#4）；YaRN ramp 不满足结合律，叠乘在中频产生非零误差，阶段越多跨度越大误差越大（minimax-m4/10）。"
+     },
+     {
+      "tag": "案例",
+      "text": "【MID-06】Stage1：扩到 192K，大规模引入轨迹；lr 先 warmup 再线性衰减；自然数据仍占大头（长文提供长程依赖 + 回放防遗忘）。"
+     },
+     {
+      "tag": "案例",
+      "text": "Stage2：扩到 1M；lr 保持 Stage1 末值（恒定），数据配比不变，只重调长度分布。Stage3：ChatML 格式的轨迹主导 SFT，沿用相同 YaRN 配置，短 warmup + cosine。"
+     },
+     {
+      "tag": "案例",
+      "text": "【MID-07】每阶段开始重新初始化优化器状态；按长度桶调采样比，让新解锁长度区间贡献足够 token，同时保留短样本（详见 PT.6.3）。"
+     },
+     {
+      "tag": "数字",
+      "text": "上线 1M 与预训练 24K 相差约 42.7 倍（1,048,576/24,576）；课程用字节级小模型缩为 1K→4K→16K（冒烟 512→1K→2K）复现；无回放通用 loss 更高；重置 vs 继承优化器差异在小规模可能在噪声内（minimax-m4/10）。"
+     },
+     {
+      "tag": "边界",
+      "text": "位置编码机制细节（partial RoPE、YaRN 去温度、Main/Index 共享缩放频率）归 A.5；M4 去掉 YaRN 温度是因为 MSA2 每个 query 只在 2,048 个选中 token 上 softmax，熵上界与序列长度无关（A.5.5）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：直接外推 → 位置插值继续训练（PI / ABF）；单阶段扩长 → 多阶段渐进（Llama 3 6 阶段、LongRoPE）；纯长数据 → 长短混合（ProLong）；叠乘缩放 → 相对原始长度（M4 PE-04）；预训练直接长上下文 → 短预训练 + 中训练扩长（降低预训练成本，Llama 3）；扩长与 SFT 分离 → 扩长阶段同步引入轨迹（M4）；长度桶重采样 + 回放（Fu 2024、M4）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Llama 3",
+      "m4": [],
+      "sec": "",
+      "what": "8K → 128K，6 阶段，约 800B token。",
+      "why": "逐级扩长，每级验收短任务与 needle。",
+      "vs": "相对一次扩到 128K：分布跳变小、短任务不掉。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-06",
+       "PE-04",
+       "MID-07"
+      ],
+      "sec": "5.2",
+      "what": "24K 预训练 → 192K（+轨迹）→ 1M → ChatML 轨迹 SFT；缩放相对 24K、每阶段重置优化器、长度桶重采样。",
+      "why": "稀疏注意力从零训，预训练只付 24K 成本；agent 能力需要长上下文。",
+      "vs": "相对 Llama 3：阶段更少、跨度更大（42.7 倍），并把轨迹学习并入扩长。"
+     }
+    ],
+    "open": [
+     "扩长阶段数、每阶段 token 量与最终长上下文能力之间缺少 scaling 规律；1M 级别的有效长度评测也不充分。"
+    ],
+    "quiz": [
+     {
+      "q": "M4 Stage2 的 YaRN 缩放因子是多少？如果按叠乘思路会怎么设？",
+      "a": "相对 24K 设为 1M/24K≈42.67，直接作用在原始频率上；叠乘则是在 Stage1（s=8）已缩放的频率上再套一次 s=1M/192K≈5.33，总倍数相同但中频误差不同。"
+     },
+     {
+      "q": "为什么 M4 Stage1 里自然数据仍占大头？",
+      "a": "长自然文档提供扩长所依赖的长程依赖，同时回放预训练数据，限制向 agent 数据倾斜时对通用能力的遗忘。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.5.5",
+      "why": "YaRN 分段频率插值、去温度与共享缩放频率"
+     },
+     {
+      "id": "A.5.4",
+      "why": "PI、NTK-aware 与 ABF"
+     },
+     {
+      "id": "PT.6.3",
+      "why": "阶段切换：优化器状态重置与长度桶采样"
+     },
+     {
+      "id": "D.5.5",
+      "why": "长上下文自然数据"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "扩长阶段的回放防遗忘"
+     }
+    ],
+    "m4": [
+     "PE-04",
+     "MID-06",
+     "MID-07"
+    ],
+    "courses": [
+     "minimax-m4/10",
+     "efficient-post-training/06",
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "Effective Long-Context Scaling of Foundation Models (Xiong 2023)",
+     "Data Engineering for Scaling Language Models to 128K Context (Fu 2024)",
+     "How to Train Long-Context Language Models (Effectively) (Gao 2024)",
+     "YaRN (Peng 2024)",
+     "Llama 3 (Meta 2024)",
+     "MiniMax-M4 (2026)",
+     "Position Interpolation (Chen 2023)",
+     "Effective Long-Context Scaling (Xiong 2023)",
+     "ProLong (Gao 2024)",
+     "LongRoPE (2024)",
+     "Llama 3 (2024)",
+     "Data Engineering for Scaling LMs to 128K (Fu 2024)"
+    ],
+    "oss": [
+     "princeton-nlp/ProLong",
+     "jquesnelle/yarn"
+    ],
+    "kw": [
+     "long-context continued pretraining",
+     "progressive length extension",
+     "long-short data mix",
+     "YaRN scale factor relative",
+     "three-stage mid-training",
+     "192K to 1M context",
+     "多阶段扩长",
+     "长上下文继续训练"
+    ],
+    "v1": [
+     "P2.3#2",
+     "P1.4#4"
+    ],
+    "essence": "短上下文预训练后分阶段扩长：调 RoPE 频率、长短混训、缩放相对原始长度。",
+    "key_formula": {
+     "tex": "s_k=\\frac{L_k}{L_0}\\;(\\text{而非 }\\textstyle\\prod_j L_j/L_{j-1}\\text{ 逐次套 YaRN})",
+     "read": "每阶段都从原始频率按总倍数缩放一次"
+    },
+    "story": "从头用 1M 长度预训练太贵，主流是**短预训练 + 分阶段扩长**：调 RoPE 频率（PI/ABF/YaRN），用长短混合数据继续训，长度逐级加。Llama 3 从 8K 分 6 阶段扩到 128K，约 800B token；ProLong 发现代码仓库和书籍是最好的长数据，且必须**混入高质量短数据**。\n\nM4 预训练只在 24K 上做，mid-training 三段：**Stage1 扩到 192K** 并大规模引入轨迹，自然数据仍占大头（长文供长程依赖、兼做回放），lr 先升后线性降；**Stage2 扩到 1M**，lr 恒定、只调长度分布；**Stage3 用 ChatML 轨迹做 SFT**。\n\n关键细节：每阶段 YaRN 缩放都**相对原始 24K** 设（8、42.67），不在上一阶段上叠乘——YaRN 按频率分段插值，不满足结合律。",
+    "remember": [
+     "**Llama 3**：8K→128K 分 6 阶段约 800B token，短指标恢复且 needle 满分才继续",
+     "**长短混合**：代码仓库与书籍是最好的长数据，必须混高质量短数据",
+     "**M4 三段**：192K 引轨迹（lr 先升后线性降）→ 1M（lr 恒定）→ 轨迹 SFT",
+     "**缩放不叠乘**：每阶段相对 24K 设 8、42.67；YaRN ramp 不满足结合律"
+    ]
+   },
+   {
+    "id": "PT.6.3",
+    "name": "阶段切换：优化器状态重置与长度桶采样",
+    "from": [
+     "PT.6.4"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "每阶段开始重新初始化优化器状态；按长度桶调整采样比，让新解锁长度区间贡献足够 token，同时保留短样本。",
+    "keypoints": [
+     "M4：每阶段开始重置优化器状态（动量/二阶矩），避免上一阶段短序列统计量污染新长度分布下的更新。",
+     "自然分布中超长样本极少，不上采样则新解锁区间（如 192K–1M）几乎得不到训练 token；同时保留短样本防短任务退化。",
+     "与 minimind 对照：同阶段内续训必须恢复优化器状态（否则 loss spike），阶段切换时 M4 主动重置——同分布续训 vs 跨分布切换。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "自然长度分布 → 长度上采样",
+      "rel": "起点",
+      "problem": "自然语料里长文档占比极低。",
+      "change": "Fu 2024 对长文档按域上采样，保持领域平衡。",
+      "effect": "1–5B token 即可把 7B 扩到 128K。",
+      "refs": [
+       "Data Engineering for Scaling Language Models to 128K Context (Fu 2024)"
+      ],
+      "link": "D.5.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "沿用优化器状态 → 阶段重置",
+      "rel": "改进",
+      "problem": "上阶段的动量与二阶矩反映短序列分布的梯度统计。",
+      "change": "每阶段开头重新初始化优化器状态（MID-07）。",
+      "effect": "避免旧统计量污染新分布下的更新。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "自然长度分布 → 长度桶重采样",
+      "rel": "改进",
+      "problem": "新解锁区间 token 不足，短样本又不能丢。",
+      "change": "按长度桶调采样比：新区间贡献足够 token，同时保留短样本。",
+      "effect": "扩长与保短兼顾。",
+      "refs": [
+       "MiniMax-M4 (2026)",
+       "Data Engineering for Scaling Language Models to 128K Context (Fu 2024)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "长度桶的 token 份额",
+      "tex": "\\text{share}_b=\\frac{w_b\\,n_b\\,\\bar\\ell_b}{\\sum_{c}w_{c}\\,n_{c}\\,\\bar\\ell_{c}}",
+      "symbols": [
+       [
+        "b",
+        "长度桶（如 <24K、24K–192K、192K–1M）"
+       ],
+       [
+        "n_b",
+        "桶内样本数"
+       ],
+       [
+        "ℓ̄_b",
+        "桶内平均长度"
+       ],
+       [
+        "w_b",
+        "采样权重"
+       ]
+      ],
+      "explain": "样本数少但单条很长的桶，按样本均匀采样时 token 份额仍可能很小；调 w_b 直接控制每个长度区间拿到的训练 token。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "案例",
+      "text": "【MID-07】M4：每阶段开始重新初始化优化器状态（动量/二阶矩），避免上一阶段短序列统计量污染新长度分布下的更新。"
+     },
+     {
+      "tag": "数据",
+      "text": "按长度桶调采样比：自然分布中超长样本极少，不上采样则新解锁区间（如 192K–1M）几乎得不到训练 token；同时保留短样本防短任务退化。"
+     },
+     {
+      "tag": "对照",
+      "text": "与 minimind 续训对照：同阶段内续训必须恢复优化器状态（否则 loss spike），而阶段切换时 M4 主动重置——二者条件不同（同分布续训 vs 跨分布切换）。"
+     },
+     {
+      "tag": "经验",
+      "text": "课程缩小复现（1K→4K→16K）中，重置 vs 继承优化器差异在小规模可能在噪声内（minimax-m4/10）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：沿用优化器状态 → 阶段重置（避免旧统计量，MiniMax-M4）；自然长度分布 → 长度桶重采样（保证长区间 token 量，MiniMax-M4、Fu 2024）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-07"
+      ],
+      "sec": "5.2",
+      "what": "三阶段每段开头重置优化器状态，按长度桶调采样比。",
+      "why": "每阶段长度分布剧变（24K→192K→1M）。",
+      "vs": "相对继承状态：避免短序列统计污染；代价是每段需要重新 warmup。"
+     }
+    ],
+    "open": [
+     "优化器状态重置 vs 保留在不同规模、不同长度跨度下的系统对比仍少有公开结果。"
+    ],
+    "quiz": [
+     {
+      "q": "同样是“从 checkpoint 接着训”，为什么 minimind 要恢复优化器状态而 M4 要重置？",
+      "a": "minimind 是同分布续训，旧统计量仍然有效，丢了反而 spike；M4 是跨长度分布切换，旧统计量与新分布不匹配，重置更安全。"
+     },
+     {
+      "q": "192K–1M 区间样本占比 0.1%、平均长 400K，短样本平均 4K，按样本均匀采样时该区间 token 份额大约多少？",
+      "a": "约 0.001×400K /(0.999×4K+0.001×400K)≈400/4396≈9%（推算）；若想更多就要调高该桶权重。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.6.2",
+      "why": "M4 三阶段扩长配方"
+     },
+     {
+      "id": "PT.5.1",
+      "why": "同分布续训不恢复优化器状态导致 spike"
+     },
+     {
+      "id": "PT.3.1",
+      "why": "重置后每阶段需要 warmup"
+     },
+     {
+      "id": "D.5.5",
+      "why": "长上下文自然数据与上采样"
+     }
+    ],
+    "m4": [
+     "MID-07"
+    ],
+    "courses": [
+     "minimax-m4/10",
+     "minimind/05"
+    ],
+    "papers": [
+     "MiniMax-M4 (2026)",
+     "Data Engineering for Scaling Language Models to 128K Context (Fu 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "optimizer state reset",
+     "length bucket sampling",
+     "stage transition",
+     "length distribution reweighting",
+     "长度桶采样"
+    ],
+    "v1": [
+     "P2.3#3"
+    ],
+    "essence": "每阶段开头重置优化器状态；按长度桶调采样比，让新解锁的长度区间拿到足够 token。",
+    "key_formula": {
+     "tex": "\\text{share}_b=\\frac{w_b\\,n_b\\,\\bar\\ell_b}{\\sum_{c}w_{c}\\,n_{c}\\,\\bar\\ell_{c}}",
+     "read": "按桶加权，保证长桶拿到足够 token"
+    },
+    "story": "多阶段扩长时，每次切换都有两个细节决定成败。\n\n第一，**优化器状态要不要带过去**？M4 的选择是每阶段开头**重新初始化**（动量、二阶矩），因为上一阶段的统计量是在短序列分布下攒的，带到新长度分布下会**污染更新**。这和 minimind 的续训规则看似矛盾——minimind 要求续训必须恢复优化器状态，否则 loss spike——其实条件不同：**同分布续训要继承，跨分布切换才重置**。\n\n第二，**长度怎么采样**？自然分布里超长样本极少，不上采样，新解锁的区间（如 192K–1M）几乎拿不到训练 token；但全换成长样本，短任务又会退化。M4 的做法是**按长度桶调采样比**：让新区间贡献足够 token，同时保留短样本。课程小规模实验里，重置与继承的差异可能落在噪声内——这个选择在大规模上的系统对比仍少见。",
+    "remember": [
+     "**跨分布切换才重置**：同阶段续训必须恢复优化器状态，否则 spike",
+     "**长度桶上采样**：自然分布中超长样本极少，不上采样新区间几乎拿不到 token",
+     "**保留短样本**：防短任务退化"
+    ]
+   },
+   {
+    "id": "PT.6.4",
+    "name": "退火阶段的数据上采样效果与评估",
+    "from": [
+     "PT.6.5"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "core": "用小规模退火实验评估数据价值：在训练末期对候选数据退火，观察下游指标变化，作为数据选择信号。",
+    "keypoints": [
+     "Llama 3：8B 上少量高质量数学/代码退火，GSM8K +24.0%、MATH +6.4%；405B 上可忽略。",
+     "Llama 3 用 50% 训练进度的 8B 模型对新数据集做退火实验评估价值。",
+     "MiniCPM 在 WSD 衰减期加入 SFT 数据带来显著提升，衰减期数据质量影响大于稳定期。",
+     "评估需与“未退火 checkpoint”与“同 token 量继续稳定训练”两个对照比较，排除 lr 下降本身的贡献。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "衰减期混入 SFT 数据",
+      "rel": "起点",
+      "problem": "高质量数据放在哪个阶段收益最大？",
+      "change": "MiniCPM 在 WSD 衰减期加入 SFT 数据。",
+      "effect": "显著提升，衰减期数据质量影响大于稳定期。",
+      "refs": [
+       "MiniCPM (Hu 2024)"
+      ],
+      "link": "PT.3.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "全量训练评估数据 → 退火实验评估数据",
+      "rel": "改进",
+      "problem": "用全量训练验证每份候选数据成本太高。",
+      "change": "Llama 3 用 50% 进度的 8B 模型做短退火，对比下游指标。",
+      "effect": "低成本数据价值估计；8B 上 GSM8K +24.0%、MATH +6.4%。",
+      "refs": [
+       "Llama 3 (Meta 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "单次退火 → 多数据集并行退火对比",
+      "rel": "改进",
+      "problem": "一次只评一个数据集效率低。",
+      "change": "从同一 checkpoint 并行分叉多个退火分支，各用一个候选数据集。",
+      "effect": "逐数据集评估。",
+      "refs": [
+       "OLMo 2 (OLMo Team 2024)"
+      ],
+      "link": "D.8.5",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "退火实验的净收益",
+      "tex": "\\Delta_{\\text{data}}=S\\big(\\text{anneal on }D\\big)-S\\big(\\text{anneal on }D_{\\text{base}}\\big),\\qquad \\text{并对照 }S(\\text{no anneal}),\\;S(\\text{stable, same tokens})",
+      "symbols": [
+       [
+        "S(·)",
+        "下游指标"
+       ],
+       [
+        "D",
+        "候选数据"
+       ],
+       [
+        "D_base",
+        "常规混合数据"
+       ]
+      ],
+      "explain": "退火本身（lr 下降）就会带来提升；只有和“用常规数据做同样退火”比，差值才归因于候选数据。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Llama 3：在 8B 上用少量高质量数学/代码数据退火，GSM8K +24.0%、MATH +6.4%；405B 上提升可忽略；并用 50% 训练进度的 8B 模型对新数据集做退火实验评估其价值。"
+     },
+     {
+      "tag": "案例",
+      "text": "MiniCPM 在 WSD 衰减期加入 SFT 数据带来显著提升，衰减期数据质量影响大于稳定期。"
+     },
+     {
+      "tag": "坑",
+      "text": "评估退火效果需与“未退火 checkpoint”及“同 token 量继续稳定训练”两个对照比较，排除单纯 lr 下降的贡献。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：全量训练评估数据 → 退火实验评估数据（低成本数据价值估计，Llama 3）；单次退火 → 多数据集并行退火对比（逐数据集评估，OLMo 2）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Llama 3",
+      "m4": [],
+      "sec": "",
+      "what": "8B 退火实验评估数学/代码数据，并以 50% 进度模型评估新数据集。",
+      "why": "全量验证每份数据太贵。",
+      "vs": "8B 上大幅提升，405B 上可忽略：退火收益随规模递减。"
+     }
+    ],
+    "open": [
+     "小模型退火实验得出的数据价值排序能否外推到大模型（Llama 3 已显示收益随规模递减），缺少系统验证。"
+    ],
+    "quiz": [
+     {
+      "q": "只拿“退火后 vs 退火前”比较为什么不够？",
+      "a": "学习率下降本身就会让 loss 和指标变好；需要对照“用常规数据做同样退火”或“同 token 量继续稳定训练”，才能把提升归因到候选数据。"
+     },
+     {
+      "q": "为什么 405B 上退火提升可忽略？",
+      "a": "大模型在常规数据上已学到这些能力，少量高质量数据带来的边际信息有限。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.3.4",
+      "why": "退火 / cooldown 与可塑性陷阱"
+     },
+     {
+      "id": "D.8.5",
+      "why": "数据消融评估方法"
+     },
+     {
+      "id": "D.2.4",
+      "why": "数据选择与价值估计方法"
+     },
+     {
+      "id": "D.4.4",
+      "why": "课程学习与阶段式配比"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/06"
+    ],
+    "papers": [
+     "Llama 3 (Meta 2024)",
+     "MiniCPM (Hu 2024)",
+     "OLMo 2 (OLMo Team 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "annealing experiments",
+     "data value via annealing",
+     "decay-phase data",
+     "退火评估",
+     "high-quality data upsampling"
+    ],
+    "v1": [
+     "P2.3#4"
+    ],
+    "essence": "在训练末期对候选数据做小规模退火，看下游指标变化，低成本估计数据价值。",
+    "key_formula": null,
+    "story": "一份新数据值不值得放进预训练？全量重训来验证太贵。Llama 3 的办法是**退火实验**：拿训练到 50% 的 8B 模型，在少量候选数据上做一段学习率衰减，看下游指标涨多少——退火期模型对数据最敏感，小成本就能放大数据的作用。\n\n效果也有边界。Llama 3 在 8B 上用少量高质量数学/代码数据退火，**GSM8K +24.0%、MATH +6.4%**，到 405B 上提升却**可以忽略**——大模型自身能力已经覆盖。MiniCPM 在 WSD 衰减期直接加入 SFT 数据，也带来显著提升，说明**衰减期的数据质量比稳定期影响更大**。\n\n评估时要设好对照：至少和“**未退火的 checkpoint**”以及“**同 token 量继续稳定训练**”两个基线比，否则分不清提升来自数据还是单纯来自学习率下降。",
+    "remember": [
+     "**Llama 3 8B 退火**：GSM8K +24.0%、MATH +6.4%；405B 上提升可忽略",
+     "**用半程模型测数据**：50% 进度的 8B 做退火实验评估新数据集价值",
+     "**两个对照**：未退火 checkpoint + 同 token 量继续稳定训练"
+    ]
+   }
+  ]
+ }
+]

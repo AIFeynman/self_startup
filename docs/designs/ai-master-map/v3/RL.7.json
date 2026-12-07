@@ -1,0 +1,1265 @@
+[
+ {
+  "id": "RL.7",
+  "name": "可验证环境与任务合成",
+  "en": "Verifiable Environments & Task Synthesis",
+  "summary": "把真实 PR、仓库、线上失败与程序生成器变成可执行、防作弊的 RL 任务：Harbor 三元组、MSynth 标准与定向管线、Mill 验证器加固（Gate + 盲评 + Controller）、多领域验证器矩阵，以及代码与数学/逻辑可验证环境。",
+  "lineage": "CodeRL / AlphaCode (2022) → SWE-bench / OSWorld (2024) → SWE-Gym (2024) → SWE-smith / R2E-Gym / SWE-RL / DeepSWE / Logic-RL / Reasoning Gym (2025) → M4 MSynth + Harbor + Mill (2026)",
+  "tax": [
+   "code",
+   "reason_rl"
+  ],
+  "points": [
+   {
+    "id": "RL.7.1",
+    "name": "Harbor 任务格式：(Query, World, Verifier) 三元组",
+    "from": [
+     "RL.7.1"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "essence": "RL 任务=不暗示解法的需求+可复现环境+对策略隐藏的判分器。",
+    "story": "RL 要规模化，任务得像集装箱一样标准：拿来就能跑、跑完就能判分。M4 的 MSynth 把所有领域任务统一成 **Harbor 三元组**：Query 用自然语言描述目标、不暗示解法；World 是隔离可复现的执行环境（容器、工作区快照、虚拟桌面）；Verifier 用断言、测试或 rubric 判最终状态，**rollout 时对策略严格隐藏**。\n\n对比 SWE-bench：它是一行 JSON，环境由评测框架现搭；Harbor 是**一个目录就能独立执行的任务**，还携带 traps 与 alternatives 用于验证器加固。\n\n最常见的坑是把任务目录整个挂进 agent 容器，**solution/ 直接泄漏**。Forge V2 的任务层原生支持 Harbor、Uni-Agent、AFlow 三种 schema。",
+    "remember": [
+     "**三元组**：Query 与解法无关、World 可复现、Verifier 对策略隐藏",
+     "**一个目录一个任务**：环境镜像随任务打包，携带 traps/alternatives",
+     "**别把任务目录挂进 agent 容器**：solution/ 会泄漏",
+     "**多 schema**：Forge V2 支持 Harbor、Uni-Agent、AFlow"
+    ],
+    "key_formula": null,
+    "core": "每个 RL 任务由与解法无关的自然语言 Query、隔离可复现的执行环境 World、对策略隐藏的可执行 Verifier 组成。",
+    "keypoints": [
+     "【SYN-01】Query 自然语言、与解法无关；World 隔离可复现；Verifier 判最终状态，对策略隐藏。",
+     "相对 SWE-bench 一行 JSON，Harbor 一个目录可独立执行，携带 traps/alternatives。",
+     "把任务目录整个挂进 agent 容器会泄漏 solution/。",
+     "Forge V2 任务层原生支持 Harbor、Uni-Agent、AFlow 三种 schema（FV2-10）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "SWE-bench",
+      "rel": "起点",
+      "problem": "缺少真实仓库级代码评测。",
+      "change": "从 GitHub issue + PR 构造评测实例。",
+      "effect": "成为代码 agent 标准基准，但格式面向评测。",
+      "refs": [
+       "SWE-bench (Jimenez 2024)"
+      ],
+      "link": "EV.1.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "评测集格式 → 训练任务格式",
+      "rel": "改进",
+      "problem": "评测格式环境由框架现搭，难规模化训练。",
+      "change": "Harbor：环境镜像随任务打包，(Query, World, Verifier) 三元组。",
+      "effect": "MSynth 全领域统一任务接口。",
+      "refs": [
+       "MiniMax-M4 §6.1.1 (2026)",
+       "Harbor Framework (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【SYN-01】Query 用自然语言、与解法无关；World 是隔离可复现的执行环境（容器镜像、工作区快照、虚拟桌面或多服务网络）；Verifier 用可执行断言/测试/细粒度 rubric 判最终状态，rollout 时对策略严格隐藏。"
+     },
+     {
+      "tag": "对照",
+      "text": "相对 SWE-bench 一行 JSON、环境由评测框架现搭，Harbor 一个目录就是可独立执行的任务，并携带 traps/alternatives（minimax-m4/17）。"
+     },
+     {
+      "tag": "坑",
+      "text": "把任务目录整个挂进 agent 容器会泄漏 solution/。"
+     },
+     {
+      "tag": "工程",
+      "text": "Forge V2 任务表示层原生支持 Harbor、Uni-Agent 与 AFlow 三种 schema（FV2-10，见 SYS.8.9）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MSynth",
+      "m4": [
+       "SYN-01"
+      ],
+      "sec": "6.1.1",
+      "what": "所有领域任务统一为 Harbor 三元组。",
+      "why": "统一接口让合成管线与 Mill 跨领域复用。",
+      "vs": "对比 SWE-bench：从评测格式变为可规模化训练的任务格式。"
+     }
+    ],
+    "open": [
+     "不同领域 World 的可复现性（网络服务、GUI 状态）成本差异大，统一格式下的环境维护成本缺少公开数据。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 Verifier 必须对策略隐藏？",
+      "a": "策略看到测试就会针对测试写代码或篡改测试，奖励变成可被利用的信号。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.7.2",
+      "why": "标准管线把 PR 打包成 Harbor 任务"
+     },
+     {
+      "id": "RL.7.4",
+      "why": "traps/alternatives 用于 Mill 验证"
+     },
+     {
+      "id": "SYS.8.9",
+      "why": "AFlow 网关与多 schema 接入"
+     },
+     {
+      "id": "EV.5.1",
+      "why": "代码执行判分与沙箱隔离"
+     },
+     {
+      "id": "D.7.3",
+      "why": "参数化可执行环境"
+     }
+    ],
+    "m4": [
+     "SYN-01"
+    ],
+    "courses": [
+     "minimax-m4/17"
+    ],
+    "papers": [
+     "SWE-bench (Jimenez 2024)",
+     "MiniMax-M4 Tech Report (2026)"
+    ],
+    "oss": [
+     "SWE-bench/SWE-bench"
+    ],
+    "kw": [
+     "Harbor task format",
+     "query world verifier",
+     "executable RL environment",
+     "hidden verifier",
+     "任务三元组"
+    ],
+    "v1": [
+     "P4.5#1"
+    ]
+   },
+   {
+    "id": "RL.7.2",
+    "name": "MSynth 标准管线：从真实 PR 造 SWE 任务",
+    "from": [
+     "RL.7.2"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "essence": "筛 PR、验信号、写无泄漏规格、防作弊打包，把合并 PR 变成任务。",
+    "story": "GitHub 上已合并的 PR 天然是“问题 + 参考解 + 测试”，是代码 RL 任务的富矿。M4 的标准管线分四段：**筛选**活跃仓库与合并 PR、均衡采样，每仓库镜像用随机工作区路径防止过拟合固定目录，PR 按文件切成代码 patch 与测试 patch；**环境与信号验证**：环境 agent 在修复前 commit 上装依赖，多沙箱重复运行过滤 flaky，分出确定的 F2P、M2P、P2P；**规格合成**：写与解法无关、无泄漏的描述，再做多语言与风格增强；**防作弊打包**：rollout 前**清洗 Git 历史**，**双容器隔离判分**防篡改测试。\n\n坑很具体：只删 refs 不删对象库，git log -S 仍能翻出答案；conftest 作弊在同容器能过、双容器被拒。原文未公布任何量化指标。",
+    "remember": [
+     "**随机工作区路径**：防模型过拟合固定 /testbed",
+     "**只删 refs 不够**：对象库还在，git log -S 能翻出答案",
+     "**双容器判分**：conftest 作弊同容器能过、双容器被拒",
+     "**回溯型 bug 要设单测超时**：否则挂死整个套件"
+    ],
+    "key_formula": {
+     "tex": "P_{\\mathrm{miss}}=\\left(p^N+(1-p)^N\\right)^2",
+     "read": "flaky 测试 N 次都没露馅的概率"
+    },
+    "core": "筛仓库与 PR → 多次运行验证信号 → 规格合成 → 防作弊打包，四段把已合并 PR 变成可训练任务。",
+    "keypoints": [
+     "【SYN-02】活跃仓库、合并 PR、均衡采样；随机工作区路径；PR 切成参考代码 patch 与候选测试 patch。",
+     "【SYN-03】多沙箱重复运行过滤 flaky；分类 F2P / M2P / P2P 并做 PR 相关性检查。",
+     "【SYN-04】规格 agent 写与解法无关、无泄漏的描述，再做语义保持增强。",
+     "【SYN-05】清洗 Git 历史 + 双容器隔离判分。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "人工整理 → 自动从 PR 合成",
+      "rel": "起点",
+      "problem": "SWE 训练环境稀缺。",
+      "change": "从真实仓库构造可执行训练环境（SWE-Gym）。",
+      "effect": "首个开源 SWE agent 训练环境。",
+      "refs": [
+       "SWE-Gym (Pan 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "规模化合成",
+      "rel": "改进",
+      "problem": "真实 PR 数量与环境搭建成本限制规模。",
+      "change": "自动注入 bug、自动搭环境（SWE-smith、R2E-Gym）。",
+      "effect": "万级可执行任务。",
+      "refs": [
+       "SWE-smith (Yang 2025)",
+       "R2E-Gym (Jain 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "固定路径/单容器 → 随机路径 + 双容器",
+      "rel": "改进",
+      "problem": "模型硬编码路径、篡改测试。",
+      "change": "随机工作区路径、Git 历史清洗、双容器判分。",
+      "effect": "系统化防作弊打包。",
+      "refs": [
+       "MiniMax-M4 §6.1.3 (2026)"
+      ],
+      "link": "RL.5.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "flaky 漏检率",
+      "tex": "P_{\\mathrm{miss}}=\\left(p^N+(1-p)^N\\right)^2",
+      "symbols": [
+       [
+        "p",
+        "flaky 测试单次通过概率"
+       ],
+       [
+        "N",
+        "每个状态重复运行次数"
+       ]
+      ],
+      "explain": "修复前后两个状态各跑 N 次，都恰好表现为确定结果才会漏检；N 越大漏检越少，平方来自前后两个状态。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【SYN-02】筛选活跃仓库、已合并 PR、均衡采样；每仓库基础镜像用随机工作区路径（防过拟合固定 /testbed）；PR 按文件切成参考代码 patch 与候选测试 patch。"
+     },
+     {
+      "tag": "机制",
+      "text": "【SYN-03】在修复前 commit 上由环境 agent 装依赖与写测试解析脚本；多沙箱重复运行过滤 flaky；分类确定性的 F2P / 新增 M2P（missing-to-pass）/ P2P 并做 PR 相关性检查。flaky 漏检率 (p^N+(1−p)^N)^2；回溯型 bug 不设单测超时会挂死整个套件。"
+     },
+     {
+      "tag": "数字",
+      "text": "【SYN-04】规格 agent 把 issue 描述与已验证测试覆盖对齐，写与解法无关、无泄漏的描述，再做语义保持的多语言与风格增强；本课对照泄漏率 100%→规格 agent 0%；把接口约定当泄漏删掉反而制造假阴。"
+     },
+     {
+      "tag": "坑",
+      "text": "【SYN-05】rollout 前清洗 Git 历史（只删 refs 不删对象库仍可 git log -S 翻出答案），双容器隔离判分保护测试路径（conftest 作弊在同容器通过、双容器被拒）。"
+     },
+     {
+      "tag": "数字",
+      "text": "§6.1 原文未公布任何量化指标（产量、flaky 率、泄漏率、FP/FN）。"
+     },
+     {
+      "tag": "对照",
+      "text": "人工整理 → 自动从 PR 合成（SWE-Gym, SWE-smith）；固定路径/单容器 → 随机路径 + 双容器（M4 §6.1.3）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 标准管线",
+      "m4": [
+       "SYN-02",
+       "SYN-03",
+       "SYN-04",
+       "SYN-05"
+      ],
+      "sec": "6.1.3",
+      "what": "多语言 GitHub 仓库与 PR 湖 → 四段管线 → Harbor 候选 → Mill。",
+      "why": "规模化供给可验证 SWE 任务。",
+      "vs": "对比 SWE-Gym/SWE-smith：更强调防作弊打包与后续 Mill 加固。"
+     }
+    ],
+    "open": [
+     "规格合成在“去泄漏”与“保留必要接口约定”之间的边界依赖判断，过度去泄漏会制造假阴。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么要用随机工作区路径？",
+      "a": "固定路径（如 /testbed）会让模型学会硬编码路径或依赖特定布局，泛化差。"
+     },
+     {
+      "q": "删掉 git refs 为什么不够？",
+      "a": "对象库仍保留历史提交，git log -S 等命令可搜出参考解内容。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.7.1",
+      "why": "Harbor 任务格式"
+     },
+     {
+      "id": "RL.7.3",
+      "why": "定向合成管线"
+     },
+     {
+      "id": "RL.7.4",
+      "why": "Mill 加固验证器"
+     },
+     {
+      "id": "RL.5.7",
+      "why": "奖励欺骗的环境层护栏"
+     },
+     {
+      "id": "D.6.5",
+      "why": "程序化可验证合成数据"
+     }
+    ],
+    "m4": [
+     "SYN-02",
+     "SYN-03",
+     "SYN-04",
+     "SYN-05"
+    ],
+    "courses": [
+     "minimax-m4/17"
+    ],
+    "papers": [
+     "SWE-Gym (Pan 2024)",
+     "SWE-smith (Yang 2025)",
+     "R2E-Gym (Jain 2025)",
+     "MiniMax-M4 Tech Report (2026)"
+    ],
+    "oss": [
+     "SWE-bench/SWE-smith",
+     "SWE-Gym/SWE-Gym",
+     "R2E-Gym/R2E-Gym"
+    ],
+    "kw": [
+     "SWE task synthesis from pull requests",
+     "fail-to-pass tests",
+     "flaky test filtering",
+     "spec leakage",
+     "git history sanitization",
+     "任务合成管线"
+    ],
+    "v1": [
+     "P4.5#2"
+    ]
+   },
+   {
+    "id": "RL.7.3",
+    "name": "定向合成管线：弱类别、失败模式、快照回放与混训",
+    "from": [
+     "RL.7.3"
+    ],
+    "dims": [
+     "数据"
+    ],
+    "essence": "针对策略短板定向造题，但定向题必须和大池子混训。",
+    "story": "自然 PR 的分布不等于模型的短板分布：多文件重构、性能优化、代码迁移、小众语言生态在 PR 里很稀疏。M4 用三条**定向管线**补短板：**弱类别合成**按任务分类与生态画像找欠表现类别，到仓库湖定向挖匹配仓库；**线上失败模式挖掘**把脱敏线上失败抽象成文本 pattern seed，在合适仓库上构造带 trap 的任务；**工作区快照回放**直接把 opt-in 内部反馈的初始快照恢复成任务镜像，保留复杂依赖与构建配置。\n\n两个关键判断：**复现不了目标错误的任务直接丢弃，而不是人为加难**——加难会造出分布外题；**只训定向窄任务会分布偏移、回退广谱能力**，必须与标准大池混训。",
+    "remember": [
+     "**三条定向管线**：弱类别合成、线上失败模式挖掘、工作区快照回放",
+     "**复现不了就丢**：触发校准失败的任务不人为加难",
+     "**必须混训**：只训定向窄任务会回退广谱能力",
+     "**快照回放的价值**：保留依赖树与构建配置，日志无法重建"
+    ],
+    "key_formula": null,
+    "core": "针对策略短板定向造题：按欠表现类别挖仓库、把线上失败抽象成 pattern seed、恢复用户工作区快照；定向题必须与大池混训。",
+    "keypoints": [
+     "【SYN-06】按任务分类与生态画像找欠表现类别，到仓库湖定向查匹配仓库，复用标准管线。",
+     "【SYN-07】失败 → pattern seed → repo-fit → authoring agent → 机械验证 + 触发校准。",
+     "【SYN-08】opt-in 快照恢复成 Harbor 镜像（清除敏感与泄漏文件），合成锚定验证器。",
+     "【SYN-09】定向任务与标准大池混训；KL(p‖q_α) 在 α=1 时发散、α≤0.5 有界。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "通用大池",
+      "rel": "起点",
+      "problem": "需要规模化任务。",
+      "change": "按自然 PR 分布合成。",
+      "effect": "短板类别覆盖稀疏。",
+      "refs": [
+       "SWE-smith (Yang 2025)"
+      ],
+      "link": "RL.7.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "通用大池 → 定向补短板",
+      "rel": "改进",
+      "problem": "模型在特定类别持续欠表现。",
+      "change": "按画像、线上失败、快照三条管线定向造题。",
+      "effect": "数据-模型反馈闭环。",
+      "refs": [
+       "MiniMax-M4 §6.1.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "人为加难 → 触发校准丢弃",
+      "rel": "改进",
+      "problem": "为了“难”而改题会偏离目标失败模式。",
+      "change": "策略多次 rollout 复现不了错误就丢弃。",
+      "effect": "保持在目标失败分布内。",
+      "refs": [
+       "MiniMax-M4 §6.1.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "混训比例与分布偏移",
+      "tex": "q_\\alpha=\\alpha\\,p_{\\mathrm{target}}+(1-\\alpha)\\,p_{\\mathrm{broad}},\\qquad \\mathrm{KL}\\left(p_{\\mathrm{broad}}\\,\\|\\,q_\\alpha\\right)\\le-\\log(1-\\alpha)",
+      "symbols": [
+       [
+        "α",
+        "定向任务占比"
+       ],
+       [
+        "p_broad",
+        "广谱任务分布"
+       ]
+      ],
+      "explain": "α=1 时训练分布完全是定向任务，在广谱支撑外 KL 发散；α≤0.5 时上界 log2，分布偏移有界（结论见 minimax-m4/17，上界式为推算）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【SYN-06】按任务分类与生态画像策略表现，找欠表现类别（多文件重构、性能优化、迁移、小众语言生态），到仓库湖定向查匹配仓库与历史变更，复用标准管线。"
+     },
+     {
+      "tag": "机制",
+      "text": "【SYN-07】脱敏线上失败抽象成文本 pattern seed（触发上下文+期望行为）→ repo-fit 检查 → authoring agent 构造任务（脚本或 rubric 验证器、替代解、复现错误的 trap）→ 机械验证 + 目标模型触发校准：策略多次 rollout 复现不了该错误的任务直接丢弃而不是人为加难（加难会造出分布外题）。"
+     },
+     {
+      "tag": "机制",
+      "text": "【SYN-08】内部 opt-in 反馈有初始快照时，过滤标注真实失败，把快照恢复成 Harbor 初始镜像（清除敏感与泄漏解答的文件），合成锚定在恢复环境中的行为/回归验证器，保留复杂依赖树与构建配置。"
+     },
+     {
+      "tag": "数字",
+      "text": "【SYN-09】只训定向窄任务会分布偏移、回退广谱能力，Mill 验证后的定向任务与标准管线大池混训；minimax-m4/17 中 KL(p‖q_α) 在 α=1 时发散、α≤0.5 有界。"
+     },
+     {
+      "tag": "对照",
+      "text": "通用大池 → 定向补短板：按画像造题；人为加难 → 触发校准丢弃：保持在目标失败模式分布内（M4 §6.1.3）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 定向管线",
+      "m4": [
+       "SYN-06",
+       "SYN-07",
+       "SYN-08",
+       "SYN-09"
+      ],
+      "sec": "6.1.3",
+      "what": "三条定向管线输出 Harbor 候选，统一进 Mill，再与大池混训。",
+      "why": "把线上真实失败转化为训练燃料。",
+      "vs": "对比只用标准管线：短板类别覆盖不足。"
+     }
+    ],
+    "open": [
+     "定向任务占比 α 的最优值缺少公开实验；线上失败数据的隐私合规边界因场景而异。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么复现不了目标错误的任务要丢弃，而不是改难？",
+      "a": "改难会造出与真实失败模式无关的分布外题，训练信号偏离要修的短板。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.7.2",
+      "why": "标准管线"
+     },
+     {
+      "id": "RL.7.4",
+      "why": "所有候选统一进 Mill"
+     },
+     {
+      "id": "D.4.1",
+      "why": "数据配比"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "窄任务训练导致遗忘"
+     }
+    ],
+    "m4": [
+     "SYN-06",
+     "SYN-07",
+     "SYN-08",
+     "SYN-09"
+    ],
+    "courses": [
+     "minimax-m4/17"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "targeted task synthesis",
+     "failure pattern mining",
+     "workspace snapshot replay",
+     "trigger calibration",
+     "data mixing distribution shift",
+     "定向合成"
+    ],
+    "v1": [
+     "P4.5#3"
+    ]
+   },
+   {
+    "id": "RL.7.4",
+    "name": "Mill（上）：需求驱动编写与 Mechanical Gate",
+    "from": [
+     "RL.7.4"
+    ],
+    "dims": [
+     "数据",
+     "评测"
+    ],
+    "essence": "先盲写替代解再看测试造 trap，用无 agent 的机械闸门同时压假阳与假阴。",
+    "story": "验证器有两种错：**假阴**是正当解被拒（规格含糊、环境 flaky、断言太脆），**假阳**是错误或捷径解被接受（测试弱、奖励泄漏）。前者浪费信号，后者教模型作弊。Mill 的目标是**缩小任务-验证器差距**，规则是固定问题描述与基础镜像，只改验证器与证明交付物。\n\n顺序很关键：Author 先只看问题描述与基础仓库，拆出显式与隐含需求，**独立写一份替代解**；之后才打开原测试与参考 patch，细化行为检查、恢复基线回归测试、构造单需求 **trap**。顺序反了，验证器会过拟合参考解。\n\n然后过无 agent 的 **Mechanical Gate** 四项：参考解反复通过、no-op 失败、trap 全部被拒、替代解被接受。局限是 Gate 只覆盖作者想得到的 trap，所以还需要下一阶段的盲评。",
+    "remember": [
+     "**假阴 vs 假阳**：正当解被拒浪费信号；捷径解被收教模型作弊",
+     "**先盲写替代解再看测试**：否则验证器过拟合参考解",
+     "**Gate 四项**：参考解通过、no-op 失败、trap 全拒、替代解被收",
+     "**Gate 的盲区**：只覆盖作者想到的 trap，要靠盲评补"
+    ],
+    "key_formula": null,
+    "core": "Mill 的目标是缩小任务–验证器差距、同时压低假阳与假阴；先由 Author 盲写替代解再看测试造 trap，再用无 agent 的机械闸门检验。",
+    "keypoints": [
+     "【SYN-10】只允许改验证器与证明交付物（alternatives、traps），与规格矛盾时才谨慎调整 hook 或参考 patch。",
+     "【SYN-11】Author 先只看问题与仓库写替代解，再看测试与参考 patch 造单需求 trap。",
+     "【SYN-12】Mechanical Gate：参考解重复通过、no-op 失败、trap 全拒、替代解被收；不符则 in-attempt 修复。",
+     "课程 v0 两项 ✗、v1a 四项 ✓。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "只验参考解能过",
+      "rel": "起点",
+      "problem": "任务需要能判分。",
+      "change": "检查参考 patch 能让 F2P 测试通过。",
+      "effect": "大量弱测试与捷径漏洞未被发现。",
+      "refs": [
+       "SWE-bench (Jimenez 2024)"
+      ],
+      "link": "RL.7.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "只验参考解 → 四项 Gate",
+      "rel": "改进",
+      "problem": "弱测试导致假阳，脆断言导致假阴。",
+      "change": "同时验 no-op、trap、替代解。",
+      "effect": "同时压假阳与假阴。",
+      "refs": [
+       "MiniMax-M4 §6.1.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "先看测试 → 先盲写替代解",
+      "rel": "改进",
+      "problem": "Author 被参考解锚定。",
+      "change": "上下文隔离：先写替代解再看测试。",
+      "effect": "验证器不过拟合参考解。",
+      "refs": [
+       "MiniMax-M4 §6.1.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【SYN-10】假阴=正当解被拒（规格含糊、环境 flaky、断言太脆），假阳=错误/捷径解被接受（测试弱、奖励泄漏、作弊漏洞）；固定问题描述与基础镜像，只允许改验证器与证明交付物（alternatives、traps），仅在与规格矛盾时谨慎调整执行 hook 或参考 patch。"
+     },
+     {
+      "tag": "机制",
+      "text": "【SYN-11】Author 先只看问题描述与基础仓库，分解显式与隐含需求并独立实现替代解，然后才打开原测试与参考 patch，细化行为检查、恢复未改动的基线回归测试、构造单需求 trap；顺序反了验证器会过拟合参考解。"
+     },
+     {
+      "tag": "数字",
+      "text": "【SYN-12】Mechanical Gate（无 agent）：参考解重复通过、no-op 失败、trap 全部被拒（压假阳）、替代解被接受（压假阴）；不符则回 Author 做 in-attempt 修复。本课 v0 两项 ✗、v1a 四项 ✓；Gate 只覆盖作者想到的 trap。"
+     },
+     {
+      "tag": "对照",
+      "text": "只验参考解能过 → 四项 Gate；先看测试 → 先盲写替代解（上下文隔离防锚定）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 Mill",
+      "m4": [
+       "SYN-10",
+       "SYN-11",
+       "SYN-12"
+      ],
+      "sec": "6.1.3",
+      "what": "Author → Mechanical Gate → 盲评 → Controller 四阶段，上下文严格隔离。",
+      "why": "在任务进池前系统化压低假阳与假阴。",
+      "vs": "对比只验参考解：发现弱测试与脆断言。"
+     }
+    ],
+    "open": [
+     "Gate 只能检验作者想到的 trap；如何系统化生成覆盖常见捷径的 trap 仍依赖缺陷分类经验。"
+    ],
+    "quiz": [
+     {
+      "q": "Gate 中“no-op 失败”检验什么？",
+      "a": "什么都不改时测试必须失败，否则任务本身无效或测试与需求无关。"
+     },
+     {
+      "q": "“替代解被接受”压的是哪类错误？",
+      "a": "假阴：确保正当但写法不同的解不会被过严断言拒绝。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.7.5",
+      "why": "Mill 下半：盲评与 Controller"
+     },
+     {
+      "id": "RL.5.7",
+      "why": "奖励欺骗的验证器加固"
+     },
+     {
+      "id": "RL.7.1",
+      "why": "Harbor 携带 traps/alternatives"
+     },
+     {
+      "id": "EV.3.1",
+      "why": "评测数据构建"
+     }
+    ],
+    "m4": [
+     "SYN-10",
+     "SYN-11",
+     "SYN-12"
+    ],
+    "courses": [
+     "minimax-m4/17"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "verifier false positive false negative",
+     "task-verifier gap",
+     "trap solutions",
+     "alternative solutions",
+     "mechanical gate",
+     "验证器加固"
+    ],
+    "v1": [
+     "P4.5#4"
+    ]
+   },
+   {
+    "id": "RL.7.5",
+    "name": "Mill（下）：盲 rollout 评审与规则 Controller",
+    "from": [
+     "RL.7.5"
+    ],
+    "dims": [
+     "数据",
+     "评测"
+    ],
+    "essence": "Solver 盲跑、Reviewer 盲评缺陷，规则状态机决定任务去留。",
+    "story": "Mechanical Gate 只能查作者想到的漏洞。Mill 下半段用**独立视角**再查：多个**看不到验证器的 Solver** 独立 rollout；Reviewer **只看执行后的任务**，看不到 trap、替代解和作者报告，按缺陷分类（不可解、泄漏、flaky、过严过松、篡改）回放每个 patch，判为正确、假阴或假阳。看了作者报告就会被锚定。\n\n最后由**规则 Controller** 在有限轮内给每次尝试定性：clean 立即交付、usable 存为后备继续求 clean、disputed 带着评审发现送新 Author 沙箱、unsolvable 拒绝。长期没人解出的任务进池前过滤。课程实验里假阳、假阴两轮后都降到 0（样本很小，只说明方向）。",
+    "remember": [
+     "**双盲**：Solver 看不到验证器，Reviewer 看不到 trap 和作者报告",
+     "**四种去向**：clean 交付、usable 后备、disputed 重写、unsolvable 拒绝",
+     "**课程实验**：v0 假阳 50%、假阴 67%，第 2 轮均为 0（仅 9 个解）",
+     "**评审补 Gate 盲区**：能抓出 Gate 漏掉的“过严”问题"
+    ],
+    "key_formula": null,
+    "core": "多个看不到验证器的 Solver 独立 rollout，Reviewer 在看不到 trap/作者报告的条件下分类缺陷，规则状态机决定任务去留。",
+    "keypoints": [
+     "【SYN-13】盲 Solver 多次 rollout；Reviewer 按缺陷与捷径分类回放，判 correct/FN/FP。",
+     "【SYN-14】Controller：clean / usable / disputed / unsolvable；最终仍不可解或有争议且无后备则丢弃。",
+     "长期没人解出的任务进池前过滤。"
+    ],
+    "timeline": [
+     {
+      "year": "2026",
+      "title": "作者自验 → 盲评 + 状态机",
+      "rel": "改进",
+      "problem": "作者自验存在锚定与盲区。",
+      "change": "盲 Solver + 隔离 Reviewer + 规则 Controller。",
+      "effect": "独立评审去锚定，有限轮内收敛。",
+      "refs": [
+       "MiniMax-M4 §6.1.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【SYN-13】多次独立盲 Solver rollout；Reviewer 只看执行后的任务（看不到 traps、替代解、作者报告），按缺陷与捷径分类（不可解规格、泄漏、坏/flaky 验证器、过严/过松检查、历史或测试篡改）回放候选 patch，判每次为 correct/FN/FP；Reviewer 看了作者报告会被锚定。"
+     },
+     {
+      "tag": "机制",
+      "text": "【SYN-14】规则 Controller 在有限轮内判 clean（立即交付）/ usable（存为后备继续求 clean）/ disputed（带评审发现、误判试次与历史送新 Author 沙箱）/ unsolvable（拒绝）；最终仍不可解或有争议且无后备则丢弃；长期没人解出的任务进池前过滤。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimax-m4/17：v0 同容器 FP 50%、FN 67% → 第 2 轮均为 0（候选池仅 9 个解，只说明方向）；评审抓出 Gate 漏掉的『过严』问题。"
+     },
+     {
+      "tag": "对照",
+      "text": "作者自验 → 盲评 + 状态机：独立评审去锚定（M4 §6.1.3）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 Mill",
+      "m4": [
+       "SYN-13",
+       "SYN-14"
+      ],
+      "sec": "6.1.3",
+      "what": "盲 rollout 评审 + 规则 Controller。",
+      "why": "用独立 agent 视角发现作者与 Gate 的盲区。",
+      "vs": "对比人工审核：全自动、可随训练算力扩展。"
+     }
+    ],
+    "open": [
+     "Reviewer 本身是 LLM，其缺陷判定准确率与误判对任务池的影响原文未公布。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 Reviewer 不能看作者报告？",
+      "a": "作者报告会把 Reviewer 锚定到作者的理解上，难以独立发现规格与验证器的问题。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.7.4",
+      "why": "Mill 上半：编写与 Gate"
+     },
+     {
+      "id": "RL.5.7",
+      "why": "奖励欺骗的环境层护栏"
+     },
+     {
+      "id": "AG.10.1",
+      "why": "多 agent 分工与上下文隔离"
+     },
+     {
+      "id": "EV.5.2",
+      "why": "失败分类与逐样本错误分析"
+     }
+    ],
+    "m4": [
+     "SYN-13",
+     "SYN-14"
+    ],
+    "courses": [
+     "minimax-m4/17"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "blind solver rollout review",
+     "verifier defect taxonomy",
+     "task controller state machine",
+     "unsolvable task filtering",
+     "盲评审"
+    ],
+    "v1": [
+     "P4.5#4"
+    ]
+   },
+   {
+    "id": "RL.7.6",
+    "name": "多领域验证器矩阵（Coding / Cowork / CUA / Cyber）",
+    "from": [
+     "RL.7.6"
+    ],
+    "dims": [
+     "数据",
+     "评测"
+    ],
+    "essence": "同一合成管线覆盖多领域，每个领域用最可信的可执行验证方式。",
+    "story": "RL 能扩展到哪些领域，取决于能否给出**可信的自动判分**。M4 所有领域共用 MSynth 管线、Harbor 接口与 Mill 精修，只替换执行世界和验证信号：Coding 用确定性测试套件；Cowork（文件系统、办公软件中的专业工作流）用**可执行状态断言**做客观检查、**细粒度 rubric** 评开放交付物；Computer Use 覆盖全栈网站与 Linux/macOS/Windows 虚拟桌面，支持 GUI 与混合动作，并有**用户模拟器**回答澄清问题；Cybersecurity 用多语言容器搭 CLI、Web、微服务、数据库、AD 网络，配专家写的可执行验证器。\n\n验证器矩阵就是奖励来源：它与各领域的结果奖励一一对应（见 RL.8.3）。",
+    "remember": [
+     "**Coding**：确定性测试",
+     "**Cowork**：可执行状态断言 + 细粒度 rubric",
+     "**Computer Use**：虚拟桌面与网站，支持 GUI/混合动作和用户模拟器",
+     "**Cyber**：多语言容器靶场 + 专家可执行验证器"
+    ],
+    "key_formula": null,
+    "core": "同一合成管线覆盖多领域，各领域用不同的可执行验证方式。",
+    "keypoints": [
+     "【SYN-15】Coding 确定性测试；Cowork 状态断言 + rubric；CUA 全栈网站与三系统虚拟桌面，含用户模拟器；Cyber 多语言容器与专家验证器。",
+     "与 RL.8.3 的领域专属结果奖励一一对应。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "CUA 环境",
+      "rel": "起点",
+      "problem": "缺少真实桌面 agent 环境。",
+      "change": "虚拟机中的真实应用任务 + 执行式评估脚本。",
+      "effect": "OSWorld 成为 CUA 标准基准。",
+      "refs": [
+       "OSWorld (Xie 2024)"
+      ],
+      "link": "EV.5.6",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单领域 SWE → 多领域共享管线",
+      "rel": "扩展",
+      "problem": "各领域各自搭环境，难统一扩展。",
+      "change": "统一 Harbor 格式 + Mill，替换世界与验证器。",
+      "effect": "支撑 28 个专家赛道。",
+      "refs": [
+       "MiniMax-M4 §6.1.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【SYN-15】Coding 用确定性测试；Cowork 用可执行状态断言+细粒度 rubric；Computer Use 覆盖全栈网站与 Linux/macOS/Windows 虚拟桌面，支持 GUI 与混合动作并有用户模拟器澄清；Cyber 用多语言容器（CLI、Web、微服务、数据库、AD 网络）与专家可执行验证器。"
+     },
+     {
+      "tag": "工程",
+      "text": "minimax-m4/17 演示 Cowork 的状态断言 + rubric 验证。"
+     },
+     {
+      "tag": "机制",
+      "text": "与 RL.8.3 的领域专属结果奖励一一对应：验证器矩阵是奖励来源。"
+     },
+     {
+      "tag": "对照",
+      "text": "单领域 SWE → 多领域共享管线：统一 Harbor 格式（M4 §6.1.2）；CUA 环境：虚拟桌面基准（OSWorld）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MSynth",
+      "m4": [
+       "SYN-15"
+      ],
+      "sec": "6.1.2",
+      "what": "四大领域共享管线，Cyber 覆盖代码审计、逆向、密码分析、威胁狩猎。",
+      "why": "把 RLVR 从数学/代码扩展到专业 agent 工作。",
+      "vs": "对比 OSWorld 等单领域环境：统一接口与自动精修。"
+     }
+    ],
+    "open": [
+     "开放交付物（设计、报告）的 rubric 验证可信度低于测试，跨领域奖励尺度如何对齐缺少公开方法。"
+    ],
+    "quiz": [
+     {
+      "q": "Cowork 为什么要“状态断言 + rubric”两种验证？",
+      "a": "能客观检查的（文件是否生成、数值是否正确）用断言，避免 Judge 偏差；开放部分（报告质量）才用 rubric。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.8.3",
+      "why": "领域专属结果奖励"
+     },
+     {
+      "id": "RL.5.5",
+      "why": "rubric 奖励与 Judge 校准"
+     },
+     {
+      "id": "EV.5.4",
+      "why": "Agent 有状态环境与终态比对"
+     },
+     {
+      "id": "AG.8.1",
+      "why": "领域 Agent"
+     }
+    ],
+    "m4": [
+     "SYN-15"
+    ],
+    "courses": [
+     "minimax-m4/17"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)",
+     "OSWorld (Xie 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "multi-domain verifiers",
+     "computer use environment",
+     "state assertion rubric",
+     "cyber range environment",
+     "user simulator",
+     "验证器矩阵"
+    ],
+    "v1": [
+     "P4.5#5"
+    ]
+   },
+   {
+    "id": "RL.7.7",
+    "name": "代码 RL 方法：从竞赛题到 SWE agent",
+    "from": [
+     "RL.7.7"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "用单测或执行反馈当奖励训代码模型，从竞赛题一路走到仓库级 agent。",
+    "story": "代码是 RL 最理想的领域：**能执行、能判对错**。演进分三段。竞赛编程：CodeRL（2022）用单测 + critic，AlphaCode 靠大规模采样再过滤。仓库级修复：**SWE-RL**（2025）不需要执行环境，用生成补丁与真值 patch 的**序列相似度**当奖励，Llama-3-70B 在 SWE-bench Verified 达 41.0%。agent 化：**DeepSWE** 在 R2E-Gym 可执行环境里用纯 RL 训 Qwen3-32B，Verified pass@1 约 42%。\n\n贯穿始终的问题是**测试质量决定假阳**：弱测试会被硬编码击穿，需要隐藏随机测试或更强的合成测试。kernel/性能任务则**先验证正确再奖加速比**。M4 把这些做成了 MSynth + Mill 的系统工程。",
+    "remember": [
+     "**SWE-RL**：补丁相似度当奖励，Llama-3-70B Verified 41.0%",
+     "**DeepSWE**：R2E-Gym 纯 RL 训 Qwen3-32B，Verified pass@1 约 42%",
+     "**测试质量决定假阳**：弱测试被硬编码击穿，用隐藏随机测试",
+     "**性能任务**：先验证正确，再奖励加速比"
+    ],
+    "key_formula": null,
+    "core": "以单测/执行反馈为奖励训练代码模型：竞赛编程用隐藏测试，仓库级修复用 F2P 测试或补丁相似度，agent 化后在沙箱中多轮交互。",
+    "keypoints": [
+     "CodeRL 单测 + critic 做 actor-critic；AlphaCode 大规模采样 + 过滤聚类。",
+     "SWE-RL 补丁序列相似度奖励，Llama-3-70B Verified 41.0%；DeepSWE Qwen3-32B pass@1 约 42%。",
+     "测试用例质量决定假阳，需隐藏随机测试与新随机输入。",
+     "kernel/性能任务先验证正确再奖加速比。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "单测奖励 RL",
+      "rel": "起点",
+      "problem": "代码生成缺少功能正确性信号。",
+      "change": "单测结果作奖励 + critic（CodeRL）；AlphaCode 大规模采样过滤。",
+      "effect": "竞赛编程能力提升。",
+      "refs": [
+       "CodeRL (Le 2022)",
+       "AlphaCode (Li 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "规则相似度奖励",
+      "rel": "改进",
+      "problem": "仓库级执行环境难以规模化。",
+      "change": "补丁与真值 patch 的序列相似度作奖励。",
+      "effect": "SWE-RL：Llama-3-70B Verified 41.0%。",
+      "refs": [
+       "SWE-RL (Wei 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "可执行 Gym + agent RL",
+      "rel": "改进",
+      "problem": "相似度奖励不等于功能正确。",
+      "change": "可执行沙箱多轮 agent RL。",
+      "effect": "DeepSWE Verified pass@1 约 42%；DeepCoder 竞赛编程。",
+      "refs": [
+       "R2E-Gym (Jain 2025)",
+       "DeepSWE (Agentica 2025)",
+       "DeepCoder (Agentica 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "测试用例合成与加强",
+      "rel": "改进",
+      "problem": "弱测试导致假阳。",
+      "change": "生成更强测试。",
+      "effect": "降低假阳。",
+      "refs": [
+       "CodeContests+ (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MSynth + Mill",
+      "rel": "工程化",
+      "problem": "规模化与防作弊。",
+      "change": "真实 PR 合成 + 验证器加固。",
+      "effect": "M4 Coding 9 个专家赛道的任务来源。",
+      "refs": [
+       "MiniMax-M4 §6.1.3 (2026)"
+      ],
+      "link": "RL.7.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "CodeRL 用单测结果 + critic 做 actor-critic；AlphaCode 大规模采样+过滤聚类。"
+     },
+     {
+      "tag": "数字",
+      "text": "SWE-RL 用补丁与真值 patch 的序列相似度作奖励，在 Llama-3-70B 上 SWE-bench Verified 41.0%；DeepSWE 在 R2E-Gym 上用纯 RL 训练 Qwen3-32B agent，Verified pass@1 约 42%。"
+     },
+     {
+      "tag": "坑",
+      "text": "测试用例质量决定假阳：弱测试被硬编码击穿；需隐藏随机测试与新随机输入（efficient-post-training/11、minimax-m4/20 kernel 任务）。"
+     },
+     {
+      "tag": "机制",
+      "text": "kernel/性能任务：先验证正确再奖加速比（RL-12，见 RL.8.3）。"
+     },
+     {
+      "tag": "对照",
+      "text": "单测奖励 RL（CodeRL）；规则相似度奖励（SWE-RL）；可执行 Gym + agent RL（R2E-Gym、DeepSWE）；测试用例合成与加强（CodeContests+）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSWE (Agentica 2025)",
+      "m4": [],
+      "sec": "",
+      "what": "在 R2E-Gym 中用纯 RL 训练 Qwen3-32B SWE agent。",
+      "why": "证明开源可执行环境 + RL 能训出强 SWE agent。",
+      "vs": "对比 SWE-RL：用真实执行结果而非补丁相似度。"
+     }
+    ],
+    "open": [
+     "补丁相似度、单测通过、隐藏测试等奖励在“功能正确但写法不同”时的假阴率缺少系统对比。"
+    ],
+    "quiz": [
+     {
+      "q": "补丁相似度奖励的主要缺陷？",
+      "a": "功能正确但写法不同的解得分低（假阴），而相似但有 bug 的解可能得分高（假阳）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.7.2",
+      "why": "MSynth 标准管线"
+     },
+     {
+      "id": "RL.8.3",
+      "why": "领域专属结果奖励"
+     },
+     {
+      "id": "EV.1.5",
+      "why": "代码基准谱系"
+     },
+     {
+      "id": "AG.8.1",
+      "why": "代码 agent"
+     },
+     {
+      "id": "RL.5.7",
+      "why": "测试篡改等奖励欺骗"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/11",
+     "minimax-m4/20",
+     "minimax-m4/17"
+    ],
+    "papers": [
+     "CodeRL (Le 2022)",
+     "AlphaCode (Li 2022)",
+     "SWE-RL (Wei 2025)",
+     "DeepSWE (Agentica 2025)",
+     "DeepCoder (Agentica 2025)",
+     "R2E-Gym (Jain 2025)",
+     "CodeContests+ (2025)"
+    ],
+    "oss": [
+     "agentica-project/rllm",
+     "facebookresearch/swe-rl",
+     "SWE-agent/SWE-agent"
+    ],
+    "kw": [
+     "code reinforcement learning",
+     "unit test reward",
+     "SWE-bench RL",
+     "execution feedback",
+     "competitive programming RL",
+     "代码强化学习"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.7.8",
+    "name": "数学与逻辑可验证环境的程序化生成",
+    "from": [
+     "RL.7.8"
+    ],
+    "dims": [
+     "数据"
+    ],
+    "essence": "用程序批量生成难度可调、自带答案的推理题，给 RLVR 供应无污染训练数据。",
+    "story": "固定数据集有三个问题：题会用完、难度不可控、可能已被预训练见过（污染）。**程序化生成器**一次解决：写一个生成器，就能产出无限道算术、谜题、逻辑、图论题，**答案由生成器直接给出**，免标注、免泄漏。\n\n更重要的是**难度旋钮**：位数、变量数、推理步数都是参数，可以精确实现课程学习，配合按通过率调度（RL.6.2）。Reasoning Gym（2025）提供上百种这样的生成器；Logic-RL 只用 5K 道合成的“骑士与无赖”谜题做 RL，训出的反思行为能迁移到数学竞赛。\n\n课程里的入门做法也是它：minimind 用 20 以内加法做玩具可验证任务，verl 用 GSM8K 判分器。",
+    "remember": [
+     "**三大好处**：无限题量、难度可调、无污染无标注",
+     "**Logic-RL**：5K 道 K&K 谜题 RL，反思行为可迁移到数学竞赛",
+     "**难度参数做课程**：配合按通过率调度",
+     "**玩具入门**：20 以内加法、GSM8K 判分器"
+    ],
+    "key_formula": null,
+    "core": "用程序生成无限、难度可控、自带判分器的推理题（算术、谜题、逻辑、图论），为 RLVR 提供不受污染的训练与课程。",
+    "keypoints": [
+     "minimind/12 以 20 以内加法为玩具可验证任务；verl-rl/01 用 GSM8K 判分器。",
+     "程序化环境可精确控制难度参数实现课程，答案由生成器给出，免标注、免泄漏。",
+     "Logic-RL 用 K&K 谜题 5K 条 RL 训出可迁移到数学竞赛的反思行为。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "固定数据集 RLVR",
+      "rel": "起点",
+      "problem": "需要有标准答案的推理题。",
+      "change": "GSM8K、MATH 等固定集合。",
+      "effect": "题量有限、可能被污染。",
+      "refs": [
+       "Tülu 3 (Lambert 2024)"
+      ],
+      "link": "RL.5.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "合成逻辑谜题",
+      "rel": "改进",
+      "problem": "固定数据难以控制难度、验证迁移。",
+      "change": "K&K 谜题按人数控制难度。",
+      "effect": "5K 条即训出可迁移的反思行为。",
+      "refs": [
+       "Logic-RL (Xie 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "固定数据集 → 程序化生成器",
+      "rel": "替代",
+      "problem": "题会用完、难度不可调。",
+      "change": "上百种生成器，每种带难度参数与验证器。",
+      "effect": "无限题目与难度旋钮。",
+      "refs": [
+       "Reasoning Gym (Stojanovski 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "工程",
+      "text": "minimind/12 以 20 以内加法为玩具可验证任务；verl-rl/01 用 GSM8K 判分器。"
+     },
+     {
+      "tag": "机制",
+      "text": "程序化环境可精确控制难度参数实现课程（RL.6.2），且答案由生成器给出，免标注、免泄漏。"
+     },
+     {
+      "tag": "数字",
+      "text": "Logic-RL 用 K&K 谜题 5K 条 RL 训出可迁移到数学竞赛的反思行为。"
+     },
+     {
+      "tag": "对照",
+      "text": "固定数据集 → 程序化生成器：无限题目与难度旋钮（Reasoning Gym）；合成逻辑谜题：可控难度验证推理迁移（Logic-RL）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Logic-RL",
+      "m4": [],
+      "sec": "",
+      "what": "在 Qwen2.5-7B（未核原文）上用 5K 道 K&K 谜题做 RL。",
+      "why": "验证合成逻辑任务训出的推理行为能否迁移。",
+      "vs": "对比数学数据 RL：数据量小、难度可控、无污染。"
+     }
+    ],
+    "open": [
+     "合成题与真实任务的分布差异有多大、迁移效果的边界在哪，缺少系统研究。"
+    ],
+    "quiz": [
+     {
+      "q": "程序化生成相比固定数据集，对课程学习最大的帮助是什么？",
+      "a": "难度是显式参数，可以按当前通过率精确调节，不必事后估计题目难度。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.6.2",
+      "why": "按通过率的难度课程"
+     },
+     {
+      "id": "RL.5.1",
+      "why": "规则可验证奖励"
+     },
+     {
+      "id": "D.6.5",
+      "why": "程序化可验证合成数据"
+     },
+     {
+      "id": "EV.3.1",
+      "why": "无污染评测数据构建"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/12",
+     "verl-rl/01"
+    ],
+    "papers": [
+     "Reasoning Gym (Stojanovski 2025)",
+     "Logic-RL (Xie 2025)"
+    ],
+    "oss": [
+     "open-thought/reasoning-gym"
+    ],
+    "kw": [
+     "procedural reasoning environments",
+     "synthetic verifiable tasks",
+     "logic puzzles RL",
+     "Reasoning Gym",
+     "可验证环境生成"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

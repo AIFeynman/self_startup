@@ -1,0 +1,1157 @@
+[
+ {
+  "id": "PT.7",
+  "name": "持续学习与灾难性遗忘",
+  "en": "Continual Learning & Catastrophic Forgetting",
+  "summary": "在已有底座上继续训练新领域、新语言或新业务时，怎样学得进新东西又不忘旧本事：持续预训练的再升温与回放、遗忘的机理与度量、防遗忘配方（Replay、KL Anchor、二阶段退火、OPD 急救）、领域与语言扩展 CPT、可塑性丧失。",
+  "lineage": "EWC (2017) → DAPT/TAPT (Gururangan 2020) → warm-start 泛化差与 Shrink & Perturb (Ash 2020) → 领域 CPT：Code Llama / Llemma / DeepSeekMath (2023–2024) → Rewarm+Redecay+Replay (Ibrahim 2024) → LoRA 学得少忘得少 (2024) → 可塑性丧失 (Dohare 2024) → RL's Razor / OPD 抗遗忘 (2025) → M4 mid-training 自然数据回放防遗忘 (2026)",
+  "tax": [
+   "optim",
+   "multiling",
+   "pt_data"
+  ],
+  "points": [
+   {
+    "id": "PT.7.1",
+    "name": "持续预训练配方：LR 再升温、再衰减与回放",
+    "from": [
+     "PT.7.1"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "从已退火的 checkpoint 继续预训练时，先把学习率重新升温再衰减，并混入一定比例的旧数据回放，可在不全量重训的情况下吸收新数据。",
+    "keypoints": [
+     "Ibrahim 2024：rewarm + re-decay + 回放；弱偏移约 5% 回放、强偏移（英→德）约 25%，在 405M 与 10B 上接近全量重训。",
+     "Gupta 2023：再升温会先使 loss 上升，但长期在下游数据上更好。",
+     "WSD 让持续预训练更简单：从稳定期 checkpoint 继续，免去再升温。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "直接小 lr 续训 → 再升温 + 再衰减",
+      "rel": "起点",
+      "problem": "退火后学习率太小，学不动新数据。",
+      "change": "把学习率重新升到峰值再衰减。",
+      "effect": "loss 先上升，长期在新数据上更好。",
+      "refs": [
+       "Continual Pre-Training of Large Language Models: How to (re)warm your model? (Gupta 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "纯新数据 → 回放混合",
+      "rel": "改进",
+      "problem": "只训新数据，旧分布能力被遗忘。",
+      "change": "混入旧数据回放：弱偏移约 5%、强偏移约 25%。",
+      "effect": "405M 与 10B 上接近全量重训。",
+      "refs": [
+       "Simple and Scalable Strategies to Continually Pre-train LLMs (Ibrahim 2024)",
+       "Simple and Scalable Strategies to Continually Pre-train Large Language Models (Ibrahim 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "退火 checkpoint 续训 → 稳定期 checkpoint 续训",
+      "rel": "改进",
+      "problem": "从退火 checkpoint 续训必须再升温，损耗大。",
+      "change": "WSD 稳定期 checkpoint 学习率未衰减，直接续训。",
+      "effect": "免去再升温，退火只做一次。",
+      "refs": [
+       "MiniCPM (Hu 2024)"
+      ],
+      "link": "PT.3.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "持续预训练的数据与学习率",
+      "tex": "\\mathcal{D}_{\\text{CPT}}=(1-r)\\mathcal{D}_{\\text{new}}+r\\mathcal{D}_{\\text{old}},\\qquad \\eta:\\ \\eta_{\\min}\\nearrow\\eta_{\\max}\\searrow\\eta_{\\min}",
+      "symbols": [
+       [
+        "r",
+        "回放比例：弱偏移约 0.05，强偏移约 0.25"
+       ],
+       [
+        "η",
+        "学习率先升温再衰减"
+       ]
+      ],
+      "explain": "回放让旧分布的梯度持续存在，防止参数被新分布完全拉走；再升温给足学习新数据的步长，再衰减把参数重新“沉”下来。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Ibrahim 2024 (Simple and Scalable Strategies to Continually Pre-train LLMs)：rewarm + re-decay 学习率 + 回放，弱分布偏移约 5% 回放、强偏移（英→德）约 25% 回放，在 405M 与 10B 上接近全量重训。"
+     },
+     {
+      "tag": "机制",
+      "text": "Gupta 2023 (Continual Pre-Training of LLMs: How to (re)warm your model?)：再升温会先使 loss 上升，但长期在下游数据上更好。"
+     },
+     {
+      "tag": "经验",
+      "text": "WSD 让持续预训练更简单：从稳定期 checkpoint 继续，免去再升温（见 PT.3.3）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：直接小 lr 续训 → 再升温+再衰减（退火后 lr 太小学不动新数据）；纯新数据 → 回放混合（防遗忘）；退火 checkpoint 续训 → 稳定期 checkpoint 续训（WSD 分叉，MiniCPM）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Ibrahim 2024",
+      "m4": [],
+      "sec": "",
+      "what": "405M 与 10B 模型上做英语→英语新数据、英语→德语两类持续预训练。",
+      "why": "验证 rewarm + re-decay + replay 能否替代全量重训。",
+      "vs": "相对全量重训：效果接近，成本远低。"
+     },
+     {
+      "model": "EPT 第 05 课",
+      "m4": [],
+      "sec": "",
+      "what": "Stable 期存主干 checkpoint，续训或分叉业务线。",
+      "why": "多业务持续加数据。",
+      "vs": "相对从退火末期续训：免去再升温。"
+     }
+    ],
+    "open": [
+     "回放比例的选取仍按“弱/强偏移”经验分档，缺少能从数据分布差异直接算出的规律。"
+    ],
+    "quiz": [
+     {
+      "q": "从余弦退火末期的 checkpoint 继续训新领域数据，学习率怎么设？",
+      "a": "重新 warmup 到接近原峰值（或略低），再按新数据量衰减；同时混入旧数据回放。"
+     },
+     {
+      "q": "英文底座扩德语，回放比例大致取多少？",
+      "a": "强分布偏移，约 25%（Ibrahim 2024）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.3.3",
+      "why": "WSD 稳定期 checkpoint 免去再升温"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "遗忘的度量与缓解"
+     },
+     {
+      "id": "PT.7.5",
+      "why": "语言扩展 CPT 需要更高回放比例"
+     },
+     {
+      "id": "PT.7.4",
+      "why": "领域持续预训练"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/05",
+     "efficient-post-training/02"
+    ],
+    "papers": [
+     "Simple and Scalable Strategies to Continually Pre-train Large Language Models (Ibrahim 2024)",
+     "Continual Pre-Training of Large Language Models: How to (re)warm your model? (Gupta 2023)",
+     "Simple and Scalable Strategies to Continually Pre-train LLMs (Ibrahim 2024)",
+     "MiniCPM (Hu 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "continual pretraining",
+     "learning rate rewarming",
+     "replay buffer",
+     "re-decay",
+     "持续预训练",
+     "data replay ratio"
+    ],
+    "v1": [],
+    "essence": "从退火后的 checkpoint 续训：学习率先重新升温再衰减，并混入一定比例旧数据回放。",
+    "key_formula": {
+     "tex": "\\mathcal{D}_{\\text{CPT}}=(1-r)\\,\\mathcal{D}_{\\text{new}}+r\\,\\mathcal{D}_{\\text{old}}",
+     "read": "新数据为主，按比例 r 混入旧数据"
+    },
+    "story": "模型训完、学习率已经退到很低，这时来了一批新数据。直接用小学习率续训，**学不动**；用大学习率又怕把旧能力冲掉。Gupta（2023）发现**再升温**（rewarm）会让 loss 先上升，但长期在新数据上更好。\n\nIbrahim（2024）给出完整配方：**再升温 + 再衰减 + 回放**。回放比例看分布偏移有多大：弱偏移约 5%、强偏移（如英语→德语）约 25%，在 405M 与 10B 规模上接近全量重训的效果，成本却低得多。\n\nWSD 让这件事更简单：如果手里有**稳定期 checkpoint**，学习率本来就没降，直接接着训新数据即可，**免去再升温**；退火只在最后做一次。这也是“稳定期存主干、按业务分叉短退火”的工程价值所在。",
+    "remember": [
+     "**三件套**：rewarm + re-decay + replay，接近全量重训",
+     "**回放比例看偏移**：弱偏移约 5%，强偏移（英→德）约 25%",
+     "**再升温先涨 loss**：短期变差、长期在新数据上更好",
+     "**有稳定期 ckpt 就免升温**：WSD 稳定期直接续训"
+    ]
+   },
+   {
+    "id": "PT.7.2",
+    "name": "灾难性遗忘的度量与缓解",
+    "from": [
+     "PT.7.2",
+     "PO.1.4"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "core": "新数据训练（垂直微调、持续预训练）把模型推离预训练/通用分布，导致通用对话、推理、安全能力下降；需要在通用基准、短上下文任务、对话能力上用护栏集持续监控，并用回放、正则、参数高效或 on-policy 训练缓解。",
+    "keypoints": [
+     "症状：0% Replay 狂训 5 个 epoch，训完只会吐 JSON 不会说话。",
+     "DFT 视角：SFT 梯度等价于带无界逆概率权重 1/p_t 的策略梯度，把更新砸在罕见 token 上。",
+     "Luo 2023：1B–7B 指令微调中遗忘普遍存在，且在该区间内随模型增大而加重。",
+     "LoRA 比全参学得少也忘得少；RL 比 SFT 遗忘更少（RL's Razor）。",
+     "安全对齐极易被少量微调破坏；度量靠训前留出通用护栏集，训后对比。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "EWC 类正则",
+      "rel": "起点",
+      "problem": "神经网络顺序学习新任务时旧任务性能崩溃。",
+      "change": "按 Fisher 信息约束对旧任务重要的参数。",
+      "effect": "缓解遗忘；LLM 上计算 Fisher 成本高、少用。",
+      "refs": [
+       "EWC (Kirkpatrick 2017)",
+       "Overcoming catastrophic forgetting in neural networks / EWC (Kirkpatrick 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "无约束续训 → 回放",
+      "rel": "改进",
+      "problem": "正则类方法难以扩展。",
+      "change": "把旧数据（或其样本）混进新训练。",
+      "effect": "最常用且有效的防遗忘手段。",
+      "refs": [
+       "Experience Replay for Continual Learning (Rolnick 2019)"
+      ],
+      "link": "PT.7.3",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "单一模型 → 模型合并",
+      "rel": "扩展",
+      "problem": "新旧能力难以在一次训练中兼顾。",
+      "change": "把新旧能力的权重合并（合并方法见 PO.8）。",
+      "effect": "不重训即可在新旧能力间折中。",
+      "refs": [
+       "Model soups (Wortsman 2022)"
+      ],
+      "link": "PO.8.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "对齐的脆弱性",
+      "rel": "反思",
+      "problem": "微调是否会破坏安全对齐？",
+      "change": "用少量良性或恶意样本微调对齐模型。",
+      "effect": "几十条样本即可显著削弱拒答。",
+      "refs": [
+       "Fine-tuning Aligned Language Models Compromises Safety (Qi 2023)"
+      ],
+      "link": "SAF.2.5",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "LLM 遗忘的实证",
+      "rel": "反思",
+      "problem": "指令微调中遗忘有多严重、与规模什么关系？",
+      "change": "在 1B–7B 模型上做持续指令微调测量遗忘。",
+      "effect": "遗忘普遍存在，且在该区间内随模型增大而加重。",
+      "refs": [
+       "An Empirical Study of Catastrophic Forgetting in LLMs During Continual Fine-tuning (Luo 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "全参 → 低秩约束",
+      "rel": "改进",
+      "problem": "全参微调改动幅度大、遗忘严重。",
+      "change": "LoRA 天然限制更新幅度与秩。",
+      "effect": "学得少也忘得少，遗忘与学习量近似同一条曲线。",
+      "refs": [
+       "LoRA Learns Less and Forgets Less (Biderman 2024)"
+      ],
+      "link": "PO.4.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "on-policy 训练减少遗忘",
+      "rel": "替代",
+      "problem": "SFT 用离线数据，更新方向远离原分布。",
+      "change": "用 RL/OPD 替代静态 SFT 做最后一段。",
+      "effect": "on-policy 数据使更新停在 KL 较小的方向，遗忘更少。",
+      "refs": [
+       "RL's Razor (Shenfeld 2025)"
+      ],
+      "link": "PO.7.5",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "SFT 的隐式逆概率权重（DFT 视角）",
+      "tex": "\\nabla_\\theta\\mathcal{L}_{\\text{SFT}}=-\\sum_t\\frac{1}{p_\\theta(y_t\\mid y_{<t})}\\,\\nabla_\\theta p_\\theta(y_t\\mid y_{<t})",
+      "symbols": [
+       [
+        "p_θ(y_t)",
+        "模型对目标 token 的当前概率"
+       ],
+       [
+        "1/p_θ",
+        "隐式重要性权重，无上界"
+       ]
+      ],
+      "explain": "写成策略梯度形式后，SFT 等价于对每个目标 token 乘一个 1/p 的权重：p=0.002 时权重 500。模型越“不信”的 token，越被大力推动，通用表征被为罕见 token 服务的更新撕碎。DFT 等方法正是把这个权重乘回 p 来抑制（见 PO.3.2）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "案例",
+      "text": "M4 Stage1 中自然数据仍占大头，长文兼做回放防遗忘；Stage2 配比不变只调长度分布，降低分布跳变。"
+     },
+     {
+      "tag": "案例",
+      "text": "EPT 第 02 课在 SFT 中用真实 Replay 实训缓解负迁移与遗忘。"
+     },
+     {
+      "tag": "数字",
+      "text": "Luo 2023 实证：1B–7B 规模指令微调中遗忘普遍存在，且在该区间内随模型增大而加重。"
+     },
+     {
+      "tag": "机制",
+      "text": "LoRA 学得少也忘得少 (Biderman 2024)：低秩适配的遗忘显著小于全参微调，遗忘与学习量近似同一条曲线。"
+     },
+     {
+      "tag": "坑",
+      "text": "症状：0% Replay 狂训 5 个 epoch，训完只会吐 JSON 不会说话（课程 02 反面教材）。"
+     },
+     {
+      "tag": "数字",
+      "text": "DFT 视角：标准 SFT 梯度等价于带无界逆概率权重 1/p_t 的策略梯度，p_t=0.002 的生僻词隐式权重高达 500，把更新砸在死记罕见 token 上，撕碎通用表征。"
+     },
+     {
+      "tag": "机制",
+      "text": "RL 比 SFT 遗忘更少：on-policy 数据使更新停留在离原分布 KL 较小的方向（RL's Razor 结论）。"
+     },
+     {
+      "tag": "坑",
+      "text": "安全对齐极易被少量微调破坏：几十条良性或恶意样本微调即可显著削弱拒答。"
+     },
+     {
+      "tag": "方法",
+      "text": "度量：训前留出通用护栏集（通用指令、安全边界、OOD 业务集），训后对比；业务集涨点但护栏集掉点即判定遗忘。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：无约束续训 → 回放（Rolnick 2019）；全参 → 正则/参数高效（EWC、LoRA；EWC 按 Fisher 信息约束重要参数，LLM 上成本高、少用）；单一模型 → 模型合并（Model soups）；on-policy 训练减少遗忘（用 RL/OPD 替代静态 SFT 做最后一段）；低秩约束（LoRA 天然限制更新幅度）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT 第 02 课反面教材",
+      "m4": [],
+      "sec": "",
+      "what": "0% Replay，垂直数据训 5 个 epoch。",
+      "why": "演示灾难性遗忘的典型症状。",
+      "vs": "训完只会吐 JSON；加 20–30% 通用回放后对话能力保住（见 PT.7.3）。"
+     },
+     {
+      "model": "MiniMax-M4 Stage1",
+      "m4": [
+       "MID-06"
+      ],
+      "sec": "5.2",
+      "what": "扩长 + 引入轨迹时让自然数据占大头。",
+      "why": "长文提供长程依赖，同时回放预训练分布限制遗忘。",
+      "vs": "相对轨迹为主的配比：通用能力更稳。"
+     }
+    ],
+    "open": [
+     "遗忘的事前预测（训前就知道会掉哪些能力）仍不成熟"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 SFT 比 RL 更容易遗忘？",
+      "a": "SFT 用离线目标数据，梯度带 1/p 权重，大力推动模型不认可的 token，更新方向远离原分布；RL 用模型自己采样的数据，更新停留在 KL 较小的方向。"
+     },
+     {
+      "q": "业务集涨了 8 分，怎样判断有没有遗忘？",
+      "a": "对比训前训后的护栏集（通用指令、安全边界、OOD 业务集）；护栏集明显下降即为遗忘，需加回放、KL 约束或做 OPD 修复。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.7.3",
+      "why": "防遗忘配方：Replay、KL Anchor、二阶段退火与 OPD 急救"
+     },
+     {
+      "id": "PO.4.6",
+      "why": "LoRA Without Regret 与 SFT/RL 有效秩"
+     },
+     {
+      "id": "PO.7.5",
+      "why": "On-Policy Distillation"
+     },
+     {
+      "id": "SAF.2.5",
+      "why": "对齐脆弱性：微调破坏安全对齐"
+     },
+     {
+      "id": "PO.3.2",
+      "why": "DFT 动态微调抑制 1/p 权重"
+     }
+    ],
+    "m4": [
+     "MID-06"
+    ],
+    "courses": [
+     "minimax-m4/10",
+     "efficient-post-training/02",
+     "efficient-post-training/14",
+     "efficient-post-training/03",
+     "efficient-post-training/07"
+    ],
+    "papers": [
+     "Overcoming catastrophic forgetting in neural networks / EWC (Kirkpatrick 2017)",
+     "An Empirical Study of Catastrophic Forgetting in LLMs During Continual Fine-tuning (Luo 2023)",
+     "LoRA Learns Less and Forgets Less (Biderman 2024)",
+     "Fine-tuning Aligned Language Models Compromises Safety (Qi 2023)",
+     "EWC (Kirkpatrick 2017)",
+     "Experience Replay for Continual Learning (Rolnick 2019)",
+     "Model soups (Wortsman 2022)",
+     "RL's Razor (Shenfeld 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "catastrophic forgetting",
+     "alignment tax",
+     "forgetting mitigation replay",
+     "LoRA forgets less",
+     "灾难性遗忘",
+     "对齐税",
+     "通用能力保持"
+    ],
+    "v1": [],
+    "essence": "新数据训练让旧能力下降；用护栏集训前训后对比，靠回放、低秩、on-policy 缓解。",
+    "key_formula": {
+     "tex": "\\nabla_\\theta\\big(-\\ln p_\\theta(y_t)\\big)=-\\frac{1}{p_\\theta(y_t)}\\nabla_\\theta p_\\theta(y_t)",
+     "read": "概率越小的词，梯度被放大越多"
+    },
+    "story": "0% 回放在垂直数据上狂训 5 个 epoch，业务指标涨了，模型却**只会吐 JSON**。这就是灾难性遗忘，对话、推理、安全一起掉，也叫对齐税。\n\nDFT 视角给了直观解释：SFT 梯度等价于带权重 **1/p_t** 的策略梯度，p_t=0.002 的生僻词权重高达 500，更新被砸在死记罕见 token 上。反过来，**LoRA 学得少也忘得少**；**RL 比 SFT 遗忘更少**，因为 on-policy 数据让更新停在离原分布 KL 较小的方向。安全对齐最脆：几十条样本就能削弱拒答。\n\n度量靠**训前留护栏集**，训后对比：业务涨、护栏掉即遗忘。M4 扩长阶段让自然数据占大头，兼做回放。",
+    "remember": [
+     "**SFT 的 1/p_t 权重**：p_t=0.002 的生僻词隐式权重高达 500",
+     "**忘得少的三类**：回放、LoRA（学得少忘得少）、RL/on-policy（KL 更小）",
+     "**安全最脆**：几十条良性或恶意样本微调即可显著削弱拒答",
+     "**护栏集判据**：业务集涨、护栏集掉即判定遗忘"
+    ]
+   },
+   {
+    "id": "PT.7.3",
+    "name": "防遗忘配方：Replay、KL Anchor、二阶段退火与 OPD 急救",
+    "from": [
+     "PO.1.5"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "用通用数据回放、对参考模型的 KL 约束、先广后精的退火和事后 on-policy 蒸馏，把业务涨点和通用能力同时保住。",
+    "keypoints": [
+     "通用 Replay 配比：v1 给出 7:3 / 8:2（业务:通用），课程推荐 20%–30% 高质量通用 Replay，并做 0% vs 25% vs 50% 多步实训对照。",
+     "垂直小数据（<5k 条）：SFT + 20%–30% 通用 Replay + KL Anchor；若已训傻，约 300 步 Reverse-KL OPD 救回。",
+     "OPD 抗遗忘急救：原版 Instruct 当教师，200–1000 条无标注 prompt，几百步捞回通用能力并保住垂直涨点。",
+     "二阶段 Annealing：WSD-Stable 广度混训 → 黄金集线性 Cooldown（10%–20%），多业务共用 Stage 1 checkpoint。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "混合预训练梯度（PPO-ptx）",
+      "rel": "起点",
+      "problem": "RLHF 后通用 NLP 能力下降（对齐税）。",
+      "change": "在 RL 目标中混入预训练 loss。",
+      "effect": "降低对齐税。",
+      "refs": [
+       "InstructGPT (Ouyang 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "通用 Replay + KL Anchor",
+      "rel": "改进",
+      "problem": "只靠数据回放不够，输出分布仍会漂移。",
+      "change": "数据侧回放 + 目标侧对参考模型 KL 约束，双向锚定原模型。",
+      "effect": "业务涨点同时护栏集基本不掉。",
+      "refs": [
+       "课程 efficient-post-training/03"
+      ],
+      "link": "PO.3.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "事后 Reverse-KL OPD 修复",
+      "rel": "扩展",
+      "problem": "模型已经训傻，重训成本高。",
+      "change": "原模型当教师，学生 on-policy 采样，按反向 KL 蒸馏数百步。",
+      "effect": "几百步捞回通用能力，保住垂直涨点。",
+      "refs": [
+       "On-Policy Distillation (Thinking Machines 2025)"
+      ],
+      "link": "PO.7.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "自蒸馏持续学习",
+      "rel": "扩展",
+      "problem": "没有现成教师或教师与任务不匹配。",
+      "change": "SDFT 用模型自己在特权上下文下的输出当教师。",
+      "effect": "持续学习新知识的同时抗遗忘。",
+      "refs": [
+       "SDFT (2026)"
+      ],
+      "link": "PO.7.6",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "KL Anchor 与 Reverse-KL OPD",
+      "tex": "\\mathcal{L}_{\\text{anchor}}=\\mathcal{L}_{\\text{SFT}}+\\beta\\,\\mathrm{KL}(\\pi_\\theta\\|\\pi_{\\text{ref}}),\\qquad \\mathcal{L}_{\\text{OPD}}=\\mathbb{E}_{y\\sim\\pi_\\theta}\\Big[\\sum_t\\ln\\frac{\\pi_\\theta(y_t\\mid y_{<t})}{\\pi_{\\text{T}}(y_t\\mid y_{<t})}\\Big]",
+      "symbols": [
+       [
+        "π_ref",
+        "原始参考模型"
+       ],
+       [
+        "π_T",
+        "教师（原版 Instruct）"
+       ],
+       [
+        "β",
+        "KL 系数"
+       ]
+      ],
+      "explain": "KL Anchor 在训练时持续拉住分布；OPD 在事后用学生自己采样的回答，让教师逐 token 打分，反向 KL 偏“寻模”，把学生拉回教师擅长的通用行为，同时不强迫它放弃新学到的垂直能力。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "通用 Replay 配比：v1 给出 7:3 / 8:2（业务:通用），课程 02 推荐 20%–30% 高质量通用 Replay，并做 0% vs 25% vs 50% 多步实训对照。"
+     },
+     {
+      "tag": "经验",
+      "text": "垂直小数据（<5k 条）怕训傻：SFT + 20%–30% 通用 Replay + KL Anchor；若已训傻不要重训，直接跑约 300 步 Reverse-KL OPD 救回。"
+     },
+     {
+      "tag": "经验",
+      "text": "OPD 抗遗忘急救：以原版 Instruct 为教师，只需 200–1000 条覆盖通用指令/安全边界的无标注 prompt，几百步捞回通用能力并保住垂直涨点。"
+     },
+     {
+      "tag": "经验",
+      "text": "二阶段 Annealing：Stage 1 WSD-Stable 广度混训 → Stage 2 黄金集线性 Cooldown，Cooldown 占 10%–20% 即可，不要多 epoch 死记；多业务可共用 Stage 1 checkpoint 分叉退火。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：混合预训练梯度（PPO-ptx 在 RL 中混入预训练 loss 降低对齐税，InstructGPT）；通用 Replay + KL Anchor（数据与目标两侧同时锚定原模型）；事后 Reverse-KL OPD 修复（不重训）；自蒸馏持续学习（SDFT）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT 第 02/03/07 课",
+      "m4": [],
+      "sec": "",
+      "what": "垂直 SFT 做 0%/25%/50% 回放对照，加 KL Anchor，训坏后用 OPD 修复。",
+      "why": "中小团队最常见的“业务涨、通用掉”。",
+      "vs": "相对重训：OPD 几百步即可修复。"
+     }
+    ],
+    "open": [
+     "回放数据该选哪些（通用指令、安全、长文、代码）以及比例如何随业务数据量变化，仍缺定量规律。"
+    ],
+    "quiz": [
+     {
+      "q": "模型做完垂直 SFT 后不会正常聊天了，最便宜的修法？",
+      "a": "不重训：以原版 Instruct 为教师，用 200–1000 条通用/安全 prompt 跑约 300 步 Reverse-KL OPD。"
+     },
+     {
+      "q": "为什么 cooldown 段不要多 epoch？",
+      "a": "黄金集小，多 epoch 会死记样本、压低可塑性并加剧遗忘；10%–20% 的单遍线性退火足够。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.7.2",
+      "why": "遗忘的机理与度量"
+     },
+     {
+      "id": "PO.7.5",
+      "why": "On-Policy Distillation（OPD）"
+     },
+     {
+      "id": "PO.3.4",
+      "why": "RFT 拒绝采样微调与 SFT+KL Anchor"
+     },
+     {
+      "id": "PT.3.4",
+      "why": "退火与可塑性陷阱"
+     },
+     {
+      "id": "PO.7.6",
+      "why": "自蒸馏 SDPO / SDFT"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/02",
+     "efficient-post-training/03",
+     "efficient-post-training/06",
+     "efficient-post-training/07"
+    ],
+    "papers": [
+     "InstructGPT (Ouyang 2022)",
+     "On-Policy Distillation (Thinking Machines 2025)",
+     "SDFT (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "replay ratio",
+     "通用数据回放",
+     "KL anchor",
+     "annealing cooldown",
+     "OPD 抗遗忘",
+     "WSD 退火"
+    ],
+    "v1": [
+     "P3.1#2"
+    ],
+    "essence": "通用回放 + KL 锚定 + 先广后精退火，训坏了用 OPD 几百步救回。",
+    "key_formula": {
+     "tex": "\\mathcal{L}=\\mathcal{L}_{\\text{SFT}}+\\beta\\,\\mathrm{KL}\\big(\\pi_\\theta\\,\\|\\,\\pi_{\\text{ref}}\\big)",
+     "read": "学业务的同时，别离原模型太远"
+    },
+    "story": "防遗忘有四个抓手。**数据侧回放**：混 20%–30% 通用数据（业务:通用 7:3 或 8:2），课程用 0/25/50% 三档对照。**目标侧锚定**：加对参考模型的 KL 约束，不让分布跑远。\n\n**先广后精**：Stage 1 在 WSD 稳定期广度混训，Stage 2 在黄金集线性 cooldown，占 10%–20% 即可，别多 epoch 死记。\n\n最实用的是**事后急救**：训傻了不重训，以原版 Instruct 当教师，用 200–1000 条通用与安全 prompt 跑约 **300 步 Reverse-KL OPD**，捞回通用能力、保住垂直涨点。小数据（<5k 条）推荐 SFT + 20%–30% 回放 + KL Anchor。",
+    "remember": [
+     "**回放 20%–30%**：v1 经验业务:通用 7:3 / 8:2；课程 0/25/50% 对照",
+     "**cooldown 占 10%–20%**：黄金集线性退火，别多 epoch 死记",
+     "**OPD 急救**：原 Instruct 当教师、200–1000 条 prompt、约 300 步 Reverse-KL",
+     "**小数据 <5k 条**：SFT + 20%–30% 回放 + KL Anchor"
+    ]
+   },
+   {
+    "id": "PT.7.4",
+    "name": "领域持续预训练（代码、数学、垂直领域）",
+    "from": [
+     "PT.7.3"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "在通用底座上用大规模领域语料继续预训练，获得领域专长模型。",
+    "keypoints": [
+     "DAPT/TAPT：在领域/任务无标注文本上继续预训练，四个领域八个任务上均有提升。",
+     "Code Llama：从 Llama 2 出发用 500B token 代码继续训练；Llemma：在 Proof-Pile-2（约 55B token）上继续训练 Code Llama。",
+     "DeepSeekMath 7B 从 DeepSeek-Coder-Base-v1.5 初始化，继续训练 500B token（约 56% 数学），说明代码底座利于数学。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "从头训领域模型 → 通用底座 CPT",
+      "rel": "起点",
+      "problem": "从头训领域模型成本高、通用能力弱。",
+      "change": "在领域（DAPT）或任务（TAPT）无标注文本上继续预训练。",
+      "effect": "四个领域八个任务全部提升。",
+      "refs": [
+       "Don't Stop Pretraining (Gururangan 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Code Llama / Llemma",
+      "rel": "扩展",
+      "problem": "通用底座代码与数学能力不足。",
+      "change": "Llama 2 + 500B token 代码 → Code Llama；再在 Proof-Pile-2（约 55B）上训 → Llemma。",
+      "effect": "开源代码与数学专长模型。",
+      "refs": [
+       "Code Llama (Rozière 2023)",
+       "Llemma (Azerbayev 2023)"
+      ],
+      "link": "D.5.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "单领域 CPT → 代码→数学链式 CPT",
+      "rel": "改进",
+      "problem": "数学 CPT 从通用底座出发效果有限。",
+      "change": "DeepSeekMath 从代码底座出发，500B token、约 56% 数学。",
+      "effect": "代码底座更利于数学推理。",
+      "refs": [
+       "DeepSeekMath (Shao 2024)"
+      ],
+      "link": "D.5.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DAPT/TAPT (Gururangan 2020)：在领域/任务无标注文本上继续预训练，四个领域八个任务上均有提升。"
+     },
+     {
+      "tag": "数字",
+      "text": "Code Llama：从 Llama 2 出发用 500B token 代码继续训练；Llemma：在 Proof-Pile-2（约 55B token）上继续训练 Code Llama。"
+     },
+     {
+      "tag": "数字",
+      "text": "DeepSeekMath 7B 从 DeepSeek-Coder-Base-v1.5 初始化，继续训练 500B token（其中约 56% 为数学语料），说明代码底座利于数学。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：从头训领域模型 → 通用底座 CPT（成本低、保留通用能力）；单领域 CPT → 代码→数学链式 CPT（DeepSeekMath）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeekMath 7B",
+      "m4": [],
+      "sec": "",
+      "what": "代码底座 + 500B token（约 56% 数学）CPT，再做 SFT 与 GRPO。",
+      "why": "代码训练带来的结构化推理有助于数学。",
+      "vs": "相对从通用底座做数学 CPT：数学基准更高。"
+     }
+    ],
+    "open": [
+     "领域 CPT 的数据量、回放比例与底座规模之间的最优关系缺少 scaling 规律。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 DeepSeekMath 选代码模型而不是通用模型作底座？",
+      "a": "实验显示代码训练带来的结构化、逐步推理能力能迁移到数学，代码底座上做数学 CPT 效果更好。"
+     },
+     {
+      "q": "TAPT 和 DAPT 的区别？",
+      "a": "DAPT 在整个领域的无标注语料上继续预训练；TAPT 只在目标任务自身的无标注文本上继续预训练，数据更少、更贴近任务。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.5.1",
+      "why": "代码数据"
+     },
+     {
+      "id": "D.5.2",
+      "why": "数学数据"
+     },
+     {
+      "id": "PT.7.1",
+      "why": "持续预训练的再升温与回放"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "领域 CPT 中的遗忘度量"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Don't Stop Pretraining (Gururangan 2020)",
+     "Code Llama (Rozière 2023)",
+     "Llemma (Azerbayev 2023)",
+     "DeepSeekMath (Shao 2024)"
+    ],
+    "oss": [
+     "meta-llama/codellama",
+     "EleutherAI/math-lm"
+    ],
+    "kw": [
+     "domain-adaptive pretraining",
+     "DAPT",
+     "code continued pretraining",
+     "math continued pretraining",
+     "领域持续预训练"
+    ],
+    "v1": [],
+    "essence": "在通用底座上用大规模领域语料继续预训练，低成本得到领域专长模型。",
+    "key_formula": null,
+    "story": "想要代码或数学专长模型，不必从头训：在通用底座上用**领域语料继续预训练**（CPT），成本低还保留通用能力。Gururangan（2020）的 DAPT/TAPT 最早系统验证，**四个领域八个任务全部提升**。\n\n大模型时代的典型案例：Code Llama 从 Llama 2 出发，用 **500B token** 代码继续训练；Llemma 在 Proof-Pile-2（约 **55B** token）上继续训练 Code Llama；DeepSeekMath 7B 从 DeepSeek-Coder-Base-v1.5 初始化，继续训练 **500B token、其中约 56% 是数学**语料。可见**代码底座更利于数学**，于是有了“通用 → 代码 → 数学”的链式 CPT。\n\n做领域 CPT 时，再升温、回放与遗忘度量同样适用。",
+    "remember": [
+     "**DAPT/TAPT**：四个领域八个任务上继续预训练均有提升",
+     "**Code Llama**：Llama 2 + 500B token 代码",
+     "**DeepSeekMath**：从代码底座出发，500B token、约 56% 数学",
+     "**代码底座利于数学**：通用 → 代码 → 数学的链式 CPT"
+    ]
+   },
+   {
+    "id": "PT.7.5",
+    "name": "语言扩展的持续预训练与词表扩展",
+    "from": [
+     "PT.7.4"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "把以英语为主的底座扩展到新语言：扩充词表、初始化新 embedding、混合原语言回放继续预训练。",
+    "keypoints": [
+     "Chinese-LLaMA：LLaMA 词表上新增约 2 万中文 token，中文编码长度显著缩短，再用中文语料继续预训练。",
+     "新 token embedding 用已有子词 embedding 均值初始化，避免训练初期梯度爆炸。",
+     "LoRA 扩词表需把 embed_tokens 与 lm_head 加入 modules_to_save，否则模型永远吐不出新 token。",
+     "强语言偏移需要更高回放比例（Ibrahim 2024 英→德约 25%）；多语言诅咒限制单模型可容纳的语言数（见 D.4.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "随机初始化 → 均值初始化",
+      "rel": "起点",
+      "problem": "新 token embedding 随机初始化导致输出分布扰动、梯度爆炸。",
+      "change": "用已有词表 embedding 均值初始化新 token。",
+      "effect": "扩词表训练稳定。",
+      "refs": [
+       "Initializing New Word Embeddings for Pretrained Language Models (Hewitt 2021)"
+      ],
+      "link": "F.1.4",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "WECHSEL：对齐初始化",
+      "rel": "改进",
+      "problem": "均值初始化不含新词语义。",
+      "change": "借助跨语言静态词向量把新语言子词映射到原 embedding 空间的近邻加权。",
+      "effect": "跨语言迁移更快。",
+      "refs": [
+       "WECHSEL (Minixhofer 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "沿用原词表 → 扩词表",
+      "rel": "扩展",
+      "problem": "英语词表切中文效率低，序列长、成本高。",
+      "change": "新增约 2 万中文 token，再用中文语料继续预训练。",
+      "effect": "中文编码长度显著缩短，中文能力提升。",
+      "refs": [
+       "Chinese-LLaMA (Cui 2023)",
+       "Efficient and Effective Text Encoding for Chinese LLaMA and Alpaca (Cui 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "语言扩展的回放比例",
+      "rel": "改进",
+      "problem": "强语言偏移下遗忘严重。",
+      "change": "英→德持续预训练约 25% 回放。",
+      "effect": "接近全量重训效果。",
+      "refs": [
+       "Simple and Scalable Strategies to Continually Pre-train LLMs (Ibrahim 2024)"
+      ],
+      "link": "PT.7.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "新 token 均值初始化",
+      "tex": "e_{\\text{new}}=\\frac{1}{|S(w)|}\\sum_{s\\in S(w)}e_s\\quad\\text{或}\\quad e_{\\text{new}}=\\frac{1}{V}\\sum_{v=1}^{V}e_v",
+      "symbols": [
+       [
+        "S(w)",
+        "新词 w 被旧分词器切成的子词集合"
+       ],
+       [
+        "e_s",
+        "旧 embedding"
+       ]
+      ],
+      "explain": "前者保留一点语义，后者只保证尺度一致；关键是让新向量落在已有 embedding 的分布内，输出 softmax 不被新 token 的异常 logit 扰乱。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Chinese-LLaMA (Cui 2023)：在 LLaMA 词表上新增约 2 万中文 token，中文编码长度显著缩短，再用中文语料继续预训练。"
+     },
+     {
+      "tag": "坑",
+      "text": "新 token embedding 用已有子词 embedding 均值初始化，避免训练初期梯度爆炸；LoRA 扩词表需把 embed_tokens 与 lm_head 加入 modules_to_save，否则模型永远吐不出新 token。"
+     },
+     {
+      "tag": "数字",
+      "text": "强语言偏移需要更高回放比例（Ibrahim 2024 英→德约 25%）；多语言诅咒限制单模型可容纳的语言数（见 D.4.5）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：沿用原词表 → 扩词表（提升新语言编码效率，Chinese-LLaMA）；随机初始化 → 均值/对齐初始化（稳定扩词表训练，Hewitt 2021、WECHSEL）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Chinese-LLaMA / Alpaca",
+      "m4": [],
+      "sec": "",
+      "what": "扩约 2 万中文 token + 中文 CPT + 指令微调。",
+      "why": "原 LLaMA 中文编码效率低。",
+      "vs": "相对原词表：中文序列更短、推理更快、中文效果更好。"
+     }
+    ],
+    "open": [
+     "扩词表 vs 不扩词表直接 CPT 在大底座上的收益差距随规模缩小，何时值得扩仍缺清晰判据。"
+    ],
+    "quiz": [
+     {
+      "q": "LoRA 扩词表后模型从不输出新 token，原因？",
+      "a": "embed_tokens 与 lm_head 没加入 modules_to_save，新 token 的输入/输出向量一直是初始化值、从未被训练。"
+     },
+     {
+      "q": "为什么扩词表能降推理成本？",
+      "a": "同样的中文文本切出的 token 更少，序列更短，注意力与 KV cache 开销都下降。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.1.4",
+      "why": "扩词表与新 token 初始化"
+     },
+     {
+      "id": "D.4.5",
+      "why": "多语言配比与采样温度"
+     },
+     {
+      "id": "PT.7.1",
+      "why": "持续预训练配方与回放比例"
+     },
+     {
+      "id": "PT.5.2",
+      "why": "新 token 均值初始化防梯度爆炸"
+     },
+     {
+      "id": "PO.4.2",
+      "why": "LoRA 的挂载方式与 modules_to_save"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/01"
+    ],
+    "papers": [
+     "Efficient and Effective Text Encoding for Chinese LLaMA and Alpaca (Cui 2023)",
+     "WECHSEL (Minixhofer 2022)",
+     "Simple and Scalable Strategies to Continually Pre-train LLMs (Ibrahim 2024)",
+     "Chinese-LLaMA (Cui 2023)",
+     "Initializing New Word Embeddings for Pretrained Language Models (Hewitt 2021)"
+    ],
+    "oss": [
+     "ymcui/Chinese-LLaMA-Alpaca"
+    ],
+    "kw": [
+     "language adaptation continued pretraining",
+     "vocabulary expansion",
+     "new token embedding initialization",
+     "cross-lingual transfer",
+     "语言扩展"
+    ],
+    "v1": [],
+    "essence": "把英语底座扩到新语言：扩词表、初始化新 embedding、混旧语言回放继续预训练。",
+    "key_formula": {
+     "tex": "e_{\\text{new}}=\\frac{1}{|S|}\\sum_{s\\in S}e_s",
+     "read": "新词向量 = 它被旧词表切成的子词向量均值"
+    },
+    "story": "英语底座处理中文，一个汉字常被切成几个字节 token，又慢又贵。语言扩展的标准三步是：**扩词表 → 初始化新 embedding → 混回放继续预训练**。Chinese-LLaMA（2023）新增约 **2 万个中文 token**，中文编码显著变短，再做中文 CPT。\n\n两个细节决定成败。新 token 的 embedding 要用已有子词 embedding 的**均值初始化**，否则训练初期梯度爆炸（WECHSEL 借助跨语言词向量对齐初始化）。用 LoRA 扩词表时，必须把 embed_tokens 与 lm_head 加入 modules_to_save，否则**模型永远吐不出新 token**。\n\n语言切换是强分布偏移，回放比例要更高（英→德约 **25%**）；而单个模型能容纳的语言数还受“**多语言诅咒**”限制。",
+    "remember": [
+     "**Chinese-LLaMA**：新增约 2 万中文 token，编码长度显著缩短",
+     "**新 embedding 均值初始化**：随机初始化会早期梯度爆炸",
+     "**LoRA 扩词表的坑**：embed_tokens 与 lm_head 要进 modules_to_save",
+     "**强偏移高回放**：英→德约 25%；受多语言诅咒限制"
+    ]
+   },
+   {
+    "id": "PT.7.6",
+    "name": "可塑性丧失与 warm-start 问题",
+    "from": [
+     "PT.7.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "长时间训练或从已收敛模型继续训练时，网络学习新任务的能力下降（死神经元、权重范数增大、特征秩下降）。",
+    "keypoints": [
+     "Dohare 2024 (Nature)：标准深度学习在持续学习中逐渐丧失可塑性，持续反向传播（随机重置少量低效用单元）可维持。",
+     "Ash & Adams 2020：warm-start 泛化往往差于从头训练；Shrink & Perturb 可缓解。",
+     "LLM 场景：SFT 压太死导致 RL 训不动（可塑性陷阱，见 PT.3.4），建议从 WSD 稳定期取 checkpoint。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "warm-start → Shrink & Perturb",
+      "rel": "起点",
+      "problem": "从部分数据训过的模型 warm-start，泛化差于从头训练。",
+      "change": "把权重乘以 λ<1 缩小，再加小高斯噪声。",
+      "effect": "恢复可塑性，兼顾 warm-start 的速度。",
+      "refs": [
+       "On Warm-Starting Neural Network Training (Ash 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "固定网络 → 持续反向传播",
+      "rel": "改进",
+      "problem": "持续学习中网络逐渐学不动新任务。",
+      "change": "按效用评估神经元，随机重置少量低效用单元。",
+      "effect": "长期维持可塑性（Nature 发表）。",
+      "refs": [
+       "Loss of plasticity in deep continual learning (Dohare 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "LLM 的可塑性陷阱",
+      "rel": "案例",
+      "problem": "SFT/退火压得过死，RL 奖励涨不动。",
+      "change": "从 WSD 稳定期取 checkpoint、控制 SFT epoch。",
+      "effect": "后续 RL 恢复正常学习。",
+      "refs": [
+       "efficient-post-training 课程实践"
+      ],
+      "link": "PT.3.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Shrink & Perturb",
+      "tex": "\\theta\\leftarrow\\lambda\\,\\theta+\\sigma\\,\\epsilon,\\qquad 0<\\lambda<1,\\;\\epsilon\\sim\\mathcal{N}(0,I)",
+      "symbols": [
+       [
+        "λ",
+        "收缩系数"
+       ],
+       [
+        "σ",
+        "噪声尺度"
+       ]
+      ],
+      "explain": "收缩降低权重范数、让激活回到非饱和区；噪声打破已固化的对称/死神经元，重新激活梯度流，同时保留大部分已学知识。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Dohare 2024 (Nature)：标准深度学习在持续学习中逐渐丧失可塑性，持续反向传播（随机重置少量低效用单元）可维持。"
+     },
+     {
+      "tag": "机制",
+      "text": "Ash & Adams 2020：从在部分数据上训练过的模型 warm-start，泛化往往差于从头训练；Shrink & Perturb 可缓解。"
+     },
+     {
+      "tag": "经验",
+      "text": "LLM 场景对应：SFT 压太死导致 RL 训不动（可塑性陷阱，见 PT.3.4），建议从 WSD 稳定期取 checkpoint。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：warm-start → Shrink & Perturb（缩小权重加噪声恢复可塑性）；固定网络 → 持续反向传播（重置低效用单元）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT 课程",
+      "m4": [],
+      "sec": "",
+      "what": "从 WSD Stable 期而非退火末期 checkpoint 接 RL。",
+      "why": "退火末期或多 epoch SFT 的 checkpoint 可塑性差。",
+      "vs": "相对退火末期：RL 奖励能继续上涨。"
+     }
+    ],
+    "open": [
+     "大语言模型多阶段训练中可塑性丧失的量化指标与预防手段仍缺系统研究。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么从训好的模型 warm-start 可能比从头训还差？",
+      "a": "已训模型的权重范数大、部分神经元饱和或死亡、特征秩降低，梯度流受阻，新数据难以改变已固化的表示。"
+     },
+     {
+      "q": "LLM 里怎样避开可塑性陷阱？",
+      "a": "从 WSD 稳定期 checkpoint 接后续训练，控制 SFT epoch，必要时用更 on-policy 的方法（RL/OPD）替代多轮 SFT。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.3.4",
+      "why": "退火 / cooldown 与可塑性陷阱"
+     },
+     {
+      "id": "PT.3.3",
+      "why": "WSD 稳定期 checkpoint"
+     },
+     {
+      "id": "PO.4.6",
+      "why": "SFT/RL 有效秩断层"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "遗忘与可塑性是持续学习的两面"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/05"
+    ],
+    "papers": [
+     "On Warm-Starting Neural Network Training (Ash 2020)",
+     "Loss of plasticity in deep continual learning (Dohare 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "loss of plasticity",
+     "warm-starting",
+     "shrink and perturb",
+     "continual backpropagation",
+     "plasticity trap",
+     "可塑性丧失"
+    ],
+    "v1": [],
+    "essence": "训久了或从已收敛模型接着训，网络学新东西的能力会下降。",
+    "key_formula": {
+     "tex": "\\theta\\leftarrow\\lambda\\,\\theta+\\sigma\\,\\epsilon,\\;\\;\\epsilon\\sim\\mathcal{N}(0,I)",
+     "read": "权重缩小一点再加噪声，找回学习能力"
+    },
+    "story": "直觉上，从一个已经训好的模型接着学应该比从头学更快，可事实常常相反。Ash & Adams（2020）发现：从在部分数据上训练过的模型 **warm-start**，最终泛化往往差于从头训练；他们提出 **Shrink & Perturb**——把权重缩小再加一点噪声——来恢复学习能力。Dohare（2024，Nature）进一步证明，标准深度学习在持续学习中会**逐渐丧失可塑性**：死神经元增多、权重范数变大、特征秩下降；**持续反向传播**（随机重置少量低效用单元）可以维持。\n\n在 LLM 里它对应的是**可塑性陷阱**：SFT 压得太死，后面的 RL 就训不动。实用建议是从 WSD **稳定期**取 checkpoint 接后续训练，并控制 SFT 的 epoch 数。",
+    "remember": [
+     "**warm-start 不一定更好**：部分数据预训练后接着训，泛化常差于从头",
+     "**三种症状**：死神经元、权重范数增大、特征秩下降",
+     "**两种解法**：Shrink & Perturb；持续反向传播重置低效用单元",
+     "**LLM 版本**：SFT 压太死 RL 训不动，从 WSD 稳定期取 checkpoint"
+    ]
+   }
+  ]
+ }
+]

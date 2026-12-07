@@ -1,0 +1,1112 @@
+[
+ {
+  "id": "PO.3",
+  "name": "SFT 目标函数与训练工程",
+  "en": "SFT Objectives & Training Engineering",
+  "summary": "SFT 的损失怎么算、怎么改、怎么不算错：标准 NLL 的暴露偏差与逆概率权重，DFT / CADFT 重加权，RFT 与 KL 锚定，多轮轨迹分段 mask，以及梯度累积归一化与 packing 隔离这类“静默掉点”工程坑。数据构造归 PO.2，遗忘防治归 PT.7。",
+  "lineage": "Standard SFT (NLL, teacher forcing) → STaR / RFT 拒绝采样 (2022–2023) → NEFTune 嵌入加噪 (2023) → SFT+KL Anchor → 梯度累积归一化修复 (2024) → DFT 动态重加权 (2025) / CADFT 样本级兼容门控 (2026) → Multi-Turn 分段加权",
+  "tax": [
+   "sft"
+  ],
+  "points": [
+   {
+    "id": "PO.3.1",
+    "name": "标准 SFT：teacher forcing NLL 与暴露偏差",
+    "from": [
+     "PO.3.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "在参考答案上逐 token 最大似然；训练看真前缀、推理看自己的前缀。",
+    "story": "标准 SFT 就是“抄答案”：每一步把**正确前缀**喂给模型，让它预测下一个 token，最小化负对数似然（teacher forcing）。问题有两个。一是**暴露偏差**：训练时永远看到完美前缀，推理时却要接着自己写的、可能已经跑偏的前缀，错误会一路累积。\n\n二是梯度的隐藏权重：对 log p 求导会带出 **1/p** 这个系数，模型越没把握的 token 梯度越大——p=0.002 的生僻词隐式权重高达 500。于是 SFT 拼命去背数据集特有的排版和措辞，**训练 loss 一路下降，OOD 和通用能力却变差**，这是最常见的业务事故。改法分两路：改损失的权重（DFT），或者改数据的来源，让模型在**自己生成的状态**上学（RFT、OPD、RL）。",
+    "remember": [
+     "**隐式权重 1/p**：p=0.002 的生僻词梯度权重高达 500",
+     "**暴露偏差**：训练看真前缀，推理接自己的前缀，错误累积",
+     "**loss 降 ≠ 变好**：训练 loss 下降而 OOD 变差是常见事故",
+     "**两条出路**：改权重（DFT）或改数据来源（RFT/OPD/RL）"
+    ],
+    "key_formula": {
+     "tex": "\\nabla_\\theta\\mathcal{L}_{\\text{SFT}}=-\\sum_t\\frac{1}{p_\\theta(y_t)}\\nabla_\\theta p_\\theta(y_t)",
+     "read": "越没把握的词，梯度权重越大"
+    },
+    "core": "在参考回答上做逐 token 负对数似然（teacher forcing）；训练只见真前缀、推理见自生成前缀，形成暴露偏差；其梯度等价于以 1/p_θ(y_t) 为隐式权重的策略梯度，低概率 token 主导更新，导致死记与泛化变差。",
+    "keypoints": [
+     "SFT 梯度 = 隐式奖励 1/p_t 的策略梯度：低概率 token 拿到最大梯度。",
+     "课程 03 在 GSM8K 上打印最懵的 8 个低概率 token：p_t<0.05 的词在标准 SFT 下梯度接近 1.0 最大值。",
+     "暴露偏差是 on-policy 蒸馏 / RL 的主要动机：在自生成状态上学习才能纠偏。",
+     "“SFT 记忆、RL 泛化”：同样数据下 SFT 更易过拟合训练分布。"
+    ],
+    "timeline": [
+     {
+      "year": "2015",
+      "title": "暴露偏差被提出",
+      "rel": "起点",
+      "problem": "teacher forcing 训练与自回归推理条件不一致。",
+      "change": "Scheduled Sampling 训练中逐步混入模型自己的预测。",
+      "effect": "揭示问题；但对大模型 SFT 不实用，后来由 on-policy 方法接手。",
+      "refs": [
+       "Scheduled Sampling (Bengio 2015)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "NEFTune：嵌入加噪正则",
+      "rel": "改进",
+      "problem": "SFT 在小数据上过拟合格式细节。",
+      "change": "训练时给输入嵌入加均匀噪声。",
+      "effect": "LLaMA-2-7B 在 AlpacaEval 上从约 30% 提到约 65%，几乎零成本。",
+      "refs": [
+       "NEFTune (Jain 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "在策略纠偏",
+      "rel": "替代",
+      "problem": "离线示范无法覆盖学生自己会犯的错。",
+      "change": "学生自采样，由教师或奖励在其上提供监督（GKD / OPD / RL）。",
+      "effect": "从根本上消除暴露偏差。",
+      "refs": [
+       "GKD (Agarwal 2024)"
+      ],
+      "link": "PO.7.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "SFT 记忆、RL 泛化",
+      "rel": "反思",
+      "problem": "SFT 与 RL 的泛化差异缺乏系统对比。",
+      "change": "同任务对比 SFT 与 RL 在分布外规则 / 视觉变体上的表现。",
+      "effect": "SFT 倾向记忆训练分布，RL 泛化更好；SFT 仍是 RL 前稳定格式的必要步骤。",
+      "refs": [
+       "SFT Memorizes, RL Generalizes (Chu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "DFT 动态重加权",
+      "rel": "改进",
+      "problem": "1/p 隐式权重让低概率 token 主导更新。",
+      "change": "损失乘停止梯度的 p_t 抵消逆概率权重。",
+      "effect": "OOD 泛化提升，详见 PO.3.2。",
+      "refs": [
+       "DFT (Wu 2025)"
+      ],
+      "link": "PO.3.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "SFT 梯度的隐式权重",
+      "tex": "\\nabla_\\theta\\big(-\\log p_\\theta(y_t)\\big)=-\\frac{1}{p_\\theta(y_t)}\\,\\nabla_\\theta p_\\theta(y_t)\\;\\Longleftrightarrow\\;\\text{策略梯度，奖励 } r=\\frac{1}{p_\\theta(y_t)}",
+      "symbols": [
+       [
+        "p_θ(y_t)",
+        "模型给参考 token 的概率"
+       ],
+       [
+        "1/p",
+        "隐式权重，p 越小越大"
+       ]
+      ],
+      "explain": "把 SFT 看成“只采样参考答案”的策略梯度，等效奖励是 1/p。p=0.5 时权重 2，p=0.002 时权重 500。所以模型把大部分梯度花在“本来就不会说”的措辞上——死记排版、生僻表达，撕碎通用表征（PT.7.2 遗忘机理）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "SFT 梯度等价于以 1/p_θ(y_t) 为隐式权重的策略梯度：低概率 token 拿到最大梯度，强迫死记数据集特有排版/措辞。"
+     },
+     {
+      "tag": "数字",
+      "text": "课程 03 在真实 GSM8K 样本上打印模型最懵的 8 个低概率 token：p_t<0.05 的词在标准 SFT 下梯度接近 1.0 最大值。"
+     },
+     {
+      "tag": "机制",
+      "text": "暴露偏差是 on-policy 蒸馏/RL 的主要动机：学生在自生成状态上学习才能纠偏（PO.7.5）。"
+     },
+     {
+      "tag": "坑",
+      "text": "SFT 训练 loss 一路下降但 OOD 与通用集变差，是最常见业务惨案。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进脉络：SFT 正则化（NEFTune 嵌入加噪）→ 动态重加权（DFT 乘 sg(p_t)）→ 在策略纠偏（RFT / OPD / RL，GKD）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 03",
+      "m4": [],
+      "sec": "",
+      "what": "在 GSM8K 样本上逐 token 打印概率与梯度，找出最懵的 8 个 token。",
+      "why": "直观看到 1/p 权重把梯度集中到哪里。",
+      "vs": "DFT 同一批 token 上梯度被压到 1%–5%。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么说标准 SFT 是一种特殊的策略梯度？等效奖励是什么？",
+      "a": "把参考答案当成“采样”结果，-log p 的梯度 = -(1/p)∇p，等价于奖励 1/p 的策略梯度。"
+     },
+     {
+      "q": "SFT 后训练集 loss 很低、业务集也涨了，但通用对话变差，最可能的机制？",
+      "a": "低概率 token 的大梯度让模型死记数据集特有措辞和格式，更新幅度过大破坏了通用表征（灾难性遗忘）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.3.2",
+      "why": "DFT 抵消 1/p 隐式权重"
+     },
+     {
+      "id": "PO.7.5",
+      "why": "On-policy 蒸馏消除暴露偏差"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "SFT 导致灾难性遗忘的机理与度量"
+     },
+     {
+      "id": "PO.3.4",
+      "why": "RFT：在自己生成的数据上 SFT"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/03",
+     "minimind/06"
+    ],
+    "papers": [
+     "NEFTune (Jain 2023)",
+     "SFT Memorizes, RL Generalizes (Chu 2025)",
+     "Scheduled Sampling (Bengio 2015)",
+     "GKD (Agarwal 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "teacher forcing",
+     "exposure bias",
+     "SFT NLL loss",
+     "暴露偏差",
+     "SFT generalization",
+     "inverse probability weight"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.3.2",
+    "name": "DFT 动态微调",
+    "from": [
+     "PO.3.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "token 的 loss 乘不回传的 p_t，抵消 SFT 的 1/p 权重。",
+    "story": "标准 SFT 的梯度天然带着 1/p 的权重，越没把握的 token 被“砸”得越狠。**DFT**（2025）的修法只有一行：把每个 token 的负对数似然乘以它的概率 p_t，并且这个 p_t **停止梯度**（detach）。这样 1/p 和 p 相乘抵消，梯度重心从“完全不会”的生僻词移到 **p≈0.5 的“跳一跳够得着”区**，像老师不再死磕学生完全没概念的偏题，而是讲他快会的题。\n\n效果是 p<0.05 的生僻词梯度被压到原来的 **1%–5%**，课程速查表报告大模型数学 / 代码 Pass@1 提升 3–8 分，并保住后续 RL 的可塑性。没有新超参，TRL 一行开启。注意 **必须 detach**，否则求导会变成熵相关目标；代价是真需要学的新知识 token 也被降权，在知识注入任务上可能欠拟合。",
+    "remember": [
+     "**一行改动**：loss 乘 sg(p_t)，必须 detach",
+     "**梯度重心移到 p≈0.5**：生僻词梯度压到 1%–5%",
+     "**默认首选**：推理/通用/代码 SFT 追求 OOD 泛化时用",
+     "**知识注入慎用**：新知识 token 也被降权，可能欠拟合"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}_{\\text{DFT}}=-\\sum_t \\mathrm{sg}\\big(p_\\theta(y_t)\\big)\\log p_\\theta(y_t)",
+     "read": "按模型把握程度给每个词的 loss 加权"
+    },
+    "core": "把每个 token 的 NLL 乘以停止梯度的 p_θ(y_t)，抵消标准 SFT 的隐式 1/p_t 权重（修正隐式奖励），梯度重心移到 p_t≈0.5 的区间，提升 OOD 泛化并保留后续 RL 可塑性。",
+    "keypoints": [
+     "L_DFT = −Σ sg(p_t)·log p_t；不 detach 则对 p·(−log p) 求导退化成熵相关目标。",
+     "p_t=0.002 的生僻词在标准 SFT 中隐式权重 500；DFT 把 p_t<0.05 词的梯度压到 1%–5%。",
+     "无额外超参，TRL SFTTrainer 一行开启；课程 03 速查表：数学 / 代码 Pass@1 +3~8 分。",
+     "定位：推理 / 通用 / 代码 SFT 追求 OOD 泛化时的 2026 默认首选。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "DFT：token 级动态重加权",
+      "rel": "起点",
+      "problem": "SFT 等价于奖励 1/p 的策略梯度，奖励病态。",
+      "change": "用 sg(p_t) 重加权，修正隐式奖励（Reward Rectification）。",
+      "effect": "OOD 泛化提升，几乎零成本。",
+      "refs": [
+       "On the Generalization of SFT: A RL Perspective with Reward Rectification / DFT (Wu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "CADFT：样本级兼容门控",
+      "rel": "扩展",
+      "problem": "DFT 只看 token，不区分整条样本是否与底座冲突。",
+      "change": "在 sg(p_t) 上再乘序列级兼容门控 σ(4(p̄_seq−τ))。",
+      "effect": "异构蒸馏数据下自动降权冲突样本，见 PO.3.3。",
+      "refs": [
+       "CADFT (ACL 2026, 课程引用)"
+      ],
+      "link": "PO.3.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "DFT 损失与梯度",
+      "tex": "\\mathcal{L}_{\\text{DFT}}=-\\sum_t \\mathrm{sg}(p_t)\\log p_t\\;\\Rightarrow\\;\\nabla\\mathcal{L}_{\\text{DFT}}=-\\sum_t \\mathrm{sg}(p_t)\\frac{\\nabla p_t}{p_t}=-\\sum_t\\nabla p_t",
+      "symbols": [
+       [
+        "p_t",
+        "p_θ(y_t | x, y_<t)"
+       ],
+       [
+        "sg(·)",
+        "stop-gradient，前向取值、反向当常数"
+       ]
+      ],
+      "explain": "乘上不回传的 p_t 后，梯度变成 −∇p_t：每个 token 的贡献与其概率的变化成正比，不再被 1/p 放大。若忘了 detach，梯度会多出 ∇p·log p 项，整体变成熵相关目标，行为完全不同。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "公式：L_DFT = −Σ sg(p_t)·log p_t；必须 detach，否则对 p·(−log p) 求导会退化成熵相关目标。"
+     },
+     {
+      "tag": "数字",
+      "text": "p_t=0.002 的生僻词在标准 SFT 中隐式权重 500；DFT 把 p_t<0.05 词的梯度压到原来的 1%–5%。"
+     },
+     {
+      "tag": "数字",
+      "text": "无额外超参，TRL SFTTrainer 一行开启；大模型上对数学/代码 Pass@1 报告 +3~8 分，且保留后续 RL 可塑性（课程 03 速查表）。"
+     },
+     {
+      "tag": "经验",
+      "text": "定位：推理/通用/代码 SFT 追求 OOD 泛化时的 2026 默认首选。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 03",
+      "m4": [],
+      "sec": "",
+      "what": "Standard / DFT / CADFT / SFT+KL 四路多步微调横评，真更新权重并评 OOD 与通用护栏。",
+      "why": "同一数据上直接比较四种目标函数的泛化与遗忘。",
+      "vs": "DFT 相对 Standard 在 OOD 与护栏集上更稳。"
+     }
+    ],
+    "open": [
+     "p_t 权重会削弱真正需要学的新知识 token，在知识注入任务上可能欠拟合"
+    ],
+    "quiz": [
+     {
+      "q": "DFT 实现时忘了 detach p_t，会发生什么？",
+      "a": "梯度多出 ∇p·log p 项，目标变成与熵相关的东西，不再是“抵消 1/p 的 NLL”，训练行为偏离预期。"
+     },
+     {
+      "q": "什么任务不适合 DFT？",
+      "a": "知识注入类：要学的新事实 token 起初概率很低，DFT 会把它们降权，导致学不进去。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.3.1",
+      "why": "DFT 要修正的正是标准 SFT 的 1/p 隐式权重"
+     },
+     {
+      "id": "PO.3.3",
+      "why": "CADFT 在 DFT 上加样本级门控"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "降低低概率 token 梯度也减轻遗忘"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/03"
+    ],
+    "papers": [
+     "On the Generalization of SFT: A RL Perspective with Reward Rectification / DFT (Wu 2025)"
+    ],
+    "oss": [
+     "huggingface/trl"
+    ],
+    "kw": [
+     "DFT dynamic fine-tuning",
+     "reward rectification SFT",
+     "token reweighting",
+     "动态微调",
+     "sg(p_t)"
+    ],
+    "v1": [
+     "P3.1#3"
+    ]
+   },
+   {
+    "id": "PO.3.3",
+    "name": "CADFT 与异构蒸馏数据兼容",
+    "from": [
+     "PO.3.3"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "在 DFT 上再乘样本级兼容门控，自动降权和底座分布冲突的异构样本。",
+    "story": "拿 GPT / Claude 生成的长 CoT 去训 Qwen 小模型，常常越训越差：教师的措辞、推理习惯和学生差太远，整条样本对学生来说“**不像自己会说的话**”，标准 SFT 硬灌就是强行改写学生的分布。\n\n**CADFT** 在 DFT 的 token 权重之上再乘一个**样本级门控** σ(4(p̄_seq−τ))：先算学生对整条样本的平均概率 p̄_seq，低于阈值 τ（默认 0.4）的样本被看作不兼容，整体降权。τ 调大就更激进地过滤冲突样本。它和另一条路互补：**同源 RFT**——先让学生或同源模型用自己的话把正确解重写一遍再训，从数据端消除不兼容。课程 03 用滑块直观展示 τ 如何调节异构样本的梯度权重。",
+    "remember": [
+     "**门控**：权重 = sg(p_t)·σ(4(p̄_seq − τ))，τ 默认 0.4",
+     "**τ 越大越激进**：更多低兼容样本被降权",
+     "**另一条路**：先同源改写 / RFT，从数据端消除冲突",
+     "**典型场景**：闭源模型长 CoT 蒸馏给小模型"
+    ],
+    "key_formula": {
+     "tex": "w_t=\\mathrm{sg}(p_t)\\cdot\\sigma\\!\\big(4(\\bar p_{\\text{seq}}-\\tau)\\big)",
+     "read": "词级把握度 × 整条样本兼容度"
+    },
+    "core": "在 DFT 的 token 权重上再乘样本级兼容门控 σ(4(p̄_seq−τ))，自动降权与底座分布冲突的异构样本（如 Claude/GPT 合成数据训 Qwen）；与同源改写 / RFT 互为数据端与损失端两种解法。",
+    "keypoints": [
+     "权重 sg(p_t)·σ(4(p̄_seq−τ))，超参 cadft_tau 默认 0.4。",
+     "异构长 CoT 蒸馏给小模型，标准 SFT 极易掉点；CADFT 自动过滤高方差冲突样本。",
+     "数据端替代：先让底座 / 同源模型 Rewrite 教师回答或做 RFT。",
+     "课程 03 用滑块交互观察 τ 对异构样本梯度权重的调节。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "同源改写",
+      "rel": "起点",
+      "problem": "异构教师的回答与学生分布差距大。",
+      "change": "先用底座或同源模型把教师回答改写成学生自己的表达。",
+      "effect": "从数据端降低冲突，代价是多一轮生成。",
+      "refs": [
+       "课程 efficient-post-training/02"
+      ],
+      "link": "PO.2.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "CADFT 样本级门控",
+      "rel": "改进",
+      "problem": "DFT 只在 token 级调权，整条不兼容样本仍被学。",
+      "change": "按序列平均概率判断兼容性，sigmoid 门控整体降权。",
+      "effect": "无需改数据即可自动弱化冲突样本。",
+      "refs": [
+       "CADFT (ACL 2026, 课程引用)"
+      ],
+      "link": "PO.3.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "CADFT 权重",
+      "tex": "\\mathcal{L}_{\\text{CADFT}}=-\\sum_t \\mathrm{sg}(p_t)\\,\\sigma\\!\\big(4(\\bar p_{\\text{seq}}-\\tau)\\big)\\log p_t,\\qquad \\bar p_{\\text{seq}}=\\frac{1}{|y|}\\sum_t p_t",
+      "symbols": [
+       [
+        "p̄_seq",
+        "学生对整条回答的平均 token 概率（不回传梯度）"
+       ],
+       [
+        "τ",
+        "兼容阈值，默认 0.4"
+       ],
+       [
+        "σ",
+        "sigmoid，斜率 4"
+       ]
+      ],
+      "explain": "p̄_seq 低于 τ 时门控迅速趋近 0，整条样本几乎不贡献梯度；高于 τ 时趋近 1，退化为 DFT。斜率 4 让过渡平缓，不是硬过滤。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "权重：sg(p_t)·σ(4(p̄_seq − τ))，超参 cadft_tau 默认 0.4；调大 τ 更激进地降权冲突样本。"
+     },
+     {
+      "tag": "经验",
+      "text": "场景：拿 GPT/Claude 异构长 CoT 蒸馏给小模型，标准 SFT 极易掉点；CADFT 自动过滤高方差冲突样本，或先做同源 RFT。"
+     },
+     {
+      "tag": "机制",
+      "text": "课程 03 用滑块交互观察 τ 对异构样本梯度权重的调节。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 03",
+      "m4": [],
+      "sec": "",
+      "what": "异构样本与同源样本混合时，拖动 τ 观察两类样本的梯度权重。",
+      "why": "直观看到门控如何只压低不兼容样本。",
+      "vs": "标准 SFT 两类样本一视同仁。"
+     }
+    ],
+    "open": [
+     "CADFT 目前只见课程引用（ACL 2026），未核原文实验规模与基线"
+    ],
+    "quiz": [
+     {
+      "q": "τ 从 0.4 调到 0.6 会怎样？",
+      "a": "更多样本的 p̄_seq 低于阈值，被更强地降权；过滤更激进，可能也误伤有价值的难样本。"
+     },
+     {
+      "q": "CADFT 与同源 RFT 分别从哪一端解决异构冲突？",
+      "a": "CADFT 在损失端降权冲突样本；同源 RFT 在数据端把样本改写成学生自己的分布。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.3.2",
+      "why": "CADFT 建立在 DFT 的 token 权重之上"
+     },
+     {
+      "id": "PO.2.3",
+      "why": "异构蒸馏数据从哪来、为何冲突"
+     },
+     {
+      "id": "PO.3.4",
+      "why": "同源 RFT 是数据端的替代解法"
+     },
+     {
+      "id": "PO.7.3",
+      "why": "推理蒸馏中的异构长 CoT 问题"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/03"
+    ],
+    "papers": [
+     "CADFT (ACL 2026, 课程引用)"
+    ],
+    "oss": [],
+    "kw": [
+     "CADFT",
+     "compatibility-aware fine-tuning",
+     "异构蒸馏",
+     "sample-level reweighting",
+     "teacher-student mismatch"
+    ],
+    "v1": [
+     "P3.1#3"
+    ]
+   },
+   {
+    "id": "PO.3.4",
+    "name": "RFT 拒绝采样微调与 SFT+KL Anchor",
+    "from": [
+     "PO.3.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "RFT 只用模型自己答对的样本 SFT；KL Anchor 锚住原分布。",
+    "story": "与其让模型抄别人的答案，不如让它**抄自己答对的作业**。RFT（拒绝采样微调）每题采样 k 条，用规则或单测过滤出**正确且去重**的推理路径，再在上面做 SFT。数据来自模型自己，天然同分布，不会出现“教师说话方式学不来”的问题；路径越多样，收益越大。这条线从 2022 年的 STaR 开始，经 RFT 规模化，到 ReST-EM 发现“生成—过滤—训练”的迭代等价于 EM，是最朴素的“穷人版 RL”。\n\n另一招是 **SFT+KL Anchor**：在 NLL 之外加一项对参考模型的 KL 正则，像拴一根绳子防止跑远。垂直小数据（<5k 条）的标准组合是 **KL Anchor + 20%–30% 通用 Replay**。课程 03 把 Standard / DFT / CADFT / SFT+KL 四路真实微调横评。",
+    "remember": [
+     "**RFT = 抄自己答对的作业**：采样 k 条，验证器过滤后 SFT",
+     "**同源 RFT 先于异构蒸馏**：用学生自己的话重写正确解",
+     "**ReST-EM**：生成—过滤—训练迭代，等价于 EM",
+     "**小数据组合**：KL Anchor + 20%–30% 通用 Replay"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=\\mathcal{L}_{\\text{NLL}}+\\lambda\\,\\mathrm{KL}(\\pi_\\theta\\Vert\\pi_{\\text{ref}})",
+     "read": "学新任务，同时别离原模型太远"
+    },
+    "core": "RFT 用当前模型采样、验证器只留正确且去重的答案再 SFT，数据天然同分布；SFT+KL 在 NLL 外加对参考模型的 KL 正则锚住原分布，与通用 Replay 组合用于小数据垂直任务。",
+    "keypoints": [
+     "RFT：每题采样 k 条，规则 / 单测过滤正确且去重的路径再 SFT；路径多样性越高收益越大。",
+     "同源 RFT 是异构蒸馏前的首选清洗。",
+     "SFT+KL Anchor：L = NLL + λ·KL(π_θ‖π_ref)，配 20%–30% Replay 用于 <5k 条垂直数据。",
+     "课程 03 做 Standard / DFT / CADFT / SFT+KL 四路多步微调横评。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "STaR 自举推理",
+      "rel": "起点",
+      "problem": "缺少带推理过程的训练数据。",
+      "change": "只保留答对的推理；答错题给出答案提示重新生成理由（rationalization）。",
+      "effect": "模型用自己的推理自举提升。",
+      "refs": [
+       "STaR (Zelikman 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "RFT 规模化",
+      "rel": "改进",
+      "problem": "单模型单路径拒绝采样多样性不足。",
+      "change": "多模型、多路径拒绝采样，按不同推理路径去重。",
+      "effect": "GSM8K 上收益随不同路径数增加，验证“多样性是关键”。",
+      "refs": [
+       "Scaling Relationship on Learning Mathematical Reasoning with LLMs / RFT (Yuan 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "ReST / ReST-EM",
+      "rel": "扩展",
+      "problem": "一次拒绝采样之后分布又变了。",
+      "change": "生成—过滤—训练多轮迭代，理论上等价 EM。",
+      "effect": "成为“穷人版 RL”的基础形态。",
+      "refs": [
+       "ReST (Gulcehre 2023)",
+       "ReST-EM (Singh 2023)"
+      ],
+      "link": "PO.5.7",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "SFT + KL 锚定",
+      "tex": "\\mathcal{L}(\\theta)=-\\sum_t\\log\\pi_\\theta(y_t\\mid y_{<t})+\\lambda\\,\\mathbb{E}_{x}\\big[\\mathrm{KL}\\big(\\pi_\\theta(\\cdot\\mid x)\\,\\Vert\\,\\pi_{\\text{ref}}(\\cdot\\mid x)\\big)\\big]",
+      "symbols": [
+       [
+        "π_ref",
+        "冻结的原模型（通常是训前 Instruct）"
+       ],
+       [
+        "λ",
+        "锚定强度"
+       ]
+      ],
+      "explain": "第一项学业务，第二项惩罚输出分布偏离原模型。λ 太大学不进新东西，太小防不住遗忘；配合通用 Replay 从数据和目标两侧同时锚定。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "RFT：每题采样 k 条，规则/单测过滤正确且去重的推理路径再 SFT；路径多样性越高收益越大。"
+     },
+     {
+      "tag": "经验",
+      "text": "同源 RFT 是异构蒸馏前的首选清洗：用学生自己的话重写正确解。"
+     },
+     {
+      "tag": "数字",
+      "text": "SFT+KL Anchor：L = NLL + λ·KL(π_θ‖π_ref)，与 20%–30% Replay 组合用于 <5k 条垂直小数据。"
+     },
+     {
+      "tag": "机制",
+      "text": "课程 03 做 4 路多步微调横评（Standard / DFT / CADFT / SFT+KL），真更新权重并评 OOD 与通用护栏。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 03",
+      "m4": [],
+      "sec": "",
+      "what": "四路微调横评，同时报告业务集、OOD 集与通用护栏集。",
+      "why": "把“涨点”和“遗忘”放在同一张表里比较。",
+      "vs": "SFT+KL 遗忘最少但业务涨幅也较保守。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "RFT 和普通蒸馏 SFT 的数据分布有什么本质区别？",
+      "a": "RFT 的数据由学生自己生成，天然在学生分布上；蒸馏数据来自教师，风格与分布可能与学生不兼容。"
+     },
+     {
+      "q": "为什么 RFT 要对正确路径去重？",
+      "a": "重复的正确路径不带新信息，会让模型过拟合少数解法；多样的路径才带来收益。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.5.7",
+      "why": "迭代 RFT / SimPO 构成穷人版 RL 飞轮"
+     },
+     {
+      "id": "PT.7.3",
+      "why": "Replay + KL Anchor 的防遗忘配方"
+     },
+     {
+      "id": "D.6.4",
+      "why": "蒸馏与拒绝采样合成推理数据"
+     },
+     {
+      "id": "PO.3.3",
+      "why": "同源 RFT 解决异构数据冲突"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/03"
+    ],
+    "papers": [
+     "STaR (Zelikman 2022)",
+     "RFT (Yuan 2023)",
+     "ReST-EM (Singh 2023)",
+     "ReST (Gulcehre 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "rejection sampling fine-tuning",
+     "RFT",
+     "STaR",
+     "KL anchor SFT",
+     "拒绝采样微调",
+     "self-generated data"
+    ],
+    "v1": [
+     "P3.1#3"
+    ]
+   },
+   {
+    "id": "PO.3.5",
+    "name": "多轮 Agent 轨迹：分段 Mask 与 think/answer 分权",
+    "from": [
+     "PO.3.5"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "多轮工具轨迹只训模型自己的动作 token，并给思考段和回答段不同权重。",
+    "story": "一条 Agent 轨迹里，模型自己说的话只占一小部分：用户消息、工具返回的大段 JSON、网页内容占了大头。规则很简单：**只训模型自己的动作 token**，user 和 tool output 全部 mask。否则模型会学着去生成冗长的 API 返回，推理时**自己伪造工具输出**。\n\n第二层是分段加权：<think> 段通常很长，若与 <answer> / <tool_call> 同权，冗长推理会主导梯度，所以思考段**权重通常更低**。第三个选择是历史轮次：只训最后一轮还是所有 assistant 轮？全轮训练样本利用率高，只训最后一轮更贴近“基于完整上下文作答”，这会影响模型对历史上下文的利用方式。",
+    "remember": [
+     "**只训自己的动作**：user 与 tool output 一律 mask",
+     "**不 mask 工具返回**：模型会伪造 API 输出",
+     "**思考段降权**：防冗长推理主导梯度",
+     "**历史轮次可选**：只训最后一轮 vs 全部 assistant 轮"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\sum_t m_t\\,w_{s(t)}\\log p_\\theta(y_t\\mid y_{<t})",
+     "read": "掩掉别人的话，分段给自己的话加权"
+    },
+    "core": "多轮工具轨迹只训练模型自己的动作 token：严格 mask user 与 tool output，并对 <think> 与 <answer>/<tool_call> 段分配不同损失权重；早期轮次是否计 loss 影响对历史上下文的利用。",
+    "keypoints": [
+     "绝不能让模型学冗长的 API JSON 返回值，否则推理时伪造工具输出。",
+     "<think> 段权重通常低于 <answer>/<tool_call> 段。",
+     "历史 assistant 轮次可选择性计 loss（只训最后一轮 vs 全轮）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "逐轮 mask",
+      "rel": "起点",
+      "problem": "多轮对话整段训练会学用户的话。",
+      "change": "只对 assistant 各轮计 loss；可选只训最后一轮。",
+      "effect": "Vicuna / FastChat 确立多轮 SFT 的 mask 惯例。",
+      "refs": [
+       "FastChat / Vicuna (2023)"
+      ],
+      "link": "PO.2.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "分段加权",
+      "rel": "改进",
+      "problem": "长 <think> 段主导梯度，回答与工具调用欠训。",
+      "change": "think / answer / tool_call 分段赋不同权重。",
+      "effect": "兼顾推理与动作格式的学习。",
+      "refs": [
+       "课程 efficient-post-training/03"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "轮次级 mask 与轨迹重写",
+      "rel": "扩展",
+      "problem": "大规模 Agent 轨迹中有失败轮次、冗余轮次。",
+      "change": "按轮次决定是否计 loss，并对轨迹做级别重写。",
+      "effect": "轨迹数据工程化，见 D.7.2。",
+      "refs": [
+       "课程 efficient-post-training/03"
+      ],
+      "link": "D.7.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "分段 mask 加权损失",
+      "tex": "\\mathcal{L}=-\\frac{1}{\\sum_t m_t w_{s(t)}}\\sum_t m_t\\,w_{s(t)}\\,\\log p_\\theta(y_t\\mid y_{<t}),\\quad m_t=\\mathbb{1}[t\\in\\text{assistant}],\\; s(t)\\in\\{\\text{think},\\text{answer},\\text{tool\\_call}\\}",
+      "symbols": [
+       [
+        "m_t",
+        "是否属于模型自己的输出（user / tool output 为 0）"
+       ],
+       [
+        "w_s",
+        "分段权重，think 通常较小"
+       ]
+      ],
+      "explain": "m_t 决定“学不学”，w_s 决定“学多重”。分母按加权 token 数归一化，避免长思考样本的总梯度过大。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "绝不能让模型学冗长的 API JSON 返回值，否则推理时自己伪造工具输出。"
+     },
+     {
+      "tag": "经验",
+      "text": "<think> 段权重通常低于 <answer>/<tool_call> 段，避免冗长推理主导梯度。"
+     },
+     {
+      "tag": "对照",
+      "text": "多轮对话中早期轮次 assistant 回复可选择性计 loss（只训最后一轮 vs 全轮），影响对历史上下文的利用。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMind 课程 07",
+      "m4": [],
+      "sec": "",
+      "what": "工具调用 SFT 中 mask 掉 tool_response，只训 tool_call 与最终回答。",
+      "why": "小模型也能学会完整的工具往返格式。",
+      "vs": "不 mask 时模型会自行编造工具返回。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "一条轨迹 80% token 是工具返回，如果不 mask 会发生什么？",
+      "a": "梯度主要花在复述工具返回上，模型推理时会自己生成假的工具结果。"
+     },
+     {
+      "q": "为什么 think 段要降权而不是直接 mask？",
+      "a": "思考过程本身需要学（推理能力来自它），但长度远超答案，同权会让它主导梯度；降权是折中。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.2.2",
+      "why": "思考模式与工具调用格式"
+     },
+     {
+      "id": "D.7.2",
+      "why": "轮次级 loss mask 与轨迹级重写"
+     },
+     {
+      "id": "RL.8.1",
+      "why": "多轮 RL 中的 response_mask"
+     },
+     {
+      "id": "PO.3.6",
+      "why": "mask 后的 token 级归一化"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/03",
+     "minimind/07"
+    ],
+    "papers": [
+     "FastChat / Vicuna (2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "multi-turn loss mask",
+     "tool output masking",
+     "agent trajectory SFT",
+     "think answer weighting",
+     "分段加权"
+    ],
+    "v1": [
+     "P3.1#3"
+    ]
+   },
+   {
+    "id": "PO.3.6",
+    "name": "Loss 归一化与梯度累积 Bug",
+    "from": [
+     "PO.3.6"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "梯度累积要用全局有效 token 数做分母，否则长短样本被错误加权。",
+    "story": "梯度累积是“分几次小批算、合起来再更新”，本该和一次大批完全等价。但如果每个 micro-batch **先按自己的 token 数取平均再相加**，等价性就破了：一个只有 10 个有效 token 的短样本 batch，和一个 1000 token 的长样本 batch 被赋予同样权重，**短样本里每个 token 的话语权放大了 100 倍**。\n\n正确做法是把所有 micro-batch 的**有效 token 总数**累计起来做统一分母。2024 年 10 月 HF Transformers 与 Unsloth 公开修复了它；累积步数越多、长度差越大，偏差越明显。RL 里同类问题更关键：**按序列平均还是按 token 平均**，直接决定长轨迹的贡献，Dr.GRPO、DAPO 都在改这件事。",
+    "remember": [
+     "**分母用全局 token 数**：不能先在 micro-batch 内平均",
+     "**2024-10 修复**：HF Transformers 与 Unsloth 公开修复此 bug",
+     "**偏差随方差放大**：累积步数多、长度差大时最明显",
+     "**RL 同病**：序列平均 vs token 平均决定长轨迹权重"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=\\frac{\\sum_{k}\\sum_{t\\in\\mathcal{B}_k}\\ell_t}{\\sum_k N_k}\\;\\neq\\;\\frac{1}{K}\\sum_k\\frac{\\sum_{t\\in\\mathcal{B}_k}\\ell_t}{N_k}",
+     "read": "总 loss 除总 token 数，不是均值的均值"
+    },
+    "core": "梯度累积时若每个 micro-batch 先按自身 token 数取平均再累加，长短样本混合会让全局损失偏离真正的 token 平均，等价于错误加权；正确做法是跨 micro-batch 累计有效 token 总数做统一分母。",
+    "keypoints": [
+     "Sample-level vs Token-level：正确做法累计全部 micro-batch 有效 token 数做分母。",
+     "2024 年 10 月 HF Transformers 与 Unsloth 公开修复（num_items_in_batch）。",
+     "课程 03 复现：累积步数越大、长度方差越大，偏差越明显。",
+     "RL 同类问题：序列级 vs token 级平均（Dr.GRPO / DAPO）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "梯度累积归一化修复",
+      "rel": "工程化",
+      "problem": "累积后的 loss 与等效大 batch 不一致，长短样本被错误加权。",
+      "change": "跨 micro-batch 统一用全局有效 token 数归一化（num_items_in_batch）。",
+      "effect": "累积训练与大 batch 训练重新等价。",
+      "refs": [
+       "HF Transformers gradient accumulation fix (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "RL 中的损失聚合",
+      "rel": "扩展",
+      "problem": "GRPO 按序列平均让长回答的每个 token 权重变小，引入长度偏置。",
+      "change": "Dr.GRPO 去掉长度归一化；DAPO 用 token 级损失。",
+      "effect": "损失聚合方式被视为算法的一部分。",
+      "refs": [
+       "Dr.GRPO (Liu 2025)",
+       "DAPO (Yu 2025)"
+      ],
+      "link": "RL.2.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "两种归一化的差别",
+      "tex": "\\underbrace{\\frac{\\sum_k\\sum_{t\\in\\mathcal{B}_k}\\ell_t}{\\sum_k N_k}}_{\\text{正确：token 级}}\\quad\\text{vs}\\quad\\underbrace{\\frac{1}{K}\\sum_{k=1}^{K}\\frac{1}{N_k}\\sum_{t\\in\\mathcal{B}_k}\\ell_t}_{\\text{错误：均值的均值}}",
+      "symbols": [
+       [
+        "K",
+        "梯度累积步数"
+       ],
+       [
+        "N_k",
+        "第 k 个 micro-batch 的有效（非 -100）token 数"
+       ],
+       [
+        "ℓ_t",
+        "单 token 交叉熵"
+       ]
+      ],
+      "explain": "右式中 token 的权重是 1/(K·N_k)，N_k 小的 micro-batch 里每个 token 权重更大。只有所有 N_k 相等时两式才相同，所以 packing、长短混合、mask 比例不同都会触发偏差。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Sample-level vs Token-level：正确做法是累计所有 micro-batch 的有效 token 总数做分母；2024 年 10 月 HF Transformers 与 Unsloth 公开修复了该 bug。"
+     },
+     {
+      "tag": "数字",
+      "text": "课程 03 在真实模型上复现该 bug：梯度累积步数越大、长度方差越大，偏差越明显。"
+     },
+     {
+      "tag": "对照",
+      "text": "RL 侧同类问题：序列级平均 vs token 级平均决定长轨迹贡献（见 RL.2.3 Dr.GRPO/DAPO）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "HF Transformers / Unsloth (2024-10)",
+      "m4": [],
+      "sec": "",
+      "what": "Trainer 引入 num_items_in_batch，按全局有效 token 数归一化。",
+      "why": "修复梯度累积与大 batch 不等价的问题。",
+      "vs": "修复前用户自定义 loss 若仍做 mean，问题依然存在。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "两个 micro-batch 分别有 10 和 990 个有效 token，用“均值的均值”时，短 batch 的每个 token 权重是长 batch 的几倍？",
+      "a": "99 倍（权重比为 990/10）。"
+     },
+     {
+      "q": "自定义 loss 函数时如何避免这个 bug？",
+      "a": "返回 token 级损失之和，由外层用累计的有效 token 总数统一除，而不是在每个 micro-batch 内做 mean。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.2.3",
+      "why": "RL 中序列级 vs token 级损失聚合"
+     },
+     {
+      "id": "PO.3.7",
+      "why": "packing 让长度方差更大，必须配合 token 级归一化"
+     },
+     {
+      "id": "PT.3.5",
+      "why": "Batch size 与梯度累积的基本原理"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/03"
+    ],
+    "papers": [
+     "Dr.GRPO (Liu 2025)",
+     "DAPO (Yu 2025)"
+    ],
+    "oss": [
+     "huggingface/transformers",
+     "unslothai/unsloth"
+    ],
+    "kw": [
+     "gradient accumulation bug",
+     "token-level loss normalization",
+     "梯度累积",
+     "loss averaging",
+     "num_items_in_batch"
+    ],
+    "v1": [
+     "P3.1#4"
+    ]
+   },
+   {
+    "id": "PO.3.7",
+    "name": "Sequence Packing 与跨样本注意力隔离",
+    "from": [
+     "PO.3.7"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "把短样本拼成长序列提吞吐，但要重置位置并隔离样本间注意力。",
+    "story": "SFT 样本长短不一，按最长的补 padding 会浪费大量算力。**Packing** 把多条短样本首尾拼进一个长序列，几乎没有 padding，吞吐大幅提升。但拼接后有两个坑：一是**位置编号要按样本重置**，否则第二条样本以为自己从第 500 个位置开始；二是**注意力要隔离**，否则后一条样本能“偷看”前一条，相当于跨样本串台。\n\n早期做法是构造块对角的 4D 注意力掩码，显存开销大。生产上改用 FlashAttention-2/3 的 **varlen 接口**：用 cu_seqlens 告诉 kernel 每条样本的边界，无需显式掩码，省显存且提速 2×–4×（padding_free）。packing 之后各 batch 有效 token 数差异更大，务必配合 **token 级 loss 归一化**。",
+    "remember": [
+     "**两件事都要做**：重置 position_ids + 隔离注意力",
+     "**漏了就串台**：后一样本能看到前一样本内容",
+     "**生产用 varlen**：cu_seqlens 喂 FlashAttention，提速 2×–4×",
+     "**配 token 级归一化**：packing 放大 micro-batch 间长度差"
+    ],
+    "key_formula": null,
+    "core": "把多条短样本拼进一个长序列提吞吐，但必须为每个子样本重置 position_ids，并用 cu_seqlens / 块对角掩码隔离注意力；生产用 FlashAttention varlen 替代显式 4D 掩码。",
+    "keypoints": [
+     "漏重置 position_ids 或 cu_seqlens 导致跨样本注意力串台（课程 03 复现并用 4D 块掩码隔离）。",
+     "FlashAttention-2/3 varlen（padding_free）替代 4D 掩码，省显存且提速 2×–4×。",
+     "Packing + 梯度累积要配合 token 级归一化。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "无污染 packing",
+      "rel": "起点",
+      "problem": "朴素拼接让样本互相注意，等于引入噪声上下文。",
+      "change": "按样本边界构造注意力掩码并重置位置。",
+      "effect": "BERT 预训练提速约 2× 且精度不降。",
+      "refs": [
+       "Efficient Sequence Packing without Cross-contamination (Krell 2021)"
+      ],
+      "link": "D.1.6",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "varlen kernel",
+      "rel": "工程化",
+      "problem": "显式 4D 掩码显存 O(N²)，长序列吃不消。",
+      "change": "把 cu_seqlens 直接传给 FlashAttention varlen 接口。",
+      "effect": "无需掩码矩阵，packing 成为 SFT 框架默认选项。",
+      "refs": [
+       "FlashAttention-2 (Dao 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "漏重置 position_ids 或 cu_seqlens 会导致跨样本注意力串台，后一样本看到前一样本内容（课程 03 复现并用 4D 块掩码隔离）。"
+     },
+     {
+      "tag": "数字",
+      "text": "生产用 FlashAttention-2/3 varlen（padding_free）替代显式 4D 掩码，省显存且提速 2×–4×。"
+     },
+     {
+      "tag": "经验",
+      "text": "Packing + 梯度累积要配合 token-level 归一化（PO.3.6）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "TRL SFTTrainer",
+      "m4": [],
+      "sec": "",
+      "what": "packing + padding_free 选项，内部生成 position_ids 与 cu_seqlens 调 FlashAttention varlen。",
+      "why": "开箱即用的无污染 packing。",
+      "vs": "早期 ConstantLengthDataset 只拼接不隔离，存在串台。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "packing 后模型在第二条样本上的回答出现了第一条样本的内容，最可能漏了什么？",
+      "a": "没有隔离注意力（cu_seqlens / 块对角掩码缺失），或 position_ids 没按样本重置。"
+     },
+     {
+      "q": "为什么 varlen 比 4D 块对角掩码省显存？",
+      "a": "4D 掩码要显式存 N×N 矩阵；varlen 只传每条样本的起止偏移，kernel 内按块跳过跨样本部分。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.1.6",
+      "why": "预训练样本格式化与 packing"
+     },
+     {
+      "id": "PO.3.6",
+      "why": "packing 后必须 token 级归一化"
+     },
+     {
+      "id": "SYS.3.1",
+      "why": "FlashAttention 的 IO 感知实现"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/03"
+    ],
+    "papers": [
+     "Efficient Sequence Packing without Cross-contamination (Krell 2021)",
+     "FlashAttention-2 (Dao 2023)"
+    ],
+    "oss": [
+     "Dao-AILab/flash-attention",
+     "huggingface/trl"
+    ],
+    "kw": [
+     "sequence packing",
+     "cu_seqlens",
+     "position_ids reset",
+     "cross-contamination",
+     "padding free",
+     "样本拼接"
+    ],
+    "v1": [
+     "P3.1#4"
+    ]
+   }
+  ]
+ }
+]

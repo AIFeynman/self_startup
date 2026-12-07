@@ -1,0 +1,566 @@
+[
+ {
+  "id": "MM.5",
+  "name": "视频理解",
+  "en": "Video Understanding",
+  "summary": "视频怎么进模型：帧采样与 token 预算、编码器/连接器上的时空压缩与时间位置建模、长视频的多级流水线；视频生成归 MM.10。",
+  "lineage": "逐帧 CLIP 池化 (2023) → Video-LLaVA/LLaMA-VID 时间 token 压缩 (2023) → Qwen2-VL 动态帧率+temporal patch+M-RoPE (2024) → Gemini 1.5 长上下文直读 / MovieChat 记忆 (2024) → VideoRAG (2025) → M4 帧对 Conv3d + 3D RoPE + 8× 压缩 (2026)",
+  "tax": [
+   "vlm"
+  ],
+  "points": [
+   {
+    "id": "MM.5.1",
+    "name": "视频帧采样与 token 预算",
+    "from": [
+     "MM.5.1"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "视频理解先决定采多少帧、怎么采、每帧多大，均匀采样会漏短事件。",
+    "story": "1 分钟 30fps 的视频有 **1800 帧**，每帧几百 token，根本装不下。所以视频理解第一步是**采样**：帧率常设 1–2 fps，单帧边长 224–448。账很好算：**帧率线性加 token，边长翻倍 token ×4**；同样 8 帧，作为视频（两帧合一）比作为 8 张图 token 少一半。\n\n均匀采样最简单，但像隔几秒拍一张照，**短事件会被漏掉**，课内用 8–64 帧的合成视频验证了这一点。改进有两类：按镜头切分或帧差选关键帧、Qwen2-VL 的动态 fps；或者**按问题检索相关帧**（SeViLA 2023），先定位再细看。\n\n小时级视频在固定预算下怎么采最优，仍是开放问题。",
+    "remember": [
+     "**1 分钟 30fps = 1800 帧**：必须采样",
+     "**fps 常设 1–2**：帧率线性加 token，边长翻倍 token ×4",
+     "**视频比多图省**：8 帧作视频（两帧合一）token 少一半",
+     "**均匀采样漏短事件**：用关键帧或按问题选帧"
+    ],
+    "key_formula": {
+     "tex": "N_{\\text{vid}}\\approx \\frac{\\text{fps}\\cdot T}{2}\\cdot\\frac{H}{28}\\cdot\\frac{W}{28}",
+     "read": "帧数减半再乘每帧 token"
+    },
+    "core": "视频理解的核心工程问题是帧采样与 token 预算：采样帧率、选帧策略与单帧分辨率共同决定 token 数。均匀采样简单但会漏短事件；关键帧、动态 fps 与查询相关帧选择用更少 token 覆盖关键内容。",
+    "keypoints": [
+     "1 分钟 30fps 即 1800 帧，每帧几百 token 装不下（multimodal/08）。",
+     "fps 常设 1.0–2.0，单帧边长 224–448；边长翻倍 token ×4，帧率线性增长 token。",
+     "同 8 帧作为视频（2 帧合并）比作为 8 张图 token 少一半。",
+     "课内用 8–64 帧合成视频验证均匀采样漏检短事件。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "均匀采样",
+      "rel": "起点",
+      "problem": "视频帧太多。",
+      "change": "固定间隔取 8–32 帧。",
+      "effect": "简单；漏短事件。",
+      "refs": [
+       "Video-LLaVA (Lin 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "查询相关帧选择",
+      "rel": "改进",
+      "problem": "均匀采样与问题无关。",
+      "change": "SeViLA 先用定位器按问题选关键帧，再回答。",
+      "effect": "同等帧数下问答更准。",
+      "refs": [
+       "SeViLA (Yu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "动态 fps / 关键帧",
+      "rel": "改进",
+      "problem": "不同视频信息密度差异大。",
+      "change": "按镜头切分或帧差选帧；Qwen2-VL 动态帧率。",
+      "effect": "token 花在信息密集处。",
+      "refs": [
+       "Qwen2-VL (2024)"
+      ],
+      "link": "MM.5.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "视频 token 预算（帧对 + 2×2 merge）",
+      "tex": "N_{\\text{vid}}=\\left\\lceil\\frac{\\text{fps}\\cdot T}{2}\\right\\rceil\\cdot\\frac{H'}{28}\\cdot\\frac{W'}{28}",
+      "symbols": [
+       [
+        "fps",
+        "采样帧率"
+       ],
+       [
+        "T",
+        "视频时长（秒）"
+       ],
+       [
+        "H',W'",
+        "缩放后的帧高宽（28 的倍数）"
+       ]
+      ],
+      "explain": "两帧合成一个压缩帧，再按 28×28 一 token。例：60 秒、1fps、448×448：30×16×16=7680 token（推算）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "1 分钟 30fps 即 1800 帧，每帧几百 token 装不下（multimodal/08）。"
+     },
+     {
+      "tag": "数字",
+      "text": "fps 常设 1.0–2.0，单帧边长 224–448；边长翻倍 token ×4，帧率线性增长 token。"
+     },
+     {
+      "tag": "数字",
+      "text": "同 8 帧作为视频（2 帧合并）比作为 8 张图 token 少一半。"
+     },
+     {
+      "tag": "验证",
+      "text": "课内用 8–64 帧合成视频验证均匀采样漏检短事件。"
+     },
+     {
+      "tag": "对照",
+      "text": "均匀采样：最简单，漏短事件；动态 fps / 关键帧：按镜头切分或帧差选帧（Qwen2-VL）；查询相关帧选择：按问题检索相关帧（SeViLA）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "小时级视频在固定 token 预算下的最优采样仍开放。"
+    ],
+    "quiz": [
+     {
+      "q": "60 秒视频、2fps、448×448，按 M4 式帧对 + 2×2 merge，大约多少视觉 token？",
+      "a": "120 帧 → 60 个压缩帧，每帧 16×16=256，共 15360（推算）。"
+     },
+     {
+      "q": "为什么均匀采样会漏掉“有人把杯子碰倒”这种事件？",
+      "a": "事件只持续零点几秒，可能恰好落在两个采样点之间。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.5.2",
+      "why": "采到的帧如何在编码器内进一步压缩"
+     },
+     {
+      "id": "MM.5.3",
+      "why": "长视频改用多级流水线而非硬塞"
+     },
+     {
+      "id": "MM.6.1",
+      "why": "单帧像素预算决定每帧 token"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/08"
+    ],
+    "papers": [
+     "Video-LLaVA (Lin 2023)",
+     "SeViLA (Yu 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "video frame sampling",
+     "fps token budget",
+     "keyframe selection",
+     "视频帧采样"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.5.2",
+    "name": "视频时空压缩与时间位置建模",
+    "from": [
+     "MM.5.2",
+     "MM.1.5"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "essence": "在编码器或连接器上压缩时间维，并用 RoPE 或时间戳告诉模型时间。",
+    "story": "视频相邻帧高度相似，逐帧编码等于反复描述同一画面。压缩可以在**连接器侧**做（Video-ChatGPT 时空池化、LLaMA-VID 每帧 2 token），可以走 SlowFast 双路，也可以直接在**编码器输入端**合并帧：Qwen2-VL 起把相邻 2 帧当一个 patch 的时间维。\n\nM4 用**帧对 + Conv3d 等价线性层**：相邻两帧组成 2×14×14 体素过无 bias 线性层，奇数帧补最后一帧、静态图复制成一对；叠加 2×2 merge，**图像 4×、视频 8×** 压缩。时间位置靠 ViT 内 3D RoPE，解码器侧每压缩帧一对边界 token、预训练不加时间戳。\n\n代价是**瞬时变化会被冲淡**；小 VLM 计数、判运动方向也弱，能拆成单帧感知 + 代码统计就分工。",
+    "remember": [
+     "**M4 帧对**：2×14×14 体素过无 bias 线性层 = Conv3d(k=s=2×14×14)",
+     "**压缩倍数**：图像 4×、偶数帧视频 8×；7 帧补 1 帧后只有 7×",
+     "**展平顺序**要与 Conv3d 权重布局 (c,τ,u,v) 一致",
+     "**帧对会冲淡瞬时变化**：低帧率检测单帧事件要当心"
+    ],
+    "key_formula": {
+     "tex": "e=W\\,\\mathrm{vec}(x_{[2t:2t+2],\\,u:u+14,\\,v:v+14})\\ \\equiv\\ \\mathrm{Conv3d}_{k=s=(2,14,14)}(x)",
+     "read": "两帧同位置小块展平后过一个线性层"
+    },
+    "core": "视频时空压缩在编码器输入端（帧对 tubelet）、编码器内部或连接器（池化、token 合并、双路）减少时间冗余，并用 3D RoPE、M-RoPE 或文本时间戳表达时间。M4 在输入端把相邻两帧组成 2×14×14 体素经无 bias 线性层投影（等价 Conv3d），输出端再 2×2 merge，配合 ViT 内 3D RoPE 与每压缩帧一对边界 token。",
+    "keypoints": [
+     "M4：相邻采样帧两两成对，奇数帧重复最后一帧，静态图复制成一对，图像与视频共用一条通路。",
+     "数值验证：float64 max abs diff≈1e-15、float32≈1e-6；展平顺序必须与 Conv3d 权重布局 (c,τ,u,v) 一致。",
+     "token 账：图像 4×、偶数帧视频 8× 减少；7 帧视频补一帧后只有 7×（补帧无新信息）。",
+     "Qwen3-VL temporal_patch_size=2，8 帧产 4 段视觉 token，每段前插 <x seconds> 文本时间戳。",
+     "端到端小 VLM 在计数、运动方向、精确定时上弱，能拆成单帧感知+代码统计就分工。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "ViViT tubelet embedding",
+      "rel": "起点",
+      "problem": "视频 Transformer 逐帧 patch 太多。",
+      "change": "用 3D tubelet（时间×空间）做 patch 嵌入。",
+      "effect": "时间维在嵌入层就被压缩。",
+      "refs": [
+       "ViViT (Arnab 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "逐帧编码 + LM 侧池化",
+      "rel": "起点",
+      "problem": "图像 VLM 直接扩展到视频。",
+      "change": "逐帧 CLIP 编码，在连接器做时空平均池化（Video-ChatGPT）或每帧极少 token（LLaMA-VID 每帧 2 token）。",
+      "effect": "视觉塔不感知时间，token 多或信息损失大。",
+      "refs": [
+       "Video-ChatGPT (Maaz 2023)",
+       "LLaMA-VID (Li 2023)",
+       "Video-LLaVA (2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Slow-Fast 双路",
+      "rel": "改进",
+      "problem": "高分辨率与多帧不可兼得。",
+      "change": "少帧高分辨率 + 多帧低分辨率两路。",
+      "effect": "兼顾空间细节与时间覆盖。",
+      "refs": [
+       "SlowFast-LLaVA (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "编码器输入端 temporal patch=2",
+      "rel": "改进",
+      "problem": "逐帧编码浪费。",
+      "change": "Qwen2-VL 起在 patchify 层合并 2 帧，配 M-RoPE 时间轴。",
+      "effect": "token 减半，视觉塔感知时间。",
+      "refs": [
+       "Qwen2-VL (2024)"
+      ],
+      "link": "MM.1.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "自适应时间压缩",
+      "rel": "扩展",
+      "problem": "固定 2 帧合并对静止与运动一视同仁。",
+      "change": "按帧间差异动态合并静止片段。",
+      "effect": "减少冗余，长视频更省。",
+      "refs": [
+       "LongVU (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：帧对 Conv3d + 3D RoPE + 边界 token",
+      "rel": "案例",
+      "problem": "图像与视频要共用统一时空通路。",
+      "change": "输入端帧对无 bias 线性层；ViT 内 3D RoPE；输出 2×2 merge；每压缩帧一对边界 token，预训练无时间戳。",
+      "effect": "视频 8× 压缩，时间结构全在编码器内。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "MM.3.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "帧对投影 = Conv3d",
+      "tex": "e_{t,u,v}=W\\,\\mathrm{vec}\\big(x_{c,\\,2t:2t+2,\\,14u:14u+14,\\,14v:14v+14}\\big),\\quad W\\in\\mathbb{R}^{1280\\times 1176}",
+      "symbols": [
+       [
+        "x",
+        "视频张量 (c, τ, h, w)"
+       ],
+       [
+        "t",
+        "压缩帧序号"
+       ],
+       [
+        "u,v",
+        "14 像素网格位置"
+       ],
+       [
+        "1176",
+        "3×2×14×14"
+       ]
+      ],
+      "explain": "kernel=stride 时卷积退化为对不重叠块的同一线性映射；vec 的展平顺序必须是 (c,τ,u,v) 才能与 Conv3d 权重逐元素对应。Qwen3-VL 的 pixel_values 宽 1536=3×2×16×16 是同一结构（multimodal/06）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "Qwen3-VL temporal_patch_size=2，8 帧产 4 段视觉 token，每段前插 <x seconds> 文本时间戳（multimodal/08）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4：帧对 Conv3d（MM-06）+ ViT 内 3D RoPE（MM-05）+ 每压缩帧一对边界 token、预训练不加时间戳（MM-08）。"
+     },
+     {
+      "tag": "经验",
+      "text": "端到端小 VLM 在计数、运动方向、精确定时上弱（课内「小球往哪边走」实验），能拆成单帧感知+代码统计就分工。"
+     },
+     {
+      "tag": "M4",
+      "text": "【MM-06】相邻采样帧两两成对，奇数帧重复最后一帧，静态图复制成一对；2×14×14 体素展平后过无 bias 线性层，等价 Conv3d kernel=stride=2×14×14。"
+     },
+     {
+      "tag": "验证",
+      "text": "数值验证：float64 max abs diff≈1e-15、float32≈1e-6；展平顺序必须与 Conv3d 权重布局 (c,τ,u,v) 一致。"
+     },
+     {
+      "tag": "数字",
+      "text": "token 账：图像 4×、偶数帧视频 8× 减少；7 帧视频补一帧后只有 7×（补帧无新信息）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Qwen3-VL pixel_values 形状 (patch 数, 1536)，1536=3×2×16×16，其中 2 即 temporal_patch_size（multimodal/06）。"
+     },
+     {
+      "tag": "坑",
+      "text": "低帧率视频检测单帧瞬时变化时，帧对融合会把目标特征冲淡（multimodal/08 坑 2）。"
+     },
+     {
+      "tag": "对照",
+      "text": "时空池化 Video-ChatGPT；Slow-Fast 双路 SlowFast-LLaVA；每帧极少 token LLaMA-VID；逐帧编码 + LM 侧池化 Video-LLaVA；编码器输入端 temporal patch=2（Qwen2-VL）；自适应时间压缩 LongVU。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Qwen3-VL",
+      "m4": [],
+      "sec": "",
+      "what": "temporal_patch_size=2，patch 16，每段前插文本时间戳。",
+      "why": "文本时间戳兼容性好，可直接回答时间问题。",
+      "vs": "与 M4 同为输入端帧对；M4 预训练不加时间戳。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MM-06",
+       "MM-05",
+       "MM-08"
+      ],
+      "sec": "2.2",
+      "what": "帧对 → 无 bias 线性层（=Conv3d）→ ViT（3D RoPE，段内双向）→ 2×2 merge；每压缩帧一对边界 token。",
+      "why": "图像与视频共享通路（静态图复制成对），8× 压缩控制长视频 token。",
+      "vs": "相对逐帧编码：token 减半且编码器感知时间；代价是瞬时变化被平均。"
+     }
+    ],
+    "open": [
+     "固定 2 帧合并对快速运动/瞬时事件不友好。"
+    ],
+    "quiz": [
+     {
+      "q": "M4 处理 7 帧视频，压缩比为什么只有 7× 而不是 8×？",
+      "a": "补第 8 帧（复制最后一帧）凑成 4 对，补帧无新信息：7 帧输入 → 4×(H/28)(W/28) token，相对 7×(H/14)(W/14) 为 7×。"
+     },
+     {
+      "q": "为什么 reshape+Linear 与 Conv3d 结果对不上时首先查展平顺序？",
+      "a": "Conv3d 权重按 (out, c, τ, u, v) 排列，展平必须按 (c,τ,u,v) 顺序，否则线性层权重与像素错位。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.1",
+      "why": "帧对决定了 ViT patch 投影的输入宽度 1176"
+     },
+     {
+      "id": "MM.1.2",
+      "why": "3D RoPE 给时空位置"
+     },
+     {
+      "id": "MM.3.4",
+      "why": "输出端 2×2 merge 与帧对叠加成 8×"
+     },
+     {
+      "id": "MM.3.7",
+      "why": "解码器侧边界 token 与时间戳"
+     },
+     {
+      "id": "MM.5.1",
+      "why": "压缩之前的帧采样"
+     }
+    ],
+    "m4": [
+     "MM-06",
+     "MM-05",
+     "MM-08"
+    ],
+    "courses": [
+     "multimodal/08",
+     "minimax-m4/05",
+     "multimodal/06"
+    ],
+    "papers": [
+     "Video-ChatGPT (Maaz 2023)",
+     "LLaMA-VID (Li 2023)",
+     "ViViT (Arnab 2021)",
+     "Qwen2-VL (Wang 2024)",
+     "SlowFast-LLaVA (2024)",
+     "LongVU (2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "spatiotemporal token compression",
+     "video LLM",
+     "temporal patch size",
+     "Conv3d tubelet embedding",
+     "frame pairing",
+     "视频时间戳",
+     "时间压缩"
+    ],
+    "v1": [
+     "P1.7#6"
+    ]
+   },
+   {
+    "id": "MM.5.3",
+    "name": "长视频理解流水线",
+    "from": [
+     "MM.5.3"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "essence": "长视频不硬塞上下文：字幕 + 镜头切分 + 检索定位 + 局部细看。",
+    "story": "1 小时视频即使 1fps、每帧 256 token，也有几十万 token。工业系统（监控、会议回放）普遍不硬塞，而是**多级流水线**：先用 ASR 出字幕、按镜头切分，把片段向量化建索引；提问时**检索定位**相关片段，再对这几段提高帧率送 VLM 细看。像看长纪录片先翻目录和字幕，再回放关键几分钟。\n\n对照路线是 **Gemini 1.5（2024）** 用超长上下文直接吃小时级视频，简单但贵；MovieChat（2024）用流式记忆库压缩历史；VideoRAG（2025）把检索增强系统化。\n\n经验判断：**能检索就别硬塞**；需要跨全片推理时，再考虑长上下文或记忆压缩。",
+    "remember": [
+     "**多级流水线**：ASR 字幕 + 镜头切分 + 检索定位 + 局部高帧率细看",
+     "**对照路线**：Gemini 1.5 用百万级上下文直读小时级视频",
+     "**记忆压缩**：MovieChat 用流式记忆库",
+     "**能检索就别硬塞**：全片推理才用长上下文"
+    ],
+    "key_formula": null,
+    "core": "长视频理解在工业上多采用多级流水线：ASR 字幕与镜头切分建立索引，按问题检索定位相关片段，再以局部高帧率送 VLM 精读；对照路线是超长上下文直读与流式记忆压缩。",
+    "keypoints": [
+     "监控、会议回放等工业长视频系统普遍采用多级流水线而非把 1 小时视频塞进上下文（multimodal/08 防坑）。",
+     "Gemini 1.5 以长上下文直接吃小时级视频作对照路线。",
+     "检索增强视频问答（VideoRAG）、流式视频记忆库（MovieChat）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "Gemini 1.5：超长上下文直读",
+      "rel": "起点",
+      "problem": "小时级视频超出常规上下文。",
+      "change": "百万级 token 上下文直接输入。",
+      "effect": "能力强、成本高。",
+      "refs": [
+       "Gemini 1.5 (2024)"
+      ],
+      "link": "KR.3.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MovieChat：记忆压缩",
+      "rel": "替代",
+      "problem": "长视频逐帧 token 无界增长。",
+      "change": "流式视频记忆库，短期记忆合并进长期记忆。",
+      "effect": "显存恒定处理长视频。",
+      "refs": [
+       "MovieChat (Song 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "VideoRAG：检索增强",
+      "rel": "替代",
+      "problem": "长上下文贵、记忆压缩丢细节。",
+      "change": "先检索相关片段再精读。",
+      "effect": "成本可控，适合工业问答。",
+      "refs": [
+       "VideoRAG (2025)"
+      ],
+      "link": "KR.3.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "经验",
+      "text": "监控、会议回放等工业长视频系统普遍采用多级流水线而非把 1 小时视频塞进上下文（multimodal/08 防坑）。"
+     },
+     {
+      "tag": "对照",
+      "text": "Gemini 1.5 以长上下文直接吃小时级视频作对照路线。"
+     },
+     {
+      "tag": "对照",
+      "text": "检索增强视频问答：先检索片段再精读（VideoRAG 2025）；超长上下文直读：百万 token 上下文（Gemini 1.5）；记忆压缩：流式视频记忆库（MovieChat 2024）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "1 小时视频、1fps、每压缩帧 256 token、两帧合一，大约多少 token？",
+      "a": "3600 帧 → 1800 压缩帧 × 256 ≈ 46 万 token（推算）。"
+     },
+     {
+      "q": "问“会议里谁提出了预算方案”，流水线怎么走？",
+      "a": "ASR 字幕检索“预算”相关时间段 → 定位片段 → 必要时对该段高帧率送 VLM 识别说话人。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.5.1",
+      "why": "片段内的帧采样"
+     },
+     {
+      "id": "KR.3.6",
+      "why": "长上下文 vs RAG 的一般取舍"
+     },
+     {
+      "id": "KR.4.4",
+      "why": "多模态检索与证据定位"
+     },
+     {
+      "id": "MM.9.1",
+      "why": "流水线依赖 ASR 字幕"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/08"
+    ],
+    "papers": [
+     "MovieChat (Song 2024)",
+     "Gemini 1.5 (2024)",
+     "VideoRAG (2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "long video understanding",
+     "video RAG",
+     "shot segmentation",
+     "长视频"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

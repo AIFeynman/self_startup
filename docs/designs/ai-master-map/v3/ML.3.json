@@ -1,0 +1,1298 @@
+[
+ {
+  "id": "ML.3",
+  "name": "图学习",
+  "en": "Graph Learning",
+  "summary": "图上的表示学习：随机游走嵌入、谱/空域图卷积、邻居采样与图注意力、消息传递框架与表达力理论、图 Transformer、知识图谱嵌入与图+LLM，以及科学与工业应用。推荐场景的图模型归 REC.2.4，GraphRAG 检索管线归 KR.3.4。",
+  "lineage": "DeepWalk (2014)/LINE (2015)/node2vec (2016) → ChebNet (2016) → GCN/GraphSAGE/MPNN (2017) → GAT/R-GCN/NetMF (2018) → GIN/WL 表达力/SGC (2019) → Graphormer (2021) → GPS/GATv2 (2022) → GraphCast (2023) → GraphRAG / LLM+Graph (2024)",
+  "tax": [
+   "gnn"
+  ],
+  "points": [
+   {
+    "id": "ML.3.1",
+    "name": "图嵌入：DeepWalk / node2vec / LINE",
+    "from": [
+     "X.6.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "随机游走生成节点序列后用 skip-gram 学节点向量，等价于隐式矩阵分解；node2vec 用 p/q 在 BFS/DFS 间插值，控制同质性与结构等价。",
+    "keypoints": [
+     "DeepWalk：均匀截断随机游走 + skip-gram + 层次 softmax。",
+     "LINE：一阶相似度（直接相连）+ 二阶相似度（邻居分布相似），边采样优化。",
+     "node2vec：二阶有偏游走，d_tx 是上一个节点 t 到候选 x 的距离。",
+     "局限：转导式、不利用节点特征、参数量随节点数线性增长。"
+    ],
+    "timeline": [
+     {
+      "year": "2014",
+      "title": "DeepWalk",
+      "rel": "起点",
+      "problem": "图结构难直接用于机器学习。",
+      "change": "截断随机游走当句子用 skip-gram 学节点嵌入。",
+      "effect": "社交网络节点分类大幅超过谱方法。",
+      "refs": [
+       "DeepWalk (Perozzi 2014)"
+      ],
+      "link": "ML.2.1",
+      "case": ""
+     },
+     {
+      "year": "2015",
+      "title": "LINE",
+      "rel": "改进",
+      "problem": "DeepWalk 难扩展到超大图。",
+      "change": "显式优化一阶与二阶相似度。",
+      "effect": "百万级节点图上高效训练。",
+      "refs": [
+       "LINE (Tang 2015)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "node2vec 有偏游走",
+      "rel": "改进",
+      "problem": "DeepWalk 均匀游走无法权衡局部与全局结构。",
+      "change": "返回参数 p、出入参数 q 控制游走偏向。",
+      "effect": "同质性与结构等价可调。",
+      "refs": [
+       "node2vec (Grover 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "NetMF 统一视角",
+      "rel": "反思",
+      "problem": "游走类方法缺理论。",
+      "change": "证明 DeepWalk/LINE/node2vec 都在隐式分解特定矩阵，可直接显式分解。",
+      "effect": "统一理论并给出更好的显式方法。",
+      "refs": [
+       "NetMF (Qiu 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "转向 GNN",
+      "rel": "替代",
+      "problem": "游走嵌入转导式、不用特征。",
+      "change": "GCN/GraphSAGE 用特征 + 邻居聚合。",
+      "effect": "归纳式表示成为主流。",
+      "refs": [
+       "GCN (Kipf & Welling 2017)"
+      ],
+      "link": "ML.3.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "node2vec 用 p/q 参数在 BFS/DFS 间插值控制同质性与结构等价。"
+     },
+     {
+      "tag": "反思",
+      "text": "NetMF 证明 DeepWalk 隐式分解特定矩阵。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "node2vec (2016)",
+      "m4": [],
+      "sec": "",
+      "what": "每节点多条长度 80 左右的有偏游走，窗口 10 的 skip-gram。",
+      "why": "用两个超参覆盖从社区到结构角色的不同需求。",
+      "vs": "相对 DeepWalk：p=q=1 时退化为 DeepWalk，可调范围更广。"
+     }
+    ],
+    "open": [
+     "游走嵌入在超大动态图中的增量更新。"
+    ],
+    "quiz": [
+     {
+      "q": "node2vec 中 q 很小会怎样？",
+      "a": "1/q 很大，游走倾向远离起点（DFS 式），更能捕捉结构角色。"
+     },
+     {
+      "q": "为什么说 DeepWalk 是转导式的？",
+      "a": "每个节点有一个独立的嵌入参数，新节点没有参数，必须重新训练。"
+     }
+    ],
+    "related": [
+     {
+      "id": "ML.2.1",
+      "why": "skip-gram 与负采样来自 word2vec"
+     },
+     {
+      "id": "ML.3.3",
+      "why": "GraphSAGE 归纳式替代"
+     },
+     {
+      "id": "REC.2.4",
+      "why": "推荐中的图嵌入"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "DeepWalk (Perozzi 2014)",
+     "node2vec (Grover 2016)",
+     "LINE (Tang 2015)",
+     "NetMF (Qiu 2018)"
+    ],
+    "oss": [],
+    "kw": [
+     "graph embedding",
+     "DeepWalk",
+     "node2vec",
+     "random walk",
+     "图嵌入",
+     "LINE",
+     "NetMF"
+    ],
+    "v1": [],
+    "essence": "在图上随机游走生成“节点句子”，再用 word2vec 学节点向量。",
+    "story": "机器学习模型吃向量，图却是节点和边。**DeepWalk（2014）**的巧思是借用 NLP：从每个节点出发做**截断随机游走**，得到的节点序列就当作句子，再用 **skip-gram** 学向量——经常一起出现在游走里的节点，向量就相近。LINE（2015）直接优化一阶（相连）和二阶（共同邻居）相似度，适合大图。\n\n**node2vec（2016）**加两个参数控制游走风格：返回参数 p 和出入参数 q。偏 BFS 的游走在局部打转，学到“同一社区”；偏 DFS 的游走走得远，学到“结构角色相同”（比如都是枢纽）。\n\nNetMF（2018）证明这些方法都在**隐式分解某个特定矩阵**，可以直接显式分解。这类方法的局限是**转导式**：新节点要重新训练，也用不上节点特征，后来被 GNN 取代。",
+    "remember": [
+     "**核心类比**：随机游走序列 = 句子，节点 = 词，套用 skip-gram",
+     "**node2vec 的 p/q**：偏 BFS 学社区，偏 DFS 学结构角色",
+     "**本质是矩阵分解**：NetMF 统一 DeepWalk/LINE/node2vec"
+    ],
+    "key_formula": {
+     "tex": "\\alpha_{pq}(t,x)=\\begin{cases}1/p & d_{tx}=0\\\\ 1 & d_{tx}=1\\\\ 1/q & d_{tx}=2\\end{cases}",
+     "read": "回头走乘 1/p，原地附近乘 1，走远乘 1/q"
+    }
+   },
+   {
+    "id": "ML.3.2",
+    "name": "GCN 图卷积",
+    "from": [
+     "X.6.2"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "谱图卷积一阶近似：H'=σ(D̃^{-1/2}(A+I)D̃^{-1/2}HW)，对称归一化邻接聚合邻居特征；简单有效但需全图训练，难扩展到大图。",
+    "keypoints": [
+     "谱视角：GCN 是一阶低通滤波器，平滑相邻节点的信号。",
+     "对称归一化防止高度节点特征尺度爆炸，并让传播矩阵特征值在 [−1,1]。",
+     "转导式半监督：少量带标签节点 + 全图结构，损失只在有标签节点上算。",
+     "SGC：S^K X 一次预计算，相当于 K 次平滑后做线性分类。"
+    ],
+    "timeline": [
+     {
+      "year": "2014",
+      "title": "谱 GNN",
+      "rel": "起点",
+      "problem": "图上没有规则网格，卷积无定义。",
+      "change": "在拉普拉斯特征基上定义谱滤波。",
+      "effect": "图卷积有了理论基础，但计算昂贵且非局部。",
+      "refs": [
+       "Spectral Networks (Bruna 2014)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "ChebNet 谱方法",
+      "rel": "改进",
+      "problem": "谱卷积需特征分解、非局部。",
+      "change": "切比雪夫多项式近似滤波器实现 K 阶局部卷积。",
+      "effect": "无需特征分解，局部高效。",
+      "refs": [
+       "ChebNet (Defferrard 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "GCN 一阶近似",
+      "rel": "改进",
+      "problem": "ChebNet 参数多。",
+      "change": "取 K=1 并重归一化技巧 A+I，得到简单高效的逐层传播。",
+      "effect": "Cora 半监督 81.5%，成为 GNN 标准基线。",
+      "refs": [
+       "GCN (Kipf & Welling 2017)",
+       "GCN (Kipf 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "SGC 简化",
+      "rel": "反思",
+      "problem": "GCN 非线性贡献有限。",
+      "change": "去掉非线性，预计算 S^K X 后接逻辑回归。",
+      "effect": "速度快数十倍，效果接近。",
+      "refs": [
+       "SGC (Wu 2019)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "SGC",
+      "tex": "\\hat Y=\\mathrm{softmax}\\big(S^KXW\\big),\\qquad S=\\tilde D^{-1/2}\\tilde A\\tilde D^{-1/2}",
+      "symbols": [
+       [
+        "S",
+        "归一化传播矩阵"
+       ],
+       [
+        "K",
+        "传播步数"
+       ],
+       [
+        "X",
+        "节点特征"
+       ]
+      ],
+      "explain": "S^K X 与参数无关，可一次性预计算；训练只剩一个线性分类器。说明 GCN 的增益主要来自特征平滑而非深层非线性。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Cora 半监督节点分类 81.5% 准确率；常用 2 层。"
+     },
+     {
+      "tag": "坑",
+      "text": "全图训练需整张邻接矩阵，难扩展到大图。"
+     },
+     {
+      "tag": "对照",
+      "text": "SGC 去掉非线性只保留 K 次传播，效果接近更快。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GCN on Cora (2017)",
+      "m4": [],
+      "sec": "",
+      "what": "2708 篇论文引用图，每类 20 个标签节点，2 层 GCN、16 维隐层。",
+      "why": "用图结构把少量标签传播到全图。",
+      "vs": "相对标签传播与 DeepWalk：利用节点特征，准确率明显更高。"
+     }
+    ],
+    "open": [
+     "深层 GCN 的过平滑：层数增加节点表示趋同（见 ML.3.5）。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么要加自环 A+I？",
+      "a": "否则节点聚合时不包含自身特征，表示会丢失自身信息。"
+     },
+     {
+      "q": "GCN 为什么难扩展到大图？",
+      "a": "每层都要用完整的归一化邻接矩阵和全部节点特征，显存随图大小增长；mini-batch 时邻居数随层数指数增长。"
+     }
+    ],
+    "related": [
+     {
+      "id": "ML.3.3",
+      "why": "GraphSAGE 用采样解决扩展性"
+     },
+     {
+      "id": "ML.3.5",
+      "why": "消息传递框架与过平滑"
+     },
+     {
+      "id": "REC.2.4",
+      "why": "LightGCN 沿用对称归一化"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "GCN (Kipf 2017)",
+     "GCN (Kipf & Welling 2017)",
+     "ChebNet (Defferrard 2016)",
+     "SGC (Wu 2019)",
+     "Spectral Networks (Bruna 2014)"
+    ],
+    "oss": [
+     "pyg-team/pytorch_geometric",
+     "dmlc/dgl"
+    ],
+    "kw": [
+     "graph convolutional network",
+     "GCN",
+     "spectral graph convolution",
+     "图卷积",
+     "semi-supervised node classification",
+     "SGC"
+    ],
+    "v1": [],
+    "essence": "每个节点把自己和邻居的特征按度归一化后求和，再过线性层——最经典的图神经网络。",
+    "story": "图片上的卷积是“看周围像素”，图上没有规则网格，怎么卷？早期从**谱图论**出发，在图拉普拉斯的特征基上定义滤波器，但要做特征分解，又贵又不局部。ChebNet（2016）用切比雪夫多项式近似，变成 K 阶邻居内的局部操作。\n\n**GCN（2017）**再取 K=1 并加一个**重归一化技巧**：给邻接矩阵加自环 A+I，再用度做**对称归一化**，得到极简的逐层公式——每个节点取自己和邻居的特征、按度加权平均、过一层线性变换和激活。两层 GCN 在 Cora 半监督分类上达到 81.5%。\n\n它的问题是**全图训练**，要整张邻接矩阵进显存，难扩到大图。SGC（2019）还发现非线性贡献有限：去掉后预计算 S^K X 再接逻辑回归，效果接近、**快数十倍**。",
+    "remember": [
+     "**公式要点**：A+I 加自环，D^{-1/2}·D^{-1/2} 对称归一化",
+     "**常用 2 层**：Cora 81.5%；层数一多就过平滑",
+     "**SGC**：去掉非线性，预计算 S^K X，快数十倍"
+    ],
+    "key_formula": {
+     "tex": "H'=\\sigma\\!\\big(\\tilde D^{-1/2}\\tilde A\\tilde D^{-1/2}HW\\big),\\ \\tilde A=A+I",
+     "read": "自己加邻居的特征按度归一化求和，再线性变换"
+    }
+   },
+   {
+    "id": "ML.3.3",
+    "name": "GraphSAGE 归纳式与邻居采样",
+    "from": [
+     "X.6.3"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "采样固定数量邻居并学习聚合函数（mean/LSTM/pooling），可归纳到未见节点，支撑大图 mini-batch 训练；邻居爆炸问题催生子图采样方法。",
+    "keypoints": [
+     "聚合器：mean（近似 GCN）、LSTM（对随机排列的邻居）、max-pooling（逐元素最大）。",
+     "无监督损失：随机游走共现节点相近、负采样节点相远。",
+     "两层 25×10 采样，每个目标节点最多涉及 250 个二跳邻居（推算）。",
+     "Cluster-GCN：图聚类后按簇组 batch；GraphSAINT：按节点/边/游走采子图并做偏差校正。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "GraphSAGE",
+      "rel": "起点",
+      "problem": "GCN 转导式无法泛化新节点、全图训练不可扩展。",
+      "change": "采样邻居并学习聚合函数实现归纳式 mini-batch 训练。",
+      "effect": "可泛化到新节点与新图。",
+      "refs": [
+       "GraphSAGE (Hamilton 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "PinSage 工业化",
+      "rel": "案例",
+      "problem": "Web 规模图推荐。",
+      "change": "随机游走选重要邻居 + GraphSAGE 式卷积。",
+      "effect": "Pinterest 30 亿节点上线。",
+      "refs": [
+       "PinSage (Ying 2018)"
+      ],
+      "link": "REC.2.4",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "子图采样",
+      "rel": "改进",
+      "problem": "逐层邻居采样随层数指数爆炸。",
+      "change": "Cluster-GCN 按簇训练；GraphSAINT 采子图训练。",
+      "effect": "深层 GNN 在大图上可训练。",
+      "refs": [
+       "Cluster-GCN (Chiang 2019)",
+       "GraphSAINT (Zeng 2020)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "两层采样 25/10 个邻居；邻居爆炸问题催生 ClusterGCN、GraphSAINT 子图采样。"
+     },
+     {
+      "tag": "案例",
+      "text": "PinSage 即 GraphSAGE 在推荐上的工业化（见 REC.2.4）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GraphSAGE on Reddit (2017)",
+      "m4": [],
+      "sec": "",
+      "what": "23 万帖子节点的 Reddit 图，预测社区类别，在未见过的图部分上测试。",
+      "why": "演示归纳式：训练时没见过的节点也能分类。",
+      "vs": "相对 DeepWalk：无需为新节点重训，F1 更高。"
+     }
+    ],
+    "open": [
+     "采样带来的方差与偏差，以及在动态图上的实时增量推理。"
+    ],
+    "quiz": [
+     {
+      "q": "什么是“归纳式”图学习？",
+      "a": "学到的是从特征和邻居计算表示的函数，可直接用于训练时没见过的节点或新图。"
+     },
+     {
+      "q": "3 层、每层采 10 个邻居，一个目标节点涉及多少节点？",
+      "a": "最多 10+100+1000=1110 个，指数增长即邻居爆炸。"
+     }
+    ],
+    "related": [
+     {
+      "id": "ML.3.2",
+      "why": "被扩展的 GCN"
+     },
+     {
+      "id": "REC.2.4",
+      "why": "PinSage 在推荐上的应用"
+     },
+     {
+      "id": "ML.3.4",
+      "why": "GAT 用注意力替代固定聚合"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "GraphSAGE (Hamilton 2017)",
+     "Cluster-GCN (Chiang 2019)",
+     "GraphSAINT (Zeng 2020)",
+     "PinSage (Ying 2018)"
+    ],
+    "oss": [],
+    "kw": [
+     "GraphSAGE",
+     "inductive graph learning",
+     "neighbor sampling",
+     "邻居采样",
+     "mini-batch GNN",
+     "neighbor explosion"
+    ],
+    "v1": [],
+    "essence": "只采固定个数邻居并学聚合函数，能处理新节点、能在大图上分批训练。",
+    "story": "GCN 和 DeepWalk 都有同一个毛病：**转导式**，模型和这张图绑死，来一个新用户就得重训；还要全图训练，十亿节点的图放不下。**GraphSAGE（2017）**换了学法：不学每个节点的向量，而是**学一个聚合函数**——把邻居特征用 mean、LSTM 或 pooling 汇总，再和自己拼接变换。函数学会了，新节点只要有特征和邻居就能直接算出表示，这叫**归纳式**。\n\n为了能做 mini-batch，每层只**采样固定数量的邻居**，典型两层分别采 25 和 10 个。但层数一多，需要的节点数按乘法增长（**邻居爆炸**），于是 Cluster-GCN 先把图切成簇、GraphSAINT 先采子图，在子图里完整训练。\n\nPinterest 的 PinSage 就是 GraphSAGE 在推荐上的工业化，跑在 30 亿节点的图上。",
+    "remember": [
+     "**归纳式**：学聚合函数而非节点向量，新节点直接推理",
+     "**采样配置**：两层分别采 25/10 个邻居",
+     "**邻居爆炸**：层数一多节点数相乘，子图采样来解"
+    ],
+    "key_formula": {
+     "tex": "h_v^{k}=\\sigma\\!\\big(W^k[\\,h_v^{k-1}\\,\\Vert\\,\\mathrm{AGG}(\\{h_u^{k-1}:u\\in\\mathcal{N}_s(v)\\})\\,]\\big)",
+     "read": "自己的表示拼上采样邻居的聚合，再变换"
+    }
+   },
+   {
+    "id": "ML.3.4",
+    "name": "GAT 图注意力",
+    "from": [
+     "X.6.4"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "用注意力为每个邻居学习聚合权重，多头拼接，适配异构邻居重要性；GATv2 指出原 GAT 是静态注意力并修正为动态注意力。",
+    "keypoints": [
+     "α_ij = softmax_j(e_ij)，h_i' = σ(Σ_j α_ij W h_j)，只在邻域 N(i) 内计算（掩码注意力）。",
+     "多头：中间层拼接，输出层平均。",
+     "静态注意力：aᵀ[Wh_i‖Wh_j] = a₁ᵀWh_i + a₂ᵀWh_j，LeakyReLU 单调，邻居排序只由 a₂ᵀWh_j 决定。",
+     "GATv2：e_ij = aᵀ LeakyReLU(W[h_i‖h_j])，非线性在中间，实现动态注意力。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "GCN 固定权重",
+      "rel": "起点",
+      "problem": "需要图上的卷积。",
+      "change": "邻居权重由度数归一化固定。",
+      "effect": "简单有效但不区分邻居重要性。",
+      "refs": [
+       "GCN (Kipf & Welling 2017)"
+      ],
+      "link": "ML.3.2",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "GAT",
+      "rel": "改进",
+      "problem": "GCN 邻居权重由度固定。",
+      "change": "用注意力学习邻居权重，多头稳定训练。",
+      "effect": "Cora 83.0%，可归纳。",
+      "refs": [
+       "GAT (Veličković 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "GATv2 动态注意力",
+      "rel": "反思",
+      "problem": "GAT 注意力排序对所有查询节点相同。",
+      "change": "把 LeakyReLU 移到线性变换之后实现动态注意力。",
+      "effect": "表达力严格更强，多个基准提升。",
+      "refs": [
+       "GATv2 (Brody 2022)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "GATv2 打分",
+      "tex": "e_{ij}=a^\\top\\,\\mathrm{LeakyReLU}\\big(W[h_i\\Vert h_j]\\big)",
+      "symbols": [
+       [
+        "W",
+        "作用在拼接向量上的线性层"
+       ],
+       [
+        "a",
+        "打分向量"
+       ]
+      ],
+      "explain": "非线性夹在 W 和 a 之间，打分无法拆成 i、j 各自一项，邻居排序随查询节点变化。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "e_ij=LeakyReLU(a^T[Wh_i||Wh_j])，邻域内 softmax；Cora 83.0%。"
+     },
+     {
+      "tag": "反思",
+      "text": "GATv2 指出原 GAT 是静态注意力（排序与查询无关），改为动态注意力。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GAT on PPI (2018)",
+      "m4": [],
+      "sec": "",
+      "what": "蛋白质相互作用多图，归纳式节点多标签分类，测试图训练时未见。",
+      "why": "注意力权重随邻居特征自适应，可迁移到新图。",
+      "vs": "相对 GraphSAGE：F1 显著提升。"
+     }
+    ],
+    "open": [
+     "图注意力在异质图（邻居与自身不同类）上的有效性。"
+    ],
+    "quiz": [
+     {
+      "q": "GAT 的 softmax 是在什么范围上归一化？",
+      "a": "只在节点 i 的邻居集合 N(i)（通常含自身）上，而不是全图。"
+     },
+     {
+      "q": "为什么原 GAT 是“静态注意力”？",
+      "a": "打分可拆成 a₁ᵀWh_i + a₂ᵀWh_j，LeakyReLU 单调，对每个 i 邻居的排序都只看 a₂ᵀWh_j。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.2.1",
+      "why": "Transformer 注意力的通用形式"
+     },
+     {
+      "id": "ML.3.6",
+      "why": "图 Transformer 用全局注意力"
+     },
+     {
+      "id": "ML.3.2",
+      "why": "固定权重的 GCN 对照"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "GAT (Veličković 2018)",
+     "GATv2 (Brody 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "graph attention network",
+     "GAT",
+     "GATv2",
+     "图注意力",
+     "dynamic attention",
+     "masked attention"
+    ],
+    "v1": [],
+    "essence": "用注意力给每个邻居学一个权重，而不是按度数平均分配。",
+    "story": "GCN 聚合邻居时，权重只由节点度数决定，所有邻居一视同仁。可现实里邻居重要性不同：论文引用里，有的引用是核心依据，有的只是顺带一提。**GAT（2018）**把注意力搬到图上：对每条边，把两端节点变换后的特征拼起来，过一个小网络加 LeakyReLU 打分，**在邻域内做 softmax** 得到权重，再加权求和；用多头注意力拼接稳定训练。Cora 上达到 83.0%。\n\n几年后 **GATv2（2022）**指出一个隐藏缺陷：原 GAT 的打分可以拆成“只看邻居”的一项，导致**对任何查询节点，邻居的排序都一样**，是**静态注意力**。只要把 LeakyReLU 移到线性变换之后、再与向量 a 点积，就变成真正依赖查询的**动态注意力**。\n\n这个教训和 Transformer 一致：注意力的表达力取决于打分函数里查询和键有没有真正交互。",
+    "remember": [
+     "**邻域内 softmax**：权重只在节点的邻居之间归一化",
+     "**数字**：GAT 在 Cora 上 83.0%（GCN 81.5%）",
+     "**GATv2 的发现**：原 GAT 是静态注意力，邻居排序与查询无关"
+    ],
+    "key_formula": {
+     "tex": "e_{ij}=\\mathrm{LeakyReLU}\\big(a^\\top[Wh_i\\Vert Wh_j]\\big)",
+     "read": "两端特征拼接后打分，邻域内 softmax 成权重"
+    }
+   },
+   {
+    "id": "ML.3.5",
+    "name": "消息传递框架与表达力：MPNN / GIN / WL",
+    "from": [
+     "X.6.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "GNN 统一为消息-聚合-更新；表达力上限等于 1-WL 图同构测试，GIN 用求和聚合 + MLP 达到该上限；过平滑与过压缩是深层消息传递的根本问题。",
+    "keypoints": [
+     "MPNN：m_v = Σ_u M(h_v, h_u, e_uv)，h_v' = U(h_v, m_v)，读出 R({h_v})。",
+     "1-WL：迭代地把节点颜色与邻居颜色多重集哈希成新颜色，比较两图颜色直方图。",
+     "mean/max 聚合非单射，GCN、GraphSAGE 表达力严格低于 1-WL；sum 在可数特征上单射。",
+     "过平滑：多层后节点表示收敛到同一子空间；过压缩：指数增长的感受野被压进定长向量（Alon 2021）。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "MPNN 统一框架",
+      "rel": "起点",
+      "problem": "各类 GNN 形式分散。",
+      "change": "归纳为消息函数、聚合、更新与读出，用于分子量子化学性质预测。",
+      "effect": "QM9 上达到化学精度的多数目标，统一了 GNN 语言。",
+      "refs": [
+       "MPNN (Gilmer 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "过平滑分析",
+      "rel": "反思",
+      "problem": "GCN 加深后性能下降。",
+      "change": "证明 GCN 是拉普拉斯平滑，多层后表示趋同。",
+      "effect": "解释了为什么 GNN 通常只用 2–3 层。",
+      "refs": [
+       "Deeper Insights into GCN (Li 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "GIN 与 WL 上限",
+      "rel": "改进",
+      "problem": "mean/max 聚合无法区分某些多重集。",
+      "change": "证明 sum+MLP 单射聚合可达 1-WL 表达力上限。",
+      "effect": "图分类基准提升，确立表达力理论。",
+      "refs": [
+       "How Powerful are GNNs? (Xu 2019)",
+       "GIN (Xu 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "高阶 / 子图 GNN 突破 1-WL",
+      "rel": "扩展",
+      "problem": "1-WL 无法区分许多正则图。",
+      "change": "在 k 元组或子图上做消息传递。",
+      "effect": "表达力更强但代价指数增长。",
+      "refs": [
+       "k-GNN (Morris 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "过压缩",
+      "rel": "反思",
+      "problem": "长程依赖任务 GNN 表现差。",
+      "change": "指出瓶颈：感受野指数增长却压进定长向量。",
+      "effect": "推动图重连与图 Transformer。",
+      "refs": [
+       "On the Bottleneck of GNNs (Alon 2021)"
+      ],
+      "link": "ML.3.6",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MPNN 通式",
+      "tex": "m_v^{t+1}=\\sum_{u\\in\\mathcal{N}(v)}M_t(h_v^t,h_u^t,e_{uv}),\\quad h_v^{t+1}=U_t(h_v^t,m_v^{t+1}),\\quad \\hat y=R(\\{h_v^T\\})",
+      "symbols": [
+       [
+        "M_t",
+        "消息函数"
+       ],
+       [
+        "U_t",
+        "更新函数"
+       ],
+       [
+        "R",
+        "读出函数"
+       ],
+       [
+        "e_uv",
+        "边特征"
+       ]
+      ],
+      "explain": "GCN、GraphSAGE、GAT 都是这三个函数的不同选择；表达力取决于“聚合”这一步是否单射。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "MPNN 用于分子性质预测（QM9）。"
+     },
+     {
+      "tag": "机制",
+      "text": "GIN：h'=MLP((1+ε)h+Σh_u)，sum 聚合单射。"
+     },
+     {
+      "tag": "坑",
+      "text": "过平滑：层数增加节点表示趋同；过压缩：长程信息被瓶颈压缩。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GIN (2019)",
+      "m4": [],
+      "sec": "",
+      "what": "图分类（社交网络、生物分子）基准，5 层 GIN + 各层读出拼接。",
+      "why": "按表达力理论设计聚合与读出。",
+      "vs": "相对 GCN/GraphSAGE：训练集拟合能力与测试精度都更高。"
+     }
+    ],
+    "open": [
+     "过平滑与过压缩的根本解决"
+    ],
+    "quiz": [
+     {
+      "q": "mean 聚合为什么分不清 {a,b} 和 {a,a,b,b}？",
+      "a": "两者均值相同；sum 会得到 a+b 与 2a+2b，可以区分。"
+     },
+     {
+      "q": "为什么 GNN 通常只有 2–3 层？",
+      "a": "层数增加会过平滑（节点表示趋同）和过压缩，加深反而变差。"
+     }
+    ],
+    "related": [
+     {
+      "id": "ML.3.6",
+      "why": "图 Transformer 绕开消息传递的局限"
+     },
+     {
+      "id": "ML.3.2",
+      "why": "GCN 是 MPNN 的特例"
+     },
+     {
+      "id": "ML.3.8",
+      "why": "分子任务的等变消息传递"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "MPNN (Gilmer 2017)",
+     "GIN (Xu 2019)",
+     "How Powerful are GNNs? (Xu 2019)",
+     "k-GNN (Morris 2019)",
+     "Deeper Insights into GCN (Li 2018)",
+     "On the Bottleneck of GNNs (Alon 2021)"
+    ],
+    "oss": [],
+    "kw": [
+     "message passing neural network",
+     "GIN",
+     "Weisfeiler-Lehman expressiveness",
+     "over-smoothing",
+     "over-squashing",
+     "表达力",
+     "MPNN"
+    ],
+    "v1": [],
+    "essence": "GNN 都是发消息、聚合、更新；最强等同 1-WL 测试，GIN 达上限。",
+    "story": "GCN、GraphSAGE、GAT 看起来不同，**MPNN（2017）**把它们统一成三步：边上发消息、节点聚合邻居消息、再更新自己；图级任务最后加读出。\n\n那 GNN 到底能区分多少种图？Xu 等（2019）证明：消息传递 GNN 的**表达力上限等于 1-WL 图同构测试**。关键在聚合函数是否**单射**：mean 分不清 {a,b} 和 {a,a,b,b}，max 分不清 {a,b} 和 {a,a,b}，只有 **sum + MLP** 能区分多重集。按此设计的 **GIN** 达到上限。\n\n1-WL 本身很弱，k-GNN 等在 k 元组上传消息更强，但代价指数增长。消息传递还有两个老毛病：层数多了表示趋同（**过平滑**），远处信息挤过瓶颈被压缩（过压缩）。",
+    "remember": [
+     "**三步框架**：消息 → 聚合 → 更新（+ 图级读出）",
+     "**表达力上限**：消息传递 GNN ≤ 1-WL，sum 聚合才单射",
+     "**两个老毛病**：过平滑（表示趋同）、过压缩（远程信息被挤压）"
+    ],
+    "key_formula": {
+     "tex": "h_v'=\\mathrm{MLP}\\Big((1+\\epsilon)h_v+\\sum_{u\\in\\mathcal{N}(v)}h_u\\Big)",
+     "read": "自己加邻居求和再过 MLP，可区分不同邻居多重集"
+    }
+   },
+   {
+    "id": "ML.3.6",
+    "name": "图 Transformer",
+    "from": [
+     "X.6.6"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "全局注意力 + 结构位置编码（最短路径、拉普拉斯特征向量、随机游走）弥补 MPNN 长程与表达力局限；GPS 给出局部 + 全局的模块化配方，稀疏注意力扩展到大图。",
+    "keypoints": [
+     "Graphormer 中心性编码：按入度/出度给节点特征加可学习向量。",
+     "空间编码 b_φ：φ 为最短路径距离，每个距离一个可学习标量偏置。",
+     "拉普拉斯 PE 有符号与基的歧义，需随机翻转或 SignNet 等不变处理。",
+     "GPS：每层 = MPNN 分支 + 全局注意力分支并行再相加，注意力可换成 Performer 等线性注意力。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "Graphormer",
+      "rel": "起点",
+      "problem": "MPNN 只看局部。",
+      "change": "全局自注意力 + 中心性/最短路径/边编码注入结构信息。",
+      "effect": "OGB-LSC PCQM4M 夺冠。",
+      "refs": [
+       "Graphormer (Ying 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "GPS 通用配方",
+      "rel": "改进",
+      "problem": "图 Transformer 设计零散。",
+      "change": "局部 MPNN + 全局注意力 + 位置/结构编码模块化组合，线性复杂度扩展。",
+      "effect": "多个基准 SOTA，支持数千节点。",
+      "refs": [
+       "GPS (Rampášek 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Exphormer 稀疏",
+      "rel": "改进",
+      "problem": "全注意力在大图上平方代价。",
+      "change": "用扩展图 + 虚拟节点稀疏注意力保持表达力。",
+      "effect": "图 Transformer 扩展到更大图。",
+      "refs": [
+       "Exphormer (Shirzad 2023)"
+      ],
+      "link": "A.3.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Graphormer 加中心性编码、空间编码（最短路径）、边编码，OGB-LSC PCQM4M 夺冠。"
+     },
+     {
+      "tag": "机制",
+      "text": "GPS 局部 MPNN + 全局注意力 + PE/SE 模块化配方，线性注意力支持数千节点。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Graphormer (Microsoft 2021)",
+      "m4": [],
+      "sec": "",
+      "what": "分子图上全局注意力，最短路径距离与边特征编码为注意力偏置。",
+      "why": "分子性质依赖长程原子相互作用，局部消息传递不够。",
+      "vs": "相对 GIN 等 MPNN：PCQM4M 误差显著更低。"
+     }
+    ],
+    "open": [
+     "在大规模稀疏图上，全局注意力相对 MPNN 的收益与成本仍不明确。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么图 Transformer 必须加结构编码？",
+      "a": "纯自注意力对节点排列等变、不知道边，等于把图当成无结构集合。"
+     },
+     {
+      "q": "图 Transformer 解决了消息传递的哪两个问题？",
+      "a": "长程依赖（一步看到全图，缓解过压缩）与表达力（结构编码可超过 1-WL）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "ML.3.5",
+      "why": "消息传递的表达力与过压缩"
+     },
+     {
+      "id": "A.2.1",
+      "why": "注意力机制"
+     },
+     {
+      "id": "A.3.1",
+      "why": "稀疏注意力模式"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Graphormer (Ying 2021)",
+     "GPS (Rampášek 2022)",
+     "Exphormer (Shirzad 2023)"
+    ],
+    "oss": [
+     "microsoft/Graphormer"
+    ],
+    "kw": [
+     "graph transformer",
+     "Graphormer",
+     "Laplacian positional encoding",
+     "GPS",
+     "图 Transformer",
+     "structural encoding"
+    ],
+    "v1": [],
+    "essence": "让所有节点两两全局注意力，再把图结构编码成位置信息加进去，弥补消息传递的局限。",
+    "story": "消息传递 GNN 一层只看邻居，远处的信息要传好几层，路上还被压缩；表达力也被 1-WL 卡住。**图 Transformer** 让所有节点两两做注意力，一步看到全图。但 Transformer 不认识图结构，关键在**结构编码**——告诉注意力“谁和谁有多近、谁是中心”。\n\n**Graphormer（2021）**加了三种编码：按节点度的中心性编码、按**最短路径距离**给注意力分数加偏置的空间编码、以及沿路径的**边编码**，拿下 OGB-LSC PCQM4M 冠军。**GPS（2022）**给出模块化配方：局部 MPNN + 全局注意力 + 位置/结构编码（拉普拉斯特征向量、随机游走），用线性注意力支持数千节点。\n\n全注意力在大图上是平方代价，Exphormer（2023）用扩展图加虚拟节点做稀疏注意力。",
+    "remember": [
+     "**关键在结构编码**：中心性、最短路径、拉普拉斯特征向量",
+     "**Graphormer**：最短路径距离作为注意力偏置，拿下 PCQM4M",
+     "**GPS 配方**：局部 MPNN + 全局注意力 + PE/SE 模块化"
+    ],
+    "key_formula": {
+     "tex": "A_{ij}=\\frac{(h_iW_Q)(h_jW_K)^\\top}{\\sqrt d}+b_{\\phi(v_i,v_j)}",
+     "read": "普通注意力分数加上按最短路径距离学的偏置"
+    }
+   },
+   {
+    "id": "ML.3.7",
+    "name": "知识图谱嵌入与图+LLM",
+    "from": [
+     "X.6.7"
+    ],
+    "dims": [
+     "算法",
+     "产品"
+    ],
+    "core": "知识图谱三元组嵌入用于链接预测（TransE → RotatE，R-GCN）；LLM 时代把图结构转文本、用 GNN 编码图给 LLM，或用 LLM 构图（GraphRAG）。",
+    "keypoints": [
+     "训练：正三元组得分高于替换头或尾得到的负三元组，margin ranking 或自对抗负采样。",
+     "RotatE：t = h ∘ r，|r_i|=1，关系是逐维相位旋转；对称关系即旋转 π。",
+     "R-GCN：W_r 按关系区分，用基分解 W_r = Σ_b a_rb V_b 控制参数。",
+     "GraphRAG：实体关系抽取 → 社区检测 → 社区摘要 → map-reduce 式全局问答。"
+    ],
+    "timeline": [
+     {
+      "year": "2013",
+      "title": "TransE",
+      "rel": "起点",
+      "problem": "知识图谱稀疏不完整。",
+      "change": "关系建模为平移 h+r≈t。",
+      "effect": "简单高效的链接预测基线。",
+      "refs": [
+       "TransE (Bordes 2013)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "R-GCN 关系图卷积",
+      "rel": "扩展",
+      "problem": "GCN 不区分边类型。",
+      "change": "按关系类型分别变换并用基分解控制参数。",
+      "effect": "用于链接预测与实体分类。",
+      "refs": [
+       "R-GCN (Schlichtkrull 2018)"
+      ],
+      "link": "ML.3.2",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "TransE → RotatE",
+      "rel": "改进",
+      "problem": "TransE 不能建模对称与一对多关系。",
+      "change": "复数空间以旋转表示关系。",
+      "effect": "覆盖对称/反演/组合，链接预测 SOTA。",
+      "refs": [
+       "RotatE (Sun 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LLM+Graph",
+      "rel": "扩展",
+      "problem": "LLM 难直接处理图结构、全局问答缺结构化索引。",
+      "change": "把图编码为文本或用 LLM 构建实体图并社区摘要。",
+      "effect": "GraphRAG 提升全局问题回答。",
+      "refs": [
+       "GraphRAG (Edge 2024)",
+       "Talk like a Graph (Fatemi 2024)",
+       "GraphGPT (Tang 2024)"
+      ],
+      "link": "KR.3.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "RotatE",
+      "tex": "t=h\\circ r,\\quad |r_i|=1,\\qquad d_r(h,t)=\\|h\\circ r-t\\|",
+      "symbols": [
+       [
+        "h, r, t",
+        "复向量"
+       ],
+       [
+        "∘",
+        "逐元素（复数）乘法"
+       ]
+      ],
+      "explain": "每一维把 h 旋转一个相位；对称关系 r∘r=1（相位 0 或 π），反演关系 r₂=r̄₁，组合关系相位相加。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "TransE：h+r≈t；RotatE 复数空间旋转建模对称/反演/组合关系。"
+     },
+     {
+      "tag": "对照",
+      "text": "GraphRAG 用 LLM 抽实体关系建图并做社区摘要做全局问答（检索部分归 KR.3.4）。"
+     },
+     {
+      "tag": "对照",
+      "text": "GraphGPT/GraphLLM 把图 token 化接入 LLM。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GraphRAG (Microsoft 2024)",
+      "m4": [],
+      "sec": "",
+      "what": "LLM 从文档抽实体与关系建图，Leiden 社区检测分层，为每个社区生成摘要，查询时汇总社区答案。",
+      "why": "普通向量 RAG 只能找局部片段，回答不了“这批文档的主题是什么”。",
+      "vs": "相对向量 RAG：全局问题更全面，但建图成本高。"
+     }
+    ],
+    "open": [
+     "LLM 构图的抽取错误与成本控制，以及图结构对 LLM 推理的真实增益。"
+    ],
+    "quiz": [
+     {
+      "q": "TransE 为什么建不了对称关系？",
+      "a": "若 h+r≈t 且 t+r≈h，相加得 r≈0，关系退化。"
+     },
+     {
+      "q": "GraphRAG 适合回答什么样的问题？",
+      "a": "需要概括整个语料的全局性问题（如主题、趋势），而不是单个事实查找。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.3.4",
+      "why": "图结构 RAG：GraphRAG、HippoRAG"
+     },
+     {
+      "id": "KR.5.1",
+      "why": "LLM 内部的知识存储"
+     },
+     {
+      "id": "ML.2.1",
+      "why": "TransE 的平移类比源自词向量"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "TransE (Bordes 2013)",
+     "R-GCN (Schlichtkrull 2018)",
+     "RotatE (Sun 2019)",
+     "GraphRAG (Edge 2024)",
+     "Talk like a Graph (Fatemi 2024)",
+     "GraphGPT (Tang 2024)"
+    ],
+    "oss": [
+     "microsoft/graphrag"
+    ],
+    "kw": [
+     "knowledge graph embedding",
+     "TransE",
+     "link prediction",
+     "graph LLM",
+     "知识图谱嵌入",
+     "RotatE",
+     "GraphRAG"
+    ],
+    "v1": [],
+    "essence": "把三元组嵌成向量做链接预测；LLM 时代则让 LLM 读图、建图。",
+    "story": "知识图谱由三元组组成：（北京，首都是，中国）。**知识图谱嵌入**要给实体和关系各学一个向量，用来补全缺失的边（链接预测）。**TransE（2013）**的想法像词向量类比：**头 + 关系 ≈ 尾**。但对称关系（“配偶”）会迫使关系向量为 0。**RotatE（2019）**改在复数空间里把关系当**旋转**，能同时表达对称、反演和组合关系。R-GCN（2018）把 GCN 推广到多关系图。\n\nLLM 时代出现三种结合：把图写成文本喂给 LLM（Talk like a Graph 研究了编码方式的影响）；用 GNN 把图编码成 token 接入 LLM（GraphGPT）；反过来让 **LLM 构建图**——GraphRAG（2024）用 LLM 抽实体和关系建图、做社区摘要，回答“全局性”问题。",
+    "remember": [
+     "**TransE**：h + r ≈ t，建不了对称和一对多关系",
+     "**RotatE**：复数空间旋转，覆盖对称/反演/组合",
+     "**LLM + 图三条路**：图转文本、GNN 编码进 LLM、LLM 建图（GraphRAG）"
+    ],
+    "key_formula": {
+     "tex": "f(h,r,t)=-\\|h+r-t\\|",
+     "read": "头实体平移关系向量后，离尾实体越近越可信"
+    }
+   },
+   {
+    "id": "ML.3.8",
+    "name": "GNN 科学与工业应用",
+    "from": [
+     "X.6.8"
+    ],
+    "dims": [
+     "产品"
+    ],
+    "core": "分子性质与药物、材料、蛋白、天气与交通预测、风控反欺诈是 GNN 主要落地场景；等变 GNN 把物理对称性写进结构，GraphCast 展示了 GNN 在全球天气预报上超越数值方法。",
+    "keypoints": [
+     "SchNet：连续滤波卷积，以原子间距离的径向基展开生成滤波器。",
+     "等变 GNN：特征是标量、向量、高阶张量，消息用球谐函数与张量积，保证 E(3) 等变。",
+     "GraphCast：编码到多尺度二十面体网格 → 多层消息传递 → 解码回经纬格点，自回归滚动预报。",
+     "风控：异构图（用户-设备-IP-交易）上的节点分类与子图异常检测。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "SchNet",
+      "rel": "起点",
+      "problem": "分子性质预测依赖手工描述符。",
+      "change": "连续滤波卷积直接处理原子坐标。",
+      "effect": "量子化学性质预测精度提升。",
+      "refs": [
+       "SchNet (Schütt 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "MPNN 分子性质",
+      "rel": "扩展",
+      "problem": "分子 GNN 形式不统一。",
+      "change": "消息传递框架用于 QM9。",
+      "effect": "成为分子 GNN 通用语言。",
+      "refs": [
+       "MPNN (Gilmer 2017)"
+      ],
+      "link": "ML.3.5",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "等变 GNN",
+      "rel": "改进",
+      "problem": "分子性质对旋转平移不变，不变模型数据效率低。",
+      "change": "E(3) 等变消息传递。",
+      "effect": "数据效率显著高于不变模型，分子力场精度高。",
+      "refs": [
+       "NequIP (Batzner 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "天气 GNN",
+      "rel": "替代",
+      "problem": "数值天气预报计算昂贵。",
+      "change": "多尺度网格 GNN 从再分析数据学习。",
+      "effect": "单卡 1 分钟内出 10 天预报，多数指标超过 ECMWF HRES。",
+      "refs": [
+       "GraphCast (Lam 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "SchNet/等变 GNN（E(3)-equivariant，如 NequIP）用于分子力场。"
+     },
+     {
+      "tag": "数字",
+      "text": "GraphCast 用 GNN 做 10 天全球天气预报，多数指标超过 ECMWF HRES。"
+     },
+     {
+      "tag": "工程",
+      "text": "风控中异构图检测团伙欺诈。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GraphCast (DeepMind 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "0.25° 经纬网格映射到多尺度网格图，GNN 编码-处理-解码，6 小时一步自回归预报 10 天。",
+      "why": "大气是球面上的连续场，网格图能均匀覆盖并支持多尺度长程传播。",
+      "vs": "相对 HRES：多数变量与时效更准，计算成本低数个量级。"
+     }
+    ],
+    "open": [
+     "科学 GNN 的不确定性估计与外推到训练分布之外（极端天气、新分子）的可靠性。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么等变 GNN 数据效率更高？",
+      "a": "对称性写进结构，模型不必从数据里学“旋转后的分子性质相同”，等于免费获得了无穷多旋转增强。"
+     },
+     {
+      "q": "风控为什么用图而不是单用户特征？",
+      "a": "团伙欺诈的信号在于共享设备、IP、收款账户等关联结构，单个账户特征往往正常。"
+     }
+    ],
+    "related": [
+     {
+      "id": "ML.3.5",
+      "why": "消息传递框架"
+     },
+     {
+      "id": "MM.11.4",
+      "why": "仿真与科学数据"
+     },
+     {
+      "id": "ML.3.6",
+      "why": "图 Transformer 在分子任务上的应用"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "GraphCast (Lam 2023)",
+     "SchNet (Schütt 2017)",
+     "NequIP (Batzner 2022)",
+     "MPNN (Gilmer 2017)"
+    ],
+    "oss": [],
+    "kw": [
+     "molecular GNN",
+     "equivariant graph network",
+     "GraphCast",
+     "fraud detection graph",
+     "GNN 应用",
+     "分子力场"
+    ],
+    "v1": [],
+    "essence": "分子、材料、天气、风控这类天然是图的问题，是 GNN 最扎实的落地场景。",
+    "story": "GNN 在通用 NLP、视觉上被 Transformer 盖过，但在**天然是图的问题**上站得很稳。**分子**是原子为点、化学键为边的图：SchNet（2017）用连续滤波卷积处理原子间距离；物理规律对旋转平移不变，**E(3) 等变 GNN**（如 NequIP，2022）把这种对称性写进网络结构，数据效率显著高于不变模型，用于分子力场和材料模拟。\n\n**天气**：DeepMind 的 **GraphCast（2023）**把地球表面建成多尺度网格图，从再分析数据学习，**单卡 1 分钟内出 10 天全球预报**，多数指标超过 ECMWF 的 HRES 数值预报——而传统数值预报要超算跑数小时。\n\n风控：用户、设备、账户、交易连成异构图，团伙欺诈表现为异常稠密的子结构，单看个体特征发现不了。",
+    "remember": [
+     "**等变性**：输入旋转平移，输出跟着变，数据效率显著提升",
+     "**GraphCast**：单卡 1 分钟内出 10 天预报，多数指标超 HRES",
+     "**风控**：团伙欺诈靠异构图的结构，单点特征看不出"
+    ],
+    "key_formula": {
+     "tex": "f(Rx+t)=R\\,f(x)",
+     "read": "整体旋转平移原子坐标，预测的力也跟着同样旋转"
+    }
+   }
+  ]
+ }
+]

@@ -1,0 +1,819 @@
+[
+ {
+  "id": "KR.5",
+  "name": "知识存储与编辑",
+  "en": "Knowledge Storage & Editing",
+  "summary": "参数里的知识存在哪、怎么精确改：FFN 键值记忆与定位、ROME/MEMIT 定位-编辑、元学习与外挂记忆编辑、编辑评测，以及通过微调注入新知识的副作用。",
+  "lineage": "FFN 键值记忆 (2020) → 知识神经元、MEND (2021) → ROME / MEMIT、SERAC、GRACE (2022) → MQuAKE、RippleEdits、Physics of LMs (2023) → AlphaEdit、WISE、新知识诱发幻觉、合成持续预训练 (2024)",
+  "tax": [
+   "know_edit"
+  ],
+  "points": [
+   {
+    "id": "KR.5.1",
+    "name": "知识定位：MLP 作为键值记忆",
+    "from": [
+     "KR.5.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "FFN 像键值记忆：第一层匹配模式、第二层写出知识；事实多存于中层。",
+    "story": "模型说出“埃菲尔铁塔在巴黎”时，这条知识存在哪？2020 年 Geva 等人给出一个好用的视角：**FFN 就是键值记忆**。第一层权重的每一行是一个“键”，匹配输入里的某种模式；第二层对应的列是“值”，把与之相关的词推高。像一个巨大的查找表，问题进来，匹配到的键就把答案写进残差流。\n\n随后的工作把知识定位得更具体：2021 年的知识神经元用积分梯度找到与特定事实相关的神经元；2022 年 ROME 的**因果追踪**显示事实回忆集中在**中层 MLP、主语的最后一个 token** 上。2023 年 Physics of LMs 补上一个关键条件：训练时同一事实要有**多种表述**，否则模型只能逐字背、无法灵活提取。\n\n这套定位结果是“定位-编辑”类方法（ROME、MEMIT）的理论基础。",
+    "remember": [
+     "**FFN = 键值记忆**：第一层行是键，第二层列是值",
+     "**事实存在中层 MLP**、主语最后一个 token 处（因果追踪）",
+     "**可提取需多样表述**：同一事实多种说法，否则只能逐字背"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{FFN}(x)=\\sum_{i}f\\left(k_i^{\\top}x\\right)v_i",
+     "read": "输入匹配到哪些键，就把对应的值加进来"
+    },
+    "core": "Transformer 的 FFN 可视为键值记忆：第一层权重行作为键匹配输入模式，第二层权重列作为值写入相关词分布；因果追踪与知识神经元显示事实关联集中在中层 MLP 的主语末 token；知识能否被灵活提取取决于训练数据中同一事实的表述多样性。",
+    "keypoints": [
+     "键的激活模式可解释：浅层键多对应表层模式（n-gram），深层键对应语义模式。",
+     "因果追踪：给主语加噪破坏回忆，再逐层逐位置恢复干净激活，看哪些位置最能恢复正确答案（EV.8.4）。",
+     "知识神经元：对 FFN 中间激活做积分梯度归因，抑制或增强这些神经元会改变事实输出。",
+     "Physics of LMs 3.1：在合成传记数据上，只有对每个人提供多种改写/顺序时，模型才能在微调后回答关于该人的问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "FFN 是键值记忆",
+      "rel": "起点",
+      "problem": "FFN 占大量参数但功能不明。",
+      "change": "把两层 FFN 解释为键匹配 + 值写入，并分析键的触发模式。",
+      "effect": "为知识存储提供可操作的机制视角。",
+      "refs": [
+       "Transformer Feed-Forward Layers Are Key-Value Memories (Geva et al. 2020)"
+      ],
+      "link": "A.1.4",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "知识神经元",
+      "rel": "扩展",
+      "problem": "具体事实存在哪些神经元。",
+      "change": "积分梯度归因 FFN 神经元。",
+      "effect": "可通过操纵少量神经元改变事实输出。",
+      "refs": [
+       "Knowledge Neurons in Pretrained Transformers (Dai et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "因果追踪定位",
+      "rel": "改进",
+      "problem": "归因方法不等于因果。",
+      "change": "加噪 + 逐层恢复的因果中介分析。",
+      "effect": "事实回忆集中于中层 MLP 的主语末 token。",
+      "refs": [
+       "ROME (Meng et al. 2022)"
+      ],
+      "link": "EV.8.4",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "知识存储与提取条件",
+      "rel": "反思",
+      "problem": "为什么模型记住了却答不出来。",
+      "change": "合成传记数据控制实验。",
+      "effect": "同一事实需多样表述，知识才可提取。",
+      "refs": [
+       "Physics of Language Models: Part 3.1 (Allen-Zhu & Li 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "FFN 第一层行作「键」匹配输入模式，第二层列作「值」提升对应词分布。"
+     },
+     {
+      "tag": "机制",
+      "text": "因果追踪显示事实回忆集中在中层 MLP 的主语末 token（方法见 EV.8.4）。"
+     },
+     {
+      "tag": "数据",
+      "text": "知识存储与提取需训练时数据多样化（同一事实多种表述），否则只能记忆不能提取。"
+     },
+     {
+      "tag": "对照",
+      "text": "知识神经元定位到神经元级，因果追踪定位到层与位置级；后者直接指导 ROME 选择编辑层。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GPT-J / GPT-2 XL 因果追踪 (ROME 2022)",
+      "m4": [],
+      "sec": "",
+      "what": "对事实三元组（主语、关系、宾语）做加噪恢复实验。",
+      "why": "确定编辑应作用的层与位置。",
+      "vs": "相对知识神经元的梯度归因，因果追踪给出干预意义上的证据。"
+     }
+    ],
+    "open": [
+     "知识是否真的局部存储，还是分布式存储而因果追踪只找到了关键瓶颈位置，仍有争论。"
+    ],
+    "quiz": [
+     {
+      "q": "FFN 键值记忆视角中，“键”和“值”分别对应什么？",
+      "a": "键是第一层权重的行，用于匹配输入模式；值是第二层权重的列，用于写入相关词分布。"
+     },
+     {
+      "q": "为什么同一事实需要多种表述才能被提取？",
+      "a": "单一表述时模型把知识与特定上下文绑定逐字记忆，无法在新问法下调用。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.5.2",
+      "why": "定位结果直接用于 ROME/MEMIT 编辑"
+     },
+     {
+      "id": "EV.8.4",
+      "why": "因果追踪与激活修补方法"
+     },
+     {
+      "id": "A.1.4",
+      "why": "FFN 与门控激活结构"
+     },
+     {
+      "id": "D.6.1",
+      "why": "改写增强让知识可提取"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Transformer Feed-Forward Layers Are Key-Value Memories (Geva et al. 2020)",
+     "Knowledge Neurons (Dai et al. 2021)",
+     "Physics of Language Models Part 3.1 (Allen-Zhu & Li 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "knowledge localization",
+     "key-value memory FFN",
+     "knowledge neurons",
+     "factual recall",
+     "知识定位"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.5.2",
+    "name": "定位-编辑：ROME 与 MEMIT",
+    "from": [
+     "KR.5.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "在定位到的 MLP 层做秩一（ROME）或多层（MEMIT）更新，改写特定事实。",
+    "story": "知道知识存在中层 MLP 后，就能**直接改权重**：2022 年的 ROME 把 MLP 输出矩阵当作线性联想记忆，求一个**闭式秩一更新**，让“主语的键”映射到新的“值”（比如把“埃菲尔铁塔在巴黎”改成“在罗马”），同时在协方差约束下尽量不动其他键。一次改一条，不需要梯度训练。\n\n同年的 MEMIT 把更新分摊到多层，用最小二乘一次编辑上万条事实（论文演示 1 万条）。问题在于**连续大量编辑**：ROME/MEMIT 改得越多，模型越容易崩溃、通用能力越差。2024 年的 **AlphaEdit** 把更新投影到“保留知识”的**零空间**里，让新编辑不干扰已有知识，显著缓解了这个问题。\n\n工具上，EasyEdit 集成了这些方法与评测，适合做对比实验。",
+    "remember": [
+     "**ROME**：闭式秩一更新，一次改一条，不需梯度训练",
+     "**MEMIT**：多层分摊，一次编辑上万条（论文演示 1 万条）",
+     "**连续大量编辑会崩**：通用能力下降",
+     "**AlphaEdit**：零空间投影，新编辑不干扰保留知识"
+    ],
+    "key_formula": {
+     "tex": "\\hat W=W+\\frac{\\left(v^{*}-Wk^{*}\\right)\\left(C^{-1}k^{*}\\right)^{\\top}}{\\left(C^{-1}k^{*}\\right)^{\\top}k^{*}}",
+     "read": "只沿新键的方向改一下，让它映射到新答案"
+    },
+    "core": "定位-编辑方法把中层 MLP 输出矩阵视为线性联想记忆：ROME 以闭式秩一更新将主语键映射到新值并在协方差约束下保持其他键；MEMIT 把多条编辑分摊到多层最小二乘求解；AlphaEdit 将更新投影到保留知识的零空间以缓解连续编辑导致的崩溃。",
+    "keypoints": [
+     "k*：主语末 token 在编辑层 MLP 的输入（多上下文平均）；v*：通过梯度优化得到的、使模型输出新宾语的目标输出向量。",
+     "C=KKᵀ：大量文本上统计的键协方差，用于让更新尽量不影响其他常见键。",
+     "MEMIT：对一组关键层把残差目标分摊，每层解 ΔW = R Kᵀ(C + K Kᵀ)⁻¹。",
+     "崩溃：连续编辑累积的更新使权重范数异常增大，模型出现重复、乱码与通用能力下降。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "ROME",
+      "rel": "起点",
+      "problem": "微调改事实会影响大量无关知识。",
+      "change": "因果追踪定位层 + 闭式秩一更新。",
+      "effect": "单条事实编辑的可靠性与局部性兼顾。",
+      "refs": [
+       "Locating and Editing Factual Associations in GPT (Meng et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "MEMIT",
+      "rel": "扩展",
+      "problem": "ROME 一次只能改一条。",
+      "change": "多层分摊的批量最小二乘更新。",
+      "effect": "一次编辑上万条事实（论文演示 1 万条）。",
+      "refs": [
+       "Mass-Editing Memory in a Transformer (Meng et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "顺序编辑崩溃",
+      "rel": "反思",
+      "problem": "大量连续编辑是否可持续。",
+      "change": "系统测量连续 ROME/MEMIT 编辑后的能力变化。",
+      "effect": "出现渐进与灾难性遗忘，模型可能崩溃。",
+      "refs": [
+       "Model Editing at Scale Leads to Gradual and Catastrophic Forgetting (Gupta et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "AlphaEdit",
+      "rel": "改进",
+      "problem": "新编辑破坏保留知识与旧编辑。",
+      "change": "把更新投影到保留知识键的零空间。",
+      "effect": "顺序编辑稳定性显著提升，可即插即用于 MEMIT 类方法。",
+      "refs": [
+       "AlphaEdit (Fang et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "ROME 每次编辑一条事实，对 W_out 做秩一更新使主语键映射到新值，同时保持协方差约束下的其他键不变。"
+     },
+     {
+      "tag": "数字",
+      "text": "MEMIT 把更新分摊到多层，可一次编辑上万条事实（论文演示 1 万条）。"
+     },
+     {
+      "tag": "坑",
+      "text": "连续大量 ROME/MEMIT 编辑会导致模型崩溃与通用能力下降。"
+     },
+     {
+      "tag": "工程",
+      "text": "EasyEdit 集成 ROME、MEMIT、MEND、SERAC、GRACE 等方法与统一评测，便于横向对比。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GPT-J 上的 MEMIT",
+      "m4": [],
+      "sec": "",
+      "what": "一次编辑 1 万条事实，评估可靠性、泛化与局部性。",
+      "why": "验证批量编辑的可行性。",
+      "vs": "相对 ROME 逐条编辑，批量更新在大量编辑时更稳定，但仍会随规模下降。"
+     }
+    ],
+    "open": [
+     "编辑能否支持推理层面的一致更新（多跳、逻辑蕴含），而不只是改写单条三元组。"
+    ],
+    "quiz": [
+     {
+      "q": "ROME 更新为什么是秩一的？",
+      "a": "只需让一个键 k* 映射到新值 v*，最小改动就是沿 C⁻¹k* 方向的秩一外积。"
+     },
+     {
+      "q": "AlphaEdit 如何减少对已有知识的干扰？",
+      "a": "把更新投影到保留知识键张成空间的零空间，使这些键的输出不受影响。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.5.1",
+      "why": "知识定位为编辑选层"
+     },
+     {
+      "id": "KR.5.4",
+      "why": "编辑效果的评测维度"
+     },
+     {
+      "id": "KR.5.3",
+      "why": "外挂记忆式编辑是另一条路线"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "连续编辑崩溃与灾难性遗忘相关"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "ROME (Meng et al. 2022)",
+     "MEMIT (Meng et al. 2022)",
+     "AlphaEdit (Fang et al. 2024)",
+     "Model Editing at Scale Leads to Gradual and Catastrophic Forgetting (Gupta et al. 2024)"
+    ],
+    "oss": [
+     "kmeng01/rome",
+     "kmeng01/memit",
+     "zjunlp/EasyEdit"
+    ],
+    "kw": [
+     "ROME",
+     "MEMIT",
+     "model editing",
+     "rank-one update",
+     "知识编辑",
+     "AlphaEdit"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.5.3",
+    "name": "元学习与外挂记忆式编辑",
+    "from": [
+     "KR.5.3"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "essence": "用超网络预测权重更新，或不动原参数、把编辑存进外挂记忆或适配器。",
+    "story": "定位-编辑直接改权重，改多了会崩。另外两条路线换了思路。**元学习编辑**：2021 年的 MEND 训练一个小网络，把普通微调梯度“翻译”成精准的低秩编辑，可扩展到大模型，相当于请一个懂行的编辑替你改稿。\n\n**外挂记忆编辑**干脆不动原参数：2022 年的 SERAC 把编辑存进外部记忆，用一个范围分类器判断当前问题是否落在某条编辑的范围内，是就交给反事实小模型回答，不是就走原模型——像在书上贴便利贴，原书一字不改。同年的 GRACE 用**码本**在某层缓存“编辑键→替换激活”，2024 年的 WISE 加一块**侧记忆**并做路由，支持数千次终身编辑。\n\n取舍是：外挂记忆**局部性好、可撤销**，但范围判断出错时会漏改或误改。",
+    "remember": [
+     "**MEND**：小网络把微调梯度变成低秩编辑",
+     "**SERAC**：外部记忆 + 范围分类器 + 反事实模型，原参数不动",
+     "**GRACE / WISE**：码本或侧记忆，支持数千次终身编辑",
+     "**外挂的代价**：范围判断错就漏改或误改"
+    ],
+    "key_formula": null,
+    "core": "元学习编辑以超网络（MEND）把微调梯度变换为低秩权重更新；外挂记忆编辑不改原参数，SERAC 用外部记忆与范围分类器路由到反事实模型，GRACE 以码本缓存激活替换，WISE 以侧记忆与路由支持数千次终身编辑。",
+    "keypoints": [
+     "MEND：利用梯度的秩一结构（输入 × 输出梯度）压缩表示，小网络输出编辑后的低秩更新。",
+     "SERAC：范围分类器判断查询与已存编辑的相关性，相关则由反事实模型结合编辑内容作答。",
+     "GRACE：在选定层插入码本适配器，激活与某编辑键足够近时替换为存储的值，距离阈值控制泛化范围。",
+     "WISE：主记忆（原 FFN）与侧记忆分离，路由决定使用哪一个，侧记忆分片合并减少编辑冲突。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "MEND",
+      "rel": "起点",
+      "problem": "直接微调编辑代价大、易过拟合。",
+      "change": "超网络把梯度变换为低秩编辑。",
+      "effect": "可扩展到 10B 级模型的快速编辑（未核原文）。",
+      "refs": [
+       "Fast Model Editing at Scale (Mitchell et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "SERAC",
+      "rel": "替代",
+      "problem": "修改参数难以保持局部性。",
+      "change": "外部记忆 + 范围分类器 + 反事实模型。",
+      "effect": "局部性与可撤销性大幅改善。",
+      "refs": [
+       "Memory-Based Model Editing at Scale (Mitchell et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "GRACE",
+      "rel": "扩展",
+      "problem": "需要在部署中持续修复错误。",
+      "change": "层内码本缓存“键→替换激活”。",
+      "effect": "支持数千次顺序编辑。",
+      "refs": [
+       "GRACE (Hartvigsen et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "WISE",
+      "rel": "改进",
+      "problem": "终身编辑中可靠性、泛化、局部性难兼得。",
+      "change": "侧记忆 + 路由 + 分片合并。",
+      "effect": "终身编辑三项指标更均衡。",
+      "refs": [
+       "WISE (Wang et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "EasyEdit 工具化",
+      "rel": "工程化",
+      "problem": "编辑方法实现与评测分散。",
+      "change": "统一框架集成多种编辑方法。",
+      "effect": "方法可横向比较。",
+      "refs": [
+       "zjunlp/EasyEdit"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "MEND 用小网络把微调梯度变换为低秩编辑，可扩到大模型。"
+     },
+     {
+      "tag": "机制",
+      "text": "SERAC 把编辑存进外部记忆，用范围分类器决定是否走反事实模型。"
+     },
+     {
+      "tag": "机制",
+      "text": "GRACE / WISE 用码本或侧记忆支持数千次终身编辑。"
+     },
+     {
+      "tag": "对照",
+      "text": "定位-编辑追求“改在原处”，外挂记忆追求“原处不动”；前者泛化好但易累积损伤，后者局部性好但依赖路由。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "SERAC (Mitchell et al. 2022)",
+      "m4": [],
+      "sec": "",
+      "what": "编辑存入外部记忆，范围分类器决定是否调用反事实模型。",
+      "why": "把编辑从参数空间移到记忆空间，可随时撤销。",
+      "vs": "相对 ROME，局部性更好，但多跳推理需要的编辑一致性更弱。"
+     }
+    ],
+    "open": [
+     "终身编辑的记忆容量与检索准确性随编辑数增长如何扩展。"
+    ],
+    "quiz": [
+     {
+      "q": "SERAC 如何保证不影响无关问题？",
+      "a": "范围分类器判断查询是否与已存编辑相关，不相关就直接走原模型。"
+     },
+     {
+      "q": "外挂记忆编辑的主要失败模式？",
+      "a": "范围判断错误：该改的没路由到编辑（漏改），无关的被路由到编辑（误改）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.5.2",
+      "why": "定位-编辑路线对照"
+     },
+     {
+      "id": "KR.5.4",
+      "why": "可靠性、泛化、局部性评测"
+     },
+     {
+      "id": "AG.5.1",
+      "why": "Agent 外接记忆与外挂编辑思路相通"
+     },
+     {
+      "id": "PO.4.2",
+      "why": "低秩更新与 LoRA 同源"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "MEND (Mitchell et al. 2021)",
+     "SERAC (Mitchell et al. 2022)",
+     "GRACE (Hartvigsen et al. 2022)",
+     "WISE (Wang et al. 2024)"
+    ],
+    "oss": [
+     "zjunlp/EasyEdit"
+    ],
+    "kw": [
+     "MEND",
+     "SERAC",
+     "lifelong model editing",
+     "memory-based editing",
+     "终身编辑"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.5.4",
+    "name": "编辑评测：可靠性、泛化、局部性与涟漪效应",
+    "from": [
+     "KR.5.4"
+    ],
+    "dims": [
+     "评测"
+    ],
+    "essence": "编辑成功不止改对目标事实，还要泛化到改写问法、不碰无关事实，并更新相关推论。",
+    "story": "改了一条事实，怎么算改好了？基础是三个指标：**可靠性**（直接问能答出新事实）、**泛化**（换个问法也能答对）、**局部性**（无关事实不受影响）。2022 年 ROME 论文的 CounterFact 和更早的 zsRE 就按这三项评测。\n\n但这只是表面。2023 年的 MQuAKE 用多跳问题检验：把“英国首相是苏纳克”改成“是约翰逊”后，问“英国首相的配偶是谁”，模型常常答不出与新事实一致的答案——**改了事实，推理没跟着改**。同年的 **RippleEdits** 系统测“涟漪效应”：改了 A 的配偶，A 配偶的属性、A 子女的父母等逻辑相关事实也应随之更新。\n\n结论是：当前编辑方法在三项基础指标上表现不错，但在**多跳与涟漪**上普遍很差，说明它们更像在改“答案映射”，而不是改模型的世界知识。",
+    "remember": [
+     "**三项基础指标**：可靠性、泛化（改写问法）、局部性（无关不变）",
+     "**MQuAKE**：改了事实，多跳推理常不跟着改",
+     "**RippleEdits**：逻辑相关事实也应随之更新",
+     "**结论**：编辑更像改答案映射，而非改世界知识"
+    ],
+    "key_formula": null,
+    "core": "知识编辑评测包括可靠性、泛化（改写问法）、局部性（无关事实不变）三项基础指标（CounterFact、zsRE），以及多跳一致性（MQuAKE）与逻辑涟漪（RippleEdits）；现有方法在后两项上普遍薄弱。",
+    "keypoints": [
+     "CounterFact：反事实编辑（把真事实改成假事实），用改写提示测泛化、邻近主语测局部性，并测生成流畅度。",
+     "zsRE：零样本关系抽取问答改造，测编辑后的问答准确率。",
+     "MQuAKE：多跳问题链，其中一跳被编辑，测最终答案是否与新事实一致。",
+     "RippleEdits：按逻辑泛化、组合、别名、遗忘等类型构造需要随之变化或保持不变的事实。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "zsRE 问答式编辑评测",
+      "rel": "起点",
+      "problem": "编辑效果缺少标准评测。",
+      "change": "把零样本关系抽取问答对改造成编辑与改写测试。",
+      "effect": "早期编辑方法（KnowledgeEditor、MEND）的主要基准。",
+      "refs": [
+       "Editing Factual Knowledge in Language Models (De Cao et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "CounterFact",
+      "rel": "改进",
+      "problem": "zsRE 偏易，难区分泛化与局部性。",
+      "change": "反事实编辑 + 改写与邻近主语测试 + 流畅度。",
+      "effect": "确立可靠性、泛化、局部性三指标。",
+      "refs": [
+       "ROME (Meng et al. 2022)"
+      ],
+      "link": "KR.5.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "MQuAKE",
+      "rel": "扩展",
+      "problem": "单跳问答无法检验推理一致性。",
+      "change": "多跳问题中编辑其中一跳。",
+      "effect": "主流编辑方法在多跳上大幅失败。",
+      "refs": [
+       "MQuAKE (Zhong et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "RippleEdits",
+      "rel": "扩展",
+      "problem": "编辑的逻辑后果未被评测。",
+      "change": "按逻辑关系构造应随之变化的事实。",
+      "effect": "揭示编辑缺乏涟漪更新。",
+      "refs": [
+       "Evaluating the Ripple Effects of Knowledge Editing (Cohen et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "CounterFact、zsRE 衡量 efficacy、paraphrase 泛化、neighborhood 局部性。"
+     },
+     {
+      "tag": "反思",
+      "text": "MQuAKE 多跳问题显示编辑后模型常无法据新事实推理；RippleEdits 测逻辑涟漪（改了 A 的配偶，A 配偶的属性也应变）。"
+     },
+     {
+      "tag": "坑",
+      "text": "只报可靠性会严重高估编辑效果；局部性与多跳必须同时报。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MQuAKE (Zhong et al. 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "多跳问题链中编辑一跳，测 ROME、MEMIT 等方法的多跳一致性。",
+      "why": "检验编辑是否真正改变了模型的世界模型。",
+      "vs": "相对 CounterFact 单跳测试，揭示编辑的推理浅层性。"
+     }
+    ],
+    "open": [
+     "是否存在能产生一致涟漪更新的编辑方法，还是需要检索式（外部知识）方案。"
+    ],
+    "quiz": [
+     {
+      "q": "局部性指标衡量什么？",
+      "a": "编辑后与目标无关的事实（如邻近主语的属性）是否保持不变。"
+     },
+     {
+      "q": "MQuAKE 揭示了什么问题？",
+      "a": "编辑后的模型在需要用新事实推理的多跳问题上常给出与新事实不一致的答案。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.5.2",
+      "why": "被评测的定位-编辑方法"
+     },
+     {
+      "id": "KR.5.3",
+      "why": "外挂记忆方法的评测"
+     },
+     {
+      "id": "KR.5.5",
+      "why": "检索式知识更新天然支持多跳一致性"
+     },
+     {
+      "id": "EV.3.3",
+      "why": "合成评测题构造方法"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "MQuAKE (Zhong et al. 2023)",
+     "Evaluating the Ripple Effects of Knowledge Editing (Cohen et al. 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "CounterFact",
+     "MQuAKE",
+     "ripple effects",
+     "edit locality",
+     "编辑评测"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.5.5",
+    "name": "通过微调注入新知识与知识更新",
+    "from": [
+     "KR.5.5"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "用继续预训练或 SFT 注入新知识，或用检索代替参数更新；要权衡幻觉与遗忘。",
+    "story": "让模型知道新东西，最直觉的办法是**拿新知识微调**。但 2024 年 Gekhman 等人发现一个坑：SFT 里模型原本不知道的新知识学得很慢，而且一旦学会，会**线性增加对已知知识的幻觉倾向**——模型学到的是“没把握也要自信地答”。对策是对未知样本早停或过滤。\n\n继续预训练注入知识也有条件：同一事实需要**多种改写**，否则模型只能逐字复述、换个问法就不会。2024 年的合成持续预训练（EntiGraph）用实体图生成大量改写文本，让小语料的知识也能学进去。\n\n对**快速变化的知识**，2023 年的对比研究结论很清楚：**RAG 比微调更新更便宜、可撤销**，效果也通常更好。知识截止与时效性要在评测中**单独测**。经验判断：稳定、高频、需要推理的知识进参数；易变、长尾、需溯源的知识放检索库。",
+    "remember": [
+     "**SFT 学新知识会诱发幻觉**：学会未知样本后幻觉线性上升",
+     "**改写是前提**：同一事实多种表述，否则只能逐字复述",
+     "**易变知识用 RAG**：更便宜、可撤销，效果通常更好",
+     "**分工**：稳定高频进参数，易变长尾放检索库"
+    ],
+    "key_formula": null,
+    "core": "知识注入可通过继续预训练或 SFT 更新参数，或以检索替代参数更新：SFT 中的未知知识学得慢且会增加幻觉，继续预训练需同一事实的多样改写（合成持续预训练），快速变化的知识以 RAG 更新更便宜可撤销；时效性需单独评测。",
+    "keypoints": [
+     "Gekhman 2024：把 SFT 样本按模型是否已知分类，未知样本拟合晚于已知样本，拟合后幻觉增加；早停可在拟合未知样本前停止。",
+     "EntiGraph：从小语料抽实体，生成实体间关系的多样描述文本用于继续预训练。",
+     "Ovadia 2023：在知识密集任务上，RAG 普遍优于无监督微调注入，二者结合收益有限。",
+     "时效评测：按知识出现时间切分问题，测模型对截止日期后事实的表现与拒答。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "微调 vs RAG",
+      "rel": "起点",
+      "problem": "注入新知识该改参数还是加检索。",
+      "change": "在知识密集任务上对比无监督微调与 RAG。",
+      "effect": "RAG 普遍优于微调注入。",
+      "refs": [
+       "Fine-Tuning or Retrieval? (Ovadia et al. 2023)"
+      ],
+      "link": "KR.3.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "知识提取需改写",
+      "rel": "反思",
+      "problem": "继续预训练后知识为何答不出。",
+      "change": "合成数据控制实验。",
+      "effect": "同一事实需多样表述。",
+      "refs": [
+       "Physics of Language Models: Part 3.1 (Allen-Zhu & Li 2023)"
+      ],
+      "link": "KR.5.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "新知识诱发幻觉",
+      "rel": "反思",
+      "problem": "SFT 注入新知识的副作用。",
+      "change": "按已知/未知划分 SFT 数据测拟合速度与幻觉。",
+      "effect": "未知知识学得慢且使幻觉线性增加。",
+      "refs": [
+       "Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations? (Gekhman et al. 2024)"
+      ],
+      "link": "KR.6.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "合成持续预训练",
+      "rel": "改进",
+      "problem": "小语料知识难以通过继续预训练学会。",
+      "change": "实体图合成大量改写文本。",
+      "effect": "小语料知识的问答准确率显著提升。",
+      "refs": [
+       "Synthetic Continued Pretraining (Yang et al. 2024)"
+      ],
+      "link": "D.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "SFT 中引入模型未知的新知识学得慢，且一旦学会会线性增加对已知知识的幻觉倾向。"
+     },
+     {
+      "tag": "数据",
+      "text": "继续预训练注入新知识需同一事实多种改写（数据增强），否则仅能逐字复述。"
+     },
+     {
+      "tag": "经验",
+      "text": "对快速变化知识，RAG 比微调更新更便宜且可撤销；知识截止与时效性需在评测中单独测。"
+     },
+     {
+      "tag": "坑",
+      "text": "SFT 数据里混入模型不知道的“标准答案”，会教会模型自信地编造。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Gekhman et al. 2024",
+      "m4": [],
+      "sec": "",
+      "what": "闭卷问答 SFT 中控制未知知识比例，测拟合动态与幻觉。",
+      "why": "解释为什么 SFT 引入新事实会增加幻觉。",
+      "vs": "提示 SFT 应以激活已有知识为主，新知识交给预训练或检索。"
+     }
+    ],
+    "open": [
+     "参数知识与检索知识冲突时模型如何取舍，如何训练其优先相信更新的检索证据。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 SFT 注入模型未知的知识会增加幻觉？",
+      "a": "模型被训练在没把握时也输出自信答案，这一行为泛化到其他问题。"
+     },
+     {
+      "q": "快速变化的知识为什么更适合 RAG？",
+      "a": "更新只需改检索库，成本低、可撤销，不会造成遗忘或幻觉副作用。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.6.1",
+      "why": "微调诱发幻觉是幻觉成因之一"
+     },
+     {
+      "id": "PT.7.1",
+      "why": "继续预训练的配方"
+     },
+     {
+      "id": "KR.3.1",
+      "why": "RAG 作为知识更新的替代"
+     },
+     {
+      "id": "D.6.1",
+      "why": "改写式合成数据"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations? (Gekhman et al. 2024)",
+     "Fine-Tuning or Retrieval? (Ovadia et al. 2023)",
+     "Synthetic Continued Pretraining (Yang et al. 2024)",
+     "Physics of Language Models: Part 3.1 (Allen-Zhu & Li 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "knowledge injection",
+     "continued pretraining new knowledge",
+     "fine-tuning vs RAG",
+     "knowledge update",
+     "知识注入"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

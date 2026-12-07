@@ -1,0 +1,1291 @@
+[
+ {
+  "id": "AG.10",
+  "name": "多 Agent 系统",
+  "en": "Multi-Agent Systems",
+  "summary": "多个 Agent 协作的组织学：何时值得拆（协调成本 vs 并行与隔离）、子 Agent 与扇出、Supervisor 与 Handoff 两种拓扑、工单看板调度、独立评审门、群体思维与动态重组，以及 MAST 失败归因和 Meta-Agent 的可逆治理。",
+  "lineage": "黑板系统 → AutoGen / MetaGPT / ChatDev / CAMEL / 多 Agent 辩论 (2023) → OpenAI Swarm handoff、LangGraph Supervisor + checkpointer (2024) → Anthropic 多 Agent 研究系统、MAST 失败分类、Agents SDK、扩展规律测量 (2025) → Agent 管理科学动态重组、Shepherd 可逆轨迹与证据聚合 (2026)",
+  "tax": [
+   "multi_agent"
+  ],
+  "points": [
+   {
+    "id": "AG.10.1",
+    "name": "何时上多 Agent：协调成本与规模盈亏线",
+    "from": [
+     "AG.6.1"
+    ],
+    "dims": [
+     "架构",
+     "评测"
+    ],
+    "core": "多 Agent 不默认更强，本质是拿协调成本换并行度、上下文隔离与权限分立；宽而浅、可并行分解的任务收益大，顺序强依赖的任务多 Agent 普遍退化。",
+    "keypoints": [
+     "多 Agent 的三种真实收益：并行度、上下文隔离、权限分立。",
+     "LangGraph 执行模型是超步：每超步并行执行可运行节点，再统一合并状态。",
+     "参考架构：人类负责人 / Lead / 工单板与调度 / 子 Agent / 验收流水线 / 平台底座 / 跨团队协议 / 管理科学与 Meta-Agent 治理。",
+     "三原则：谁干活谁不裁决、没有工单不干活、协调有成本。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "默认多 Agent → 先单 Agent 基线",
+      "rel": "反思",
+      "problem": "盲目拆分放大成本。",
+      "change": "盲目拆分放大成本 → 先测单 Agent + 好工具",
+      "effect": "先测单 Agent + 好工具的基线再决定。",
+      "refs": [
+       "Anthropic Building Effective Agents (2024)",
+       "agent-teams 00 课"
+      ],
+      "link": "AG.1.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "经验选型 → 量化扩展规律",
+      "rel": "改进",
+      "problem": "选型只靠经验，缺系统证据。",
+      "change": "缺系统证据 → 按任务可分解性预测最优架构",
+      "effect": "按任务可分解性预测最优架构（180 种配置实测）。",
+      "refs": [
+       "Towards a Science of Scaling Agent Systems (Google 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "例：修 200 行脚本里的日期 bug，单 Agent 30 秒约 2000 token；拆产品+开发+测试三 Agent 互写文档光同步就 15000 token、慢 3 倍；巡检 20 个微服务日志则拆子 Agent 才划算。"
+     },
+     {
+      "tag": "数字",
+      "text": "协调有 3–15× token 放大；Anthropic 多 Agent 研究系统 token 约为普通对话 15 倍（单 Agent 约 4 倍），且明确说强依赖/需共享上下文的任务（多数写代码任务）不适合。"
+     },
+     {
+      "tag": "数字",
+      "text": "Towards a Science of Scaling Agent Systems（Google，arXiv 2512.08296）测 180 种配置：可并行任务上中心协调多 Agent 更好；顺序依赖规划任务所有多 Agent 架构都比单 Agent 差；无协调者的独立团队错误放大约 17 倍 vs 中心化约 4 倍。"
+     },
+     {
+      "tag": "机制",
+      "text": "选框架先问三问：崩溃后从哪续、等人审批时进程要不要常驻、并发写状态怎么合并；LangGraph 执行模型是超步（superstep），每超步并行执行可运行节点后统一合并状态。"
+     },
+     {
+      "tag": "机制",
+      "text": "参考架构六层（+进阶）：人类负责人 / 主 Agent Lead / 工单板与调度 / 子 Agent 执行 / 验收流水线 / 平台底座 / 跨团队协议 / 管理科学与 Meta-Agent 治理；三原则：谁干活谁不裁决、没有工单不干活、协调有成本。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "任务耦合度的事前度量，以自动选择单/多 Agent 与团队规模"
+    ],
+    "quiz": [
+     {
+      "q": "“巡检 20 个微服务日志”与“修一个跨 3 个函数的 bug”，哪个适合多 Agent？",
+      "a": "巡检：宽而浅、各服务独立可并行；修 bug 顺序强依赖、需共享上下文，单 Agent 更好。"
+     },
+     {
+      "q": "为什么无协调者的独立团队错误放大更严重？",
+      "a": "没有人汇总和交叉校验，各自的错误直接叠加进最终结果（约 17 倍 vs 中心化约 4 倍）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.10.2",
+      "why": "子 Agent 的扇出开销是协调成本的具体账"
+     },
+     {
+      "id": "AG.10.3",
+      "why": "可并行任务上中心协调更好"
+     },
+     {
+      "id": "AG.11.2",
+      "why": "多 Agent 的 token 放大要进成本账本"
+     },
+     {
+      "id": "AG.1.2",
+      "why": "单 Agent 基线先量外壳价值"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/00",
+     "agent-teams/03"
+    ],
+    "papers": [
+     "Towards a Science of Scaling Agent Systems (Google 2025)",
+     "How we built our multi-agent research system (Anthropic 2025)"
+    ],
+    "oss": [
+     "langchain-ai/langgraph",
+     "openai/openai-agents-python"
+    ],
+    "kw": [
+     "multi-agent scaling",
+     "coordination overhead",
+     "single vs multi-agent",
+     "协调开销",
+     "superstep",
+     "agent team architecture"
+    ],
+    "v1": [
+     "P7.3#2"
+    ],
+    "essence": "多 Agent 不默认更强：用协调成本换并行、隔离与权限分立，算清盈亏再拆。",
+    "story": "多 Agent 听起来更强，其实是**拿协调成本换并行度**。修 200 行脚本里的日期 bug，单 Agent 30 秒约 2000 token；拆成产品、开发、测试三个 Agent 互写文档，光同步就 15000 token、慢 3 倍。反过来，巡检 20 个微服务日志，拆子 Agent 才划算。\n\n数据也支持这点：Anthropic 的多 Agent 研究系统 token 约为普通对话 **15 倍**，且明确说多数写代码任务不适合。Google 2025 年测了 180 种配置：**可并行任务**上中心协调的多 Agent 更好，**顺序依赖**的规划任务上所有多 Agent 架构都不如单 Agent；没有协调者的独立团队错误放大约 17 倍。\n\n所以第一步永远是**先测单 Agent + 好工具的基线**。",
+    "remember": [
+     "**协调有 3–15× token 放大**：多 Agent 研究系统约 15 倍，单 Agent 约 4 倍",
+     "**宽而浅才拆**：可并行分解收益大，顺序强依赖任务多 Agent 普遍退化",
+     "**要有协调者**：独立团队错误放大约 17 倍，中心化约 4 倍",
+     "**选框架三问**：崩溃从哪续、等审批进程要不要常驻、并发写怎么合并"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.10.2",
+    "name": "子 Agent、上下文隔离与 fan-out 开销",
+    "from": [
+     "AG.6.2"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "子 Agent 的核心价值是上下文隔离而非并行：子方在自己上下文里读完只回传结论，主上下文只多几百字；代价是看不到主方信息、结论丢细节、总 token 往往更多，并行扇出还要付每个分支的固定提示开销。",
+    "keypoints": [
+     "dsh 四机制：subagent（空上下文）、subagent_fork（继承全部历史，隔离最差）、agent-team（持久成员异步协作）、workflow（代码写死 DAG，防模型临场漏项）。",
+     "多 Agent 三坑：传话失真（Telephone Game）、共享工作区冲突、token 非线性放大。",
+     "LangGraph Send 并发写同名字段未声明 reducer 抛 InvalidUpdateError；max_concurrency 防 k=100 打爆接口。",
+     "墙钟取 max(t1,t2)；子 Agent 摘要的信息损失如何度量仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "单上下文 → 子 Agent 隔离",
+      "rel": "起点",
+      "problem": "大量读取污染主上下文。",
+      "change": "大量读取污染主上下文 → 子 Agent 读完回结论",
+      "effect": "子 Agent 读完只回结论。",
+      "refs": [
+       "Claude Code subagents (2025)",
+       "learn-claude-code s06"
+      ],
+      "link": "AG.4.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "临场拆分 → 代码写死 workflow",
+      "rel": "改进",
+      "problem": "模型临场拆分会拆漏。",
+      "change": "模型拆漏 → 程序决定扇出",
+      "effect": "代码写死 workflow，程序决定扇出。",
+      "refs": [
+       "DeepSeek Harness workflow-ptc (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "纯分片 → 分片 + 协调者",
+      "rel": "改进",
+      "problem": "跨分片的信息没人看得到。",
+      "change": "跨分片信息丢失 → 协调者汇总补全",
+      "effect": "协调者汇总摘要补全。",
+      "refs": [
+       "agent-teams 03 课"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "共享目录 → worktree 隔离 + 只读侦察",
+      "rel": "改进",
+      "problem": "多个写手共享目录冲突。",
+      "change": "写冲突 → 每写手独立目录、侦察只读",
+      "effect": "每写手独立 worktree，侦察只读。",
+      "refs": [
+       "pi-subagents (2026)"
+      ],
+      "link": "AG.6.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "dsh 四机制：subagent（全新空上下文，主 Agent 临场派）；subagent_fork（继承主会话全部历史，隔离最差）；agent-team（持久成员 send_message/list_agents 异步协作）；workflow（代码写死 DAG/扇出，防模型临场漏项）。"
+     },
+     {
+      "tag": "机制",
+      "text": "子 Agent token 记在子会话上，只看主会话 usage 会严重低估花费（ss.agent 用 run.sub_usage 一并记账）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Pi 子 Agent：扩展拉起独立 pi --mode json 子进程；Scout 翻 30 个文件耗 40,000 tokens，只回 200 字结论或 Artifact 路径；--tools read 物理剥夺写权限；墙钟取 max(t1,t2)。2 步能干完的小活不要派子 Agent；绝不允许 2 个可写子 Agent 共享 cwd，需独立 git worktree 或“多只读侦察+单可写执行”。"
+     },
+     {
+      "tag": "数字",
+      "text": "Map-Reduce 实测（24 张客服工单分类+找重复，k=1/2/4/8）：每个 worker 重读约 500 token 规则，3 人多烧约 1000 token，协调者合并再花约 3 秒 800 token，往往只快 1.8 倍、总 token 涨 60%；k=8 时每 worker 仅 3 张工单，固定提示可能比工单本身还多。"
+     },
+     {
+      "tag": "机制",
+      "text": "跨分片信息丢失：分类只依赖单张可并行，找重复依赖全部工单，跨分片的重复对没有 worker 能看到——需加协调者用摘要补回；Send 并发写同名字段未声明 reducer 抛 InvalidUpdateError；max_concurrency 防 k=100 打爆接口。"
+     },
+     {
+      "tag": "机制",
+      "text": "多 Agent 三坑：传话失真（Telephone Game，每经一手丢行号/约束）、共享工作区冲突（需 git worktree）、Token 非线性放大（高耦合任务单 Agent+干净压缩更便宜更准）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "子 Agent 回传摘要的信息损失如何度量与控制"
+    ],
+    "quiz": [
+     {
+      "q": "24 张工单分 8 路并行，为什么可能比 4 路更不划算？",
+      "a": "每路都要重读约 500 token 规则，8 路时每路只有 3 张工单，固定提示开销超过工单本身。"
+     },
+     {
+      "q": "“分类”和“找重复”为什么一个适合分片、一个不适合？",
+      "a": "分类只依赖单张工单；找重复依赖全部工单，分片后跨片重复对没人看得到。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.10.1",
+      "why": "扇出开销决定是否值得拆"
+     },
+     {
+      "id": "AG.6.5",
+      "why": "子 Agent 派生时权限只能收窄"
+     },
+     {
+      "id": "AG.5.2",
+      "why": "子 Agent 之间怎么共享信息"
+     },
+     {
+      "id": "AG.11.2",
+      "why": "子会话 usage 要并入账本"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/09",
+     "pi-agent/06",
+     "agent-teams/03"
+    ],
+    "papers": [],
+    "oss": [
+     "nicobailon/pi-subagents",
+     "langchain-ai/langgraph"
+    ],
+    "kw": [
+     "subagent",
+     "context isolation",
+     "fan-out",
+     "map-reduce agents",
+     "子智能体",
+     "Send API",
+     "telephone game"
+    ],
+    "v1": [
+     "P7.3#2"
+    ],
+    "essence": "子 Agent 的核心价值是上下文隔离：替主 Agent 读完，只回传结论。",
+    "story": "子 Agent 最大的价值不是并行，而是**上下文隔离**：Scout 子 Agent 翻 30 个文件耗 40,000 token，只给主 Agent 回 200 字结论，主上下文几乎不受污染。代价是子方看不到主方信息，结论会丢细节，**总 token 往往更多**。\n\n并行扇出还要付每个分支的固定开销。24 张工单分类的 Map-Reduce 实测：每个 worker 都要重读约 500 token 规则，协调者合并再花一笔，结果**只快 1.8 倍、总 token 涨 60%**；还有**跨分片信息丢失**：找重复工单需要看全部，分片后没有 worker 能看到跨片的重复对，要靠协调者补回。\n\n铁律：两个可写子 Agent 绝不共享目录，用独立 worktree 或“多只读侦察 + 单可写执行”。",
+    "remember": [
+     "**子 Agent token 记在子会话**：只看主会话 usage 会严重低估花费",
+     "**扇出不白给**：4 路实测只快 1.8 倍、总 token 涨 60%",
+     "**2 步的小活别派**：子 Agent 固定开销比活本身还大",
+     "**可写不共享目录**：独立 git worktree，侦察 Agent 用 --tools read"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.10.3",
+    "name": "Supervisor / Orchestrator-Worker",
+    "from": [
+     "AG.6.3"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "主 Agent 拆任务、派给独立上下文的子 Agent、再汇总；主 Agent 只管准入、研判、拆解、协调、汇总，不亲自干活，子 Agent 以结构化 Schema 汇报。",
+    "keypoints": [
+     "Lead 职责：准入、研判、拆解、协调、汇总；只看文件列表，每模块派一个专家。",
+     "子 Agent 当工具：并发 = 一条消息多个工具调用。",
+     "Lead 每事都管会成串行瓶颈，规模大时需分层 Supervisor。",
+     "MetaGPT、ChatDev 用角色 SOP 组织软件团队，是同一骨架的早期形态。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "对话式群聊 → 中心化编排",
+      "rel": "替代",
+      "problem": "群聊无主次易发散。",
+      "change": "群聊无主次易发散 → Lead 拆解派工",
+      "effect": "Lead 拆解派工的中心化编排。",
+      "refs": [
+       "AutoGen (Wu et al. 2023)",
+       "Anthropic multi-agent research system (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "自由汇报 → 结构化 Schema",
+      "rel": "改进",
+      "problem": "汇总时丢字段、重复计数。",
+      "change": "汇总丢字段 → 强制输出格式",
+      "effect": "response_format 强制输出格式。",
+      "refs": [
+       "agent-teams 02 课"
+      ],
+      "link": "AG.5.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "信任拆解 → 确定性覆盖校验",
+      "rel": "改进",
+      "problem": "Lead 拆漏任务。",
+      "change": "Lead 拆漏 → 工单清单差集检查",
+      "effect": "工单清单差集做确定性覆盖检查。",
+      "refs": [
+       "agent-teams 11 课"
+      ],
+      "link": "AG.10.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Anthropic 多 Agent 研究系统、Cursor planner/worker、Claude Code Agent Teams 骨架都是 orchestrator-worker。"
+     },
+     {
+      "tag": "机制",
+      "text": "LangGraph 写法“子 Agent 当工具”：Lead 一条消息同时发多个工具调用即并发；Lead 只看文件列表不读源码，每模块派一个专家。"
+     },
+     {
+      "tag": "坑",
+      "text": "防坑：把 read_file 给 Lead 它会自己读完所有文件退化成更贵的单 Agent；子 Agent 返回自由文本时汇总易丢字段/重复计数，必须 response_format 强制 Schema。"
+     },
+     {
+      "tag": "机制",
+      "text": "派工覆盖检查：Lead 拆漏用集合差集确定性查漏；动态拆解需把目标拆成显式工单清单再校验覆盖。"
+     },
+     {
+      "tag": "数字",
+      "text": "minishop 小仓库上多 Agent 质量持平、token 约翻倍（约贵 2×）；Lead 每事都管会成串行瓶颈。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "Lead 成为瓶颈时的分层 Supervisor 设计"
+    ],
+    "quiz": [
+     {
+      "q": "Lead 被允许读源码后，系统表现会怎样变化？",
+      "a": "Lead 会自己读完所有文件，Worker 闲置，系统退化成更贵的单 Agent。"
+     },
+     {
+      "q": "如何确定性地检查 Lead 有没有拆漏模块？",
+      "a": "把目标模块集合与已派工单集合做差集，非空即拆漏。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.10.4",
+      "why": "Handoff 是去中心化的另一种拓扑"
+     },
+     {
+      "id": "AG.10.2",
+      "why": "Worker 本质是隔离上下文的子 Agent"
+     },
+     {
+      "id": "AG.10.5",
+      "why": "派工结果落到任务看板"
+     },
+     {
+      "id": "AG.3.7",
+      "why": "远程 Worker 可经 A2A 调用"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/02"
+    ],
+    "papers": [
+     "AutoGen (Wu et al. 2023)",
+     "MetaGPT (Hong et al. 2023)",
+     "ChatDev (Qian et al. 2023)"
+    ],
+    "oss": [
+     "langchain-ai/langgraph-supervisor-py",
+     "microsoft/autogen",
+     "geekan/MetaGPT"
+    ],
+    "kw": [
+     "supervisor agent",
+     "orchestrator-worker",
+     "task decomposition",
+     "lead agent",
+     "主从编排",
+     "structured report"
+    ],
+    "v1": [
+     "P7.3#2"
+    ],
+    "essence": "主 Agent 只拆解、派工、汇总，不亲自干活，子 Agent 按格式汇报。",
+    "story": "**Orchestrator-Worker** 是最常见的多 Agent 骨架：Lead 负责准入、研判、拆解、协调、汇总，把子任务派给独立上下文的 Worker，再把结果收回来。Anthropic 多 Agent 研究系统、Cursor planner/worker 都是这个结构，取代了无主次、易发散的群聊式协作。\n\n三个防坑点：**别给 Lead read_file**，否则它会自己读完所有文件，退化成更贵的单 Agent；子 Agent 自由文本汇报时汇总易丢字段、重复计数，必须**强制 Schema**；Lead 可能拆漏，要用工单清单做**集合差集**确定性查漏。在 minishop 小仓库上，多 Agent 质量持平、token 约翻倍。",
+    "remember": [
+     "**Lead 不干活**：给它 read_file 就会退化成更贵的单 Agent",
+     "**汇报强制 Schema**：自由文本汇总会丢字段、重复计数",
+     "**拆漏用差集查**：工单清单与目标集合做确定性覆盖检查",
+     "**小仓库约贵 2×**：minishop 上质量持平、token 约翻倍"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.10.4",
+    "name": "Handoff 与 Swarm：去中心化交接",
+    "from": [
+     "AG.6.4"
+    ],
+    "dims": [
+     "架构",
+     "产品"
+    ],
+    "core": "当前 Agent 认为该别人管就把整段对话交出去自己退出，无中心节点，谁说话由 active_agent 决定；适合客服、销售等多专员轮流接待的连续对话场景。",
+    "keypoints": [
+     "Supervisor：控制权在中心、子方看隔离子任务、回来汇报；Swarm：控制权随对话、看完整历史、不回来。",
+     "langgraph-swarm 三人客服组（triage / 技术 / billing）；Agents SDK 用 Agent(handoffs=[...]) + guardrail。",
+     "课程仅用 recursion_limit=12 硬抛异常；生产要优雅降级。",
+     "职责边界的自动一致性检查仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "中心调度 → handoff",
+      "rel": "替代",
+      "problem": "主 Agent 转述导致传话失真。",
+      "change": "主 Agent 传话失真 → 直接移交完整对话",
+      "effect": "直接移交完整对话。",
+      "refs": [
+       "OpenAI Swarm (2024)",
+       "OpenAI Agents SDK (2025)"
+      ],
+      "link": "AG.10.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "无防环 → handoff 计数降级",
+      "rel": "改进",
+      "problem": "职责不清时踢皮球死循环。",
+      "change": "踢皮球死循环 → 计数上限转人工",
+      "effect": "handoff 计数上限，超限转人工。",
+      "refs": [
+       "agent-teams 04 课"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "对比：Supervisor 控制权始终在主 Agent、子方看隔离子任务、回主 Agent 汇报；Swarm 控制权跟着对话走、子方看完整共享历史、不回来，下一轮直接从上次 active_agent 开始。"
+     },
+     {
+      "tag": "机制",
+      "text": "langgraph-swarm 搭三人客服组（triage/技术/billing）；OpenAI Agents SDK 用 Agent(handoffs=[...]) + guardrail 对照。"
+     },
+     {
+      "tag": "数字",
+      "text": "交接乒乓死循环：职责写糊时技术与财务互相转接直到撞步数上限；课程仅靠 recursion_limit=12 硬抛异常，生产显式记 handoff_count 超阈值（如 3 次）优雅降级转人工；捕获 GraphRecursionError 返回兜底话术+工单号，不把栈抛给前端。"
+     },
+     {
+      "tag": "机制",
+      "text": "Swarm 边数 O(n²)，超过 5–6 个专员通常改回分层 Supervisor；长会话交接前做摘要或只传结构化槽位。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "职责边界的自动一致性检查"
+    ],
+    "quiz": [
+     {
+      "q": "客服 Swarm 里技术与财务 Agent 互相转接停不下来，根因和处理？",
+      "a": "职责边界写糊；显式记 handoff_count，超 3 次降级转人工，并修订职责描述。"
+     },
+     {
+      "q": "什么时候 Swarm 应该改回分层 Supervisor？",
+      "a": "专员超过 5–6 个时，交接关系 O(n²) 难以维护。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.10.3",
+      "why": "Supervisor 是中心化的对照拓扑"
+     },
+     {
+      "id": "AG.10.8",
+      "why": "乒乓转接对应 MAST 的 FM-1.2 / FM-1.3"
+     },
+     {
+      "id": "AG.3.7",
+      "why": "跨服务的委托用 A2A"
+     },
+     {
+      "id": "AG.6.2",
+      "why": "降级转人工是人在回路的一种"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/04"
+    ],
+    "papers": [],
+    "oss": [
+     "langchain-ai/langgraph-swarm-py",
+     "openai/openai-agents-python",
+     "openai/swarm"
+    ],
+    "kw": [
+     "handoff",
+     "agent swarm",
+     "active_agent",
+     "decentralized multi-agent",
+     "交接",
+     "handoff loop"
+    ],
+    "v1": [
+     "P7.3#2"
+    ],
+    "essence": "当前 Agent 觉得该别人管，就把整段对话交出去，自己退出，没有中心节点。",
+    "story": "客服场景里，用户先问账号、再问退款，最好由不同专员轮流接待。**Handoff / Swarm**（OpenAI Swarm 2024、Agents SDK 2025）就是为此设计的：当前 Agent 判断“这该别人管”，就把**整段对话交出去**，自己退出；下一轮直接从 active_agent 开始，没有中心节点。\n\n和 Supervisor 对比：Supervisor 的控制权始终在主 Agent，子方只看隔离子任务、做完回来汇报；Swarm 的**控制权跟着对话走**，子方看完整共享历史、不回来。好处是避免主 Agent 传话失真。\n\n典型故障是**交接乒乓**：职责写糊时，技术和财务互相转接直到撞上步数上限。生产上要显式记 handoff_count，超过 3 次就优雅降级转人工，返回兜底话术和工单号。",
+    "remember": [
+     "**防踢皮球**：handoff_count 超阈值（如 3 次）转人工，别只靠 recursion_limit",
+     "**别把栈抛给前端**：捕获 GraphRecursionError，返回兜底话术 + 工单号",
+     "**超过 5–6 个专员改分层**：Swarm 交接边数 O(n²)",
+     "**长会话交接先摘要**：或只传结构化槽位"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.10.5",
+    "name": "任务看板与调度：依赖、并发、重试、续办",
+    "from": [
+     "AG.6.5"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "core": "长时团队要有工单板：工单带依赖与验收标准，调度器只派依赖满足的工单、受并发上限约束，验收门（而非 builder 自己）改状态，返工有上限，崩溃后已完成的不重做。",
+    "keypoints": [
+     "调度：route 只挑依赖满足的 todo，最多 cap 张（实验 cap=2、6 个有依赖的函数）。",
+     "持久化：状态 + reducer + checkpointer，崩溃续办不重做。",
+     "返工上限与成本有边际收益拐点，可用滑块实验找。",
+     "动态新增工单与依赖变更时的调度一致性仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "一次跑完 → 持久工单板",
+      "rel": "工程化",
+      "problem": "长任务崩溃全丢。",
+      "change": "长任务崩溃全丢 → 状态+reducer+checkpointer",
+      "effect": "状态 + reducer + checkpointer 组成持久工单板。",
+      "refs": [
+       "LangGraph (2024)"
+      ],
+      "link": "AG.7.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "无限返工 → 硬上限 + 下游 blocked",
+      "rel": "改进",
+      "problem": "规格矛盾的工单烧光预算。",
+      "change": "规格矛盾烧光预算 → 3 次转 failed",
+      "effect": "3 次不过转 failed，下游 blocked。",
+      "refs": [
+       "agent-teams 05 课"
+      ],
+      "link": "AG.3.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "工单状态：todo（待领含返工）/ done（隐藏测试验收通过，由验收门改）/ failed（满 3 次仍不过转人工）/ blocked（依赖失败，由调度器改）。"
+     },
+     {
+      "tag": "机制",
+      "text": "循环 dispatch → Send → work → dispatch；route 只挑依赖满足的 todo，最多 cap 张（实验 cap=2，6 个有依赖的函数）；merge_board reducer 按工单号合并，worker 只返回自己那张的增量，绝不返回整张大字典。"
+     },
+     {
+      "tag": "数字",
+      "text": "SqliteSaver 每超步一张 checkpoint，崩溃续办已完成不重做；Untangle 规矩“没有工单不干活”“修 bug 最多 3 次”。"
+     },
+     {
+      "tag": "机制",
+      "text": "滑块：返工上限与成本的边际收益；生产 PostgresSaver/分布式队列 + 行锁防重复领取；涉及发消息/扣款的工单必须带幂等键。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "动态新增工单与依赖变更时的调度一致性"
+    ],
+    "quiz": [
+     {
+      "q": "worker 返回整张看板字典而不是增量，会出什么问题？",
+      "a": "并发 worker 互相覆盖彼此的工单状态；应只返回自己那张，由 reducer 按工单号合并。"
+     },
+     {
+      "q": "为什么 done 状态不能由 builder 自己改？",
+      "a": "自评偏宽，会把没通过隐藏测试的工单标完成；必须由验收门判定。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.10.6",
+      "why": "验收门决定工单状态"
+     },
+     {
+      "id": "AG.7.2",
+      "why": "checkpoint 续办与幂等"
+     },
+     {
+      "id": "AG.3.3",
+      "why": "返工上限与重试分层"
+     },
+     {
+      "id": "AG.2.2",
+      "why": "单 Agent 的计划在团队里变成工单"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/05"
+    ],
+    "papers": [],
+    "oss": [
+     "langchain-ai/langgraph"
+    ],
+    "kw": [
+     "task board",
+     "ticket scheduler",
+     "dependency DAG",
+     "concurrency cap",
+     "工单板",
+     "任务调度"
+    ],
+    "v1": [
+     "P7.3#2"
+    ],
+    "essence": "长时团队靠工单板：依赖满足才派、并发有上限、验收门改状态、返工有上限。",
+    "story": "一个团队要连续干几小时，靠对话记不住进度，需要**工单板**。每张工单带依赖和验收标准，调度器只派**依赖已满足**的工单，同时受并发上限约束；状态由**验收门**改，而不是由 builder 自己说“我做完了”。\n\n状态有四种：todo（待领，含返工）、done（隐藏测试通过）、failed（满 3 次仍不过，转人工）、blocked（依赖失败，由调度器标）。LangGraph 实现是 dispatch → Send → work → dispatch 循环，merge_board reducer 按工单号合并，worker **只返回自己那张的增量**；SqliteSaver 每超步存 checkpoint，崩溃后已完成的不重做。\n\n两条规矩来自 Untangle：“**没有工单不干活**”“修 bug 最多 3 次”。",
+    "remember": [
+     "**状态谁改**：done 由验收门改，blocked 由调度器改，builder 不能自评完成",
+     "**只回增量**：worker 只返回自己那张工单，绝不返回整张大字典",
+     "**返工 3 次封顶**：满 3 次转 failed，下游标 blocked",
+     "**防重复领取**：生产用分布式队列 + 行锁；发消息/扣款工单带幂等键"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.10.6",
+    "name": "评审门：谁干活谁不裁决",
+    "from": [
+     "AG.6.6"
+    ],
+    "dims": [
+     "评测",
+     "架构"
+    ],
+    "core": "让 Agent 评价自己的产出会偏宽；裁决顺序是确定性检查在先（测试、类型、lint），独立模型评审在后只补测试盲区，真实入口验证与人工批准压轴；关键指标是错放率而非错杀率。",
+    "keypoints": [
+     "三种裁决：自评（偏宽）、独立评审（偏严、漏运行时错误）、确定性测试（零成本、覆盖有限）。",
+     "流水线：generate → test_gate（隐藏测试，≤3 次）→ review（只记意见）。",
+     "层次：C6 自检便宜但不下结论；E 裁决独立于生成者；C7 进化把错放边界写成新测试。",
+     "高价值场景用异构模型独立评审；开放任务里评审器自身的校准仍是难题。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "LLM-as-judge → 校准与偏差统计",
+      "rel": "反思",
+      "problem": "评审偏差未知。",
+      "change": "评审偏差未知 → 统计错放率",
+      "effect": "统计判官一致率与错放率。",
+      "refs": [
+       "Judging LLM-as-a-Judge (Zheng et al. 2023)"
+      ],
+      "link": "EV.4.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "自评 → 独立评审",
+      "rel": "替代",
+      "problem": "自评偏宽。",
+      "change": "自评偏宽 → 换会话/换模型",
+      "effect": "换会话 / 换模型独立评审。",
+      "refs": [
+       "Anthropic Planner/Generator/Evaluator harness (2025)"
+      ],
+      "link": "AG.2.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "模型评审 → 确定性测试在先",
+      "rel": "改进",
+      "problem": "模型评审会错放和错杀。",
+      "change": "模型评审错放/错杀 → 测试门禁优先",
+      "effect": "测试门禁优先，模型评审只补盲区。",
+      "refs": [
+       "agent-teams 07 课"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "三种裁决：生成者自评（偏宽，已说服过自己一次）；独立评审（另一会话只看规格+代码，偏严或抓不到运行时错误）；确定性测试（几乎零成本，只覆盖写了的用例，测试本身可能被改）。"
+     },
+     {
+      "tag": "机制",
+      "text": "6 个带隐藏测试的函数任务实测：自评典型问题是错放；独立评审设严后错放降、错杀升；两种模型裁决都不如真跑一遍。"
+     },
+     {
+      "tag": "数字",
+      "text": "验收流水线：generate → test_gate（隐藏测试，失败把具体断言回给生成者，最多 3 次）→ review（测试通过后才做，只记意见不推翻测试）；3 次不过多半是约束有问题（如“函数体不超过 4 行”写不出中文数字转换），应转人工改约束。"
+     },
+     {
+      "tag": "机制",
+      "text": "层次：C6 自检便宜但不下结论；E 裁决独立于生成者；C7 进化把错放边界写成新测试——谁裁决谁不改被评对象，改评估器本身要人批。"
+     },
+     {
+      "tag": "机制",
+      "text": "防 reward hacking：builder 禁改 tests/ 与 CI 配置 + diff 静态检查；高价值场景用异构模型独立评审。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "无确定性测试的开放任务里，评审器自身的校准"
+    ],
+    "quiz": [
+     {
+      "q": "独立评审调得更严后，错放率和错杀率分别怎么变？该怎么取舍？",
+      "a": "错放降、错杀升；优先压低错放率，错杀交给返工或人工兜底。"
+     },
+     {
+      "q": "一个工单 3 次都没过隐藏测试，下一步？",
+      "a": "停止重试，检查约束是否自相矛盾，转人工修改约束。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.8.3",
+      "why": "反 slop 审查门是评审门在代码质量上的应用"
+     },
+     {
+      "id": "AG.2.3",
+      "why": "同会话自评偏宽"
+     },
+     {
+      "id": "EV.4.2",
+      "why": "判官与金标准的一致率"
+     },
+     {
+      "id": "AG.12.7",
+      "why": "改评估器本身要过闸门"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/07",
+     "pi-agent/11"
+    ],
+    "papers": [
+     "Judging LLM-as-a-Judge with MT-Bench (Zheng et al. 2023)"
+    ],
+    "oss": [
+     "langchain-ai/langgraph"
+    ],
+    "kw": [
+     "evaluator gate",
+     "independent reviewer",
+     "self-evaluation bias",
+     "false accept rate",
+     "评审门",
+     "谁干活谁不裁决"
+    ],
+    "v1": [
+     "P7.3#2"
+    ],
+    "essence": "自评偏宽：确定性测试在先，独立评审补盲区，人工批准压轴。",
+    "story": "让 Agent 评价自己的产出，结果总是偏宽——它**已经说服过自己一次**。三种裁决方式各有短板：生成者自评偏宽；独立评审（另一会话只看规格和代码）偏严，且抓不到运行时错误；确定性测试几乎零成本，但只覆盖写了的用例，测试本身还可能被改。\n\n6 个带隐藏测试的函数任务实测：自评的典型问题是**错放**；独立评审设严后错放降、错杀升；**两种模型裁决都不如真跑一遍**。所以验收流水线是：先过隐藏测试（失败把具体断言回给生成者，最多 3 次）→ 测试通过后才做模型评审，评审只记意见、不推翻测试 → 真实入口验证与人工批准压轴。\n\n关键指标是**错放率**而非错杀率。原则是谁裁决谁不改被评对象，改评估器本身要人批。",
+    "remember": [
+     "**看错放率**：放过坏产出比误杀好产出代价大",
+     "**测试在先**：模型评审只补测试盲区，不推翻测试结果",
+     "**3 次不过查约束**：多半是约束本身有问题（如“函数体≤4 行”写不出），转人工",
+     "**防刷分**：builder 禁改 tests/ 与 CI 配置，再加 diff 静态检查"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.10.7",
+    "name": "辩论、群体思维与动态组织重组（Agent 管理科学）",
+    "from": [
+     "AG.6.7"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "同模型多 Agent 有高度相关盲区与迎合倾向，交流越多错得越齐（意见坍缩）；对策是探索期隔离、魔鬼代言人、按阶段动态重组（Explore→Prove→Judge→Backtrack），并按任务做权变选型。",
+    "keypoints": [
+     "四阶段：Explore（March 1991 探索/利用 + Devil's Advocacy）→ Prove（Mihm 2010）→ Judge（Knudsen & Levinthal 2007）→ Backtrack（MAP-Elites，Mouret & Clune 2015）；ArXivMath 难题 35%→78%。",
+     "权变理论：ProgramLab 18 个代码重建任务，同 10 Agent 的 1×10 扁平与 2×5 分组分差从 +13.1 到 −6.5。",
+     "修 bug 实验：扁平迭代对常规 bug 100%、边界 bug 0%；Design→Build→Test 流水线两类都是 67%。",
+     "最优通信时机与团队结构的自动搜索仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "多 Agent 辩论提升事实性",
+      "rel": "起点",
+      "problem": "单模型幻觉。",
+      "change": "单模型幻觉 → 多轮互相质询收敛",
+      "effect": "多轮互相质询收敛，提升事实性与推理。",
+      "refs": [
+       "Improving Factuality and Reasoning through Multiagent Debate (Du et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "全程互看 → 探索期隔离 + 魔鬼代言人",
+      "rel": "反思",
+      "problem": "全程互看导致群体思维、意见坍缩。",
+      "change": "群体思维意见坍缩 → 控制通信时机",
+      "effect": "控制通信时机：探索期隔离 + 魔鬼代言人。",
+      "refs": [
+       "Agent Management Science (ASRI 2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "静态拓扑 → 分阶段动态重组 + 档案回溯",
+      "rel": "扩展",
+      "problem": "静态拓扑困在思维盆地。",
+      "change": "困在思维盆地 → Explore/Prove/Judge/Backtrack",
+      "effect": "Explore / Prove / Judge / Backtrack 分阶段重组。",
+      "refs": [
+       "Agent Management Science (ASRI 2026)"
+      ],
+      "link": "AG.13.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "ASRI（Stanford/Northeastern/UC Berkeley，2026-12）提出 Agent 管理科学 AMS：同一批模型工具仅换组织方式，成功率可从 35% 跳到 78% 或反之崩掉。"
+     },
+     {
+      "tag": "数字",
+      "text": "MathArena 8 Agent：提高互看频率使成对一致答对率 28%→44%，但成对一致答错率 11%→33%（3 倍）；创意故事互看评分 +5%、点子多样性 −12.5%。"
+     },
+     {
+      "tag": "数字",
+      "text": "四阶段：Explore 独立并行不看草稿（March 1991 探索/利用 + Devil's Advocacy）；Prove 小组耦合攻坚只公布结论（Mihm et al. 2010）；Judge 未参与者独立裁决重跑确定性检查（Knudsen & Levinthal 2007）；Backtrack 被拒后从 Archive 抽另一分支（MAP-Elites，Mouret & Clune 2015）。ArXivMath 难题 35%→78%。"
+     },
+     {
+      "tag": "数字",
+      "text": "权变理论：ProgramLab 18 个代码重建任务，同 10 Agent 的 1×10 扁平与 2×5 分组分差从 +13.1 到 −6.5；修 bug 实验扁平迭代对常规 bug 100%、边界 bug 0%，Design→Build→Test 流水线两类都是 67%。"
+     },
+     {
+      "tag": "机制",
+      "text": "生产：探索期物理隔离上下文 + 异构模型混编 + 间歇汇总；按“耦合度 × 边界风险”做小规模 A/B，严禁一套模板套全公司。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "最优通信时机与团队结构的自动搜索"
+    ],
+    "quiz": [
+     {
+      "q": "为什么增加 Agent 间交流反而可能降低正确率？",
+      "a": "同模型盲区高度相关，交流使意见坍缩，错误也被同步放大（一致答错率 11%→33%）。"
+     },
+     {
+      "q": "修 bug 实验里扁平迭代与流水线各适合什么？",
+      "a": "扁平迭代适合常规 bug（100%），对边界 bug 无效（0%）；流水线两类都 67%，更稳健——要按任务选。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.10.1",
+      "why": "多 Agent 收益取决于任务结构"
+     },
+     {
+      "id": "AG.13.3",
+      "why": "Backtrack 借用 MAP-Elites 档案"
+     },
+     {
+      "id": "AG.10.9",
+      "why": "Judge 阶段的独立裁决与证据聚合"
+     },
+     {
+      "id": "AG.10.6",
+      "why": "Judge 由未参与者执行"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/12"
+    ],
+    "papers": [
+     "Improving Factuality and Reasoning in Language Models through Multiagent Debate (Du et al. 2023)",
+     "CAMEL (Li et al. 2023)",
+     "Encouraging Divergent Thinking through Multi-Agent Debate (Liang et al. 2023)"
+    ],
+    "oss": [
+     "camel-ai/camel"
+    ],
+    "kw": [
+     "multi-agent debate",
+     "groupthink",
+     "opinion collapse",
+     "devil's advocate",
+     "群体思维",
+     "动态组织重组",
+     "agent management science"
+    ],
+    "v1": [
+     "P7.3#2"
+    ],
+    "essence": "同模型 Agent 越交流错得越齐；探索期隔离、按阶段重组团队。",
+    "story": "直觉上，多个 Agent 互相讨论能纠错。2023 年的**多 Agent 辩论**确实提升了事实性。但同一模型的多个 Agent 有高度相关的盲区和迎合倾向，**交流越多错得越齐**。MathArena 8 Agent 实验：提高互看频率后，成对一致答对率从 28% 升到 44%，成对一致**答错**率却从 11% 涨到 33%；创意任务互看后点子多样性降 12.5%。\n\nASRI（2026）提出 **Agent 管理科学**：同一批模型和工具，只换组织方式，成功率可从 35% 跳到 78%，也可能崩掉。做法是**按阶段动态重组**：Explore 独立并行、互不看草稿；Prove 小组耦合攻坚；Judge 由未参与者独立裁决；Backtrack 被拒后从档案里抽另一分支。没有万能结构，要按“耦合度 × 边界风险”做小规模 A/B。",
+    "remember": [
+     "**一致答错率 ×3**：互看频率提高后，成对一致答错率 11% → 33%",
+     "**组织方式决定成败**：同模型同工具，只换组织，35% ↔ 78%",
+     "**探索期物理隔离**：不看彼此草稿，加魔鬼代言人与异构模型",
+     "**没有通用模板**：同 10 Agent，扁平 vs 分组分差从 +13.1 到 −6.5"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.10.8",
+    "name": "多 Agent 失败模式（MAST）与可观测诊断",
+    "from": [
+     "AG.6.8"
+    ],
+    "dims": [
+     "评测",
+     "工程"
+    ],
+    "core": "团队一大，问题定位成为主要矛盾：用轨迹（span）、每 Agent 账本、状态快照三类观测，并按 MAST 14 种失败模式（规格/设计、Agent 间不一致、验证与终止三大类）给失败轨迹归因。",
+    "keypoints": [
+     "LangGraph stream_mode=\"debug\" 给每 task 开始/结束/错误；Agents SDK TracingProcessor 给 agent/generation/function/handoff/guardrail span。",
+     "成本：callbacks 读 usage_metadata / RunHooks.on_llm_end；Agents SDK 无内建状态快照。",
+     "生产：PII/密钥脱敏，大返回体采样截断。",
+     "LLM 自动归因到 MAST 类别的一致性仍不高；MAST 只验尸不治疗（AG.10.9 补上干预）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "事后看日志 → 结构化 span 追踪",
+      "rel": "工程化",
+      "problem": "无法定位是谁出错。",
+      "change": "无法定位谁出错 → 分层 span 树",
+      "effect": "分层 span 树结构化追踪。",
+      "refs": [
+       "OpenTelemetry GenAI semconv (2024)"
+      ],
+      "link": "AG.11.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "个案诊断 → 失败分类学",
+      "rel": "改进",
+      "problem": "失败原因各说各话，不可比。",
+      "change": "失败原因不可比 → MAST 14 类",
+      "effect": "MAST 14 类失败分类学。",
+      "refs": [
+       "Why Do Multi-Agent LLM Systems Fail? (Cemri et al. 2025)"
+      ],
+      "link": "AG.11.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "只诊断 → 分叉重放修复",
+      "rel": "扩展",
+      "problem": "MAST 只诊断不修复。",
+      "change": "MAST 只验尸不治疗 → Meta-Agent 时间回溯（AG.10.9）",
+      "effect": "Meta-Agent 时间回溯与分叉重放。",
+      "refs": [
+       "Shepherd (2026)"
+      ],
+      "link": "AG.10.9",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "观测三件：轨迹（LangGraph stream_mode=\"debug\" 每 task 开始/结束/错误；Agents SDK TracingProcessor 的 agent/generation/function/handoff/guardrail span）；成本（callbacks 读 usage_metadata / RunHooks.on_llm_end）；状态快照（checkpoint 历史，Agents SDK 无内建）。"
+     },
+     {
+      "tag": "数字",
+      "text": "三支故意写坏的团队：橡皮图章评审不跑测试 → FM-3.2 无验证/FM-3.3 验证错误；踢皮球转接 → FM-1.2 违反角色规格→FM-1.3 步骤重复；急着收工只看一个文件 → FM-3.1 过早终止。"
+     },
+     {
+      "tag": "机制",
+      "text": "生产：OpenTelemetry GenAI 语义约定接 LangSmith/Langfuse/Jaeger 透传 trace_id；PII/密钥脱敏、大返回体采样截断；只对失败/超时/高成本/点踩轨迹抽样跑 MAST 归因。"
+     },
+     {
+      "tag": "机制",
+      "text": "只看成功率掩盖长尾账单：同时监控 P95 耗时、P95 成本与每 Agent 占比；LLM-as-judge 看板需固定金标准坏轨迹做回归校验防口径漂移。"
+     },
+     {
+      "tag": "机制",
+      "text": "共享记忆交接故障也落在 MAST：FM-1.4 丢失对话历史、FM-2.4 信息隐瞒（agent-teams 08）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "LLM 自动归因到 MAST 类别的一致性仍不高"
+    ],
+    "quiz": [
+     {
+      "q": "评审 Agent 从不跑测试就给通过，属于 MAST 哪类？",
+      "a": "验证与终止类：FM-3.2 无验证 / FM-3.3 验证错误。"
+     },
+     {
+      "q": "为什么不对所有轨迹都跑 MAST 归因？",
+      "a": "归因本身要调 LLM、成本高；只对失败、超时、高成本、点踩的轨迹抽样即可覆盖问题。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.11.1",
+      "why": "轨迹观测与会话库"
+     },
+     {
+      "id": "AG.11.4",
+      "why": "单 Agent 的失败归因与症状分桶"
+     },
+     {
+      "id": "AG.10.9",
+      "why": "从诊断走向运行时干预"
+     },
+     {
+      "id": "AG.5.2",
+      "why": "共享记忆故障对应 FM-1.4 / FM-2.4"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/10",
+     "agent-harness/09"
+    ],
+    "papers": [
+     "Why Do Multi-Agent LLM Systems Fail? (Cemri et al. 2025)"
+    ],
+    "oss": [
+     "langfuse/langfuse",
+     "openai/openai-agents-python"
+    ],
+    "kw": [
+     "MAST taxonomy",
+     "multi-agent failure modes",
+     "agent tracing",
+     "per-agent cost ledger",
+     "失败模式",
+     "span tree"
+    ],
+    "v1": [
+     "P7.3#2"
+    ],
+    "essence": "团队一大，定位问题成主要矛盾：三类观测 + MAST 14 类失败归因。",
+    "story": "团队一大，最难的不是让它跑，而是**出错时知道是谁、哪一步错了**。需要三类观测：**轨迹**（每个 Agent、每次生成、工具调用、交接的 span 树）、**每 Agent 成本账本**、**状态快照**（checkpoint 历史）。\n\n有了数据，还要可比的归因口径。**MAST**（Cemri 2025）把多 Agent 失败分成规格/设计、Agent 间不一致、验证与终止三大类共 14 种。课程故意写坏三支团队对照：橡皮图章评审不跑测试 → FM-3.2/3.3；踢皮球转接 → FM-1.2/1.3；急着收工只看一个文件 → FM-3.1 过早终止。\n\n注意**只看成功率会掩盖长尾账单**，要同时盯 P95 耗时和 P95 成本。",
+    "remember": [
+     "**三类观测**：span 轨迹、每 Agent 成本账本、状态快照",
+     "**只对异常轨迹归因**：失败/超时/高成本/点踩抽样跑 MAST，省成本",
+     "**盯 P95**：成功率之外看 P95 耗时、P95 成本与每 Agent 占比",
+     "**判官看板要回归**：固定金标准坏轨迹，防归因口径漂移"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.10.9",
+    "name": "Meta-Agent 治理：可逆轨迹、反事实重放与证据聚合",
+    "from": [
+     "AG.6.9"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "监督其他 Agent 的高阶代理需要把执行轨迹做成可检查、可分叉的一等对象：回到任意历史步改写状态从分叉点重放（不从头重跑），子审查员提交可证伪证据由 Meta-Judge 集中裁决，而不是多数投票。",
+    "keypoints": [
+     "Shepherd（论文自报）：结对编程 CooperBench 28.8%→54.7%；rollout 分叉做信用分配使 GRPO 收益翻倍。",
+     "LangGraph：InMemorySaver + update_state(target_ckpt.config, {plan: revised}, as_node=\"plan\") + invoke(None, fork_cfg)。",
+     "证据聚合：可证伪证据 + 集中裁决，替代多数投票。",
+     "工业级：确定性验证器优先；独立控制平面持有 Kill Switch、预算熔断与审计日志。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "崩溃续办 → 任意步分叉",
+      "rel": "扩展",
+      "problem": "只能从最新步恢复。",
+      "change": "只能从最新步恢复 → 回到任意历史步分叉平行分支",
+      "effect": "回到任意历史步分叉平行分支。",
+      "refs": [
+       "LangGraph time travel (2024)",
+       "Shepherd (2026)"
+      ],
+      "link": "AG.4.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "投票 → 证据聚合",
+      "rel": "替代",
+      "problem": "多数投票淹没局部证据。",
+      "change": "多数投票淹没局部证据 → 可证伪证据 + 集中裁决",
+      "effect": "可证伪证据 + 集中裁决。",
+      "refs": [
+       "agent-teams 13 课"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "事后诊断 → 运行时干预",
+      "rel": "扩展",
+      "problem": "只验尸，不干预。",
+      "change": "只验尸 → Meta-Agent 实时拦停与重排",
+      "effect": "Meta-Agent 实时拦停与重排。",
+      "refs": [
+       "Shepherd (2026)"
+      ],
+      "link": "AG.6.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Shepherd（arXiv 2605.10913, NeurIPS 2026）：把每次推理、工具调用与环境变更记为 Git 式可逆轨迹，回退比 docker commit/fork 快 5 倍；并行防冲突监督使 CooperBench 结对编程 28.8%→54.7%；反事实回放在 Terminal-Bench 2.0 超 MetaHarness +12.8%、墙钟 −58%；rollout 分叉做信用分配使 GRPO 收益翻倍（论文自报）。"
+     },
+     {
+      "tag": "机制",
+      "text": "LangGraph 时光回溯：plan→implement→verify 三步图挂 InMemorySaver，故意让 plan 写错规则（先加税再打折）；Observe 定位分叉点 → app.update_state(target_ckpt.config, {plan: revised}, as_node=\"plan\") 派生新分支 → app.invoke(None, fork_cfg) 只重跑 implement→verify，Original 与 Revised 共享前缀严格对比。"
+     },
+     {
+      "tag": "机制",
+      "text": "证据聚合：信息分片的三名审查员各投 pass/fail 时 2:1 放行高危 SQL 漏洞且自信报 confidence=0.95；正确做法是各交结构化证据（文件/代码行/反例），由独立 Meta-Judge 汇总裁决——多数投票等于让没看到现场的人淹没唯一目击者。"
+     },
+     {
+      "tag": "机制",
+      "text": "工业级：回滚范围连同文件系统（worktree/overlayfs）与沙箱进程；确定性验证器优先于模型裁决；独立控制平面持有 Kill Switch、预算熔断与审计日志。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "连同外部副作用（网络、数据库）一起可逆仍不可能，需补偿事务"
+    ],
+    "quiz": [
+     {
+      "q": "计划步把“先加税再打折”写反了，用时间回溯怎么修？",
+      "a": "定位 plan 的 checkpoint，update_state 写入修正后的 plan 派生分支，只重跑 implement→verify，与原分支对比。"
+     },
+     {
+      "q": "三名审查员 2:1 判 pass，但唯一看到 SQL 拼接的那位判 fail，该怎么裁决？",
+      "a": "看证据不看票数：那位提交的文件、代码行和反例可证伪，Meta-Judge 应据此判 fail。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.6.5",
+      "why": "权限衰减与独立控制平面"
+     },
+     {
+      "id": "AG.4.5",
+      "why": "会话树是可逆轨迹的消息层版本"
+     },
+     {
+      "id": "AG.10.8",
+      "why": "MAST 诊断是干预的前置"
+     },
+     {
+      "id": "RL.8.6",
+      "why": "rollout 分叉用于长视界信用分配"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/13"
+    ],
+    "papers": [],
+    "oss": [
+     "langchain-ai/langgraph"
+    ],
+    "kw": [
+     "meta-agent",
+     "time travel debugging",
+     "counterfactual replay",
+     "evidence aggregation",
+     "可逆轨迹",
+     "checkpoint fork"
+    ],
+    "v1": [
+     "P7.3#2"
+    ],
+    "essence": "监督 Agent 的 Agent：轨迹可逆可分叉，按证据而非投票裁决。",
+    "story": "监督其他 Agent 的 **Meta-Agent** 要能“回到过去改一步”。Shepherd（2026）把每次推理、工具调用和环境变更记成 **Git 式可逆轨迹**：回到任意历史步改写状态，从分叉点重放，而不是从头重跑。论文自报回退比 docker commit 快 5 倍；LangGraph 的 time travel 可做简化版。\n\n裁决也不能**多数投票**。三名各看一部分代码的审查员投 pass/fail，2:1 放行了高危 SQL 漏洞，还自信报 0.95。正确做法是各交**结构化证据**（文件、代码行、反例），由独立 Meta-Judge 汇总——投票等于让没看到现场的人淹没唯一目击者。",
+    "remember": [
+     "**投票淹没目击者**：2:1 放行高危 SQL 漏洞，还报 confidence=0.95",
+     "**分叉重放不从头跑**：Original 与 Revised 共享前缀，严格对比",
+     "**回滚要连文件系统**：worktree/overlayfs 与沙箱进程一起回退",
+     "**外部副作用不可逆**：网络、数据库只能靠补偿事务"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

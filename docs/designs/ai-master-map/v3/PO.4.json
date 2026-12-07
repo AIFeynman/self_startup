@@ -1,0 +1,1215 @@
+[
+ {
+  "id": "PO.4",
+  "name": "参数高效微调",
+  "en": "Parameter-Efficient Fine-Tuning (PEFT)",
+  "summary": "冻结底座、只训一小部分参数：从 Adapter / Prefix / IA3 到 LoRA 及其量化（QLoRA）、缩放（rsLoRA、LoRA+）、结构与初始化（DoRA、PiSSA）变体，再到“LoRA 什么时候能打平全参”的系统规律与生产选型；多 LoRA 推理服务归 INF.4.4，低秩 RL 的训练细节归 RL.4.5。",
+  "lineage": "Adapter (2019) → Prefix / Prompt Tuning、P-Tuning v2 (2021) → LoRA (2021) → IA3 / AdaLoRA (2022–2023) → QLoRA (2023) → rsLoRA / LoftQ (2023) → DoRA / LoRA+ / PiSSA (2024) → LoRA Without Regret (Thinking Machines 2025)",
+  "tax": [
+   "peft"
+  ],
+  "points": [
+   {
+    "id": "PO.4.1",
+    "name": "Adapter、Prefix/Prompt Tuning 与 IA3",
+    "from": [
+     "PO.4.1"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "essence": "早期 PEFT 三条路：层间插瓶颈、前面加软前缀、逐元素缩放激活。",
+    "story": "大模型全参微调太贵，2019 年起出现三条“只训一点点”的路。**Adapter** 在每层插一个先降维再升维的小瓶颈，约 3.6% 参数就接近全参，但推理时多一串串行计算、**增加延迟**。Prefix / Prompt Tuning 不改网络，只在输入或每层 K/V 前面拼一段可训练的“软提示”；Prompt Tuning 只在输入层加，模型要到 **10B 以上**才接近全参，P-Tuning v2 改成每层都加，小模型也能用。IA3 更省：用三个向量逐元素缩放 K、V 和 FFN 激活，参数量约为 LoRA 的 1/10。\n\n它们共同的短板是：前缀类**占用上下文长度**，且都**无法合并回权重**。这正是 2021 年 LoRA 胜出的原因——并行低秩旁路训练完能焊回原矩阵，推理零额外开销。",
+    "remember": [
+     "**Adapter**：约 3.6% 参数接近全参，但推理多串行延迟",
+     "**Prompt Tuning 看规模**：≥10B 才接近全参，P-Tuning v2 每层加",
+     "**IA3 最省**：三个缩放向量，参数约为 LoRA 的 1/10",
+     "**共同短板**：前缀占上下文，都不能合并回权重"
+    ],
+    "key_formula": null,
+    "core": "早期 PEFT 三条路：在层间插瓶颈 Adapter、在输入或每层 KV 前加可训练前缀 / 软提示、用可学习向量逐元素缩放激活（IA3）；共同短板是推理有额外开销（延迟或上下文占用）且无法合并回权重。",
+    "keypoints": [
+     "Adapter：下投影—非线性—上投影瓶颈，约 3.6% 参数接近全参（GLUE），推理多串行计算。",
+     "Prefix-Tuning：每层 KV 前拼可训练前缀，需 MLP 重参数化稳定训练；Prompt Tuning 只在输入层，≥10B 才接近全参。",
+     "P-Tuning v2：每层加 prompt，小模型与序列标注也接近全参。",
+     "IA3：缩放 K、V 与 FFN 中间激活，参数约 LoRA 的 1/10。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "Adapter",
+      "rel": "起点",
+      "problem": "每个下游任务存一份全量模型不可承受。",
+      "change": "每层插瓶颈模块，只训它。",
+      "effect": "约 3.6% 参数接近全参，开启 PEFT。",
+      "refs": [
+       "Parameter-Efficient Transfer Learning for NLP / Adapter (Houlsby 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "Prefix / Prompt Tuning",
+      "rel": "扩展",
+      "problem": "Adapter 改网络结构，推理增加延迟。",
+      "change": "不改网络，只训输入或每层 KV 前的软前缀。",
+      "effect": "参数极少，但小模型效果差、占上下文。",
+      "refs": [
+       "Prefix-Tuning (Li & Liang 2021)",
+       "Prompt Tuning (Lester 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "浅层 prompt → 深层 prompt",
+      "rel": "改进",
+      "problem": "Prompt Tuning 在小模型和序列标注上落后。",
+      "change": "P-Tuning v2 每层都加 prompt。",
+      "effect": "跨规模、跨任务接近全参。",
+      "refs": [
+       "P-Tuning v2 (Liu 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "串行 Adapter → 并行低秩旁路",
+      "rel": "替代",
+      "problem": "串行模块有推理延迟、不能合并。",
+      "change": "LoRA 用并行低秩增量，训完合并回权重。",
+      "effect": "零推理延迟，成为主流。",
+      "refs": [
+       "LoRA (Hu 2021)"
+      ],
+      "link": "PO.4.2",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "IA3 激活缩放",
+      "rel": "扩展",
+      "problem": "少样本场景希望参数更少。",
+      "change": "三个可学习向量逐元素缩放 K、V、FFN 激活（T-Few）。",
+      "effect": "参数量约 LoRA 的 1/10。",
+      "refs": [
+       "IA3 / T-Few (Liu 2022)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Adapter：每层插入下投影-非线性-上投影瓶颈，约 3.6% 参数接近全参（GLUE）；缺点是推理多一串串行计算、增加延迟。"
+     },
+     {
+      "tag": "机制",
+      "text": "Prefix-Tuning：每层 KV 前拼可训练前缀，需 MLP 重参数化稳定训练；Prompt Tuning 只在输入层加软 token，模型 ≥10B 时才接近全参。"
+     },
+     {
+      "tag": "机制",
+      "text": "P-Tuning v2：每层都加 prompt，使小模型与序列标注任务也接近全参。"
+     },
+     {
+      "tag": "数字",
+      "text": "IA3：用三个向量缩放 K、V 与 FFN 中间激活，参数量约为 LoRA 的 1/10。"
+     },
+     {
+      "tag": "坑",
+      "text": "前缀类方法占用上下文长度，且无法像 LoRA 一样合并回权重。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 04",
+      "m4": [],
+      "sec": "",
+      "what": "在 peft 源码中对比各方法修改了模型的哪些位置。",
+      "why": "看清“插在哪、能否合并”决定推理开销。",
+      "vs": "LoRA 是唯一可无损合并回权重的主流方法。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 Adapter 有推理延迟而 LoRA 没有？",
+      "a": "Adapter 是串行插入的额外层，推理必须多算一串；LoRA 的增量 BA 可在部署前加回 W，结构与原模型完全一样。"
+     },
+     {
+      "q": "Prompt Tuning 在 1B 模型上效果差，换什么最直接？",
+      "a": "P-Tuning v2（每层加 prompt）或 LoRA。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.4.2",
+      "why": "LoRA 用并行低秩旁路取代串行 Adapter"
+     },
+     {
+      "id": "PO.4.7",
+      "why": "生产中各 PEFT 方法如何选"
+     },
+     {
+      "id": "PO.7.6",
+      "why": "上下文蒸馏：另一种把提示变成权重的方式"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/04"
+    ],
+    "papers": [
+     "Parameter-Efficient Transfer Learning for NLP / Adapter (Houlsby 2019)",
+     "Prefix-Tuning (Li & Liang 2021)",
+     "Prompt Tuning (Lester 2021)",
+     "P-Tuning v2 (Liu 2021)",
+     "IA3 / T-Few (Liu 2022)",
+     "LoRA (Hu 2021)"
+    ],
+    "oss": [
+     "huggingface/peft",
+     "adapter-hub/adapters"
+    ],
+    "kw": [
+     "adapter tuning",
+     "prefix tuning",
+     "prompt tuning soft prompt",
+     "P-Tuning v2",
+     "IA3",
+     "瓶颈适配器"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.4.2",
+    "name": "LoRA 机制、挂载与合并",
+    "from": [
+     "PO.4.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "冻结原权重，只学低秩增量 BA；训完可合并回去，推理零延迟。",
+    "story": "LoRA 的假设是：微调带来的权重变化是**低秩**的，不需要改动整个矩阵。于是冻结原权重 W，只学两个细长矩阵 B、A，增量 ΔW=(α/r)·BA；**B 初始化为零**，保证训练开始时模型和原来一模一样。一个 d×k 的层只新增 r(d+k) 个参数，训练完把 BA 加回 W，**推理结构不变、零额外延迟**。\n\nMiniMind 只给 q_proj / o_proj 挂 LoRA，补丁约 0.8MB，几分钟训完；工业默认**挂全部线性层**。两个坑：LoRA 必须挂回训练时的底座；扩了新 special token 要把 **embed_tokens / lm_head 放进 modules_to_save**，否则新 token 永远吐不出来。",
+    "remember": [
+     "**B 零初始化**：训练起点与原模型完全一致",
+     "**参数量 r(d+k)**：MiniMind 补丁约 0.8MB，2–3 分钟训完",
+     "**配套使用**：LoRA 必须挂回训练时的同一底座",
+     "**扩词表**：embed_tokens / lm_head 进 modules_to_save"
+    ],
+    "key_formula": {
+     "tex": "W'=W+\\frac{\\alpha}{r}BA,\\quad B\\in\\mathbb{R}^{d\\times r},A\\in\\mathbb{R}^{r\\times k}",
+     "read": "原权重不动，只加一个低秩补丁"
+    },
+    "core": "冻结 W，学习低秩增量 ΔW = (α/r)·BA（B 零初始化、A 随机），训练后可把 BA 合并回 W，推理零额外延迟；挂载位置、底座配套与新 token 处理是主要工程要点。",
+    "keypoints": [
+     "参数量：每个 d×k 线性层新增 r(d+k)；GPT-3 175B 上可训参数减约 10,000 倍。",
+     "MiniMind 只挂 q_proj/o_proj，补丁约 0.8MB，本机 2–3 分钟训完自我认知 LoRA。",
+     "工业默认挂全部线性层（见 PO.4.6）。",
+     "扩新 special token：modules_to_save=[\"embed_tokens\",\"lm_head\"] 并均值初始化。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "LoRA",
+      "rel": "起点",
+      "problem": "全参微调显存与存储都按模型大小线性增长。",
+      "change": "冻结 W，学习低秩增量 BA，可合并。",
+      "effect": "GPT-3 175B 可训参数降约 10,000 倍、显存降约 3 倍，质量相当。",
+      "refs": [
+       "LoRA (Hu 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "AdaLoRA 自适应秩",
+      "rel": "改进",
+      "problem": "所有层用同一个 rank 浪费预算。",
+      "change": "按 SVD 重要性动态分配各层 rank。",
+      "effect": "同参数预算下效果更好。",
+      "refs": [
+       "AdaLoRA (Zhang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "VeRA 共享随机矩阵",
+      "rel": "改进",
+      "problem": "多 adapter 存储仍有压力。",
+      "change": "冻结共享的随机 A/B，只训缩放向量。",
+      "effect": "参数再降约 10 倍。",
+      "refs": [
+       "VeRA (Kopiczko 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "GaLore 全秩低显存",
+      "rel": "替代",
+      "problem": "低秩约束限制了可学习的更新。",
+      "change": "对梯度做低秩投影，参数本身全秩更新。",
+      "effect": "全参训练显存接近 LoRA。",
+      "refs": [
+       "GaLore (Zhao 2024)"
+      ],
+      "link": "PT.2.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "LoRA 前向与参数量",
+      "tex": "h=Wx+\\frac{\\alpha}{r}BAx,\\qquad B\\in\\mathbb{R}^{d\\times r}\\ (\\text{init }0),\\ A\\in\\mathbb{R}^{r\\times k}\\ (\\text{init random}),\\qquad \\#\\text{params}=r(d+k)",
+      "symbols": [
+       [
+        "r",
+        "秩，远小于 d、k"
+       ],
+       [
+        "α",
+        "缩放系数，常设为 r 或 2r"
+       ],
+       [
+        "W",
+        "冻结的原权重 d×k"
+       ]
+      ],
+      "explain": "B 置零保证 ΔW=0 起步，模型行为从原模型平滑出发。合并时 W←W+(α/r)BA，之后与普通模型无异。d=k=4096、r=16 时每层新增约 13 万参数，占原矩阵 0.8%。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "参数量：每个 d×k 线性层新增 r(d+k)；MiniMind 只给 q_proj/o_proj 挂 LoRA，补丁仅约 0.8MB，本机 2–3 分钟训完“自我认知”LoRA。"
+     },
+     {
+      "tag": "机制",
+      "text": "挂/卸对比：同一底座挂载身份 LoRA（lora_identity）即改变自我介绍；合并即把补丁“焊进”模型。"
+     },
+     {
+      "tag": "坑",
+      "text": "坑：把 full_sft 训出的 LoRA 挂到 pretrain 底座，或 rank 不一致，输出崩坏或直接报错。"
+     },
+     {
+      "tag": "经验",
+      "text": "工业界默认给 q/k/v/o 与 FFN 的 gate/up/down 全部线性层挂载（见 PO.4.6）。"
+     },
+     {
+      "tag": "坑",
+      "text": "扩了新 special token 必须 modules_to_save=[\"embed_tokens\",\"lm_head\"] 并均值初始化，漏配则新 token 全程冻结、永远吐不出来。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMind 课程 08",
+      "m4": [],
+      "sec": "",
+      "what": "给 q_proj/o_proj 挂 LoRA 训练 lora_identity，对比挂载前后自我介绍。",
+      "why": "最小成本看到 LoRA 改变行为、合并后结构不变。",
+      "vs": "工业配置挂全部线性层、rank 更大。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 B 初始化为零而 A 随机，反过来行不行？",
+      "a": "任一为零都能保证 ΔW=0 起步；但若两者都为零梯度会消失。惯例是 B=0、A 随机，使 B 的梯度非零可以先动起来。"
+     },
+     {
+      "q": "给模型加了 <tool_call> 新 token 做 LoRA 训练，训完模型从不输出它，原因？",
+      "a": "embed_tokens / lm_head 没放进 modules_to_save，新 token 的嵌入和输出行始终冻结在随机或零初始化。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.4.6",
+      "why": "LoRA 打平全参的挂载与学习率规律"
+     },
+     {
+      "id": "PO.4.3",
+      "why": "在量化底座上训 LoRA"
+     },
+     {
+      "id": "F.1.5",
+      "why": "special token 与词表扩展"
+     },
+     {
+      "id": "PT.2.3",
+      "why": "GaLore 等内存高效优化器"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/08",
+     "efficient-post-training/04"
+    ],
+    "papers": [
+     "LoRA (Hu 2021)",
+     "AdaLoRA (Zhang 2023)",
+     "VeRA (Kopiczko 2023)",
+     "GaLore (Zhao 2024)"
+    ],
+    "oss": [
+     "huggingface/peft",
+     "microsoft/LoRA",
+     "jingyaogong/minimind"
+    ],
+    "kw": [
+     "LoRA low-rank adaptation",
+     "LoRA merge",
+     "target_modules",
+     "modules_to_save",
+     "低秩适配",
+     "adapter merging"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.4.3",
+    "name": "QLoRA、LoftQ 与 4-bit 合并精度坑",
+    "from": [
+     "PO.4.3"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "底座压成 4-bit 冻结，上面训 BF16 LoRA，单卡能微调超大模型。",
+    "story": "LoRA 省了梯度和优化器状态，但底座权重本身还占大头。**QLoRA**（2023）把冻结的底座量化成 **NF4**（为正态分布权重设计的 4-bit 格式），在其上训 BF16 的 LoRA；再加**双重量化**（把量化常数也量化，约省 0.37 bit/参数）和**分页优化器**（显存尖峰时换到 CPU），单张 48GB 卡就能微调 65B。\n\nLoftQ 补的是量化误差：先量化再加零初始化的 LoRA，起点就和原模型有偏差；LoftQ 交替做量化和 SVD，让 **Q+BA≈W**。最大的坑在合并：**严禁直接合并到 4-bit 模型**，反量化误差会叠加；必须切回 BF16 原底座（CPU 内存即可）再合并，并对比合并前后的 logits 和 PPL。",
+    "remember": [
+     "**QLoRA 三件套**：NF4 + 双重量化 + 分页优化器",
+     "**单卡 48GB 训 65B**；24G 训 14B–32B 用 QLoRA+LoftQ",
+     "**合并回 BF16 底座**：严禁直接合并进 4-bit 模型",
+     "**合并后必校验**：同批 prompt 比 logits 差与 PPL"
+    ],
+    "key_formula": {
+     "tex": "\\min_{Q,A,B}\\lVert W-(Q+BA)\\rVert_F",
+     "read": "LoftQ：让量化底座加补丁尽量还原原权重"
+    },
+    "core": "QLoRA 把底座量化为 NF4 并冻结，在其上训 BF16 LoRA，配合双重量化与分页优化器，单卡 48GB 可微调 65B；LoftQ 在量化时联合初始化 LoRA 补偿量化误差；合并必须回到 BF16 底座。",
+    "keypoints": [
+     "QLoRA 三件套：NF4、Double Quantization（约省 0.37 bit/参数）、Paged Optimizers。",
+     "24G 单卡训 14B–32B：QLoRA(NF4) + LoftQ 初始化 + all-linear。",
+     "严禁直接 merge 到 4-bit 模型；切回 BF16 原底座（CPU 内存即可），课程 04 第五步实测误差。",
+     "合并后对同一批 prompt 比较 logits 差与 PPL。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "QLoRA",
+      "rel": "起点",
+      "problem": "即使用 LoRA，底座 BF16 权重仍放不进单卡。",
+      "change": "NF4 量化冻结底座 + BF16 LoRA + 双重量化 + 分页优化器。",
+      "effect": "单卡 48GB 微调 65B；Guanaco 在 Vicuna 基准上达 ChatGPT 的约 99%。",
+      "refs": [
+       "QLoRA (Dettmers 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "LoftQ 量化感知初始化",
+      "rel": "改进",
+      "problem": "量化后加零初始化 LoRA，起点已偏离原模型。",
+      "change": "交替量化与 SVD，求 Q 与 A、B 使 Q+BA≈W。",
+      "effect": "低比特（尤其 2–3 bit）下微调效果明显改善。",
+      "refs": [
+       "LoftQ (Li 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "QA-LoRA 量化感知合并",
+      "rel": "改进",
+      "problem": "LoRA 合并后模型不再是量化格式，部署要重新量化。",
+      "change": "约束 LoRA 结构，使合并后仍保持分组量化格式。",
+      "effect": "训练与部署同一量化格式。",
+      "refs": [
+       "QA-LoRA (Xu 2023)"
+      ],
+      "link": "INF.1.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "LoftQ 目标",
+      "tex": "\\min_{Q\\in\\mathcal{Q}_b,\\;A,B}\\ \\big\\lVert W-Q-BA^\\top\\big\\rVert_F",
+      "symbols": [
+       [
+        "Q_b",
+        "b-bit 量化格式可表示的矩阵集合"
+       ],
+       [
+        "BA^T",
+        "秩 r 的 LoRA 初值"
+       ]
+      ],
+      "explain": "交替求解：固定 BA 量化 W−BA 得 Q；固定 Q 对残差 W−Q 做秩 r 的 SVD 得 A、B。这样训练起点就是“量化 + 补偿”，而不是有误差的纯量化模型。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "QLoRA 三件套：NF4（正态分布最优 4-bit）、Double Quantization（量化常数再量化，约省 0.37 bit/参数）、Paged Optimizers（防显存尖峰 OOM）。"
+     },
+     {
+      "tag": "经验",
+      "text": "24G 单卡训 14B–32B：QLoRA(NF4) + LoftQ 初始化 + all-linear。"
+     },
+     {
+      "tag": "坑",
+      "text": "合并坑：严禁直接 merge 到 4-bit 模型；合并必须切回 BF16 原底座（CPU 内存即可），否则反量化误差叠加。课程 04 第五步实测 4-bit 合并精度误差。"
+     },
+     {
+      "tag": "经验",
+      "text": "合并后要校验：对同一批 prompt 比较合并前后 logits 差与 PPL。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Guanaco (QLoRA 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "在 OASST1 上用 QLoRA 微调 LLaMA 7B–65B。",
+      "why": "证明 4-bit 底座 + LoRA 不明显损失微调质量。",
+      "vs": "全参 16-bit 微调 65B 需要数百 GB 显存。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么不能把 LoRA 直接合并进 4-bit 模型？",
+      "a": "合并要先反量化、相加、再量化，两次量化误差叠加，且 LoRA 增量很小容易被量化步长吞掉；应在 BF16 原底座上合并。"
+     },
+     {
+      "q": "NF4 比普通 INT4 好在哪？",
+      "a": "神经网络权重近似正态分布，NF4 的 16 个量化点按正态分位数放置，信息论上更贴合权重分布。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.4.2",
+      "why": "QLoRA 训的仍是普通 LoRA 补丁"
+     },
+     {
+      "id": "F.4.1",
+      "why": "整数量化的基本概念"
+     },
+     {
+      "id": "INF.1.4",
+      "why": "部署侧权重量化 GPTQ / AWQ"
+     },
+     {
+      "id": "PO.4.7",
+      "why": "生产选型表中的 24G 单卡配置"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/04"
+    ],
+    "papers": [
+     "QLoRA (Dettmers 2023)",
+     "LoftQ (Li 2023)",
+     "QA-LoRA (Xu 2023)"
+    ],
+    "oss": [
+     "bitsandbytes-foundation/bitsandbytes",
+     "huggingface/peft",
+     "unslothai/unsloth"
+    ],
+    "kw": [
+     "QLoRA NF4",
+     "double quantization",
+     "LoftQ",
+     "4-bit merge error",
+     "量化微调",
+     "paged optimizer"
+    ],
+    "v1": [
+     "P3.2#1",
+     "P3.2#4"
+    ]
+   },
+   {
+    "id": "PO.4.4",
+    "name": "LoRA 缩放与优化：rsLoRA、LoRA+",
+    "from": [
+     "PO.4.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "rsLoRA 把缩放改成 α/√r 救高秩；LoRA+ 给 B 更大学习率。",
+    "story": "原版 LoRA 的缩放因子是 α/r，看似合理，却埋了一个坑：rank 越大，有效步长越小，**高 rank 几乎学不动**，于是大家发现“r 加大没收益”。**rsLoRA**（2023）证明缩放应该是 **α/√r**，这样学习的稳定性随 rank 保持不变，加大 rank 才真正带来收益。\n\n**LoRA+**（2024）解决另一个不对称：A 和 B 在更新中的角色不同，用同一个学习率是次优的。给 B 设更大的学习率（课程推荐约 **A 的 8 倍**，超过 16 倍在小数据上可能震荡）能明显加快收敛。常规业务 SFT 的推荐配置是 rsLoRA + all-linear + r=32~64 + lr=1e-4~3e-4，**严禁照抄全参微调的 2e-5**——LoRA 需要大得多的学习率。",
+    "remember": [
+     "**α/r 让高秩失效**：rank 越大步长越小",
+     "**rsLoRA 用 α/√r**：加 rank 才真正有收益",
+     "**LoRA+**：B 的 LR 约为 A 的 8 倍，>16 倍易震荡",
+     "**LoRA LR 1e-4~3e-4**：别照抄全参的 2e-5"
+    ],
+    "key_formula": {
+     "tex": "\\Delta W=\\frac{\\alpha}{\\sqrt{r}}BA",
+     "read": "缩放按 √r 而不是 r，秩越大才越有用"
+    },
+    "core": "rsLoRA 把缩放因子从 α/r 改为 α/√r，解决高 rank 时更新幅度塌缩导致的学习停滞；LoRA+ 给 B 矩阵比 A 更大的学习率加速收敛；LoRA 学习率需远高于全参。",
+    "keypoints": [
+     "α/r 下 rank 越大有效步长越小，高 rank 无收益；α/√r 让学习稳定随 rank 提升。",
+     "LoRA+：lora_B 学习率约为 lora_A 的 8×（课程推荐），>16× 小数据可能震荡。",
+     "常规 SFT：rsLoRA + all-linear + r=32~64 + lr=1e-4~3e-4；严禁照抄 FullFT 的 2e-5。",
+     "LoRA-GA 用全参梯度方向初始化低秩更新，加快早期收敛。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "rsLoRA：rank 稳定缩放",
+      "rel": "改进",
+      "problem": "α/r 缩放使高 rank 梯度塌缩，加 rank 无收益。",
+      "change": "把缩放改为 α/√r（peft 中 use_rslora=True）。",
+      "effect": "rank 增大时效果单调改善。",
+      "refs": [
+       "rsLoRA (Kalajdzievski 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LoRA+：非对称学习率",
+      "rel": "改进",
+      "problem": "A、B 同学习率在宽模型上不是最优。",
+      "change": "B 的学习率设为 A 的 λ 倍。",
+      "effect": "收敛更快、效果略好。",
+      "refs": [
+       "LoRA+ (Hayou 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LoRA-GA：梯度对齐初始化",
+      "rel": "扩展",
+      "problem": "随机初始化让 LoRA 前期更新方向与全参偏离。",
+      "change": "用全参梯度的 SVD 初始化 A、B，使首步更新逼近全参梯度方向。",
+      "effect": "早期收敛明显加快。",
+      "refs": [
+       "LoRA-GA (Wang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "10× 学习率规律",
+      "rel": "扩展",
+      "problem": "LoRA 照搬全参学习率导致欠训。",
+      "change": "系统实验：最优 LR 约为全参的 10 倍。",
+      "effect": "把 LoRA 学习率设置变成经验法则，见 PO.4.6。",
+      "refs": [
+       "LoRA Without Regret (Thinking Machines 2025)"
+      ],
+      "link": "PO.4.6",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "rsLoRA 缩放",
+      "tex": "\\Delta W=\\gamma_r\\,BA,\\qquad \\gamma_r^{\\text{LoRA}}=\\frac{\\alpha}{r},\\qquad \\gamma_r^{\\text{rsLoRA}}=\\frac{\\alpha}{\\sqrt{r}}",
+      "symbols": [
+       [
+        "γ_r",
+        "缩放因子"
+       ],
+       [
+        "r",
+        "秩"
+       ]
+      ],
+      "explain": "BA 是 r 个秩一项之和，其幅度随 √r 增长；用 1/r 缩放会使整体随 1/√r 衰减，高 rank 等于降低学习率。1/√r 刚好抵消，使不同 rank 的学习动态一致。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "rsLoRA：α/r 下 rank 越大有效步长越小，高 rank 无收益；α/√r 让学习稳定随 rank 提升。"
+     },
+     {
+      "tag": "数字",
+      "text": "LoRA+：lora_B 学习率设为 lora_A 的约 8×（课程推荐），>16× 在小数据上可能震荡。"
+     },
+     {
+      "tag": "经验",
+      "text": "常规业务 SFT 推荐：rsLoRA + target_modules=\"all-linear\" + r=32~64 + lr=1e-4~3e-4；严禁照抄 FullFT 的 2e-5。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 04",
+      "m4": [],
+      "sec": "",
+      "what": "同一任务上横扫 rank × 缩放方式 × 学习率比。",
+      "why": "直观看到 α/r 下高 rank 退化、rsLoRA 下单调提升。",
+      "vs": "LoRA+ 在相同步数下 loss 下降更快。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "把 r 从 16 加到 128，用原版 α/r 缩放效果反而没变化，为什么？",
+      "a": "有效步长随 rank 增大而减小，更大的容量被更小的更新幅度抵消；改用 rsLoRA 的 α/√r。"
+     },
+     {
+      "q": "从全参微调迁到 LoRA，学习率该怎么设？",
+      "a": "大约提高到全参的 10 倍量级，常用 1e-4~3e-4，而不是沿用 2e-5。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.4.6",
+      "why": "LoRA 打平全参的学习率与挂载规律"
+     },
+     {
+      "id": "PO.4.5",
+      "why": "DoRA / PiSSA 等结构与初始化变体"
+     },
+     {
+      "id": "F.3.3",
+      "why": "µP 与超参迁移的同类思想"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/04"
+    ],
+    "papers": [
+     "rsLoRA (Kalajdzievski 2023)",
+     "LoRA+ (Hayou 2024)",
+     "LoRA-GA (Wang 2024)"
+    ],
+    "oss": [
+     "huggingface/peft"
+    ],
+    "kw": [
+     "rsLoRA rank stabilized",
+     "LoRA+ learning rate ratio",
+     "LoRA scaling alpha",
+     "高秩梯度消失",
+     "use_rslora"
+    ],
+    "v1": [
+     "P3.2#1"
+    ]
+   },
+   {
+    "id": "PO.4.5",
+    "name": "结构与初始化变体：DoRA、PiSSA",
+    "from": [
+     "PO.4.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "DoRA 拆开幅度与方向分别学；PiSSA 用主奇异分量初始化 LoRA。",
+    "story": "LoRA 和全参微调学出来的更新“长得不一样”，于是有两类改法。DoRA（2024）从结构入手：把每列权重拆成**幅度**（一个标量）和**方向**（单位向量），方向用 LoRA 更新，幅度单独学习。分析发现全参微调常常幅度和方向反向变化，而 LoRA 两者被绑在一起；拆开后行为更接近全参，额外开销只是算列范数。\n\n**PiSSA** 从初始化入手：对 W 做 SVD，用**前 r 个主奇异分量**初始化 A、B，残差部分冻结。等于直接训练矩阵最重要的方向，**收敛比零初始化 LoRA 快**；代价是一上来就动主成分，**更容易遗忘**。MiLoRA 反过来用最次要的奇异分量初始化，减少对已有知识的干扰。课程 04 拆 peft 源码看各变体改了哪几行，并在 Qwen2.5-0.5B 上横评。",
+    "remember": [
+     "**DoRA**：幅度单独学、方向走 LoRA，行为更像全参",
+     "**PiSSA**：主奇异分量初始化，收敛快但更易遗忘",
+     "**MiLoRA**：次要奇异分量初始化，减少遗忘",
+     "**开销**：DoRA 多算列范数；PiSSA 只多一次 SVD"
+    ],
+    "key_formula": {
+     "tex": "W'=m\\cdot\\frac{W+BA}{\\lVert W+BA\\rVert_c}",
+     "read": "长度归长度学，方向归 LoRA 学"
+    },
+    "core": "DoRA 把权重分解为幅度与方向，只对方向做 LoRA、幅度单独学习，行为更接近全参；PiSSA 用 W 的主奇异分量初始化 A/B、残差冻结，收敛更快但更易遗忘；MiLoRA 用次要分量初始化以降低遗忘。",
+    "keypoints": [
+     "DoRA：W' = m·(W+BA)/‖W+BA‖_c，m 为逐列幅度向量，额外开销是范数计算。",
+     "PiSSA：取前 r 个奇异值 / 向量初始化适配器，训练主成分，收敛快、易遗忘。",
+     "MiLoRA：用次要奇异分量初始化，减少对主知识的干扰。",
+     "课程 04 在 Qwen2.5-0.5B-Instruct 上做 5 大变种实训横评。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "DoRA：幅度-方向分解",
+      "rel": "改进",
+      "problem": "LoRA 的幅度与方向更新耦合，学习模式与全参不同。",
+      "change": "按列分解为幅度 m 与方向，方向用 LoRA，m 单独训练。",
+      "effect": "多项任务上优于 LoRA，推理时仍可合并。",
+      "refs": [
+       "DoRA (Liu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "PiSSA：主成分初始化",
+      "rel": "改进",
+      "problem": "零初始化 LoRA 前期更新慢。",
+      "change": "用 W 的前 r 个奇异分量初始化 A、B，残差冻结。",
+      "effect": "收敛更快、效果更好，但更易遗忘。",
+      "refs": [
+       "PiSSA (Meng 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MiLoRA：次成分初始化",
+      "rel": "反思",
+      "problem": "PiSSA 改主成分会干扰已有知识。",
+      "change": "用最小的 r 个奇异分量初始化。",
+      "effect": "在保持效果的同时降低遗忘。",
+      "refs": [
+       "MiLoRA (Wang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "DoRA 分解",
+      "tex": "W'=m\\odot\\frac{W_0+BA}{\\lVert W_0+BA\\rVert_c},\\qquad m\\in\\mathbb{R}^{1\\times k}\\ (\\text{init } \\lVert W_0\\rVert_c)",
+      "symbols": [
+       [
+        "‖·‖_c",
+        "逐列 L2 范数"
+       ],
+       [
+        "m",
+        "可训练的逐列幅度"
+       ]
+      ],
+      "explain": "初始时 m 取原权重列范数，W' = W_0；训练中方向由 LoRA 调整、幅度由 m 独立调整，二者可以反向变化，模仿全参微调的更新模式。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "DoRA：W' = m·(W+BA)/‖W+BA‖_c，m 为逐列幅度向量；额外开销是范数计算。"
+     },
+     {
+      "tag": "机制",
+      "text": "PiSSA：取 W 前 r 个奇异值/向量初始化适配器，训练主成分，比零初始化 LoRA 收敛快；代价是直接改主成分更易遗忘。"
+     },
+     {
+      "tag": "对照",
+      "text": "MiLoRA 反向思路：用次要奇异分量初始化，减少对主知识的干扰。"
+     },
+     {
+      "tag": "经验",
+      "text": "课程 04 拆 peft 真实源码看各变种改了哪几行，并在 Qwen2.5-0.5B-Instruct 上做 5 大变种实训横评。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 04",
+      "m4": [],
+      "sec": "",
+      "what": "Qwen2.5-0.5B-Instruct 上 LoRA / rsLoRA / LoRA+ / DoRA / PiSSA 五变种实训横评。",
+      "why": "同一数据下比较收敛速度、效果与遗忘。",
+      "vs": "PiSSA 收敛最快但通用护栏掉得也多。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "PiSSA 和 MiLoRA 都用 SVD 初始化，为什么一个快一个稳？",
+      "a": "PiSSA 训练主奇异方向，改动对输出影响大、收敛快但伤已有知识；MiLoRA 训练次要方向，改动温和、遗忘少。"
+     },
+     {
+      "q": "DoRA 合并回权重后推理还有额外开销吗？",
+      "a": "没有；训练完把 m 与归一化后的方向相乘得到新的 W'，推理与普通模型一样。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.4.2",
+      "why": "DoRA / PiSSA 都是在 LoRA 基础上改结构或初始化"
+     },
+     {
+      "id": "PO.4.4",
+      "why": "rsLoRA / LoRA+ 改的是缩放与学习率"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "初始化选择与遗忘的关系"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/04"
+    ],
+    "papers": [
+     "DoRA (Liu 2024)",
+     "PiSSA (Meng 2024)",
+     "MiLoRA (Wang 2024)"
+    ],
+    "oss": [
+     "huggingface/peft",
+     "NVlabs/DoRA",
+     "GraphPKU/PiSSA"
+    ],
+    "kw": [
+     "DoRA weight decomposed",
+     "PiSSA principal singular",
+     "LoRA initialization",
+     "幅度方向分解",
+     "SVD 初始化"
+    ],
+    "v1": [
+     "P3.2#1"
+    ]
+   },
+   {
+    "id": "PO.4.6",
+    "name": "LoRA Without Regret 铁律与 SFT/RL 有效秩断层",
+    "from": [
+     "PO.4.6"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "essence": "LoRA 打平全参的三条件：挂全线性层、10 倍学习率、别用太大 batch。",
+    "story": "LoRA 到底能不能代替全参？Thinking Machines 2025 年的系统实验给出了“**不后悔**”的条件。第一，**挂全部线性层**，尤其是 MLP / MoE 专家层；只挂注意力 QKVO 明显落后，因为 MLP 吃掉了大部分更新。第二，学习率约为**全参的 10 倍**，并且在 1/r 参数化下对 rank 基本不敏感。第三，LoRA 对**大 batch 的容忍度低于全参**，batch 越大差距越明显。\n\n最有意思的是 SFT 与 RL 的“有效秩断层”：SFT 常用 r=32~256，而 **RL 用 r=1~16 就能打平全参**。原因是 RL 每个 episode 只提供约 O(1) bit 的信息，总信息量远小于 SFT 逐 token 的监督。小 rank 还让权重能**秒级同步**给推理引擎。",
+    "remember": [
+     "**挂全线性层**：只挂注意力明显落后，MLP 吃掉大部分更新",
+     "**LR ≈ 全参 10 倍**，对 rank 基本不敏感",
+     "**RL 秩极低**：r=1~16 打平全参，每个 episode 约 O(1) bit",
+     "**大 batch 吃亏**：LoRA 对大 batch 容忍度低于全参"
+    ],
+    "key_formula": null,
+    "core": "Thinking Machines（2025）系统实验给出 LoRA 打平全参的条件：挂全部线性层（含 MLP/MoE）、约 10× 全参学习率、注意批大小；容量不足时落后；RL 场景信息量小，极低 rank 即可打平全参。",
+    "keypoints": [
+     "全线性层（含 MLP/MoE 专家层）；只挂 QKVO 明显落后；课程 04 逐层解剖 ΔW 看 MLP 吃掉的更新量。",
+     "最优 LR 约全参 10×，1/r 参数化下对 rank 基本不敏感。",
+     "LoRA 对大 batch 容忍度低于全参。",
+     "SFT 常用 r=32~256；RL（GRPO/DAPO/SAPO）r=1~16 即可打平全参。",
+     "容量不足（数据量超过 LoRA 容量）时 loss 下降变慢、落后全参。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "LoRA 学得少也忘得少",
+      "rel": "起点",
+      "problem": "LoRA 与全参的差距与遗忘缺系统对比。",
+      "change": "在代码、数学持续预训练与指令微调上对比 LoRA 与全参。",
+      "effect": "LoRA 学得少、忘得少，两者近似落在同一条学习-遗忘曲线上。",
+      "refs": [
+       "LoRA Learns Less and Forgets Less (Biderman 2024)"
+      ],
+      "link": "PT.7.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "只挂注意力 → 全线性层",
+      "rel": "改进",
+      "problem": "很多配置只挂 q/v，效果落后全参。",
+      "change": "全部线性层挂 LoRA，尤其 MLP。",
+      "effect": "在中小数据集上打平全参。",
+      "refs": [
+       "LoRA Without Regret (Thinking Machines 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "FullFT LR → 10× LR",
+      "rel": "改进",
+      "problem": "照搬全参学习率导致欠训。",
+      "change": "LoRA 学习率取全参的约 10 倍。",
+      "effect": "修正 LoRA“效果差”的主要误配置。",
+      "refs": [
+       "LoRA Without Regret (Thinking Machines 2025)"
+      ],
+      "link": "PO.4.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "RL 用极低秩",
+      "rel": "扩展",
+      "problem": "RL 是否也需要大 rank？",
+      "change": "在策略梯度任务上扫 rank。",
+      "effect": "rank-1 即可在 RL 中打平全参，解释为 RL 每 episode 信息量约 O(1) bit。",
+      "refs": [
+       "LoRA Without Regret (Thinking Machines 2025)"
+      ],
+      "link": "RL.4.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "经验",
+      "text": "挂载：全线性层（含 MLP/MoE 专家层），只挂 QKVO 的注意力 LoRA 明显落后；课程 04 逐层解剖 ΔW 看 MLP 吃掉的更新量。"
+     },
+     {
+      "tag": "数字",
+      "text": "学习率：最优 LR 约为全参的 10×，且在 1/r 参数化下对 rank 基本不敏感。"
+     },
+     {
+      "tag": "机制",
+      "text": "批大小：LoRA 对大 batch 的容忍度低于全参，大 batch 下差距扩大。"
+     },
+     {
+      "tag": "数字",
+      "text": "有效秩断层：SFT 常用 r=32~256；RL（GRPO/DAPO/SAPO）r=1~16 即可打平全参，因为 RL 每个 episode 只提供约 O(1) bit 信息。"
+     },
+     {
+      "tag": "工程",
+      "text": "RLVR 场景小 rank 还能秒级同步权重给 vLLM/SGLang。"
+     },
+     {
+      "tag": "坑",
+      "text": "容量不足时（数据量超过 LoRA 容量）LoRA 会落后全参，表现为训练 loss 下降变慢。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 04",
+      "m4": [],
+      "sec": "",
+      "what": "逐层解剖 LoRA ΔW 的范数分布，对比只挂注意力与全线性层。",
+      "why": "看到 MLP 层承担了大部分更新。",
+      "vs": "只挂 QKVO 时业务集明显落后。"
+     }
+    ],
+    "open": [
+     "MoE 专家层上的 LoRA 秩与路由交互的最优配置"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 RL 只需要极低的 LoRA rank？",
+      "a": "RL 的监督来自每个 episode 的标量奖励，信息量约 O(1) bit/episode，远少于 SFT 逐 token 监督，低秩容量已足够。"
+     },
+     {
+      "q": "LoRA SFT 效果比全参差一截，按优先级排查哪三项？",
+      "a": "是否挂了全部线性层；学习率是否约为全参 10 倍；batch 是否过大（或数据量超出 LoRA 容量）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.4.5",
+      "why": "低秩 RL（LoRA RLVR）的训练细节"
+     },
+     {
+      "id": "PO.4.4",
+      "why": "学习率与缩放设置"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "LoRA 学得少也忘得少"
+     },
+     {
+      "id": "PO.4.7",
+      "why": "据此得到的生产选型表"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/04"
+    ],
+    "papers": [
+     "LoRA Without Regret (Schulman / Thinking Machines 2025)",
+     "LoRA Learns Less and Forgets Less (Biderman 2024)"
+    ],
+    "oss": [
+     "thinking-machines-lab/tinker-cookbook",
+     "huggingface/peft"
+    ],
+    "kw": [
+     "LoRA Without Regret",
+     "all-linear LoRA",
+     "LoRA learning rate 10x",
+     "LoRA RL low rank",
+     "有效秩",
+     "LoRA vs full fine-tuning"
+    ],
+    "v1": [
+     "P3.2#2",
+     "P3.2#3"
+    ]
+   },
+   {
+    "id": "PO.4.7",
+    "name": "PEFT 生产选型与多 adapter 工程",
+    "from": [
+     "PO.4.7"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "essence": "按显存、速度、任务类型选 PEFT 变体，并处理工程约束。",
+    "story": "生产里选 PEFT 只需一张表（课程 04）：常规 SFT 用 **rsLoRA + all-linear + r32~64**；想快就再加 **LoRA+**（B 学习率 8 倍）；RLVR 用 LoRA / rsLoRA + all-linear + **r4~16**；24G 单卡训 14B–32B 用 **QLoRA(NF4) + LoftQ**；扩了新 token 就加 modules_to_save。\n\n工程约束有三条：MoE 模型挂 LoRA 要**排除 gate / router 层**，否则小数据就把路由训偏；多业务上线用 S-LoRA / Punica，让同一批请求各用各的 adapter，底座只存一份；训练侧可用 Unsloth 的 Triton kernel 省显存和时间。",
+    "remember": [
+     "**常规 SFT**：rsLoRA + all-linear + r32~64",
+     "**RLVR**：all-linear + r4~16；**24G 训 32B**：QLoRA + LoftQ",
+     "**MoE 挂 LoRA 排除 router**：防小数据训偏路由",
+     "**多 adapter 服务**：S-LoRA / Punica 同批多 LoRA"
+    ],
+    "key_formula": null,
+    "core": "按显存、收敛速度、任务类型（SFT / RL / 扩词表）选择 PEFT 变种，并处理 MoE router 排除、special token、多 adapter 服务与训练加速等工程约束。",
+    "keypoints": [
+     "选型表（课程 04）：常规 SFT→rsLoRA+all-linear+r32~64；求快→LoRA+（B 8×）+rsLoRA；RLVR→LoRA/rsLoRA+all-linear+r4~16；24G 训 14B–32B→QLoRA(NF4)+LoftQ；扩 token→modules_to_save。",
+     "MoE 挂 LoRA 排除 gate/router。",
+     "多 adapter 服务：S-LoRA / Punica 统一分页 + SGMV kernel。",
+     "Unsloth 手写 Triton kernel 降低训练显存与时间。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "多 adapter 批推理",
+      "rel": "工程化",
+      "problem": "不同用户请求要用不同 LoRA，逐个切换太慢。",
+      "change": "SGMV kernel 让同一批请求使用不同 adapter，统一分页管理权重。",
+      "effect": "单卡服务上千 adapter。",
+      "refs": [
+       "Punica (Chen 2023)",
+       "S-LoRA (Sheng 2023)"
+      ],
+      "link": "INF.4.4",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "LoraHub adapter 组合",
+      "rel": "扩展",
+      "problem": "新任务没有足够数据单独训 LoRA。",
+      "change": "在少样本上搜索多个已有 LoRA 的组合权重。",
+      "effect": "少样本泛化有效，但组合稳定性有限。",
+      "refs": [
+       "LoraHub (Huang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "训练框架一体化",
+      "rel": "工程化",
+      "problem": "各变体配置分散、易误配。",
+      "change": "LLaMA-Factory、ms-swift、Unsloth 把变体、量化、kernel 优化做成配置项。",
+      "effect": "选型可一行切换。",
+      "refs": [
+       "hiyouga/LLaMA-Factory",
+       "unslothai/unsloth"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "经验",
+      "text": "选型表（课程 04）：常规 SFT→rsLoRA+all-linear+r32~64；求快→LoRA+（B 8×）+rsLoRA；RLVR→LoRA/rsLoRA+all-linear+r4~16；24G 训 14B–32B→QLoRA(NF4)+LoftQ；扩 token→modules_to_save。"
+     },
+     {
+      "tag": "坑",
+      "text": "MoE 模型挂 LoRA 须排除 gate/router 层（PO.2.7）。"
+     },
+     {
+      "tag": "工程",
+      "text": "多 adapter 服务：S-LoRA/Punica 用统一分页与自定义 kernel 让同批请求使用不同 adapter（PO.1.4）。"
+     },
+     {
+      "tag": "工程",
+      "text": "Unsloth 通过手写 Triton kernel 降低 LoRA/QLoRA 训练显存与时间。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 04",
+      "m4": [],
+      "sec": "",
+      "what": "把前面各变体的实验结论汇成一张生产选型表。",
+      "why": "让选择从“看论文”变成“查表”。",
+      "vs": "与默认 r=8、只挂 q/v、全参 LR 的旧配置相比，显著少踩坑。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "单张 24G 卡要微调 32B 模型做业务 SFT，给出配置。",
+      "a": "QLoRA(NF4) 冻结底座 + LoftQ 初始化 + all-linear LoRA，r 约 32~64，lr 约 1e-4~3e-4。"
+     },
+     {
+      "q": "给 MoE 模型挂 all-linear LoRA 时要特别排除什么？为什么？",
+      "a": "gate/router 层；小数据会把路由训偏，破坏通用专家分工。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.4.4",
+      "why": "多租户 Multi-LoRA Serving"
+     },
+     {
+      "id": "PO.2.7",
+      "why": "MoE 业务 SFT 冻结 Router"
+     },
+     {
+      "id": "PO.4.6",
+      "why": "选型背后的系统实验"
+     },
+     {
+      "id": "PO.1.4",
+      "why": "多业务交付形态"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/04",
+     "minimind/08"
+    ],
+    "papers": [
+     "S-LoRA (Sheng 2023)",
+     "LoraHub (Huang 2023)",
+     "Punica (Chen 2023)"
+    ],
+    "oss": [
+     "hiyouga/LLaMA-Factory",
+     "modelscope/ms-swift",
+     "unslothai/unsloth",
+     "huggingface/peft"
+    ],
+    "kw": [
+     "PEFT selection",
+     "LoRA production config",
+     "multi-adapter",
+     "LoRA MoE router exclude",
+     "PEFT 选型"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

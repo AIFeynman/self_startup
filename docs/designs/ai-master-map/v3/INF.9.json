@@ -1,0 +1,561 @@
+[
+ {
+  "id": "INF.9",
+  "name": "推理时计算",
+  "en": "Test-Time Compute",
+  "summary": "用更多推理算力换准确率，并把算力花在该花的地方：并行采样 + 投票/验证器挑选（Best-of-N、Self-Consistency），PRM 引导的树搜索与按难度的计算最优分配，以及思考预算与快慢思考路由。训练模型产生长思维链归 RL.6，奖励模型本身归 RL.5。",
+  "lineage": "Verifier 重排 (Cobbe 2021) → Self-Consistency (2022) → PRM800K / Math-Shepherd (2023) → Tree of Thoughts (2023) → Large Language Monkeys 重复采样 scaling (2024) → 计算最优 test-time scaling (Snell 2024) → rStar-Math MCTS (2025) → s1 budget forcing / Qwen3 think 切换 (2025) → DeepConf 置信度早停 (2025)",
+  "tax": [
+   "tt_compute"
+  ],
+  "points": [
+   {
+    "id": "INF.9.1",
+    "name": "并行采样型推理时计算：Best-of-N / Self-Consistency / Verifier Reranking",
+    "from": [
+     "INF.8.7"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "core": "对同一问题独立采样 N 条答案，再用多数投票（Self-Consistency）或验证器/奖励模型/执行器打分（Best-of-N）挑出一条，用推理算力换准确率；上限由覆盖率决定，实际收益受“挑得准不准”限制。",
+    "keypoints": [
+     "覆盖率（N 条里至少一条对）随样本数近似对数线性增长（Large Language Monkeys），但没有可靠验证器时，选择成为瓶颈。",
+     "Self-Consistency 只适用于答案可比对的任务（数学、选择题）；开放答案用 ORM 或执行器（单测、SQL 执行）打分。",
+     "有确定执行器的代码/SQL 任务：4×400 tokens 并行 + Best-of-4 常比 1×1600 tokens 单条更优，且延迟更低（并行）。",
+     "置信度早停：按 token 级置信度过滤低质量轨迹、提前终止，减少固定 N 的浪费（DeepConf）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "验证器重排",
+      "rel": "起点",
+      "problem": "单次采样易错。",
+      "change": "训练验证器给 N 个候选打分选最好。",
+      "effect": "GSM8K 上验证器重排优于单纯加大模型。",
+      "refs": [
+       "Training Verifiers to Solve Math Word Problems (Cobbe 2021)",
+       "Training Verifiers (Cobbe 2021)"
+      ],
+      "link": "RL.5.2",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "单次采样 → 多数投票",
+      "rel": "改进",
+      "problem": "单链 CoT 易错，验证器要训练。",
+      "change": "采样多条 CoT，对最终答案多数投票。",
+      "effect": "无需额外模型，数学推理大幅提升。",
+      "refs": [
+       "Self-Consistency (Wang 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "重复采样的 scaling",
+      "rel": "扩展",
+      "problem": "多采样的收益规律不清。",
+      "change": "系统测量覆盖率随样本数增长。",
+      "effect": "覆盖率近似对数线性增长；无验证器时选择是瓶颈。",
+      "refs": [
+       "Large Language Monkeys (Brown 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "置信度早停",
+      "rel": "改进",
+      "problem": "固定 N 浪费。",
+      "change": "按 token 置信度过滤/早停低质量轨迹。",
+      "effect": "同准确率下生成 token 大幅减少。",
+      "refs": [
+       "DeepConf (Fu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "覆盖率与 pass@k",
+      "tex": "\\mathrm{coverage}(N)=1-(1-p)^N,\\qquad \\widehat{\\mathrm{pass@}k}=1-\\frac{\\binom{n-c}{k}}{\\binom{n}{k}}",
+      "symbols": [
+       [
+        "p",
+        "单次采样正确率（每题不同）"
+       ],
+       [
+        "n,c",
+        "总样本数与正确样本数"
+       ],
+       [
+        "k",
+        "评估的采样数"
+       ]
+      ],
+      "explain": "单题上覆盖率随 N 快速饱和；跨难度不一的题目平均后，整体呈近似对数线性增长。覆盖率是上限：实际 Best-of-N 准确率 = 覆盖率 × 选对的概率，验证器越弱差距越大。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Self-consistency 对多条 CoT 的最终答案多数投票；Best-of-N 用 ORM/执行器打分选最好。"
+     },
+     {
+      "tag": "数字",
+      "text": "覆盖率随样本数近似对数线性增长（Large Language Monkeys），但无验证器时选择瓶颈限制收益。"
+     },
+     {
+      "tag": "经验",
+      "text": "EPT-16 思考题：有确定执行器的代码/SQL 任务，4×400 tokens 并行 + Best-of-4 常比 1×1600 tokens 单条更优，且延迟更低。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.4#3】Best-of-N / Verifier Reranking / Self-Consistency。"
+     },
+     {
+      "tag": "坑",
+      "text": "多数投票在答案空间大或答案表述多样时失效（同一答案多种写法），需要先做答案归一化。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "代码/SQL 任务 Best-of-4",
+      "m4": [],
+      "sec": "",
+      "what": "4 条 400 token 并行采样，用单测或 SQL 执行结果挑选。",
+      "why": "执行器是近乎完美的验证器，并行采样还降低时延。",
+      "vs": "相对单条 1600 token 长思考：同 token 预算下准确率常更高、时延更低。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "N 从 1 加到 100，覆盖率涨很多但 Best-of-N 准确率没怎么涨，原因？",
+      "a": "验证器/投票选不出正确答案：覆盖率是上限，选择准确率才是瓶颈。"
+     },
+     {
+      "q": "为什么代码任务适合并行采样而不是更长的单条思考？",
+      "a": "有执行器可以近乎无误地挑出正确答案，并行采样把预算转成覆盖率，且多条并发生成时延更低。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.5.2",
+      "why": "ORM 是 Best-of-N 的打分器"
+     },
+     {
+      "id": "EV.2.5",
+      "why": "pass@k 无偏估计"
+     },
+     {
+      "id": "INF.9.2",
+      "why": "从独立采样到步骤级搜索"
+     },
+     {
+      "id": "INF.7.1",
+      "why": "采样多样性决定并行采样的覆盖率"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/16"
+    ],
+    "papers": [
+     "Self-Consistency (Wang 2022)",
+     "Training Verifiers (Cobbe 2021)",
+     "Large Language Monkeys (Brown 2024)",
+     "DeepConf (Fu 2025)",
+     "Training Verifiers to Solve Math Word Problems (Cobbe 2021)"
+    ],
+    "oss": [],
+    "kw": [
+     "best-of-n sampling",
+     "self-consistency",
+     "verifier reranking",
+     "majority voting",
+     "repeated sampling coverage",
+     "推理时计算"
+    ],
+    "v1": [
+     "P6.4#3"
+    ],
+    "essence": "同题采样多条答案，用投票或验证器挑一条，用算力换准确率。",
+    "story": "一次答不对，就**多答几次再挑**：同一道题独立采样 N 条答案，答案能比对就**多数投票**（2022 年 Self-Consistency），不能比对就让验证器、奖励模型或执行器打分挑最好的（Best-of-N，2021 年 Cobbe 已用验证器重排）。\n\n2024 年 Large Language Monkeys 发现，“N 条里至少一条对”的**覆盖率随样本数近似对数线性增长**，潜力很大；但这只是上限，实际效果取决于**能不能挑对**，像**海选能招来人才，面试官得认得出来**。所以有确定执行器的任务最适合：代码和 SQL 用 4 条 400 token 并行 + 单测挑选，常比 1 条 1600 token 的长思考更准、更快。2025 年 DeepConf 再按置信度早停，砍掉低质量轨迹的浪费。",
+    "remember": [
+     "**覆盖率≈对数线性涨**：但只是上限，挑不准就白采",
+     "**有执行器最划算**：代码/SQL 4×400 并行常胜 1×1600 单条",
+     "**投票要先归一化答案**：同一答案多种写法会打散票数"
+    ],
+    "key_formula": {
+     "tex": "1-(1-p)^N",
+     "read": "N 次里至少对一次的概率"
+    }
+   },
+   {
+    "id": "INF.9.2",
+    "name": "搜索型推理时计算：PRM 引导搜索与 MCTS",
+    "from": [
+     "INF.8.8"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "不再等整条答案写完才评判，而是用过程奖励模型（PRM）给每个中间步骤打分，引导 beam search、lookahead 或 MCTS 在推理树上扩展有希望的分支、剪掉走错的分支；并按题目难度选择搜索方式，做计算最优分配。",
+    "keypoints": [
+     "PRM800K 提供步骤级人工标注；Math-Shepherd 用蒙特卡洛 rollout 估计每步成功率，自动标注步骤价值。",
+     "compute-optimal test-time scaling：简单题用顺序修订、难题用并行/搜索；按难度分配同等算力，小模型可胜过 14× 大模型（Snell 2024）。",
+     "rStar-Math 用 MCTS + 代码执行验证的步骤 + 过程偏好模型（PPM）多轮自进化，小模型达到强数学能力。",
+     "PRM 在非数学领域可靠性差且易被 hack；o1/R1 之后主流转向把搜索“内化”进长 CoT（RL.6.1）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "ORM → PRM",
+      "rel": "起点",
+      "problem": "结果奖励稀疏，无法定位错误步骤。",
+      "change": "步骤级奖励：人工标注（PRM800K）或 MC rollout 自动标注（Math-Shepherd）。",
+      "effect": "MATH 上 PRM 引导选择显著优于 ORM。",
+      "refs": [
+       "Let's Verify Step by Step (Lightman 2023)",
+       "Math-Shepherd (Wang 2023)"
+      ],
+      "link": "RL.5.3",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "树搜索 ToT",
+      "rel": "改进",
+      "problem": "线性 CoT 无法回溯。",
+      "change": "把思考组织成树，模型自评 + BFS/DFS 搜索。",
+      "effect": "需要规划与回溯的任务（24 点等）大幅提升。",
+      "refs": [
+       "Tree of Thoughts (Yao 2023)"
+      ],
+      "link": "AG.2.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "计算最优分配",
+      "rel": "改进",
+      "problem": "固定策略浪费。",
+      "change": "按难度选择顺序修订或 PRM 搜索。",
+      "effect": "同等算力下可胜过 14× 大模型。",
+      "refs": [
+       "Scaling LLM Test-Time Compute Optimally (Snell 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "MCTS 自进化",
+      "rel": "扩展",
+      "problem": "PRM 标注贵、步骤不可验证。",
+      "change": "MCTS + 代码验证步骤 + 过程偏好模型，多轮自进化。",
+      "effect": "7B 级小模型达到强数学能力。",
+      "refs": [
+       "rStar-Math (Guan 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "搜索内化进长 CoT",
+      "rel": "反思",
+      "problem": "外部搜索工程复杂、PRM 易被 hack。",
+      "change": "用 RL 让模型在单条长思维链里自己回溯、验证。",
+      "effect": "o1/R1 范式成为主流，外部搜索退居特定场景。",
+      "refs": [
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "RL.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "计算最优推理策略",
+      "tex": "\\theta^*(N,q)=\\arg\\max_{\\theta}\\ \\mathbb E_{y\\sim \\mathrm{Target}(\\theta,N,q)}\\big[\\mathbf 1\\{y=y^*(q)\\}\\big]",
+      "symbols": [
+       [
+        "θ",
+        "推理策略超参（并行/顺序比例、搜索方式、beam 宽度等）"
+       ],
+       [
+        "N",
+        "算力预算"
+       ],
+       [
+        "q",
+        "问题（及其难度估计）"
+       ]
+      ],
+      "explain": "同样的预算对不同难度的题最优策略不同：易题模型基本会做，顺序自我修订就够；难题需要并行探索或 PRM 搜索。先估难度再选策略，比统一 Best-of-N 更省。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "PRM800K 给出步骤级人工标注；Math-Shepherd 用蒙特卡洛 rollout 自动标注步骤价值。"
+     },
+     {
+      "tag": "数字",
+      "text": "compute-optimal test-time scaling：简单题用顺序修订、难题用并行/搜索，按难度分配同等算力可比 14× 大模型更优（Snell 2024）。"
+     },
+     {
+      "tag": "机制",
+      "text": "rStar-Math 用 MCTS + 代码验证的步骤与 PPM 自进化，小模型达到强数学能力。"
+     },
+     {
+      "tag": "坑",
+      "text": "PRM 引导搜索越强，越容易找到“PRM 打高分但实际错误”的路径——搜索放大奖励模型的漏洞。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "rStar-Math (2025)",
+      "m4": [],
+      "sec": "",
+      "what": "MCTS 生成步骤，每步附 Python 代码执行验证，训练过程偏好模型，多轮自进化。",
+      "why": "代码执行过滤掉“看似合理但算错”的步骤，缓解 PRM 标注噪声。",
+      "vs": "相对 o1/R1 的内化搜索：外部搜索可控、可解释，但推理开销大。"
+     }
+    ],
+    "open": [
+     "PRM 在非数学领域的可靠性与 reward hacking"
+    ],
+    "quiz": [
+     {
+      "q": "为什么难题适合并行/搜索、易题适合顺序修订？",
+      "a": "易题第一次答案已接近正确，局部修订就能改好；难题初始方向常错，需要多条路径探索。"
+     },
+     {
+      "q": "PRM 引导的搜索为什么可能比 Best-of-N 更容易被 hack？",
+      "a": "搜索在每一步都朝 PRM 高分方向优化，会系统性地找到 PRM 的盲区；Best-of-N 只在终点选一次。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.5.3",
+      "why": "过程奖励模型的训练与标注"
+     },
+     {
+      "id": "RL.6.1",
+      "why": "o1/R1 把搜索内化进长思维链"
+     },
+     {
+      "id": "INF.9.1",
+      "why": "并行采样是最简单的推理时计算"
+     },
+     {
+      "id": "RL.5.7",
+      "why": "搜索会放大奖励欺骗"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Let's Verify Step by Step (Lightman 2023)",
+     "Scaling LLM Test-Time Compute Optimally (Snell 2024)",
+     "rStar-Math (Guan 2025)",
+     "Tree of Thoughts (Yao 2023)",
+     "Math-Shepherd (Wang 2023)"
+    ],
+    "oss": [
+     "huggingface/search-and-learn",
+     "openreasoner/openr"
+    ],
+    "kw": [
+     "process reward model search",
+     "MCTS reasoning",
+     "beam search PRM",
+     "compute-optimal test-time scaling",
+     "tree of thoughts",
+     "过程奖励搜索"
+    ],
+    "v1": [],
+    "essence": "用过程奖励给中间步骤打分，引导树搜索，并按难度分配推理算力。",
+    "story": "Best-of-N 要等整条答案写完才评判，走错的路也得走到底。**搜索型**推理时计算改成**边走边评**：用过程奖励模型（PRM）给每个中间步骤打分，beam search 或 MCTS 只扩展有希望的分支，像**下棋时每步都评估局势再决定往哪走**。\n\n2023 年 PRM800K 人工标注步骤，Math-Shepherd 用蒙特卡洛 rollout 自动标注，Tree of Thoughts 让思考可回溯。2024 年 Snell 指出要**按难度分配算力**：易题顺序修订、难题搜索，小模型能胜过 14× 大模型。2025 年 rStar-Math 用 MCTS 加代码验证推高小模型数学能力。\n\n短板是 **PRM 在数学外不可靠**，搜索越强越会钻它的漏洞；o1/R1 之后主流改为用 RL 把搜索**内化进长思维链**。",
+    "remember": [
+     "**PRM 步骤级打分**：人工标注（PRM800K）或 MC rollout 自动标注",
+     "**按难度分配算力**：同等算力小模型可胜过 14× 大模型",
+     "**搜索放大 PRM 漏洞**：数学外不可靠，主流转向内化长 CoT"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.9.3",
+    "name": "思考预算与快慢思考路由",
+    "from": [
+     "INF.8.9"
+    ],
+    "dims": [
+     "算法",
+     "产品"
+    ],
+    "core": "按请求难度动态切换 /no_think 与 /think，并给思考设预算上限，把推理算力花在难题上；推理期用路由与预算控制，训练期配合 Long2Short 压缩思考长度。",
+    "keypoints": [
+     "线上流量约 75% 是简单问答/模板抽取、25% 是多步推理难题：全开 /think 烧钱空转，全关则难题答错。",
+     "别用 max_tokens 硬截断思考——会连答案一起截掉；必须为 </think> 后的作答预留预算。",
+     "s1 的 budget forcing：思考不够时追加 “Wait” 延长，超预算时强制插入结束标记，平滑控制思考长度。",
+     "路由可规则也可学习：RouteLLM 训练难度/偏好预测器在强弱模型间分流；Qwen3 单模型支持 think/no_think 切换。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "规则路由 → 学习路由",
+      "rel": "起点",
+      "problem": "手工规则分流不准。",
+      "change": "用偏好数据训练路由器，在强弱模型间按难度分流。",
+      "effect": "同质量下成本大降。",
+      "refs": [
+       "RouteLLM (Ong 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "硬截断 → 预算强制",
+      "rel": "改进",
+      "problem": "截断丢答案。",
+      "change": "budget forcing：追加 Wait 延长或强制结束思考。",
+      "effect": "思考长度可控，并呈现 test-time scaling 曲线。",
+      "refs": [
+       "s1: Simple test-time scaling (Muennighoff 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "统一长思考 → 混合思考模式",
+      "rel": "改进",
+      "problem": "简单题浪费。",
+      "change": "单模型支持 think/no_think 切换与思考预算。",
+      "effect": "一个模型覆盖快慢两种模式。",
+      "refs": [
+       "Qwen3 Technical Report (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025–2026",
+      "title": "训练期压缩思考",
+      "rel": "扩展",
+      "problem": "推理期控制治标不治本。",
+      "change": "Long2Short、力度档位、长度惩罚让模型学会按需思考。",
+      "effect": "简单题思考 token 大幅下降。",
+      "refs": [
+       "Kimi k1.5 (2025)"
+      ],
+      "link": "RL.6.8",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "线上流量约 75% 简单问答/模板抽取、25% 多步推理难题；全开 /think 烧钱空转，全关则难题答错；EPT-16 对比 4 套 TTC 路由策略的准确率、平均 token 与单位预算收益。"
+     },
+     {
+      "tag": "坑",
+      "text": "别用 max_tokens 硬截断思考，必须为 </think> 后的作答预留预算；s1 的 budget forcing 通过追加 Wait 延长或强制结束思考。"
+     },
+     {
+      "tag": "实践",
+      "text": "训练期配合 Long2Short 压缩思考长度，推理期快慢路由 + Thinking Budget（EPT-17 Runbook：简单题狂吐 800 token）。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.4#3】快慢思考动态切换（/no_think vs /think）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT-16 TTC 路由对比",
+      "m4": [],
+      "sec": "",
+      "what": "同一流量对比全 think、全 no_think、规则路由、学习路由 4 套策略的准确率、平均 token 与单位预算收益。",
+      "why": "让“每多花 1 个 token 换来多少准确率”可见。",
+      "vs": "路由策略在 75/25 流量结构下用远少于全 think 的 token 拿到接近的准确率。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么不能用 max_tokens 直接限制思考？",
+      "a": "max_tokens 限制的是总输出，思考写满后答案没机会生成；要单独给思考设预算并为作答留余量。"
+     },
+     {
+      "q": "75% 简单 + 25% 难题的流量，全开 think 的主要浪费在哪？",
+      "a": "简单题也写几百上千 token 的思考（如简单题狂吐 800 token），成本数倍增长而准确率几乎不变。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.6.8",
+      "why": "训练期 Long2Short 与思考预算控制"
+     },
+     {
+      "id": "RL.6.4",
+      "why": "推理力度档位"
+     },
+     {
+      "id": "INF.4.5",
+      "why": "快慢路由是成本账本的大头"
+     },
+     {
+      "id": "EV.2.7",
+      "why": "分数-成本 Pareto 评估不同力度"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/16",
+     "efficient-post-training/17"
+    ],
+    "papers": [
+     "s1: Simple test-time scaling (Muennighoff 2025)",
+     "Qwen3 Technical Report (2025)",
+     "RouteLLM (Ong 2024)",
+     "Kimi k1.5 (2025)"
+    ],
+    "oss": [
+     "lm-sys/RouteLLM"
+    ],
+    "kw": [
+     "thinking budget",
+     "fast slow thinking routing",
+     "budget forcing",
+     "hybrid reasoning mode",
+     "test-time compute routing",
+     "思考预算"
+    ],
+    "v1": [
+     "P6.4#3"
+    ],
+    "essence": "按难度在快答与深思之间路由，并给思考设预算，把算力花在难题上。",
+    "story": "线上大约 **75% 是简单问答**，只有 25% 需要多步推理。全部开长思考，简单题也要写上几百 token 才作答，**烧钱空转**；全部关掉，难题又答错。解决办法是**快慢思考路由**：先判断难度，简单的走 /no_think，难的走 /think，像**医院分诊台**把感冒和急症分开。\n\n2024 年 RouteLLM 训练路由器在强弱模型间分流；2025 年 Qwen3 让一个模型同时支持 think 与 no_think。思考长度本身也要管：别用 max_tokens 硬截断，那会连答案一起砍掉；s1 的 **budget forcing** 不够时追加 “Wait” 让它多想，超了就强制结束思考。\n\n推理期控制治标，训练期再用 **Long2Short**、力度档位让模型自己学会按需思考。",
+    "remember": [
+     "**流量约 75% 简单题**：全开 think 烧钱，全关难题错",
+     "**别用 max_tokens 截思考**：要给 </think> 后的作答留预算",
+     "**budget forcing**：不够追加 Wait，超了强制结束"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

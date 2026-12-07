@@ -1,0 +1,1009 @@
+[
+ {
+  "id": "AG.3",
+  "name": "工具调用与互操作协议",
+  "en": "Tool Use & Interoperability Protocols",
+  "summary": "Agent 怎么用工具：模型只出调用意图、执行器负责副作用；工具 schema 与工具集设计、错误分层重试、代码即动作、工具爆炸下的按需披露，以及把工具与 Agent 标准化接入的 MCP / A2A 协议。",
+  "lineage": "Toolformer / Gorilla / ToolLLM (2023) → 原生 function calling + 并行调用 (2023) → SWE-agent ACI (2024) → CodeAct 代码即动作 (2024) → MCP (2024) → A2A、Tool Search、Code Mode (2025) → Token-efficient MCP 与 Pi codemode (2026)",
+  "tax": [
+   "tool_use"
+  ],
+  "points": [
+   {
+    "id": "AG.3.1",
+    "name": "Function calling 与工具执行器",
+    "from": [
+     "AG.2.1"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "模型并不执行工具，只输出结构化调用意图；harness 的工具执行器负责参数校验、执行、失败包装与回填，把“模型意图”与“真实副作用”解耦以便审计和拦截。",
+    "keypoints": [
+     "执行器职责：参数校验 → 执行 → 失败包装 → 回填；它是权限、审批、钩子的天然挂点。",
+     "dsh 两种执行器：native（逐个调用一来一回）与 ptc（只给 run_code，见 AG.3.4）。",
+     "并行工具调用省往返，但写操作的一致性仍多靠框架外加锁。",
+     "disabled:true 关的是整个插件；只想对模型隐藏某工具需看插件配置。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Toolformer 自监督学会调 API",
+      "rel": "起点",
+      "problem": "提示式调用不稳定，模型不知道何时该调 API。",
+      "change": "提示式调用不稳 → 模型自标注何处调用 API 并微调",
+      "effect": "模型自标注调用位置再微调，学会自主调用工具。",
+      "refs": [
+       "Toolformer (Schick et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "大规模 API 检索与调用训练",
+      "rel": "改进",
+      "problem": "工具多时选错工具、填错参数。",
+      "change": "工具多时选错/参数错 → Gorilla/ToolLLM 检索增强 + 指令微调",
+      "effect": "检索候选 API + 指令微调，提升大规模工具库上的调用准确率。",
+      "refs": [
+       "Gorilla (Patil et al. 2023)",
+       "ToolLLM (Qin et al. 2023)"
+      ],
+      "link": "AG.3.5",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "原生结构化 function calling + 并行调用",
+      "rel": "工程化",
+      "problem": "文本解析调用易错，一次只能调一个。",
+      "change": "文本解析易错 → JSON schema 约束输出，一条消息多调用并发执行",
+      "effect": "JSON schema 约束输出，一条消息多个调用并发执行。",
+      "refs": [
+       "OpenAI function calling (2023)",
+       "LLMCompiler (Kim et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "dsh 两种执行器：tool-executor-native（默认，每次调一个或几个工具一来一回）与 tool-executor-ptc（只给 run_code，见 AG.3.4）。"
+     },
+     {
+      "tag": "机制",
+      "text": "LangGraph ToolNode 会并发执行一条 AI 消息里的所有工具调用；工具抛异常默认包成错误消息回给模型，图不崩。"
+     },
+     {
+      "tag": "机制",
+      "text": "并发写风险：同轮两次写同一文件会静默覆盖，写操作工具必须加锁或串行（agent-teams 01）。"
+     },
+     {
+      "tag": "机制",
+      "text": "通告给模型的工具与能调的工具必须一致：纯 PTC 下模型直接调程序专用工具得 UNKNOWN_TOOL；disabled:true 关的是整个插件，只想对模型隐藏需看插件配置。"
+     },
+     {
+      "tag": "机制",
+      "text": "拿掉一个工具时模型会绕路（如用 bash 代替），可用于测工具必要性。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "写操作并发的一致性仍多靠框架外加锁"
+    ],
+    "quiz": [
+     {
+      "q": "为什么说工具执行器是 Agent 安全的第一道关口？",
+      "a": "模型只产生意图，真实副作用都经过执行器；权限检查、审批、钩子和审计都能挂在这里拦截。"
+     },
+     {
+      "q": "一条 AI 消息里有两个写同一文件的调用，LangGraph ToolNode 会怎样？怎么防？",
+      "a": "会并发执行，后写的静默覆盖先写的；写工具加锁或强制串行。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.3.2",
+      "why": "工具 schema 决定模型何时选、怎么填"
+     },
+     {
+      "id": "AG.3.3",
+      "why": "执行器包装的错误要分层处理"
+     },
+     {
+      "id": "AG.6.3",
+      "why": "钩子挂在工具执行前后"
+     },
+     {
+      "id": "INF.7.2",
+      "why": "结构化输出与约束解码保证调用 JSON 合法"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/02",
+     "agent-teams/01"
+    ],
+    "papers": [
+     "Toolformer (Schick et al. 2023)",
+     "Gorilla (Patil et al. 2023)",
+     "ToolLLM (Qin et al. 2023)"
+    ],
+    "oss": [
+     "ShishirPatil/gorilla",
+     "OpenBMB/ToolBench",
+     "langchain-ai/langgraph"
+    ],
+    "kw": [
+     "function calling",
+     "tool executor",
+     "parallel tool calls",
+     "ToolNode",
+     "工具调用",
+     "tool_use"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "模型只输出调用意图，执行器负责校验、执行、包装错误并回填结果。",
+    "story": "模型其实**从不执行工具**，它只输出一段结构化的“我想调 X、参数是 Y”。真正干活的是 harness 里的**工具执行器**：校验参数、执行、把异常包装成错误消息、再回填给模型。把“意图”和“副作用”拆开，才有地方审计、拦截和记账。\n\n早期靠提示让模型输出调用文本，解析易错；2023 年 Toolformer 让模型自标注何处调 API，Gorilla、ToolLLM 用检索 + 微调应对海量 API；同年各家推出**原生 function calling**，用 JSON schema 约束输出，一条消息可含多个调用**并发执行**。\n\n并发带来新坑：同轮两次写同一文件会**静默覆盖**，写操作必须加锁或串行。另一个原则是“通告给模型的工具”和“真能调的工具”必须一致，否则模型会撞 UNKNOWN_TOOL 或绕路。",
+    "remember": [
+     "**并发写会静默覆盖**：同轮两次写同一文件，写工具必须加锁或串行",
+     "**通告即可调**：纯 PTC 下模型直接调程序专用工具会得到 UNKNOWN_TOOL",
+     "**异常要回填不要崩**：LangGraph ToolNode 默认把异常包成错误消息给模型",
+     "**拿掉工具测必要性**：模型会绕路（如改用 bash），可据此判断工具是否多余"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.3.2",
+    "name": "工具 schema 与工具集设计",
+    "from": [
+     "AG.2.2"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "工具描述就是接口：名称、描述、inputSchema 决定模型何时选、怎么填；工具数、语义重叠和描述措辞直接影响选择准确率与上下文成本。",
+    "keypoints": [
+     "工具数、语义重叠、描述措辞三者共同决定选择准确率与上下文成本。",
+     "ACI 思路：为模型定制接口（行号窗口、受限编辑命令）比给通用 shell 更有效。",
+     "业务工具替代手拼命令：Extension 注册 service_health 等高层工具，减少出错面。",
+     "工具描述的自动优化（纳入 GEPA 类进化）尚缺系统评测。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "ACI：为 Agent 设计专用接口",
+      "rel": "起点",
+      "problem": "通用 shell 对语言模型不友好，输出冗长、编辑易错。",
+      "change": "通用 shell 对 LM 不友好 → SWE-agent 定制带行号窗口的查看/编辑/搜索命令显著提升解决率",
+      "effect": "定制查看/编辑/搜索命令，SWE-bench 解决率显著提升。",
+      "refs": [
+       "SWE-agent (Yang et al. 2024)"
+      ],
+      "link": "AG.8.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "工具描述版本化",
+      "rel": "工程化",
+      "problem": "描述变更会静默改变所有调用方行为。",
+      "change": "描述变更静默改行为 → 当接口管理：版本号、灰度、拨测",
+      "effect": "把描述当接口管理：版本号、灰度、拨测。",
+      "refs": [
+       "MCP spec (2024–2025)"
+      ],
+      "link": "AG.3.6",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "多工具 → 正交少工具",
+      "rel": "替代",
+      "problem": "重叠工具让模型犹豫、选错。",
+      "change": "重叠工具导致犹豫 → 4 原语 + 按需业务工具",
+      "effect": "4 个正交原语 + 按需业务工具。",
+      "refs": [
+       "earendil-works/pi (2026)"
+      ],
+      "link": "AG.1.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "每个工具 JSON Schema 平均 150–300 token，80 个工具未开口就吃 1.5–2 万 token 且每轮重复计费。"
+     },
+     {
+      "tag": "机制",
+      "text": "相似工具一多（如 6 个 search_*）模型更易选错或填错参数（pattern 还是 query）；Pi 以 4 个正交工具规避语义重叠。"
+     },
+     {
+      "tag": "机制",
+      "text": "工具描述改一句（如给 run_tests 加“只在必要时调用”）会同时改变所有接入团队 Agent 行为，需语义化版本与灰度（agent-teams 09）。"
+     },
+     {
+      "tag": "机制",
+      "text": "好的拦截/报错信息要 actionable：不仅说不许做什么，还给出应该怎么做（agent-harness 07）。"
+     },
+     {
+      "tag": "机制",
+      "text": "Extension 注册业务工具（如 service_health 查 billing 的 p99_ms 与错误率）替代模型在 bash 里手拼长 curl（pi-agent 05）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "工具描述的自动优化（把 schema 也纳入 GEPA 类进化）尚少系统评测"
+    ],
+    "quiz": [
+     {
+      "q": "给 run_tests 的描述加一句“只在必要时调用”，可能引发什么问题？",
+      "a": "所有接入该工具的团队 Agent 行为同时改变（可能少跑测试），描述应按接口做版本与灰度。"
+     },
+     {
+      "q": "SWE-agent 的 ACI 为什么能提升解决率？",
+      "a": "给模型带行号的文件窗口和受限编辑命令，输出更短、编辑更准，减少了通用 shell 的噪声与误操作。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.3.5",
+      "why": "工具多到装不下时改为检索 + 按需展开"
+     },
+     {
+      "id": "AG.1.4",
+      "why": "极简内核用 4 个正交工具规避语义重叠"
+     },
+     {
+      "id": "AG.12.3",
+      "why": "工具描述也可以作为进化对象"
+     },
+     {
+      "id": "AG.8.1",
+      "why": "SWE-agent 的 ACI 是仓库级编程 Agent 的关键"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/02",
+     "pi-agent/01",
+     "pi-agent/05",
+     "agent-teams/09"
+    ],
+    "papers": [
+     "SWE-agent (Yang et al. 2024)"
+    ],
+    "oss": [
+     "SWE-agent/SWE-agent"
+    ],
+    "kw": [
+     "tool schema design",
+     "agent-computer interface",
+     "tool description",
+     "工具描述",
+     "inputSchema",
+     "tool selection accuracy"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "工具描述就是接口：名称、描述和 schema 决定模型何时选、怎么填。",
+    "story": "对模型来说，工具的**名称、描述和 inputSchema 就是全部说明书**。写得含糊就会选错、填错；工具太多，光定义就占满上下文：**80 个工具没开口就吃掉 1.5–2 万 token**。\n\n2024 年 SWE-agent 提出 **ACI（Agent-Computer Interface）**：为模型定制带行号窗口的查看、编辑命令，比通用 shell 解决率显著更高。Pi 走另一端，只留 4 个**正交工具**避免语义重叠，业务能力再注册成专用工具，免得模型在 bash 里手拼长 curl。\n\n工具描述还是**共享接口**：改一句描述会同时改变所有接入团队的 Agent 行为，要像 API 一样做版本和灰度。",
+    "remember": [
+     "**80 个工具 ≈ 1.5–2 万 token**：每个 schema 150–300 token，每轮重复计费",
+     "**相似工具易选错**：6 个 search_* 并存时，pattern 和 query 参数常填混",
+     "**描述改一句全员变**：工具描述要语义化版本、灰度发布",
+     "**报错要可行动**：不仅说不许做什么，还要告诉模型应该怎么做"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.3.3",
+    "name": "工具错误恢复与重试分层",
+    "from": [
+     "AG.2.3"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "工具失败要区分基础设施错误（超时、断连、429）与质量/逻辑错误（参数错、越权、测试不过），前者退避重试、后者带诊断信息返工且设硬上限，绝不混用。",
+    "keypoints": [
+     "分层：网络层 RetryPolicy（指数退避）→ 任务层 attempts 计数（返工上限）→ 调度层熔断（识别死循环）。",
+     "并发扇出用令牌桶限流 + 按错误类型指数退避，区分 429 与业务失败。",
+     "错误信息要具体、可行动，否则模型每次撞墙试错。",
+     "外部副作用步骤带 idempotency key，崩溃续办不重复执行。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "事后补救 → 幂等键",
+      "rel": "工程化",
+      "problem": "崩溃续办会重复执行副作用。",
+      "change": "崩溃续办重复执行副作用 → 外部副作用步骤带 idempotency key",
+      "effect": "外部副作用步骤带幂等键。",
+      "refs": [
+       "Temporal durable execution"
+      ],
+      "link": "AG.7.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "裸重试 → 分类退避",
+      "rel": "改进",
+      "problem": "统一重试放大故障。",
+      "change": "统一重试放大故障 → 按错误类型分层：基础设施退避、逻辑错误熔断",
+      "effect": "按错误类型分层：基础设施退避、逻辑错误熔断。",
+      "refs": [
+       "pi-agent 08 课"
+      ],
+      "link": "AG.7.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "无限返工 → 返工上限 + 转人工",
+      "rel": "改进",
+      "problem": "规格矛盾的工单无限重试烧穿预算。",
+      "change": "规格矛盾的工单无限重试烧穿预算 → max_attempts=3 后转人工改约束",
+      "effect": "max_attempts=3 后转人工改约束。",
+      "refs": [
+       "agent-teams 05/07 课"
+      ],
+      "link": "AG.10.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "LangGraph RetryPolicy 只管网络抖动；工单 attempts 计数管质量返工，满 3 次转 failed 并把下游标 blocked（agent-teams 05）。"
+     },
+     {
+      "tag": "数字",
+      "text": "运维事故：命令反复报错时模型换花样连试 40 次一夜烧光配额；外层无脑 retry=5 把错误放大 5 倍；只有外层调度器能区分 Provider 抖动与策略拦截/死循环（pi-agent 08）。"
+     },
+     {
+      "tag": "机制",
+      "text": "并发扇出需令牌桶限流 + 按错误类型指数退避，区分 429 与业务失败（agent-teams 03）。"
+     },
+     {
+      "tag": "机制",
+      "text": "审批无应答默认拒绝（fail closed），无人值守会卡在“请求被拒”里反复重试，CI 应显式设 never 并给清晰拒绝理由（agent-harness 06）。"
+     },
+     {
+      "tag": "机制",
+      "text": "工具报错时把具体错误回给模型（如 pytest 不存在应提示用 unittest），否则模型每次撞墙试错（agent-harness 02/13）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "模型自身对错误类型的判断不可靠，分类器应放在确定性代码还是模型侧"
+    ],
+    "quiz": [
+     {
+      "q": "一个工单测试连续 3 次不过，正确处理是什么？",
+      "a": "不再重试：标 failed、下游标 blocked、把诊断信息交人工修改约束或规格。"
+     },
+     {
+      "q": "为什么错误类型的判断不宜全交给模型？",
+      "a": "模型对错误类型的判断不可靠，容易把逻辑错误当偶发重试；分类器放在确定性代码或外层调度器更稳。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.7.1",
+      "why": "熔断、预算与故障分类的运维超集"
+     },
+     {
+      "id": "AG.10.5",
+      "why": "任务看板的重试与续办"
+     },
+     {
+      "id": "AG.7.2",
+      "why": "幂等键与持久执行"
+     },
+     {
+      "id": "AG.6.2",
+      "why": "审批无应答默认拒绝导致的重试陷阱"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/02",
+     "agent-teams/05",
+     "pi-agent/08",
+     "agent-teams/03"
+    ],
+    "papers": [],
+    "oss": [
+     "langchain-ai/langgraph"
+    ],
+    "kw": [
+     "error recovery",
+     "retry policy",
+     "exponential backoff",
+     "429 rate limit",
+     "错误恢复",
+     "max attempts"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "区分基础设施错误和逻辑错误：前者退避重试，后者带诊断返工并设上限。",
+    "story": "工具失败分两种，处理方式完全相反。**基础设施错误**（超时、断连、429 限流）是“运气不好”，退避重试就行；**质量/逻辑错误**（参数错、越权、测试不过）是“做错了”，重试一百次也一样，必须带着诊断信息返工，并设**硬上限**。\n\n混用的代价很真实：命令反复报错时，模型换花样**连试 40 次、一夜烧光配额**；外层再套一个无脑 retry=5，把错误放大 5 倍。成熟做法是 LangGraph RetryPolicy 只管网络抖动，工单 attempts 计数管质量返工，满 3 次转 failed、下游标 blocked、转人工改约束。\n\n有副作用的步骤还要加**幂等键**，防崩溃续办时重复执行。",
+    "remember": [
+     "**两类错误不混用**：429/超时退避重试，逻辑错误带诊断返工",
+     "**返工设硬上限**：max_attempts=3 后转 failed、下游标 blocked、转人工",
+     "**重试会放大故障**：模型连试 40 次烧光配额，外层 retry=5 再放大 5 倍",
+     "**审批无应答默认拒绝**：CI 应显式设 never 并给清晰拒绝理由，防反复重试"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.3.4",
+    "name": "Code mode / Programmatic Tool Calling（代码即动作）",
+    "from": [
+     "AG.2.4"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "只给模型一个执行代码的工具，让它写程序在程序里循环调用其他工具；中间结果留在脚本内存只返回最终输出，把多轮往返压成一次调用。",
+    "keypoints": [
+     "dsh tool-executor-ptc：模型只见 run_code + 生成的 SDK 说明，批量读取/过滤大幅省步数与 token。",
+     "CodeAct：Python 代码作为统一动作空间，可组合、可循环、可条件判断。",
+     "安全边界从“每次调用审批”变成“解释器能力白名单”。",
+     "难点：脚本出错时如何高效回给模型，而不退化成多轮调试。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "JSON 调用 → 可执行代码动作",
+      "rel": "替代",
+      "problem": "JSON 单步调用表达力弱，无法循环与组合。",
+      "change": "JSON 单步表达力弱 → CodeAct 让 Python 代码作为统一动作空间",
+      "effect": "Python 代码作为统一动作空间，任务成功率提升。",
+      "refs": [
+       "CodeAct (Wang et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "宿主执行 → 受限解释器沙箱",
+      "rel": "工程化",
+      "problem": "代码动作直接在宿主执行有安全风险。",
+      "change": "代码动作有安全风险 → QuickJS/受控 SDK，仅暴露白名单工具",
+      "effect": "受限解释器 + 受控 SDK，仅暴露白名单工具。",
+      "refs": [
+       "Pi codemode (2026)",
+       "Cloudflare Code Mode (2025)"
+      ],
+      "link": "AG.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "dsh tool-executor-ptc：模型只见 run_code + 生成的 SDK 说明；批量读取/过滤大幅省步数与 token，但依赖一次写对脚本，出错调试成本高。"
+     },
+     {
+      "tag": "机制",
+      "text": "适用划分：数据密集、循环过滤用 PTC；交互试探、单点编辑用 native。"
+     },
+     {
+      "tag": "数字",
+      "text": "Pi v1.8.0 codemode：QuickJS 沙箱，无 OS/FS/Net API，只能经受控 tools.* 与外界交互；读 15 个文件解析 JSON 求错误率 Top3，传统需 15 轮串行或全塞上下文，codemode 1 次 LLM 调用写脚本并发执行。"
+     },
+     {
+      "tag": "数字",
+      "text": "简单 1–2 步交互仍用原生工具，codemode 多一层脚本生成反而慢。"
+     },
+     {
+      "tag": "机制",
+      "text": "Anthropic Programmatic Tool Calling 与 Cloudflare Code Mode 是同一思路。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "脚本出错时如何把错误高效回给模型而不退化成多轮调试"
+    ],
+    "quiz": [
+     {
+      "q": "“读 15 个日志文件、统计错误率 Top3”，code mode 比原生工具省在哪？",
+      "a": "省掉 15 轮串行往返，原始文件内容不进上下文，只有最终 Top3 回填。"
+     },
+     {
+      "q": "code mode 的安全边界靠什么？",
+      "a": "受限解释器（如 QuickJS）没有 OS/文件/网络 API，只能调用白名单 tools.*。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.3.1",
+      "why": "code mode 是工具执行器的另一种形态"
+     },
+     {
+      "id": "AG.3.5",
+      "why": "渐进披露与 code mode 都在对抗上下文膨胀"
+     },
+     {
+      "id": "AG.6.1",
+      "why": "代码动作必须跑在沙箱里"
+     },
+     {
+      "id": "AG.4.3",
+      "why": "中间结果留在脚本内，是减少上下文占用的另一路径"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/02",
+     "pi-agent/12"
+    ],
+    "papers": [
+     "Executable Code Actions Elicit Better LLM Agents / CodeAct (Wang et al. 2024)"
+    ],
+    "oss": [
+     "xingyaoww/code-act"
+    ],
+    "kw": [
+     "code mode",
+     "programmatic tool calling",
+     "CodeAct",
+     "run_code",
+     "QuickJS sandbox",
+     "代码即动作"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "只给模型一个跑代码的工具，让它写程序批量调工具，多轮往返压成一次。",
+    "story": "读 15 个文件算错误率 Top3，普通工具调用要么 15 轮往返，要么全塞进上下文。**Code mode** 换了个思路：只给模型一个“执行代码”的工具，让它**写一段程序**，在程序里循环调其他工具，中间结果留在脚本内存，**只把最终输出带回上下文**。\n\n2024 年 **CodeAct** 证明代码作为动作空间比 JSON 单步调用更强；Anthropic Programmatic Tool Calling、Cloudflare Code Mode 同一思路。安全问题靠**受限解释器**解决：Pi codemode 跑在 QuickJS 沙箱里，只能经白名单 tools.* 与外界交互。\n\n它不是万能的：依赖一次写对脚本，出错调试成本高；1–2 步的简单交互用原生工具反而更快。",
+    "remember": [
+     "**按任务分工**：数据密集、循环过滤用 code mode；交互试探、单点编辑用原生工具",
+     "**一次调用顶 15 轮**：批量读文件求统计，codemode 1 次 LLM 调用写脚本并发执行",
+     "**沙箱是前提**：QuickJS 无 OS/FS/Net，只暴露白名单 tools.*",
+     "**简单任务别用**：1–2 步交互多一层脚本生成反而更慢"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.3.5",
+    "name": "工具爆炸与渐进式披露：Tool Search / Token-efficient MCP",
+    "from": [
+     "AG.2.5"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "core": "接上 3–5 个 MCP 服务后工具数达 50–100，全量注入导致上下文膨胀、选择准确率下降、动态增删打穿缓存；对策是只留核心工具 + 检索元工具，按需展开 schema。",
+    "keypoints": [
+     "延迟加载：核心工具 + tool_search 元工具 + 一句话目录，按需展开 1 个 schema。",
+     "返回体也要裁剪：search + extract 只带回关键字段。",
+     "大规模 API 库可先用检索器召回候选工具（Gorilla / ToolLLM 思路）。",
+     "多 Agent 场景按角色做工具白名单，从源头缩小工具集。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "RAG 选工具",
+      "rel": "起点",
+      "problem": "大规模 API 库无法全部放进上下文。",
+      "change": "大规模 API 库 → 检索器先召回候选工具",
+      "effect": "检索器先召回候选工具再调用。",
+      "refs": [
+       "Gorilla (Patil et al. 2023)",
+       "ToolLLM (Qin et al. 2023)"
+      ],
+      "link": "KR.1.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "全量注入 → Tool Search 延迟加载",
+      "rel": "改进",
+      "problem": "全量注入带来上下文税与选错工具。",
+      "change": "上下文税与选错 → 元工具检索 + 按需展开",
+      "effect": "元工具检索 + 按需展开，schema 开销变常数。",
+      "refs": [
+       "Claude Code Tool Search (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "检索工具 + 前置裁剪返回",
+      "rel": "改进",
+      "problem": "工具返回体本身也很大。",
+      "change": "返回体也很大 → search + extract 只带回关键字段",
+      "effect": "search + extract 前置裁剪，只带回关键字段。",
+      "refs": [
+       "nicobailon/pi-mcp-adapter (2026)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "延迟加载：桌面只留约 6 个核心工具 + 轻量 tool_search 元工具与一句话目录，要用 Jira/Slack 时再展开那 1 个工具完整 schema，工具数 50+ 时把 schema 固定开销压成常数；代价是多一次搜索往返、检索不准会漏工具。"
+     },
+     {
+      "tag": "数字",
+      "text": "Token-efficient MCP（nicobailon/pi-mcp-adapter）：60 工具全量注入约 12k–20k tokens/步 → Search+Extract 约 400–1200 tokens（省 >85%），支持 extract 表达式前置裁剪返回体；首次使用新领域工具多 1 轮往返。"
+     },
+     {
+      "tag": "机制",
+      "text": "工具数 ≤5 个高频核心工具时直接注入更快，不必绕 mcp_search。"
+     },
+     {
+      "tag": "机制",
+      "text": "动态改 tools 数组顺序会击穿前缀缓存，应固定排序，动态能力走检索或 codemode（pi-agent 13）。"
+     },
+     {
+      "tag": "机制",
+      "text": "多 Agent 场景按角色做工具白名单（agent-teams 09）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "检索召回不准导致漏工具的失败难以被观测"
+    ],
+    "quiz": [
+     {
+      "q": "什么情况下不该用 Tool Search？",
+      "a": "只有 ≤5 个高频核心工具时：直接注入更快，多一次搜索往返不划算。"
+     },
+     {
+      "q": "为什么不能在会话中途随意增删 tools 数组？",
+      "a": "tools 定义位于前缀，改动会击穿前缀缓存，后续每步都要全价重算。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.3.6",
+      "why": "MCP 服务一多就会引发工具爆炸"
+     },
+     {
+      "id": "AG.4.1",
+      "why": "工具定义处在前缀缓存区，顺序必须稳定"
+     },
+     {
+      "id": "AG.1.4",
+      "why": "厚内核靠延迟加载减上下文税"
+     },
+     {
+      "id": "AG.4.7",
+      "why": "Skill 是同一渐进披露思路在 SOP 上的应用"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/02",
+     "pi-agent/06",
+     "agent-teams/09"
+    ],
+    "papers": [
+     "Gorilla (Patil et al. 2023)"
+    ],
+    "oss": [
+     "nicobailon/pi-mcp-adapter"
+    ],
+    "kw": [
+     "tool search",
+     "deferred tools",
+     "progressive disclosure",
+     "tool explosion",
+     "工具爆炸",
+     "token-efficient MCP"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "工具到 50–100 个时只留核心工具 + 检索元工具，按需展开。",
+    "story": "接上 3–5 个 MCP 服务，工具数很快到 **50–100 个**。全量注入有三个后果：上下文膨胀、选择准确率下降、动态增删工具还会**打穿前缀缓存**。\n\n对策是**渐进式披露**：只留约 6 个核心工具，加一个轻量的 tool_search 元工具和一句话目录，用到 Jira 或 Slack 时再展开那一个工具的完整 schema，把 schema 开销压成常数。Claude Code 的 Tool Search（2025）就是这样；pi-mcp-adapter（2026）再加 extract 表达式前置裁剪返回体，60 个工具每步 token **省 >85%**。\n\n代价是多一次搜索往返，检索不准会**漏工具**且难以被观测。工具数 ≤5 时直接注入更快。",
+    "remember": [
+     "**省 >85%**：60 工具全量 12k–20k tokens/步，检索后 400–1200",
+     "**固定工具顺序**：动态改 tools 数组会击穿前缀缓存，动态能力走检索",
+     "**≤5 个核心工具直接注入**：不必绕一次 search",
+     "**漏工具难发现**：检索召回不准时模型不知道自己缺工具"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.3.6",
+    "name": "MCP：Agent ↔ 工具/资源的纵向协议",
+    "from": [
+     "AG.2.6"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "core": "Model Context Protocol 把工具接入标准化：服务端经 stdio 或 Streamable HTTP 交换 JSON-RPC，先 initialize 协商能力、tools/list 报工具与 schema、tools/call 执行；任何支持 MCP 的 harness 插上即用。",
+    "keypoints": [
+     "三步握手：initialize（协商能力）→ tools/list（工具与 schema）→ tools/call（执行）。",
+     "传输：本机 stdio，远程 Streamable HTTP + OAuth（spec 2025-03-26）。",
+     "同一 MCP 服务器可被 dsh、OpenAI Agents SDK（MCPServerStdio）、LangGraph（langchain-mcp-adapters）共用。",
+     "MCP 也用来外接长期记忆（Memorix、Engram 等，见 AG.5.1）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "每框架胶水代码 → 统一协议",
+      "rel": "起点",
+      "problem": "N 个 Agent × M 个工具的适配爆炸。",
+      "change": "N 个 Agent × M 个工具的适配爆炸 → MCP 一次实现到处接入",
+      "effect": "统一协议，一次实现到处接入。",
+      "refs": [
+       "Model Context Protocol (Anthropic 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "stdio → Streamable HTTP + OAuth",
+      "rel": "扩展",
+      "problem": "stdio 只适合本机，不适合跨团队。",
+      "change": "本机协议不适合跨团队 → 远程传输与鉴权",
+      "effect": "远程传输 Streamable HTTP + OAuth 鉴权。",
+      "refs": [
+       "MCP spec 2025-03-26"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "全量 → 按需检索",
+      "rel": "改进",
+      "problem": "MCP 工具一多就上下文膨胀。",
+      "change": "见 AG.3.5",
+      "effect": "按需检索工具，见 AG.3.5。",
+      "refs": [
+       "nicobailon/pi-mcp-adapter (2026)"
+      ],
+      "link": "AG.3.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "dsh 把服务工具以 mcp__<server>__<tool> 暴露给模型；OpenAI Agents SDK 用 MCPServerStdio 传入 mcp_servers 自动 list/call；LangGraph 用 langchain-mcp-adapters，同一服务器两框架共用。"
+     },
+     {
+      "tag": "坑",
+      "text": "坑：MCP 服务 stdout 只能输出协议消息，调试信息打 stderr 否则握手损坏；dsh stdio 桥启动子进程前剥掉所有 DSH_* 与像凭据的环境变量，路径与密钥需命令行参数或 config.env 显式传。"
+     },
+     {
+      "tag": "机制",
+      "text": "远程 MCP 与 A2A 生产必须 OAuth2/mTLS + 按租户限流；50 个 MCP 工具全塞给一个 Agent 仅定义就吃上万 token 且路由准确率暴跌。"
+     },
+     {
+      "tag": "机制",
+      "text": "MCP 也用来外接长期记忆（Memorix、MCP Reference Memory、Engram 参考配置；见 AG.5.1）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "MCP 工具描述被投毒（tool poisoning）与跨服务权限边界仍是开放安全问题"
+    ],
+    "quiz": [
+     {
+      "q": "MCP 服务握手总失败，日志里看到一些 print 输出，原因是什么？",
+      "a": "stdout 只能输出协议消息，print 调试信息混入破坏了 JSON-RPC 握手，应改打 stderr。"
+     },
+     {
+      "q": "MCP 和 A2A 的分工？",
+      "a": "MCP 是 Agent 调工具/资源（纵向，调用即返回）；A2A 是 Agent 委托另一个 Agent（横向，有状态任务）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.3.7",
+      "why": "A2A 是 Agent 之间的横向协议"
+     },
+     {
+      "id": "AG.3.5",
+      "why": "MCP 工具多了要按需披露"
+     },
+     {
+      "id": "SAF.3.1",
+      "why": "MCP 工具描述投毒属于间接提示注入"
+     },
+     {
+      "id": "AG.5.1",
+      "why": "长期记忆服务常以 MCP 形式外接"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/05",
+     "agent-teams/09",
+     "pi-agent/06"
+    ],
+    "papers": [
+     "Model Context Protocol (Anthropic 2024)"
+    ],
+    "oss": [
+     "modelcontextprotocol/servers",
+     "modelcontextprotocol/python-sdk",
+     "langchain-ai/langchain-mcp-adapters"
+    ],
+    "kw": [
+     "Model Context Protocol",
+     "MCP",
+     "tools/list",
+     "JSON-RPC stdio",
+     "MCP server",
+     "模型上下文协议"
+    ],
+    "v1": [
+     "P7.3#1",
+     "P7.3#2"
+    ],
+    "essence": "接工具的标准协议：工具实现一次 MCP 服务，各 harness 插上即用。",
+    "story": "没有标准时，N 个 Agent 框架接 M 个工具要写 **N×M 份胶水代码**。Anthropic 2024 年推出的 **MCP（Model Context Protocol）** 像 USB 接口：工具方实现一次，各 harness 插上就用。\n\n协议本身很简单：经 stdio 或 Streamable HTTP 交换 JSON-RPC，先 **initialize** 协商能力，再 **tools/list** 报出工具和 schema，**tools/call** 执行。2025 年规范加入 Streamable HTTP 和 OAuth，支持远程接入。\n\n生产上要注意两点：远程 MCP 必须 OAuth2/mTLS 加按租户限流；工具描述可能被**投毒**，跨服务权限边界仍是开放问题。",
+    "remember": [
+     "**stdout 只许协议消息**：调试信息打 stderr，否则握手损坏",
+     "**环境变量会被剥掉**：dsh stdio 桥剥掉 DSH_* 和像凭据的变量，要显式传参",
+     "**50 个工具塞一个 Agent**：仅定义就上万 token，路由准确率暴跌",
+     "**远程必须鉴权**：OAuth2/mTLS + 按租户限流"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.3.7",
+    "name": "A2A：Agent ↔ Agent 的横向协议",
+    "from": [
+     "AG.2.7"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "core": "Agent2Agent 协议让不同团队、不同框架的 Agent 互相委托任务：对方用 Agent Card 自述能力，任务有生命周期（working → completed / input-required），调用方像调外部服务一样发单等结果。",
+    "keypoints": [
+     "Agent Card：能力自述、入口与鉴权方式，用于发现。",
+     "任务生命周期：working → completed / input-required（等补充）。",
+     "跨组织 Agent 的身份、计费与责任归属尚无统一标准。",
+     "OpenAI Agents SDK 等框架可与 A2A 服务互通。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "进程内多 Agent → 跨服务协议",
+      "rel": "起点",
+      "problem": "组织内 Agent 分属不同框架和部门，无法互相调用。",
+      "change": "组织内 Agent 分属不同框架/部门 → 标准化发现与任务生命周期",
+      "effect": "标准化发现（Agent Card）与任务生命周期。",
+      "refs": [
+       "A2A (Google 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "信任自述 → 拨测验证",
+      "rel": "反思",
+      "problem": "Agent Card 可能夸大能力。",
+      "change": "Agent Card 可能夸大 → 定期回归用例验证能力",
+      "effect": "用己方回归用例定期拨测验证。",
+      "refs": [
+       "agent-teams 09 课"
+      ],
+      "link": "AG.11.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "区分：MCP 是“人拿起工具干活”（纵向，调用即返回）；A2A 是“找隔壁部门同事协作”（横向，委托有状态任务）。"
+     },
+     {
+      "tag": "机制",
+      "text": "课程把 QA 团队评审 Agent 做成 A2A 服务，Lead 先查 Agent Card 确认接 Python 评审再发任务。"
+     },
+     {
+      "tag": "机制",
+      "text": "A2A 调用必须设超时、重试、Schema 校验与降级路径，把外部 Agent 当不可信第三方服务。"
+     },
+     {
+      "tag": "机制",
+      "text": "Agent Card 是自述文档，跨团队上线前要用己方基准用例定期拨测（smoke eval）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "跨组织 Agent 的身份、计费与责任归属尚无统一标准"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 A2A 任务需要 input-required 状态，而 MCP 工具调用不需要？",
+      "a": "委托任务可能长时间运行且信息不全，需要中途向调用方追问；工具调用是一次性的请求-返回。"
+     },
+     {
+      "q": "接入别的团队的 A2A 评审 Agent 前要做什么？",
+      "a": "查 Agent Card 确认能力，并用己方基准用例拨测；运行时设超时、重试、Schema 校验和降级。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.3.6",
+      "why": "MCP 是工具侧的纵向协议"
+     },
+     {
+      "id": "AG.10.4",
+      "why": "Handoff 是进程内的 Agent 间交接"
+     },
+     {
+      "id": "AG.10.3",
+      "why": "Orchestrator 可通过 A2A 调远程 Worker"
+     },
+     {
+      "id": "SAF.3.3",
+      "why": "跨服务调用需要能力隔离与最小权限"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-teams/09"
+    ],
+    "papers": [
+     "Agent2Agent Protocol (Google 2025)"
+    ],
+    "oss": [
+     "a2aproject/A2A",
+     "openai/openai-agents-python"
+    ],
+    "kw": [
+     "A2A protocol",
+     "Agent2Agent",
+     "Agent Card",
+     "task lifecycle",
+     "跨框架互操作",
+     "remote agent"
+    ],
+    "v1": [
+     "P7.3#2"
+    ],
+    "essence": "让不同团队、框架的 Agent 互相委托有状态任务的横向协议。",
+    "story": "MCP 解决的是“人拿起工具干活”，**A2A（Agent2Agent，Google 2025）** 解决的是“找隔壁部门的同事帮忙”。区别在于：工具调用即返回，委托给另一个 Agent 的却是**有状态的任务**，可能要跑很久、中途还要追问。\n\n协议里，对方 Agent 用 **Agent Card** 自述能力；任务有生命周期，从 working 到 completed，或者停在 input-required 等调用方补充信息。调用方像调外部服务一样：先查 Card 确认对方能做，再发单、等结果。\n\n关键原则是**把外部 Agent 当不可信第三方服务**：设超时、重试、Schema 校验和降级路径；Agent Card 只是自述，上线前要用己方用例**定期拨测**。",
+    "remember": [
+     "**MCP 纵向、A2A 横向**：调工具即返回，委托 Agent 是有状态任务",
+     "**Card 是自述不是证明**：跨团队上线前用己方基准用例定期 smoke eval",
+     "**当不可信服务对待**：超时、重试、Schema 校验、降级路径一个不能少",
+     "**input-required**：任务可能中途停下等调用方补充信息"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

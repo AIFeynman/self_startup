@@ -1,0 +1,762 @@
+[
+ {
+  "id": "INF.3",
+  "name": "剪枝与结构压缩",
+  "en": "Pruning & Structural Compression",
+  "summary": "减少要存和要算的参数：非结构化一次性剪枝（SparseGPT/Wanda）、硬件友好的 2:4 半结构化稀疏、整块删层/头/通道的结构化剪枝 + 蒸馏恢复、按输入动态只算活跃神经元的上下文稀疏，以及低秩分解；与量化正交可叠加。",
+  "lineage": "幅值剪枝 → OBS/OBC 二阶剪枝 → 2:4 Sparse Tensor Core (Ampere 2020) → SparseGPT 一次性剪枝 (2023) → Wanda 免更新 (2023) → Deja Vu/PowerInfer 上下文稀疏 (2023) → Sheared-LLaMA/Minitron 结构化剪枝 + 蒸馏 (2023–2024) → SliceGPT/SVD-LLM 低秩 (2024) → MaskLLM 可学习 N:M 掩码 (2024)",
+  "tax": [
+   "quant"
+  ],
+  "points": [
+   {
+    "id": "INF.3.1",
+    "name": "一次性非结构化剪枝：SparseGPT 与 Wanda",
+    "from": [
+     "INF.4.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "不重训地把 LLM 权重剪到 50–60% 稀疏：SparseGPT 逐层用二阶信息求解剪掉哪些并重建剩余权重；Wanda 只用 |W|·‖X‖ 打分直接剪，不更新权重。",
+    "keypoints": [
+     "朴素幅值剪枝在 LLM 上崩：小权重不一定不重要，若它对应的激活通道很大，贡献照样大。",
+     "SparseGPT 是 GPTQ 的剪枝版：同样的 Hessian 逆逐列补偿，单卡数小时把 175B 剪到 50% 稀疏，PPL 增加很小。",
+     "Wanda 分数 S_ij=|W_ij|·‖X_j‖₂，在每个输出行内比较取最小的剪掉，免更新，比 SparseGPT 快数百倍。",
+     "非结构化稀疏 GPU 上几乎不加速（不规则访存），主要价值在压缩存储或作为 2:4 的前置步骤。"
+    ],
+    "timeline": [
+     {
+      "year": "1990/1993",
+      "title": "OBD/OBS 二阶剪枝",
+      "rel": "起点",
+      "problem": "幅值剪枝忽略参数间耦合。",
+      "change": "用 Hessian 估计删掉一个权重带来的 loss 增量，并补偿其余权重。",
+      "effect": "奠定二阶剪枝框架，但 Hessian 太大无法用于大模型。",
+      "refs": [
+       "Optimal Brain Surgeon (Hassibi 1993)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "幅值剪枝 → 二阶补偿",
+      "rel": "改进",
+      "problem": "幅值剪枝在 LLM 上崩。",
+      "change": "逐层稀疏回归 + OBS 式误差补偿（复用 GPTQ 的列更新）。",
+      "effect": "175B 模型单卡数小时剪到 50%，PPL 增加很小。",
+      "refs": [
+       "SparseGPT (Frantar 2023)"
+      ],
+      "link": "INF.1.4",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "免更新激活感知打分",
+      "rel": "改进",
+      "problem": "二阶求解仍贵。",
+      "change": "权重×激活范数打分，按输出行比较，不更新权重。",
+      "effect": "速度快数百倍，效果与 SparseGPT 相当。",
+      "refs": [
+       "Wanda (Sun 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "可学习掩码",
+      "rel": "改进",
+      "problem": "一次性打分次优。",
+      "change": "端到端用 Gumbel-Softmax 学 N:M 掩码。",
+      "effect": "2:4 稀疏质量明显高于一次性方法。",
+      "refs": [
+       "MaskLLM (Fang 2024)"
+      ],
+      "link": "INF.3.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Wanda 打分",
+      "tex": "S_{ij}=|W_{ij}|\\cdot\\lVert X_{:,j}\\rVert_2",
+      "symbols": [
+       [
+        "W_ij",
+        "第 i 输出、第 j 输入的权重"
+       ],
+       [
+        "X_{:,j}",
+        "第 j 个输入通道在校准集上的激活"
+       ]
+      ],
+      "explain": "权重对输出的贡献是 W_ij·x_j，所以重要性要乘上激活幅值；LLM 有大激活通道，纯看 |W| 会误剪这些通道上的小权重。打分只在同一输出行内比较。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "SparseGPT 可在单卡数小时内把 175B 模型剪到 50% 稀疏，PPL 增加很小。"
+     },
+     {
+      "tag": "机制",
+      "text": "Wanda 分数 S_ij=|W_ij|·‖X_j‖₂，按输出行内比较，不需要权重更新，速度比 SparseGPT 快数百倍。"
+     },
+     {
+      "tag": "坑",
+      "text": "非结构化 50% 稀疏在 GPU 上几乎不加速，宣传的“剪一半”不等于“快一倍”。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "SparseGPT on OPT-175B (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "一次性 50–60% 非结构化稀疏，无需重训。",
+      "why": "证明超大模型存在大量冗余，且二阶补偿可在单卡完成。",
+      "vs": "相对幅值剪枝：同稀疏度 PPL 几乎不变，而幅值剪枝在 LLM 上崩。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 LLM 上幅值剪枝会崩，而 Wanda 不会？",
+      "a": "LLM 有少数大激活通道，小权重乘大激活贡献依然大；Wanda 把激活范数乘进打分，保住这些权重。"
+     },
+     {
+      "q": "50% 非结构化稀疏为什么不一定更快？",
+      "a": "非零位置不规则，GPU GEMM 无法跳过零元素，还要额外索引；只有 2:4 等硬件支持的模式能真加速。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.1.4",
+      "why": "SparseGPT 与 GPTQ 共享逐列 Hessian 补偿框架"
+     },
+     {
+      "id": "INF.3.2",
+      "why": "一次性剪枝常作为 2:4 稀疏的起点"
+     },
+     {
+      "id": "INF.1.3",
+      "why": "大激活通道解释了为何要激活感知打分"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "SparseGPT (Frantar 2023)",
+     "Wanda (Sun 2023)",
+     "Optimal Brain Surgeon (Hassibi 1993)",
+     "MaskLLM (Fang 2024)"
+    ],
+    "oss": [
+     "IST-DASLab/sparsegpt",
+     "locuslab/wanda"
+    ],
+    "kw": [
+     "SparseGPT",
+     "Wanda pruning",
+     "one-shot pruning",
+     "unstructured sparsity LLM",
+     "剪枝"
+    ],
+    "v1": [],
+    "essence": "不重训把权重剪掉一半：二阶补偿或权重×激活打分。",
+    "story": "大模型里很多权重是冗余的，但**剪哪些**有讲究。朴素办法按权重大小剪，在 LLM 上会崩：有些权重虽小，乘的却是幅值巨大的激活通道，像**小股东手里握着关键投票权**。\n\n2023 年 **SparseGPT** 沿用 GPTQ 的思路，逐列剪、再用 Hessian 逆把误差补给剩下的权重，单卡几小时就能把 175B 剪到 50%；同年 **Wanda** 更简单：分数 = |权重| × 激活范数，每行剪掉最小的，不更新权重，快数百倍、效果相当。2024 年 MaskLLM 再把掩码学出来。\n\n要记住：**非结构化稀疏在 GPU 上几乎不加速**，零元素位置不规则，GEMM 跳不过去；想要真提速，得配合 2:4 这类硬件支持的模式。",
+    "remember": [
+     "**打分要乘激活**：Wanda 用 |W|·‖X‖，纯幅值剪枝在 LLM 上会崩",
+     "**SparseGPT**：单卡数小时把 175B 剪到 50%，PPL 增加很小",
+     "**非结构化不提速**：GPU 跳不过不规则零，主要省存储"
+    ],
+    "key_formula": {
+     "tex": "S_{ij}=|W_{ij}|\\cdot\\lVert X_{:,j}\\rVert_2",
+     "read": "重要性 = 权重大小 × 输入激活强度"
+    }
+   },
+   {
+    "id": "INF.3.2",
+    "name": "2:4 半结构化稀疏",
+    "from": [
+     "INF.4.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "每 4 个连续权重固定保留 2 个，非零位置规律到硬件可以利用：Ampere 之后的 Sparse Tensor Core 跳过零元素，GEMM 理论最高约 2× 加速，代价是额外 metadata 和更明显的精度损失。",
+    "keypoints": [
+     "N:M 稀疏是“规则的非结构化”：粒度细到单个权重，位置模式受约束，硬件只需 2 bit metadata 记录每组非零位置。",
+     "实际端到端加速常低于 2×：decode 小 batch 下 GEMM 是带宽受限，主要省的是权重读取：FP16 下值减半、metadata 每元素约 0.5 bit，读取量约降到 53%（推算）。",
+     "LLM 直接 2:4 一次性剪枝掉点明显，通常需要蒸馏或可学习掩码（MaskLLM）恢复。",
+     "可与量化叠加：2:4 + INT4/FP8 进一步压缩，SparseGPT 原文即演示了与量化联合。"
+    ],
+    "timeline": [
+     {
+      "year": "2020–2021",
+      "title": "非结构化 → N:M",
+      "rel": "起点",
+      "problem": "非结构化稀疏 GPU 不加速。",
+      "change": "Ampere Sparse Tensor Core 支持 2:4 模式，配套剪枝-微调流程。",
+      "effect": "视觉/NLP 模型约 2× GEMM 加速、精度基本保持。",
+      "refs": [
+       "Accelerating Sparse DNNs (Mishra 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "2:4 + 量化叠加",
+      "rel": "扩展",
+      "problem": "单独 2:4 压缩率有限。",
+      "change": "稀疏与 INT4/FP8 组合，一次性剪枝与量化联合。",
+      "effect": "压缩率进一步提高。",
+      "refs": [
+       "SparseGPT (Frantar 2023)"
+      ],
+      "link": "INF.3.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "可学习 2:4 掩码",
+      "rel": "改进",
+      "problem": "一次性 2:4 在 LLM 上掉点明显。",
+      "change": "大规模数据上端到端学掩码，可迁移到下游。",
+      "effect": "2:4 LLM 质量显著接近稠密。",
+      "refs": [
+       "MaskLLM (Fang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "2:4 需要 metadata 记录非零位置；实际端到端加速常低于 2×，decode 小 batch 下主要省带宽。"
+     },
+     {
+      "tag": "坑",
+      "text": "LLM 直接 2:4 一次性剪枝掉点明显，通常需配合蒸馏或可学习掩码恢复。"
+     },
+     {
+      "tag": "实践",
+      "text": "TensorRT Model Optimizer 与 torchao 提供 2:4 剪枝与稀疏 kernel；vLLM 通过 compressed-tensors 加载 2:4 权重。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "NVIDIA Ampere/Hopper Sparse Tensor Core",
+      "m4": [],
+      "sec": "",
+      "what": "硬件原生支持 2:4 稀疏 GEMM，理论吞吐为稠密的 2 倍。",
+      "why": "给出一个硬件可以高效利用的稀疏模式，让剪枝第一次能真加速。",
+      "vs": "相对非结构化稀疏：模式受限、精度损失更大，但能拿到真实加速。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "2:4 稀疏在 decode 小 batch 下为什么到不了 2× 加速？",
+      "a": "此时 GEMM 带宽受限，稀疏只减少权重读取（还要读 metadata），计算跳过零的收益用不上。"
+     },
+     {
+      "q": "为什么说 2:4 是“规则的非结构化”？",
+      "a": "剪的是单个权重（细粒度），但每 4 个里必须恰好 2 个非零，模式规则到硬件能用固定 metadata 处理。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.3.1",
+      "why": "一次性剪枝方法可直接产出 2:4 掩码"
+     },
+     {
+      "id": "F.2.5",
+      "why": "decode 带宽受限决定 2:4 的实际收益"
+     },
+     {
+      "id": "INF.1.8",
+      "why": "2:4 权重经 compressed-tensors 交付引擎"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Accelerating Sparse Deep Neural Networks (Mishra 2021)",
+     "MaskLLM (Fang 2024)",
+     "SparseGPT (Frantar 2023)"
+    ],
+    "oss": [
+     "NVIDIA/TensorRT-Model-Optimizer",
+     "pytorch/ao"
+    ],
+    "kw": [
+     "2:4 sparsity",
+     "N:M structured sparsity",
+     "sparse tensor core",
+     "semi-structured sparsity",
+     "半结构化稀疏"
+    ],
+    "v1": [],
+    "essence": "每 4 个权重留 2 个，让 Sparse Tensor Core 真正跳过零。",
+    "story": "非结构化剪枝省了参数却不提速，因为零散布得毫无规律。**2:4 稀疏**给零立了规矩：每 4 个连续权重必须恰好留 2 个，就像**停车场每排四个车位只停两辆**，硬件一看便知空位在哪。Ampere 之后的 **Sparse Tensor Core** 用 2 bit metadata 记录位置，GEMM 理论最高 **2× 加速**。\n\n现实打折扣：decode 小 batch 时 GEMM 本来就卡在带宽上，稀疏主要省的是读权重，端到端常常**低于 2×**；LLM 直接一次性剪成 2:4 掉点明显，需要蒸馏或 2024 年 MaskLLM 那样的**可学习掩码**来补。它和量化正交，可以叠加成 2:4 + INT4/FP8。",
+    "remember": [
+     "**2:4 才能真加速**：Sparse Tensor Core 理论最高约 2×",
+     "**decode 收益打折**：小 batch 带宽受限，端到端常低于 2×",
+     "**一次性 2:4 掉点明显**：需蒸馏或可学习掩码恢复"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.3.3",
+    "name": "结构化剪枝与压缩后蒸馏",
+    "from": [
+     "INF.4.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "按层、注意力头、MLP 通道、嵌入维或 MoE 专家整块删除，直接得到一个更小的稠密模型，任何引擎都能加速；代价是掉点大，需要继续预训练或以原模型为 teacher 蒸馏恢复。",
+    "keypoints": [
+     "结构化剪枝不需要特殊 kernel：删完就是标准形状的小模型，这是它相对非结构化/2:4 的最大优势。",
+     "Sheared-LLaMA：以目标结构为约束学剪枝掩码，再用动态批次加载（按各域损失差调配比）继续预训练。",
+     "Minitron：对宽度（注意力头、MLP 通道、嵌入）剪枝后用 logit 蒸馏恢复，所需 token 比从头训少约 40×；宽度剪枝通常优于深度剪枝。",
+     "MoE 专家剪枝/合并直接降低总参数与 EP 显存；SliceGPT 用 PCA 旋转后删隐藏维。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "一次性结构化剪枝",
+      "rel": "起点",
+      "problem": "直接剪层掉点大。",
+      "change": "LLM-Pruner 按梯度依赖图删耦合结构 + LoRA 恢复；Sheared LLaMA 约束剪枝后继续预训练。",
+      "effect": "小代价得到 1.3B/2.7B 等标准形状模型。",
+      "refs": [
+       "LLM-Pruner (Ma 2023)",
+       "Sheared LLaMA (Xia 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "删层/删维旋转",
+      "rel": "扩展",
+      "problem": "直接删维破坏表示。",
+      "change": "按 PCA 旋转删隐藏维，计算不变性保证等价。",
+      "effect": "最多删约 25% 参数而保持大部分性能。",
+      "refs": [
+       "SliceGPT (Ashkboos 2024)"
+      ],
+      "link": "INF.3.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "剪枝 + 蒸馏",
+      "rel": "改进",
+      "problem": "继续训练成本高。",
+      "change": "以原模型为 teacher 做 logit 蒸馏。",
+      "effect": "Minitron 8B→4B 所需 token 比从头训少约 40×。",
+      "refs": [
+       "Minitron (Muralidharan 2024)"
+      ],
+      "link": "PO.7.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "剪枝后 logit 蒸馏",
+      "tex": "\\mathcal L=\\tau^2\\,D_{\\mathrm{KL}}\\!\\left(\\mathrm{softmax}\\!\\left(\\tfrac{z_T}{\\tau}\\right)\\Big\\|\\,\\mathrm{softmax}\\!\\left(\\tfrac{z_S}{\\tau}\\right)\\right)",
+      "symbols": [
+       [
+        "z_T,z_S",
+        "teacher（原模型）与 student（剪枝后）logits"
+       ],
+       [
+        "τ",
+        "温度"
+       ]
+      ],
+      "explain": "剪枝后的模型从原模型继承了大部分权重，只需把输出分布拉回原样；logit 提供整个词表的软信号，比只用下一 token 标签的继续预训练省得多。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Sheared-LLaMA 用目标结构约束剪枝 + 动态批次加载继续预训练；Minitron 对宽度(注意力头、MLP 通道、嵌入)剪枝后用 logit 蒸馏，所需 token 比从头训少约 40×。"
+     },
+     {
+      "tag": "对照",
+      "text": "MoE 专家剪枝/合并可直接降低总参数与 EP 显存。"
+     },
+     {
+      "tag": "经验",
+      "text": "Minitron 的经验：宽度剪枝通常优于深度剪枝；剪完先蒸馏再做指令对齐。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Minitron / Llama-3.1-Minitron (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "从 Nemotron-15B 剪出 8B/4B，从 Llama-3.1-8B 剪出 4B，再 logit 蒸馏。",
+      "why": "从头训小模型要数万亿 token，剪枝 + 蒸馏只要几十到上百 B token。",
+      "vs": "相对 Sheared-LLaMA 继续预训练：用 teacher logit 而非硬标签，样本效率更高。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "结构化剪枝相对 2:4 的最大工程优势是什么？",
+      "a": "结果是标准形状的稠密小模型，不需要稀疏 kernel 或特殊硬件，任何引擎都能加速。"
+     },
+     {
+      "q": "为什么剪枝后用 logit 蒸馏比继续预训练省 token？",
+      "a": "logit 给出全词表的软目标，信息密度远高于单个硬标签；且学生已继承大部分权重，只需对齐输出分布。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.7.1",
+      "why": "logit 蒸馏与温度是剪枝恢复的标准手段"
+     },
+     {
+      "id": "INF.3.5",
+      "why": "SliceGPT 删维属于低秩/旋转压缩"
+     },
+     {
+      "id": "A.6.5",
+      "why": "专家剪枝/合并作用于 MoE 结构"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "LLM-Pruner (Ma 2023)",
+     "Sheared LLaMA (Xia 2023)",
+     "Compact Language Models via Pruning and Knowledge Distillation (Muralidharan 2024)",
+     "SliceGPT (Ashkboos 2024)",
+     "Minitron (Muralidharan 2024)"
+    ],
+    "oss": [
+     "NVlabs/Minitron",
+     "princeton-nlp/LLM-Shearing"
+    ],
+    "kw": [
+     "structured pruning",
+     "width pruning distillation",
+     "Minitron",
+     "Sheared LLaMA",
+     "layer pruning",
+     "结构化剪枝"
+    ],
+    "v1": [],
+    "essence": "整块删层、头、通道得到小稠密模型，再用蒸馏补回能力。",
+    "story": "非结构化和 2:4 都要硬件配合，**结构化剪枝**最实在：直接删掉整层、整个注意力头、MLP 通道或专家，剩下的就是一个**标准形状的小模型**，任何引擎都能跑快。代价是一刀下去伤得重，必须补课。\n\n2023 年 LLM-Pruner 和 Sheared-LLaMA 先按目标结构剪，再继续预训练恢复；2024 年 SliceGPT 用 PCA 旋转后删隐藏维。效率最高的是 **Minitron**：剪完宽度后让原模型当老师做 **logit 蒸馏**，所需 token 比从头训少约 40×，就像**裁缝改小一件好衣服**比重新做省料得多。经验上**宽度剪枝优于深度剪枝**；MoE 里删或合并专家能直接降低总参数和 EP 显存。",
+    "remember": [
+     "**结果是标准小模型**：不需要稀疏 kernel，任何引擎都能加速",
+     "**剪完必须蒸馏**：Minitron 比从头训少约 40× token",
+     "**宽度优于深度**：删头/通道通常比删层掉点小"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.3.4",
+    "name": "上下文激活稀疏与冷热神经元",
+    "from": [
+     "INF.4.4"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "每个输入只激活少数 MLP 神经元和注意力头；推理时用小预测器提前判断哪些会被激活，只加载、只计算这部分。它不删参数，而是动态跳过，特别适合内存放不下全模型的端侧 offload。",
+    "keypoints": [
+     "ReLU 类 MLP 天然高稀疏（OPT 等每 token 激活神经元很少）；SwiGLU 稀疏度低，常需 ReLU 化或阈值化才能利用。",
+     "Deja Vu：每层一个小 MLP 预测器，异步预测下一层需要的头和神经元，几乎不影响质量。",
+     "PowerInfer：神经元激活呈幂律分布，热神经元常驻 GPU、冷神经元放 CPU 计算，消费级显卡跑大模型。",
+     "LLM in a flash：权重放闪存，按稀疏激活按需加载、窗口化复用与行列打包，支持超出 DRAM 的模型。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "上下文稀疏预测",
+      "rel": "起点",
+      "problem": "静态剪枝永久丢能力。",
+      "change": "小预测器动态预测每层需要的头和 MLP 神经元。",
+      "effect": "OPT-175B 推理延迟减半以上，质量几乎不变。",
+      "refs": [
+       "Deja Vu (Liu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "冷热分离 CPU-GPU 混合",
+      "rel": "工程化",
+      "problem": "消费级 GPU 放不下大模型。",
+      "change": "热神经元常驻 GPU、冷神经元在 CPU 计算。",
+      "effect": "单张 4090 上大模型推理比 llama.cpp 快数倍。",
+      "refs": [
+       "PowerInfer (Song 2023)",
+       "LLM in a Flash (Alizadeh 2023)"
+      ],
+      "link": "INF.4.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "手机 NPU 与闪存",
+      "rel": "扩展",
+      "problem": "手机内存更小、异构计算。",
+      "change": "神经元簇级调度 + NPU/CPU 协同 + 闪存 I/O 流水。",
+      "effect": "手机上运行数十 B 级 MoE 模型。",
+      "refs": [
+       "PowerInfer-2 (Xue 2024)"
+      ],
+      "link": "INF.4.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Deja Vu 用小预测器预测每层需要的头和 MLP 神经元；PowerInfer 把热神经元放 GPU、冷神经元放 CPU。"
+     },
+     {
+      "tag": "机制",
+      "text": "LLM in a flash 把权重放闪存，按稀疏激活按需加载，支持超出 DRAM 的模型。"
+     },
+     {
+      "tag": "坑",
+      "text": "SwiGLU 激活不是精确的 0，稀疏度远低于 ReLU；直接套用预测器收益有限，需要 ReLU 化微调或激活阈值。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "PowerInfer (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "离线统计神经元激活频率，热神经元预载 GPU、冷神经元在 CPU 上算，配合在线预测器。",
+      "why": "激活呈幂律：少数神经元覆盖大多数激活，放进 GPU 就能拿到大部分速度。",
+      "vs": "相对 llama.cpp 的按层 offload：按神经元粒度切分，CPU-GPU 传输少得多。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "上下文稀疏和剪枝的本质区别？",
+      "a": "剪枝永久删除参数；上下文稀疏保留全部参数，按每个输入动态跳过不活跃部分，能力不丢。"
+     },
+     {
+      "q": "为什么 SwiGLU 模型更难利用激活稀疏？",
+      "a": "SwiGLU 的输出很少精确为 0，“不活跃”只是小而非零，跳过会引入误差；ReLU 产生真 0。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.4.6",
+      "why": "端侧推理是上下文稀疏的主要落地场景"
+     },
+     {
+      "id": "A.6.1",
+      "why": "MoE 是把激活稀疏做进架构的版本"
+     },
+     {
+      "id": "INF.3.1",
+      "why": "静态剪枝与动态稀疏的对照"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Deja Vu (Liu 2023)",
+     "PowerInfer (Song 2023)",
+     "LLM in a Flash (Alizadeh 2023)",
+     "PowerInfer-2 (Xue 2024)"
+    ],
+    "oss": [
+     "SJTU-IPADS/PowerInfer"
+    ],
+    "kw": [
+     "contextual sparsity",
+     "activation sparsity",
+     "PowerInfer",
+     "Deja Vu",
+     "hot-cold neurons",
+     "激活稀疏"
+    ],
+    "v1": [],
+    "essence": "预测每个输入会激活哪些神经元，只加载和计算这部分。",
+    "story": "剪枝是永久删参数，**上下文稀疏**换了个思路：参数全留着，但每个输入其实只点亮少数 MLP 神经元和注意力头，那就**只算被点亮的**——像图书馆只把今天要借的书从仓库调到前台。\n\n2023 年 Deja Vu 在每层挂一个小预测器，提前猜下一层要用哪些头和神经元，OPT-175B 延迟减半以上；同年 **PowerInfer** 发现激活呈幂律，少数**热神经元**常驻 GPU、大量冷神经元交给 CPU，单张消费级显卡就能跑大模型；Apple 的 **LLM in a flash** 把权重放闪存按需加载，模型可以超过 DRAM。\n\n局限：ReLU 模型才有真零，**SwiGLU 稀疏度低**，往往要 ReLU 化微调才吃得到收益。",
+    "remember": [
+     "**不删参数、动态跳过**：能力不丢，适合内存不够的端侧",
+     "**激活呈幂律**：少数热神经元放 GPU 就覆盖大部分计算",
+     "**SwiGLU 稀疏度低**：没有真零，常需 ReLU 化才有收益"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.3.5",
+    "name": "低秩分解与权重共享压缩",
+    "from": [
+     "INF.4.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "用 SVD 等低秩近似 W≈UV 替换线性层，或在层间共享权重，减少参数与访存；关键改进是按激活统计做“激活感知”的截断，而不是只看权重本身的奇异值。",
+    "keypoints": [
+     "秩 r 的分解把 d_out×d_in 参数变成 r(d_out+d_in)，r 足够小时才省；LLM 权重谱衰减慢，纯 SVD 截断损失大。",
+     "ASVD/SVD-LLM 先用激活统计白化（或按激活缩放）再截断，最小化的是输出误差而非权重误差。",
+     "低秩常与量化叠加，或用于 KV（MLA 的低秩 KV 压缩属于架构层，见 A.2.3）。",
+     "权重共享（跨层共享块、ALBERT 式）省存储但不省计算。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "跨层参数共享",
+      "rel": "起点",
+      "problem": "参数量大、存储贵。",
+      "change": "ALBERT 跨层共享全部 Transformer 块参数。",
+      "effect": "参数大减但计算不变，质量有损。",
+      "refs": [
+       "ALBERT (Lan 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "权重 SVD → 激活感知 SVD",
+      "rel": "改进",
+      "problem": "纯权重截断忽略输入分布。",
+      "change": "ASVD 按激活幅值缩放后截断；SVD-LLM 白化后截断并逐层更新。",
+      "effect": "同压缩率下 PPL 显著优于纯 SVD。",
+      "refs": [
+       "ASVD (Yuan 2023)",
+       "SVD-LLM (Wang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "低秩进入架构",
+      "rel": "扩展",
+      "problem": "推理期分解只能事后压。",
+      "change": "MLA 训练时就把 KV 投到低秩潜空间。",
+      "effect": "KV 大幅压缩且不靠事后近似。",
+      "refs": [
+       "DeepSeek-V2 (2024)"
+      ],
+      "link": "A.2.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "激活感知低秩截断",
+      "tex": "\\min_{\\mathrm{rank}(\\hat W)\\le r}\\lVert (W-\\hat W)X\\rVert_F,\\qquad \\hat W=\\mathrm{SVD}_r(WS)\\,S^{-1},\\ SS^\\top=XX^\\top",
+      "symbols": [
+       [
+        "X",
+        "校准激活"
+       ],
+       [
+        "S",
+        "激活白化矩阵（如 Cholesky 因子）"
+       ],
+       [
+        "r",
+        "保留秩"
+       ]
+      ],
+      "explain": "直接截断 W 的奇异值最小化的是 ‖W−Ŵ‖，但真正关心的是输出误差；把激活协方差的因子 S 乘进去再截断，等价于在输出空间里做最优低秩近似。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "激活感知 SVD（ASVD/SVD-LLM）按激活统计截断奇异值，比纯权重 SVD 误差小。"
+     },
+     {
+      "tag": "对照",
+      "text": "低秩压缩常与量化叠加，或用于 KV（如 MLA 的低秩 KV 压缩，属于架构层，见 A.2.3）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "SVD-LLM (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "截断感知的数据白化 + 逐层闭式更新剩余参数。",
+      "why": "让截断的奇异值直接对应输出损失，可按损失挑选截断量。",
+      "vs": "相对 ASVD：理论上截断与输出误差一一对应，高压缩率下更稳。"
+     }
+    ],
+    "open": [
+     "低秩与 4-bit 量化叠加时的误差耦合缺乏系统分析"
+    ],
+    "quiz": [
+     {
+      "q": "4096×4096 的层用秩 1024 分解能省多少参数？",
+      "a": "原 16.8M，分解后 1024×(4096+4096)=8.4M，省一半；秩超过 2048 就不省了。"
+     },
+     {
+      "q": "为什么要激活感知截断？",
+      "a": "不同输入通道的激活幅度差异很大，对输出影响不同；只看权重奇异值会截掉对大激活通道很重要的方向。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.2.3",
+      "why": "MLA 把低秩压缩做进 KV 架构"
+     },
+     {
+      "id": "INF.3.3",
+      "why": "SliceGPT 删维与结构化剪枝的交叉"
+     },
+     {
+      "id": "PO.4.1",
+      "why": "低秩思想在 PEFT（LoRA）中用于增量而非压缩"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "ASVD (Yuan 2023)",
+     "SVD-LLM (Wang 2024)",
+     "ALBERT (Lan 2020)"
+    ],
+    "oss": [],
+    "kw": [
+     "low-rank decomposition",
+     "SVD compression",
+     "ASVD",
+     "SVD-LLM",
+     "低秩压缩"
+    ],
+    "v1": [],
+    "essence": "用低秩矩阵近似线性层，按激活统计决定截掉哪些方向。",
+    "story": "一个大矩阵如果“信息量”集中在少数方向，就能用两个瘦矩阵相乘来近似，这就是**低秩分解**：参数从 d²变成 2rd，秩 r 越小越省。问题是 LLM 权重的奇异值衰减很慢，直接按权重 SVD 截断，**像按衣服重量决定扔哪件**，常把天天穿的轻薄外套扔了。\n\n2023–2024 年的 **ASVD、SVD-LLM** 改成**激活感知**：先用校准激活的统计对权重白化，再截断，最小化的是输出误差而非权重误差，同压缩率下 PPL 好得多。更彻底的做法是把低秩做进架构，比如 MLA 在训练时就把 KV 投到**低秩潜空间**。跨层**权重共享**（ALBERT）则只省存储、不省计算。低秩与 4-bit 量化叠加时误差怎么耦合，还缺系统研究。",
+    "remember": [
+     "**省参数有门槛**：r(d_out+d_in) 小于 d_out·d_in 才划算",
+     "**激活感知截断**：白化后再 SVD，最小化输出误差",
+     "**权重共享只省存储**：计算量不变"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

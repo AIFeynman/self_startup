@@ -1,0 +1,1564 @@
+[
+ {
+  "id": "F.2",
+  "name": "资源账本与性能模型",
+  "en": "Resource Accounting & Performance Models",
+  "summary": "把模型落到硬件上的五本账：参数、训练 FLOPs / MFU、训练显存、KV 字节、Roofline 算术强度，再加单块张量流与全链路算力分配；用来验算报告、估时间、判断瓶颈。",
+  "lineage": "Roofline (Williams 2009) → 6ND 估算 (Kaplan 2020) → 激活显存公式与选择性重算 (Korthikanti 2022) → MFU 口径 (PaLM 2022) → KV 字节账本随 GQA/MLA 演进 (2023–2024) → 稀疏注意力 + MoE 全链路账本 (MiniMax-M4 2026)",
+  "tax": [
+   "scaling",
+   "arch"
+  ],
+  "points": [
+   {
+    "id": "F.2.1",
+    "name": "参数记账与配置自洽验算",
+    "from": [
+     "F.2.1"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "把隐藏维、层数、头数、专家数与 FFN 宽度逐项展开成参数公式，验算报告给出的总参/激活参数与配置是否一致；MoE 需分总参与每 token 激活两套口径，未公布项显式标为假设。",
+    "keypoints": [
+     "参数主项：注意力（Q/K/V/O + 索引器）、FFN（SwiGLU 3hf，MoE 乘专家数）、嵌入与 LM head（V·h 各一张）、少量 norm。",
+     "MoE 总参由 routed 专家主导，激活参数由注意力 + top-k 专家 + shared 专家决定，两者比值可达 40×。",
+     "M4 验算：总参 2.7473T（+0.26%）；激活 68.18B 含 LM head（+3.3%）/ 66.75B 不含（+1.1%）。",
+     "反证排除：若把 W_Q 假设成低秩，激活会差 −14.6%，可排除该结构。",
+     "66B 只有两位有效数字，±1% 内差异无法分辨；未公布项（词表 200,064、dense FFN 25,600、MTP/DSpark）必须标假设。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "dense 参数公式 12Ld²",
+      "rel": "起点",
+      "problem": "需要快速估算 Transformer 参数量。",
+      "change": "Kaplan 给出非嵌入参数 N≈12·n_layer·d²（注意力 4d² + FFN 8d²）。",
+      "effect": "成为 scaling law 与 6ND 的参数口径。",
+      "refs": [
+       "Scaling Laws for Neural Language Models (Kaplan 2020)"
+      ],
+      "link": "F.3.1",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "MoE 双口径",
+      "rel": "扩展",
+      "problem": "MoE 总参与每 token 计算量脱钩，单一参数数字误导。",
+      "change": "分别报告总参数与每 token 激活参数。",
+      "effect": "Switch、DeepSeek-V3（671B/37B）起成为惯例。",
+      "refs": [
+       "Switch Transformer (2021)",
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "A.6.5",
+      "case": ""
+     },
+     {
+      "year": "2022+",
+      "title": "meta-device 形状核对",
+      "rel": "工程化",
+      "problem": "手算公式容易漏 norm、bias、索引器等小项。",
+      "change": "用不分配内存的 meta 张量搭整网，统计 numel。",
+      "effect": "万亿模型在笔记本上即可核对参数。",
+      "refs": [
+       "PyTorch meta device"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 配置自洽验算",
+      "rel": "案例",
+      "problem": "报告只给 2.74T / 66B 与配置表。",
+      "change": "按 hidden 7,168、68 层（4 dense + 64 MoE）、384 专家 top-4 + 1 shared、Hq=128/Hkv=1/d_h=256 逐项展开。",
+      "effect": "总参 +0.26%、激活 +1.1%，配置与报告自洽。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MoE 总参与激活参数",
+      "tex": "N_{\\text{tot}}\\approx L_{\\text{moe}}\\,E\\cdot 3hf + L\\,N_{\\text{attn}} + 2Vh,\\qquad N_{\\text{act}}\\approx L_{\\text{moe}}(k+s)\\cdot 3hf + L\\,N_{\\text{attn}}",
+      "symbols": [
+       [
+        "E",
+        "每层 routed 专家数（M4 384）"
+       ],
+       [
+        "k,s",
+        "每 token 选中的 routed / shared 专家数（4 / 1）"
+       ],
+       [
+        "h,f",
+        "hidden 7,168 / 专家 FFN 宽 5,120"
+       ],
+       [
+        "N_attn",
+        "每层注意力 + 索引器参数（M4 ≈428.5M）"
+       ]
+      ],
+      "explain": "代入 M4：E·3hf·64 ≈ 2,705.8B；激活 5×110.1M×64=35.2B + 428.5M×68=29.1B，再加 dense 层与嵌入即得 66–68B。注意力占激活约 43%，是 M4 与常见 MoE（注意力占比 10–20%）最大的结构差异。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【ARCH-01】M4 配置：hidden 7,168，68 层（前 4 层 dense，64 层 MoE），每 MoE 层 384 routed experts top-4 + 1 shared，expert FFN 5,120；注意力 Hq=128 / Hkv=1 / d_h=256；Main Branch block 16、top 2,048 token；Index Branch 16q+1k、d=128（P0.2#1）。"
+     },
+     {
+      "tag": "M4",
+      "text": "SwiGLU 专家参数 3hf：一个专家 3×7168×5120 ≈ 110.1M；×384×64 层 = 2,705.8B，routed experts 占 2.74T 的 98.8%（minimax-m4/00）。"
+     },
+     {
+      "tag": "M4",
+      "text": "验算结果：总参 2.7473T（+0.26%）；激活 68.18B 含 LM head（+3.3%）/ 66.75B 不含（+1.1%）；若把 W_Q 改成低秩会得到 −14.6%，可排除（minimax-m4/00）。"
+     },
+     {
+      "tag": "数字",
+      "text": "激活侧：每层 4 routed + 1 shared = 5×110.1M×64 = 35.2B；注意力+索引器每层约 428.5M，68 层 29.1B——注意力约占激活参数 43%，因为 Hq·d_h=32,768 是 hidden 的 4.6 倍。"
+     },
+     {
+      "tag": "数字",
+      "text": "未公布项要显式标为假设：词表 200,064、dense FFN 25,600、是否计入 MTP/DSpark；66B 只有两位有效数字，±1% 内差异无法分辨。"
+     },
+     {
+      "tag": "M4",
+      "text": "用 meta 设备按真实形状搭层统计 numel，与解析公式逐项相等，不等即公式漏项（minimax-m4/00 防坑）。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimind-3：64M 参数，6400 词表，8 层，768 宽，8Q/4KV，FFN 中间维 ≈768×π；MoE 版 4 专家 top-1，总 198M、激活 64M（minimind/03）。"
+     },
+     {
+      "tag": "演进",
+      "text": "dense 计数 → 总参/激活双口径：MoE 时代必须分开报总参与每 token 激活参数，并说明是否含嵌入/LM head（Switch Transformer (2021)；DeepSeek-V3 (2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "meta-device 形状核对：用不分配内存的 meta 张量搭整网核对参数，避免手算漏项（PyTorch meta device）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "ARCH-01"
+      ],
+      "sec": "Abstract/4.2",
+      "what": "2.74T 总参 / 66B 激活 / 1M 上下文，配置逐项可验算。",
+      "why": "KV 压到单向量后把参数挪到宽 query 侧，所以注意力在激活里占比异常高。",
+      "vs": "DeepSeek-V3 671B/37B 注意力占比低得多；M4 激活中注意力 29.1B 与专家 35.2B 接近。"
+     },
+     {
+      "model": "minimind-3",
+      "m4": [],
+      "sec": "",
+      "what": "64M 参数、6400 词表、8 层、768 宽、8Q/4KV；MoE 版 4 专家 top-1，总 198M、激活 64M。",
+      "why": "教学规模下同样适用总参/激活双口径。",
+      "vs": "与 M4 相同的记账方法，量级差 4 个数量级。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "M4 的 routed 专家参数占总参多少？怎么算？",
+      "a": "单专家 3×7168×5120≈110.1M，×384×64≈2,705.8B，约占 2.74T 的 98.8%。"
+     },
+     {
+      "q": "为什么 M4 激活参数里注意力占约 43%，而一般 MoE 低得多？",
+      "a": "M4 有 128 个 query 头 × 256 维，query 总宽 32,768 是 hidden 的 4.6 倍，W_Q 与 W^O 很大；每层约 428.5M，68 层 29.1B。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.2.4",
+      "why": "宽 query 侧是 Shared-KV MQA 的配套设计"
+     },
+     {
+      "id": "A.6.5",
+      "why": "细粒度专家 + 共享专家决定 MoE 参数结构"
+     },
+     {
+      "id": "F.2.2",
+      "why": "激活参数是 6N_active·D 的 N"
+     },
+     {
+      "id": "F.1.3",
+      "why": "词表参数是账本中的嵌入项"
+     }
+    ],
+    "m4": [
+     "ARCH-01"
+    ],
+    "courses": [
+     "minimax-m4/00",
+     "minimind/03"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "parameter count",
+     "active parameters",
+     "MoE total vs activated params",
+     "参数记账",
+     "配置验算",
+     "SwiGLU 3hf",
+     "meta device"
+    ],
+    "v1": [
+     "P0.2#1"
+    ],
+    "essence": "把配置逐项展开成参数公式，验算报告的总参与激活参数是否自洽。",
+    "key_formula": {
+     "tex": "N=L\\,(N_{\\text{attn}}+E\\cdot 3hf)+2Vh",
+     "read": "层数 ×（注意力 + 专家数×3hf）+ 词表两张表"
+    },
+    "story": "技术报告只给几个数字：2.74T 总参、66B 激活。会记账的人能从配置表把它们**一项项算回来**，算不回来就说明自己漏懂了某个结构\n\n方法是逐层展开：SwiGLU 专家一个是 **3·h·f** 参数，M4 是 3×7168×5120≈110.1M，×384 专家×64 层≈2,705.8B，占总参 98.8%。**注意力占激活的 43%**，因为 query 宽 32,768 是 hidden 的 4.6 倍。验算总参差 +0.26%，对得上。\n\nMoE 时代要**分开报总参和激活**并写清是否含嵌入；未公布项标成假设，再用 meta 设备数 numel 核对。",
+    "remember": [
+     "**SwiGLU 专家 = 3hf**：M4 单专家约 110.1M，routed 专家占总参 98.8%",
+     "**M4 注意力占激活 43%**：query 宽 32,768 是 hidden 7,168 的 4.6 倍",
+     "**双口径**：MoE 分报总参/激活，写明是否含嵌入、LM head、MTP",
+     "**meta 设备核对**：按真实形状数 numel，与公式不等就是漏项"
+    ]
+   },
+   {
+    "id": "F.2.2",
+    "name": "6ND 训练 FLOPs 与 MFU",
+    "from": [
+     "F.2.2",
+     "SYS.1.4"
+    ],
+    "dims": [
+     "工程",
+     "算法",
+     "评测"
+    ],
+    "core": "训练每 token 约 6N FLOPs（前向 2N + 反向 4N），乘以 token 数 D 得总算力，再除以峰值×MFU 估墙钟时间；MFU 只计模型必要 FLOPs、不计重计算，比 nvidia-smi 利用率更能反映真实效率；MoE 用激活参数，长序列须加注意力项。",
+    "keypoints": [
+     "反向 4N：dX=dY·Wᵀ 与 dW=Xᵀ·dY 各 2N；梯度检查点多一次前向，实际约 8N。",
+     "MFU = 6N·tokens/s ÷ 峰值；HFU 计入重算，两者之差就是重计算开销。",
+     "注意力上下文项：每 token 约 12·L·d·S（或 Kaplan 的 2·n_layer·n_ctx·d_attn 前向项），S=32K 时不可忽略；1M 全注意力下上下文项可达 2N 的 30 倍。",
+     "6ND 盲区：带宽瓶颈、CPU-GPU 同步点（.item()/nonzero）、通信；RL rollout 的 decode 受访存限制，不能用 6ND 估墙钟。",
+     "固定 top-k 的稀疏注意力让注意力 FLOPs 随长度近似恒定，只剩索引器线性项。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "Kaplan 6ND",
+      "rel": "起点",
+      "problem": "需要用一个简单量把模型大小、数据量和算力联系起来。",
+      "change": "C≈6ND，并在附录给出注意力上下文项。",
+      "effect": "成为 scaling law 与算力预算的通用口径。",
+      "refs": [
+       "Scaling Laws for Neural Language Models (Kaplan 2020)",
+       "Chinchilla (2022)"
+      ],
+      "link": "F.3.1",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "PaLM 提出 MFU",
+      "rel": "改进",
+      "problem": "HFU 计入重计算，实现不同就不可比。",
+      "change": "只计模型必要 FLOPs（6N + 注意力项）除以峰值。",
+      "effect": "PaLM 540B MFU 46.2%，成为跨系统效率标准。",
+      "refs": [
+       "PaLM (Chowdhery 2022)",
+       "Korthikanti (2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "padding-free packing",
+      "rel": "工程化",
+      "problem": "变长样本 padding 浪费大量 FLOPs，MFU 被拉低。",
+      "change": "拼接变长样本，用 cu_seqlens 隔离注意力。",
+      "effect": "直接抬高有效 MFU，SFT/RL 标配。",
+      "refs": [
+       "FlashAttention varlen (2023)"
+      ],
+      "link": "SYS.5.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Llama 3 405B",
+      "rel": "案例",
+      "problem": "16K H100 规模下的真实利用率。",
+      "change": "4D 并行 + BF16。",
+      "effect": "MFU 38–43%。",
+      "refs": [
+       "The Llama 3 Herd of Models (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025–2026",
+      "title": "稀疏注意力账本",
+      "rel": "扩展",
+      "problem": "长上下文下注意力项远超 2N，6ND 严重低估。",
+      "change": "固定 top-k 预算：主分支注意力恒定，索引器线性增长。",
+      "effect": "M4 512K 位置每 token ≈189 GFLOP，全注意力同位置注意力项 4,089 GFLOP。",
+      "refs": [
+       "MiniMax-M4 (2026)",
+       "DeepSeek-V3.2 (2025)"
+      ],
+      "link": "A.3.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "M4 每 token 前向 FLOPs（512K 位置）",
+      "tex": "F\\approx\\underbrace{2N_a}_{136.4}+\\underbrace{68\\cdot2\\cdot128\\cdot2048\\cdot448}_{16.0}+\\underbrace{F_{\\text{idx}}}_{36.5}\\approx 189\\ \\text{GFLOP}",
+      "symbols": [
+       [
+        "N_a",
+        "激活参数（约 68B）"
+       ],
+       [
+        "2048",
+        "Main Branch 每 query 读取 token 预算"
+       ],
+       [
+        "448",
+        "每 score 的 d_k+d_v（256+192）"
+       ],
+       [
+        "F_idx",
+        "索引器打分，随位置线性增长"
+       ]
+      ],
+      "explain": "主分支注意力只读固定 2,048 token，恒为 16.0 GFLOP；索引器在 512K 位置 36.5 GFLOP。合计只比 24K 位置（153 GFLOP）多 23%；全注意力同位置注意力项 4,089 GFLOP，为稀疏版的 22 倍。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "前向 2ND：每个参数对每个 token 做一乘一加；反向 4ND：dX=dY·Wᵀ 与 dW=Xᵀ·dY 各 2ND；开梯度检查点约 8ND（minimind/00）。"
+     },
+     {
+      "tag": "数字",
+      "text": "实际 MFU 一般 30%–50%；minimind-3 N=64M、D=2.8 亿 token、MFU 0.35 估算；3090 bf16 ≈ 70 TFLOPS、A10 ≈ 125、H100 ≈ 990（理论峰值）。"
+     },
+     {
+      "tag": "数字",
+      "text": "6ND 盲区：不含注意力 T² 项、带宽瓶颈、CPU-GPU 同步点（.item()/nonzero）与通信；minimind MoE 版激活同为 64M 却慢约 40%，因朴素按专家循环的同步点与 198M 全参优化器更新（minimind/00）。"
+     },
+     {
+      "tag": "M4",
+      "text": "MoE 要用 6·N_active·D，再加稀疏注意力与索引器项；1M 长度全注意力下上下文项是 2N 的 30 倍，不能忽略（minimax-m4/00）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 每 token 前向：2N_a ≈ 136.4 GFLOP；主分支注意力 68×2×128×2048×448 ≈ 16.0 GFLOP 恒定；索引器在 512K 位置 ≈ 36.5 GFLOP；合计 ≈ 189 GFLOP，仅比 24K（153 GFLOP）多 23%，全注意力同位置注意力项 4,089 GFLOP，为稀疏版 22 倍。"
+     },
+     {
+      "tag": "数字",
+      "text": "nvidia-smi 显示 99% 利用率只代表有 kernel 在跑，GPU 可能 70% 时间在等 HBM；efficient-post-training/13 用单步耗时扫 7B 模型在 8×H100 上的 MFU。"
+     },
+     {
+      "tag": "机制",
+      "text": "开启梯度检查点后实际计算约 8N 每 token（多一次前向），HFU 计入重计算而 MFU 不计，两者差即重计算开销。"
+     },
+     {
+      "tag": "数字",
+      "text": "长序列下注意力 FLOPs 占比随 S 增长，S=32K 时不可忽略，MFU 公式须加 12·L·d·S 项。"
+     },
+     {
+      "tag": "数字",
+      "text": "efficient-post-training/13：8 卡 MFU 低于 25% 时先查 padding 浪费、未开 packing、数据 IO 阻塞。"
+     },
+     {
+      "tag": "数字",
+      "text": "典型标杆：PaLM 540B MFU 46.2%，Llama 3 405B 在 16K H100 上 BF16 MFU 38–43%。"
+     },
+     {
+      "tag": "演进",
+      "text": "6ND → 6ND + 注意力项：Chinchilla/Kaplan 附录加入 2·n_layer·n_ctx·d_attn 上下文项，长序列下不可忽略（Kaplan (2020)；Chinchilla (2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "HFU vs MFU：MFU 只计模型必要 FLOPs，排除重算；PaLM 提出该口径便于跨系统比较（PaLM (2022)；Korthikanti (2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "稀疏注意力账本：固定 top-k 预算让注意力 FLOPs 随长度近似恒定，只剩索引器线性项（MiniMax-M4 (2026)；DeepSeek-V3.2 (2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "PaLM 提出 MFU 取代 HFU：去掉实现相关的重计算，使不同系统可比（PaLM (Chowdhery 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "padding-free packing：变长样本拼接并用 cu_seqlens 隔离，减少无效 FLOPs，直接抬 MFU（FlashAttention varlen (2023)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind-3",
+      "m4": [],
+      "sec": "",
+      "what": "N=64M、D=2.8 亿 token、MFU 0.35 估训练时间；3090 bf16≈70 TFLOPS、A10≈125、H100≈990（理论峰值）。",
+      "why": "教学用 6ND 估时间，再对照实测找差距。",
+      "vs": "MoE 版激活同为 64M 却慢约 40%：按专家循环的同步点 + 198M 全参优化器更新。"
+     },
+     {
+      "model": "efficient-post-training/13",
+      "m4": [],
+      "sec": "",
+      "what": "用单步耗时扫 7B 模型在 8×H100 上的 MFU。",
+      "why": "把“GPU 利用率 99%”换成可比的 MFU。",
+      "vs": "8 卡 MFU 低于 25% 时先查 padding、packing、数据 IO。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么开梯度检查点后 HFU 上升而 MFU 不变？",
+      "a": "重计算多做一次前向（约 8N/token），HFU 把这部分算进去；MFU 只计 6N 必要 FLOPs，墙钟变长所以 MFU 反而略降。"
+     },
+     {
+      "q": "能否用 6ND 估 RL 阶段的墙钟时间？",
+      "a": "不能。rollout 是逐 token decode，受访存带宽限制，FLOPs 小但耗时长；6ND 只适合计算受限的训练部分。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.5",
+      "why": "MFU 低时用 Roofline 判断是带宽还是算力受限"
+     },
+     {
+      "id": "F.3.1",
+      "why": "6ND 是 scaling law 的算力口径"
+     },
+     {
+      "id": "SYS.1.3",
+      "why": "profiler 定位 MFU 损失在哪里"
+     },
+     {
+      "id": "F.2.7",
+      "why": "全链路算力分配同样以 FLOPs 计"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/00",
+     "minimax-m4/00",
+     "efficient-post-training/13"
+    ],
+    "papers": [
+     "Scaling Laws for Neural Language Models (Kaplan 2020)",
+     "PaLM (Chowdhery 2022)",
+     "The Llama 3 Herd of Models (2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "6ND FLOPs",
+     "model FLOPs utilization MFU",
+     "HFU",
+     "training compute estimate",
+     "算力估算",
+     "训练时长估算",
+     "attention FLOPs context term",
+     "算力利用率"
+    ],
+    "v1": [],
+    "essence": "训练每 token 约 6N FLOPs；除以峰值×MFU 就得到墙钟时间。",
+    "key_formula": {
+     "tex": "C\\approx 6ND,\\qquad t=\\frac{C}{P_{\\text{peak}}\\cdot\\mathrm{MFU}}",
+     "read": "总算力 6ND，除以峰值×利用率得时间"
+    },
+    "story": "估训练时间的尺子是 **6ND**：每个参数对每个 token，前向做一乘一加（2N），反向算两份梯度（4N），乘 token 数 D 就是总算力。再除以峰值×MFU 得墙钟时间。\n\n**MFU**（PaLM 2022 提出）只计模型必要的 FLOPs，不算重计算，所以可跨系统比较；nvidia-smi 的 99% 只说明有 kernel 在跑。实际 MFU 一般 30%–50%：PaLM 46.2%，Llama 3 405B 38–43%。\n\n6ND 有盲区：不含注意力的 T² 项、通信和同步点。MoE 要用**激活参数**，长序列要加注意力项——M4 在 512K 位置每 token 约 189 GFLOP，只比 24K 多 23%；同位置全注意力的注意力项是**稀疏版的 22 倍**。",
+    "remember": [
+     "**6ND = 前向 2ND + 反向 4ND**；开梯度检查点约 8ND（HFU 计、MFU 不计）",
+     "**MFU 常见 30–50%**：PaLM 46.2%，Llama 3 405B 38–43%",
+     "**nvidia-smi 99% ≠ 高效**：只说明有 kernel 在跑，可能大半时间在等 HBM",
+     "**MoE 用 N_active**：minimind MoE 激活同 64M 却慢约 40%，同步点与全参更新"
+    ]
+   },
+   {
+    "id": "F.2.3",
+    "name": "训练显存账本：参数、梯度、优化器状态与激活",
+    "from": [
+     "F.2.3"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "训练显存 = 权重 + 梯度 + 优化器状态 + 激活 + 临时缓冲；混合精度 Adam 每参数约 16–18 字节，激活随 batch×seq×hidden×层数增长，注意力 s² 项是长序列主因；靠 ZeRO 分片、选择性重算、FlashAttention 与低精度状态压缩。",
+    "keypoints": [
+     "状态账：bf16 W 2B + bf16 G 2B + fp32 主权重 4B + m 4B + v 4B ≈ 16B；有的实现梯度保 fp32 再加 2B。",
+     "激活账（Korthikanti，16 位、无重算）：每层约 s·b·h·(34 + 5·a·s/h) 字节，a 为头数，5as/h 即 softmax 相关 s² 项。",
+     "ZeRO-1/2/3 依次切优化器状态、梯度、参数，显存随数据并行度线性下降。",
+     "MoE 检查点与优化器状态按总参算，不能按激活参数估显存。",
+     "bf16 与 fp32 同为 8 位指数，动态范围一致，不需 loss scaling；fp16 只有 5 位指数要缩放。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "混合精度训练",
+      "rel": "起点",
+      "problem": "fp32 训练显存与算力都贵。",
+      "change": "fp16 计算 + fp32 主权重 + loss scaling。",
+      "effect": "显存与吞吐大幅改善，确立 16B/参数的状态账。",
+      "refs": [
+       "Mixed Precision Training (Micikevicius 2018)"
+      ],
+      "link": "PT.4.1",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "ZeRO 分片",
+      "rel": "改进",
+      "problem": "数据并行每卡存全量状态，冗余 N 倍。",
+      "change": "把优化器状态/梯度/参数切到数据并行各卡。",
+      "effect": "显存随卡数线性下降，百亿模型可训。",
+      "refs": [
+       "ZeRO (Rajbhandari 2020)"
+      ],
+      "link": "SYS.4.3",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "选择性重算 + 序列并行",
+      "rel": "改进",
+      "problem": "全量重算多 33% 计算，不重算激活爆显存。",
+      "change": "只重算注意力里 s² 部分的激活，配合序列并行切 LayerNorm/Dropout 激活。",
+      "effect": "激活显存降约 5×，额外计算仅 2–4%。",
+      "refs": [
+       "Reducing Activation Recomputation (Korthikanti 2022)"
+      ],
+      "link": "SYS.6.1",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "FlashAttention",
+      "rel": "工程化",
+      "problem": "注意力矩阵 s² 显存。",
+      "change": "分块在线 softmax，不落盘注意力矩阵。",
+      "effect": "激活公式中 s² 项消失。",
+      "refs": [
+       "FlashAttention (Dao 2022)"
+      ],
+      "link": "SYS.3.1",
+      "case": ""
+     },
+     {
+      "year": "2022–2024",
+      "title": "低精度优化器状态",
+      "rel": "扩展",
+      "problem": "m、v 两个 fp32 状态占 8B/参数。",
+      "change": "8-bit Adam 分块量化状态；FP8 训练进一步压缩。",
+      "effect": "状态显存再降一半以上。",
+      "refs": [
+       "8-bit Optimizers (Dettmers 2022)",
+       "DeepSeek-V3 FP8 (2024)"
+      ],
+      "link": "PT.4.5",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "每层激活显存（16 位，无重算）",
+      "tex": "M_{\\text{act}}^{\\text{layer}}\\approx s\\,b\\,h\\left(34+\\frac{5as}{h}\\right)\\ \\text{bytes}",
+      "symbols": [
+       [
+        "s,b,h",
+        "序列长度、micro-batch、hidden"
+       ],
+       [
+        "a",
+        "注意力头数"
+       ]
+      ],
+      "explain": "34·sbh 来自线性层输入、LayerNorm、GeLU、dropout mask 等；5as²b 来自 QKᵀ、softmax、dropout 后的注意力矩阵。s 增大时后一项二次增长，FlashAttention 与选择性重算都瞄准它。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "混合精度 AdamW：bf16 权重 2B + bf16 梯度 2B + fp32 主权重 4B + m 4B + v 4B ≈ 16B/参数；7B 模型仅状态就 ≈112GB。"
+     },
+     {
+      "tag": "数字",
+      "text": "MoE 的检查点与优化器状态按总参算：minimind-3-moe 198M 参数 AdamW 状态约 2.4GB，不能按激活参数估显存（minimind/14）。"
+     },
+     {
+      "tag": "数字",
+      "text": "激活显存（Korthikanti）每层约 s·b·h·(34 + 5·a·s/h) 字节（无重算、16 位），注意力 softmax 的 a·s² 项是长序列主因；FlashAttention 去掉 s² 项。"
+     },
+     {
+      "tag": "数字",
+      "text": "bf16 与 fp32 同为 8 位指数，不易溢出，是大模型训练标配；fp16 需 loss scaling（minimind/00）。"
+     },
+     {
+      "tag": "演进",
+      "text": "ZeRO 分片：把优化器状态/梯度/参数切到数据并行各卡，显存随卡数线性下降（ZeRO (Rajbhandari 2020)）"
+     },
+     {
+      "tag": "演进",
+      "text": "选择性重算 + 序列并行：只重算注意力里 s² 的激活，显存降约 5×、额外计算仅 2–4%（Reducing Activation Recomputation (Korthikanti 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "低精度优化器状态：8-bit Adam / FP8 训练进一步压缩状态（8-bit Optimizers (Dettmers 2022)；DeepSeek-V3 FP8 (2024)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind-3-moe",
+      "m4": [],
+      "sec": "",
+      "what": "198M 总参、64M 激活，AdamW 状态约 2.4GB。",
+      "why": "优化器为全部专家维护 m、v。",
+      "vs": "按激活参数估只有约 0.8GB，会严重低估。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "7B 模型用混合精度 AdamW 全参训练，不算激活需要多少显存？",
+      "a": "约 16B×7B≈112GB，单张 80GB 卡放不下，需要 ZeRO 分片或低精度状态。"
+     },
+     {
+      "q": "序列从 4K 翻到 8K，激活显存怎么变？",
+      "a": "34sbh 部分翻倍，5as²b 部分变 4 倍；不用 FlashAttention 时长序列主要被后者拖垮。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.3",
+      "why": "ZeRO/FSDP 是降状态显存的主手段"
+     },
+     {
+      "id": "SYS.6.1",
+      "why": "重计算与 offload 的取舍"
+     },
+     {
+      "id": "PT.4.1",
+      "why": "bf16 vs fp16 的数值范围决定是否需要 loss scaling"
+     },
+     {
+      "id": "F.2.4",
+      "why": "推理侧的对应账本是 KV 字节"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/00",
+     "minimind/14"
+    ],
+    "papers": [
+     "Mixed Precision Training (Micikevicius 2018)",
+     "ZeRO (Rajbhandari 2020)",
+     "Reducing Activation Recomputation (Korthikanti 2022)"
+    ],
+    "oss": [
+     "microsoft/DeepSpeed",
+     "NVIDIA/Megatron-LM"
+    ],
+    "kw": [
+     "training memory accounting",
+     "optimizer states bytes per parameter",
+     "activation memory",
+     "显存估算",
+     "mixed precision AdamW",
+     "activation recomputation",
+     "ZeRO"
+    ],
+    "v1": [],
+    "essence": "训练显存=权重+梯度+优化器状态+激活，Adam 约 16 字节/参数。",
+    "key_formula": {
+     "tex": "M\\approx 16N+L\\cdot sbh\\left(34+\\frac{5as}{h}\\right)",
+     "read": "状态 16 字节/参数 + 每层激活"
+    },
+    "story": "混合精度 AdamW 下每个参数要存：bf16 权重 2B、bf16 梯度 2B、fp32 主权重 4B、一阶矩 m 4B、二阶矩 v 4B，合计**约 16 字节/参数**——7B 模型光状态就约 112GB。\n\n另一大块是**激活**，随 batch×序列×hidden×层数增长；长序列时注意力 softmax 的 s² 项是主因。三板斧：**ZeRO 把状态切到各卡**、选择性重算只重算 s² 那部分（显存降约 5 倍，多算 2–4%）、FlashAttention 干脆不存 s² 矩阵。\n\n两个常见误判：MoE 的优化器状态按**总参**算，不是激活参数；fp16 需要 loss scaling，bf16 指数位与 fp32 相同，不易溢出，所以成了大模型标配。",
+    "remember": [
+     "**16B/参数**：bf16 权重 2 + 梯度 2 + fp32 主权重 4 + m 4 + v 4",
+     "**MoE 按总参算状态**：minimind-3-moe 198M 参数 AdamW 状态约 2.4GB",
+     "**激活 s² 项是长序列主因**：选择性重算降约 5×，只多算 2–4%"
+    ]
+   },
+   {
+    "id": "F.2.4",
+    "name": "KV Cache 字节账本与长上下文并发可行区",
+    "from": [
+     "F.2.4"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "每 token 每层 KV 元素数 e × 每元素字节 b × 层数 L × 长度 T 即单请求 KV；结合 HBM 与权重占用得到可并发长请求数。e 随注意力结构从 MHA 的 2·H·d_h 一路压到 M4 的 256。",
+    "keypoints": [
+     "e 的演进：MHA 2·Hq·d_h → GQA 2·Hkv·d_h → MQA 2·d_h → MLA d_c+d_R（DeepSeek-V2 512+64）→ MSA2 共享 c_j 256。",
+     "M4 索引器 cache：每 16 token 留 4 个 128 维压缩 key，折合 32 元素/token，约占主 KV 的 12.5%。",
+     "并发上限 n_max = ((1−r)·G·M_HBM − W)/KV_req，r 预留 10%；权重 FP4 每元素 4.25 bit 为假设。",
+     "KV 字节同时决定 decode 带宽：每步要读的就是这本账（F.2.5）。",
+     "降 KV 的四条路：减头/低秩（A.2）、低精度（INF.1.6）、稀疏只读 top-k（A.3）、卸载到 CPU/SSD（INF.5.4）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "PagedAttention 与 KV 显存管理",
+      "rel": "起点",
+      "problem": "KV 预分配造成 60–80% 显存浪费，并发受限。",
+      "change": "按块分页管理 KV。",
+      "effect": "KV 账本成为 serving 容量规划的核心。",
+      "refs": [
+       "Efficient Memory Management for LLM Serving / PagedAttention (Kwon 2023)"
+      ],
+      "link": "INF.5.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "GQA 减头",
+      "rel": "改进",
+      "problem": "MHA KV 随头数线性增长。",
+      "change": "多个 query 头共享一组 K/V。",
+      "effect": "KV 随 KV 头数线性下降，minimind 8Q/4KV 缓存减半。",
+      "refs": [
+       "GQA (Ainslie 2023)"
+      ],
+      "link": "A.2.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MLA 低秩潜变量",
+      "rel": "改进",
+      "problem": "减头有质量上限。",
+      "change": "缓存 d_c+d_R=512+64 的 latent。",
+      "effect": "每 token 每层 576 元素。",
+      "refs": [
+       "DeepSeek-V2 (2024)"
+      ],
+      "link": "A.2.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "KV 量化与卸载",
+      "rel": "扩展",
+      "problem": "HBM 装不下长请求。",
+      "change": "KIVI 2-bit KV；CPU/SSD 分层存储。",
+      "effect": "可并发量成倍扩大。",
+      "refs": [
+       "KIVI (Liu 2024)"
+      ],
+      "link": "INF.1.6",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：Shared-KV + FP8 + 稀疏",
+      "rel": "案例",
+      "problem": "1M 上下文下 MHA 单请求 4,352 GiB。",
+      "change": "单向量同时当 K/V（e=256）、FP8 存储、固定 top-k 读取。",
+      "effect": "1M 单请求 17 GiB（含索引器 19.1 GiB）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.2.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "并发可行区",
+      "tex": "n_{\\max}=\\left\\lfloor\\frac{(1-r)\\,G\\,M_{\\text{HBM}}-W}{\\mathrm{KV}_{\\text{req}}}\\right\\rfloor",
+      "symbols": [
+       [
+        "r",
+        "预留比例，取 10%"
+       ],
+       [
+        "G",
+        "卡数"
+       ],
+       [
+        "M_HBM",
+        "单卡显存"
+       ],
+       [
+        "W",
+        "权重占用（M4 约 1.48TB）"
+       ],
+       [
+        "KV_req",
+        "单请求 KV 字节"
+       ]
+      ],
+      "explain": "先扣权重再除单请求 KV。M4 若 KV 不压到 256 元素/token/层，8 卡连权重都放不下，于是 KV 要卸载到 SSD（INF.5.5）。"
+     },
+     {
+      "title": "minimind KV 缓存",
+      "tex": "\\mathrm{kv\\_cache\\_mb}=2\\cdot L\\cdot H_{kv}\\cdot d_h\\cdot \\mathrm{ctx}\\cdot \\mathrm{bytes}",
+      "symbols": [
+       [
+        "H_kv",
+        "KV 头数（minimind 4）"
+       ],
+       [
+        "ctx",
+        "上下文长度"
+       ]
+      ],
+      "explain": "8Q/4KV 的 GQA 把缓存直接减半（minimind/03）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "每 token 每层 KV 元素：MHA 2·Hq·d_h、GQA 2·Hkv·d_h、MQA 2·d_h、MLA d_c+d_R、MSA2 共享 c_j 256（P0.2#3，minimax-m4/01）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4（FP8，T=2^20，68 层，e=256）单请求 KV = 17.0 GiB；加索引器每 16 token 留 4 个 128 维压缩 key（折合 32 元素/token）共 19.1 GiB；同头数 MHA e=65,536 → 4,352 GiB（minimax-m4/00）。"
+     },
+     {
+      "tag": "数字",
+      "text": "MSA2 比 MSA 少 4×：256 vs 1,024 元素/token/层（MSA 的绝对值由原文「4×」反推）。"
+     },
+     {
+      "tag": "M4",
+      "text": "并发上限 n_max = ((1−r)·G·M_HBM − W)/KV_req，r 预留 10%；权重约 1.48TB 先占 HBM，FP4 每元素 4.25 bit 为假设；KV 不压到 256 B/token/层时 8 卡连权重都放不下，引出 SSD 卸载 KV 动机（minimax-m4/00）。"
+     },
+     {
+      "tag": "坑",
+      "text": "防坑：别忘了索引器 cache（约多 12.5%）；1M 按 2^20 还是 10^6 要写清。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimind kv_cache_mb = 2·L·kv_heads·head_dim·ctx·bytes；8Q/4KV 的 GQA 把缓存直接减半（minimind/03）。"
+     },
+     {
+      "tag": "演进",
+      "text": "GQA/MQA 减头：KV 随 KV 头数线性下降（GQA (Ainslie 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "MLA 低秩潜变量：缓存 d_c+d_R（DeepSeek-V2 为 512+64）而非完整 K/V（DeepSeek-V2 (2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "Shared-KV + FP8 + 稀疏：单向量同时当 K/V、FP8 存储、固定 top-k 读取，1M 单请求 17 GiB（MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "KV 量化/卸载：KIVI 2-bit KV、SSD/CPU 卸载扩大可并发量（KIVI (Liu 2024)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "",
+      "what": "FP8、T=2^20、68 层、e=256：17.0 GiB；加索引器 19.1 GiB。",
+      "why": "Shared-KV 让 K/V 共用一个向量，再用 FP8 存。",
+      "vs": "同头数 MHA 4,352 GiB；MSA（v1）1,024 元素，是 MSA2 的 4 倍（由原文「4×」反推）。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "M4 的 1M 单请求 KV 17.0 GiB 怎么算出来？",
+      "a": "256 元素 × 1 字节（FP8）× 68 层 × 2^20 token ≈ 17.0 GiB。"
+     },
+     {
+      "q": "为什么 KV 账本同时决定容量和速度？",
+      "a": "容量：决定能放几个请求；速度：decode 每步要把选中的 KV 从显存读一遍，字节越少带宽压力越小。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.2.4",
+      "why": "Shared-KV MQA 把 e 压到 256"
+     },
+     {
+      "id": "INF.5.1",
+      "why": "推理侧 KV Cache 原理与容量账本"
+     },
+     {
+      "id": "INF.5.5",
+      "why": "M4 的 SSD 分层存储由这本账推出"
+     },
+     {
+      "id": "F.2.5",
+      "why": "KV 字节决定 decode 算术强度"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/00",
+     "minimax-m4/01",
+     "minimind/03"
+    ],
+    "papers": [
+     "Efficient Memory Management for LLM Serving / PagedAttention (Kwon 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "KV cache bytes per token",
+     "KV cache memory",
+     "long context concurrency",
+     "KV 账本",
+     "MLA vs GQA KV size",
+     "HBM capacity",
+     "并发上限"
+    ],
+    "v1": [
+     "P0.2#3"
+    ],
+    "essence": "KV 元素×字节×层数×长度=单请求 KV，再算能并发几条。",
+    "key_formula": {
+     "tex": "\\mathrm{KV}_{\\text{req}}=e\\cdot b\\cdot L\\cdot T",
+     "read": "元素数 × 字节 × 层数 × 长度"
+    },
+    "story": "长上下文能否服务取决于一本账：**每 token 每层存几个 KV 元素**。MHA 是 2·H·d_h，MLA 存 512+64 的 latent，M4 只存**一个 256 维向量**。乘字节、层数、长度即单请求 KV。\n\nM4 按 FP8、2^20 token、68 层算：单请求 **17.0 GiB**，加索引器的压缩 key 共 19.1 GiB；同头数 MHA 是 4,352 GiB。再用“HBM 总量 × 0.9 − 权重”除以单请求 KV，得到**可并发长请求数**；M4 权重约 1.48TB 先占掉大半 HBM，这是 SSD 卸载 KV 的动机。\n\n最容易漏两样：**索引器 cache（约多 12.5%）**，和 1M 到底是 2^20 还是 10^6。",
+    "remember": [
+     "**每 token 每层元素**：MHA 2Hd_h、GQA 2H_kv·d_h、MLA d_c+d_R、M4 256",
+     "**M4 1M 单请求**：FP8 KV 17.0 GiB，加索引器 19.1 GiB；MHA 要 4,352 GiB",
+     "**MSA2 比 MSA 少 4×**：256 vs 1,024 元素/token/层",
+     "**别漏索引器 cache**（约 +12.5%），写清 1M 是 2^20 还是 10^6"
+    ]
+   },
+   {
+    "id": "F.2.5",
+    "name": "Roofline、算术强度与 Prefill/Decode 瓶颈",
+    "from": [
+     "F.2.5",
+     "SYS.1.3"
+    ],
+    "dims": [
+     "工程",
+     "架构",
+     "算法"
+    ],
+    "core": "Roofline 用算术强度（FLOP/Byte）与硬件 ridge point（峰值算力/带宽）比较，判断 kernel 是带宽受限还是算力受限；Decode 通常带宽受限、Prefill 通常算力受限。它也是反推架构超参（如 Q/KV 头比 G）的定量工具。",
+    "keypoints": [
+     "ridge = 峰值/带宽：H100 SXM bf16 dense ≈989 TFLOPS、HBM3 ≈3.35 TB/s，≈295 FLOP/B。",
+     "decode GEMV：batch=1 时每个 bf16 权重（2B）做 2 FLOP，强度≈1；batch 为 b 时约 b。",
+     "注意力 decode 强度 ≈ 2G(d_k+d_v)/s_KV：G 是每个 KV 头服务的 query 头数，s_KV 是每元素字节。",
+     "高强度不等于脱离带宽受限：G<16 时 MMA 行要补零浪费；未融合实现的 score 读写流量会吃掉收益。",
+     "nvidia-smi 利用率不反映强度；要用 profiler 实测 FLOPs 与字节（SYS.1.3）。"
+    ],
+    "timeline": [
+     {
+      "year": "2009",
+      "title": "Roofline 模型",
+      "rel": "起点",
+      "problem": "缺少简单方法判断程序瓶颈在计算还是访存。",
+      "change": "以算术强度为横轴、性能为纵轴，画带宽斜线与算力平顶。",
+      "effect": "成为 HPC 与 GPU kernel 分析的标准图。",
+      "refs": [
+       "Roofline (Williams 2009)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "MQA：为 decode 提强度",
+      "rel": "改进",
+      "problem": "decode 注意力每读一份 KV 只服务一个 query 头。",
+      "change": "所有 query 头共享一组 K/V。",
+      "effect": "decode 强度按共享头数线性提高。",
+      "refs": [
+       "MQA (Shazeer 2019)",
+       "GQA (Ainslie 2023)"
+      ],
+      "link": "A.2.2",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "分层 Roofline",
+      "rel": "扩展",
+      "problem": "只画 HBM 一层看不出 L2/SMEM 瓶颈。",
+      "change": "按 HBM/L2/SRAM 分别画屋顶。",
+      "effect": "可定位片上缓存层次的瓶颈。",
+      "refs": [
+       "Hierarchical Roofline (Yang 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "FlashAttention：IO 感知",
+      "rel": "工程化",
+      "problem": "注意力的 score 矩阵反复读写 HBM，强度低。",
+      "change": "分块在线 softmax，score 留在片上。",
+      "effect": "把注意力从访存受限推向计算受限。",
+      "refs": [
+       "FlashAttention (Dao 2022)"
+      ],
+      "link": "SYS.3.1",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：按 Roofline 定 G",
+      "rel": "案例",
+      "problem": "稀疏注意力 decode 读 KV 主导，强度太低。",
+      "change": "Shared-KV MQA 让 G=128，128 个 query 头沿 score 行维打包复用同一 KV 块，满足 MMA 形状。",
+      "effect": "强度约 224 FLOP/B（G=8 时约 14）；minimax-m4/04 实测扫 G 与公式方向一致。",
+      "refs": [
+       "MiniMax-M4 §3.1 (2026)"
+      ],
+      "link": "SYS.3.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "注意力 decode 算术强度",
+      "tex": "I_{\\text{attn}}\\approx\\frac{2G\\,(d_k+d_v)}{s_{KV}}",
+      "symbols": [
+       [
+        "G",
+        "每个 KV 头服务的 query 头数"
+       ],
+       [
+        "d_k,d_v",
+        "key / value 维度"
+       ],
+       [
+        "s_KV",
+        "每个 KV 元素字节"
+       ]
+      ],
+      "explain": "KV 读主导时，每读一份 K/V 被 G 个 query 头复用。G=8→128 时近似强度从 14 升到 224 FLOP/B（16×），逼近 H100 拐点。前提是 Shared-KV MQA 只有 1 个 KV 头，架构与 kernel 联动。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "可达性能 = min(峰值 FLOPs, 带宽 × 算术强度)；H100 SXM bf16 dense ≈ 989 TFLOPS、HBM3 ≈ 3.35 TB/s，ridge ≈ 295 FLOP/B（P0.2#4）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Decode 每步对每个权重只做 batch 次乘加，batch=1 时强度 ≈ 1 FLOP/B（bf16 下 2 FLOP/2B），远低于 ridge，因此吞吐靠增大 batch 与减少 KV 读取。"
+     },
+     {
+      "tag": "M4",
+      "text": "注意力 decode 强度 ≈ 2G(d_k+d_v)/s_KV，G 为每个 KV 头服务的 query 头数：G=8→128 时近似强度从 14 升到 224 FLOP/B（16×）（minimax-m4/01）。"
+     },
+     {
+      "tag": "M4",
+      "text": "G<16 时 MMA 行补零浪费；未融合实现的 score 流量会掩盖收益；高强度不等于脱离带宽受限（minimax-m4/01 防坑）。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimind/00：A10 功耗/L4 72W 功耗上限会让实际峰值低于理论，Roofline 应按实测峰值画。"
+     },
+     {
+      "tag": "数字",
+      "text": "H100 BF16 脊点约 989e12/3.35e12 ≈ 295 FLOP/Byte；decode 阶段 GEMV 的 AI 约 1–2，远在脊点左侧。"
+     },
+     {
+      "tag": "M4",
+      "text": "【SYS-01】M4 MSA2 用 Q/KV head 比 G=128：同一 KV head 的 128 个 query head 共享选中 KV 块，沿 score 行维打包复用 KV，KV 读主导时 F/IO ≈ 2G(d_k+d_v)/s_KV，G 越大越靠近算力屋顶。"
+     },
+     {
+      "tag": "M4",
+      "text": "minimax-m4/04 课在实测 roofline 上扫 G，点位方向与 F/IO 公式一致；绝对值受 A100 与 H800 差异影响。"
+     },
+     {
+      "tag": "数字",
+      "text": "Shared-KV MQA（1 个 KV head）是 G 能大到 128 的前提，架构选择与 kernel Roofline 联动。"
+     },
+     {
+      "tag": "演进",
+      "text": "分层 Roofline：按 HBM/L2/SRAM 分别画屋顶，定位缓存层瓶颈（Hierarchical Roofline (Yang 2020)）"
+     },
+     {
+      "tag": "演进",
+      "text": "提升强度的架构手段：MQA/Shared-KV 增大 G、MLA 矩阵吸收、投机解码把 decode 变成小 prefill（MQA (2019)；MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "按 Roofline 反推架构超参：M4 把 G、head_dim、块大小 B_k 作为 kernel 算术强度的函数来定，而不是只看模型质量（MiniMax-M4 §3.1 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "GQA/MQA 提升 decode 算术强度：多 query head 共享 KV，减少 KV 读字节，decode AI 按组大小线性提高（GQA (Ainslie 2023)；MQA (Shazeer 2019)）"
+     },
+     {
+      "tag": "演进",
+      "text": "分层 Roofline：把 L2、SMEM 也画成屋顶，定位片上层次的瓶颈（Hierarchical Roofline (Yang 2020)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "SYS-01"
+      ],
+      "sec": "3.1",
+      "what": "Q/KV head 比 G=128，同一 KV head 的 query heads 共享选中 KV 块，沿 score 矩阵行维打包复用。",
+      "why": "decode 读 KV 主导，只有提高复用倍数才能接近算力屋顶。",
+      "vs": "GQA 常见 G=8–16，强度离拐点差一个数量级；G、head_dim、B_k 都按 kernel 强度反推而非只看模型质量。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "H100 上 batch=1 的 decode 为什么慢？",
+      "a": "强度约 1 FLOP/B，远低于拐点 295，算力只用到约 0.3%，时间全花在从 HBM 读权重和 KV 上。"
+     },
+     {
+      "q": "G 从 8 增到 128 一定让 decode 变成算力受限吗？",
+      "a": "不一定。还要看 MMA 形状是否填满（G<16 补零浪费）、score 是否融合不落 HBM；高强度只是必要条件。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.3.4",
+      "why": "MSA2 前向 kernel 把 G=128 落实成行维打包"
+     },
+     {
+      "id": "A.2.4",
+      "why": "Shared-KV MQA 是 G 能大到 128 的前提"
+     },
+     {
+      "id": "SYS.1.1",
+      "why": "HBM / SRAM 层次决定屋顶高度"
+     },
+     {
+      "id": "INF.8.1",
+      "why": "投机解码把 decode 变成小 prefill 以提高强度"
+     }
+    ],
+    "m4": [
+     "SYS-01"
+    ],
+    "courses": [
+     "minimax-m4/00",
+     "minimax-m4/01",
+     "minimind/04",
+     "minimax-m4/04"
+    ],
+    "papers": [
+     "Roofline (Williams 2009)",
+     "FlashAttention (Dao 2022)"
+    ],
+    "oss": [
+     "pytorch/pytorch (torch.profiler)",
+     "microsoft/DeepSpeed (Flops Profiler)"
+    ],
+    "kw": [
+     "roofline model",
+     "arithmetic intensity FLOP/byte",
+     "memory-bound decode",
+     "compute-bound prefill",
+     "ridge point",
+     "算术强度",
+     "带宽受限"
+    ],
+    "v1": [
+     "P0.2#4",
+     "P5.1#1"
+    ],
+    "essence": "用每字节做几次运算对比硬件拐点，判断卡在带宽还是算力。",
+    "key_formula": {
+     "tex": "P=\\min\\left(P_{\\text{peak}},\\ \\beta\\cdot I\\right),\\quad I=\\frac{\\text{FLOPs}}{\\text{Bytes}}",
+     "read": "可达性能取算力顶和带宽×强度的较小值"
+    },
+    "story": "kernel 慢，先分清是**算不过来**还是**搬不过来**。Roofline（2009）比较算术强度（FLOPs÷字节）与硬件拐点（峰值÷带宽，H100 约 **295 FLOP/B**）：低于拐点受带宽限，高于受算力限，像厨房菜少时瓶颈在跑腿取料。\n\nPrefill 一次处理很多 token，通常算力受限；**decode 每步只有一个 token**，每读一个权重只做一次乘加，强度约 1，远在拐点左边。提升办法是让数据多用几次：加 batch、投机解码、多头共用 KV。\n\nM4 做进架构：**128 个 query 头共享 1 个 KV**（G=128），注意力强度比 G=8 高 16 倍——架构超参是**按 kernel 的 Roofline 反推**的。",
+    "remember": [
+     "**H100 拐点约 295 FLOP/B**：989 TFLOPS ÷ 3.35 TB/s",
+     "**decode batch=1 强度约 1 FLOP/B**：吞吐靠加 batch、减 KV 读取",
+     "**G 从 8 到 128**：注意力强度约 14→224 FLOP/B，提升 16 倍",
+     "**按实测峰值画屋顶**：功耗上限（如 L4 72W）让实际峰值低于理论"
+    ]
+   },
+   {
+    "id": "F.2.6",
+    "name": "单个 Transformer 块的张量流与 FLOPs 分布",
+    "from": [
+     "F.2.6"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "逐层列出 RMSNorm、QKV、QK-Norm+RoPE、注意力、O 投影、FFN 的形状与 FLOPs，判断长度多长时注意力反超 FFN；注意力是块内唯一的 T² 项。",
+    "keypoints": [
+     "QKV 投影 2BTD(H+2KV)d_h；注意力 4BHT²d_h；O 投影 2BTD²；SwiGLU FFN 6BTDI。",
+     "拐点：4BHT²d_h = 6BTDI ⇒ T ≈ 1.5·D·I/(H·d_h)，需按具体配置代入。",
+     "训练一次并行 T 个位置（因果掩码）；推理 Prefill 并行、Decode 每步 1 token 复用 KV。",
+     "FlashAttention 只去掉 T² 显存，计算仍是 T²；稀疏注意力把 T² 降为 T·k，线性注意力降为 T。",
+     "logits 未归一化直接进 CrossEntropyLoss，提前 softmax 会导致数值错误。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "Transformer 块",
+      "rel": "起点",
+      "problem": "需要并行的序列建模单元。",
+      "change": "注意力 + FFN + 残差 + LayerNorm。",
+      "effect": "确立“注意力 T²、其余 T 线性”的计算结构。",
+      "refs": [
+       "Attention Is All You Need (Vaswani 2017)"
+      ],
+      "link": "A.1.1",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "FlashAttention 去掉 T² 显存",
+      "rel": "工程化",
+      "problem": "注意力矩阵 T² 落盘。",
+      "change": "分块在线 softmax。",
+      "effect": "计算仍为 T²，但不落盘注意力矩阵。",
+      "refs": [
+       "FlashAttention (Dao 2022)"
+      ],
+      "link": "SYS.3.1",
+      "case": ""
+     },
+     {
+      "year": "2023–2025",
+      "title": "稀疏 / 线性注意力",
+      "rel": "替代",
+      "problem": "长序列 T² 计算本身成为瓶颈。",
+      "change": "稀疏只算 top-k 块（T·k）；线性注意力/SSM 降为 T。",
+      "effect": "长上下文的块内 FLOPs 重新由 FFN 主导。",
+      "refs": [
+       "NSA (2025)",
+       "Mamba (2023)"
+      ],
+      "link": "A.3.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "块内 FLOPs 分解（前向）",
+      "tex": "F=\\underbrace{2BTD(H+2K)d_h}_{QKV}+\\underbrace{4BHT^2d_h}_{\\text{attn}}+\\underbrace{2BTD^2}_{O}+\\underbrace{6BTDI}_{\\text{SwiGLU}}",
+      "symbols": [
+       [
+        "B,T",
+        "batch 与序列长度"
+       ],
+       [
+        "D",
+        "hidden"
+       ],
+       [
+        "H,K",
+        "query 头数 / KV 头数"
+       ],
+       [
+        "d_h",
+        "单头维"
+       ],
+       [
+        "I",
+        "FFN 中间维"
+       ]
+      ],
+      "explain": "minimind 代入 D=768、H=8、K=4、d_h=96、I=2048。注意力项与 FFN 项相等的拐点 T≈1.5·D·I/(H·d_h)；短于它 FFN 主导，长于它注意力主导。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "minimind 符号 D=768、H=8、KV=4、d_h=96、I=2048：QKV 投影 2BTD(H+2KV)d_h；注意力 4BHT²d_h（唯一 T² 项）；O 投影 2BTD²；SwiGLU FFN 6BTDI，占全层约 70% 参数（minimind/04）。"
+     },
+     {
+      "tag": "机制",
+      "text": "训练时 T 个位置一次并行前向（因果掩码防偷看）；推理 Prefill 并行算 prompt，Decode 每步 1 token 复用 KV 缓存。"
+     },
+     {
+      "tag": "机制",
+      "text": "logits 未归一化，CrossEntropyLoss 自带 log_softmax，提前 softmax 会出错。"
+     },
+     {
+      "tag": "数字",
+      "text": "短上下文（如 512）FFN 主导；注意力项与 FFN 项相等的拐点约 T ≈ 1.5·D·I/(H·d_h) 量级，需按具体配置计算。"
+     },
+     {
+      "tag": "演进",
+      "text": "FlashAttention 去掉 T² 显存：计算仍为 T²，但不落盘注意力矩阵（FlashAttention (Dao 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "稀疏/线性注意力：把 T² 降为 T·k 或 T（见 A.3、A.4）（NSA (2025)；Mamba (2023)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "块内哪一项与 T² 成正比？其余项呢？",
+      "a": "只有注意力的 QKᵀ 与 PV（4BHT²d_h）；QKV/O 投影、FFN、Norm 都与 T 线性。"
+     },
+     {
+      "q": "用了 FlashAttention 后注意力 FLOPs 还是 T² 吗？",
+      "a": "是。FlashAttention 只改 IO 与显存（不落盘 T² 矩阵），数学计算量不变。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.1.1",
+      "why": "块结构本身"
+     },
+     {
+      "id": "A.1.4",
+      "why": "SwiGLU FFN 是参数与短序列计算大头"
+     },
+     {
+      "id": "F.2.2",
+      "why": "块内 FLOPs 累加就是 6ND 与注意力项"
+     },
+     {
+      "id": "A.3.3",
+      "why": "稀疏注意力把 T² 降为 T·k"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/04",
+     "minimind/03"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "transformer block FLOPs",
+     "attention quadratic cost",
+     "tensor shapes forward pass",
+     "前向计算量",
+     "prefill decode",
+     "SwiGLU FLOPs"
+    ],
+    "v1": [],
+    "essence": "逐算子列出一个块的形状和 FLOPs，看清长度多长时注意力反超 FFN。",
+    "key_formula": {
+     "tex": "F_{\\text{attn}}=4BHT^2d_h,\\qquad F_{\\text{FFN}}=6BTDI",
+     "read": "注意力随长度平方涨，FFN 随长度线性涨"
+    },
+    "story": "一个 Transformer 块是一串算子：RMSNorm → QKV → QK-Norm+RoPE → 注意力 → O 投影 → FFN。**只有注意力的 QKᵀ 和 PV 与长度平方 T² 成正比**，其余都与 T 线性。\n\n以 minimind（D=768、I=2048）为例：SwiGLU FFN 占全层约 **70% 参数**，短上下文时也是计算大头；序列拉长后注意力二次增长，**超过某个拐点就反超 FFN**。所以长上下文要用 FlashAttention 省显存、稀疏或线性注意力降计算。\n\n小坑：**logits 不要先 softmax**，CrossEntropyLoss 自带 log_softmax。",
+    "remember": [
+     "**唯一的 T² 项是注意力**：4BHT²d_h，其余算子都与 T 线性",
+     "**SwiGLU FFN 占约 70% 参数**：短上下文时它是计算大头",
+     "**logits 不要先 softmax**：CrossEntropyLoss 自带 log_softmax"
+    ]
+   },
+   {
+    "id": "F.2.7",
+    "name": "全链路算力分配：预训练、Mid-training 与 RL",
+    "from": [
+     "F.2.7"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "把总算力在预训练、长上下文 mid-training、SFT/RL 间分配，并换算成等价 token，检查长上下文与 RL 阶段是否可负担；稀疏注意力与 rollout 的访存瓶颈会让“算力比例”与“token 比例”“墙钟比例”严重脱节。",
+    "keypoints": [
+     "算力比例 ≠ token 比例：长上下文阶段每 token 更贵，同样 20% 算力能买的 token 取决于注意力结构。",
+     "RL 每训练 token 先 rollout 一次前向：训练 6N + rollout 2N ≈ 4/3 倍；MOPD 教师打分再算一次前向，系数从 4 变 5（以 2N 为单位）。",
+     "“无 loss spike、RL 未饱和”需要真实曲线，A 级验算只能检查自洽，不能证明。",
+     "M4 后训练先 scale-out 28 个领域 RL 专家并行，再 scale-in 用 MOPD 合成单模型。",
+     "长上下文放到最后：预训练短序列、mid-training 逐级扩长，减少 T² 成本（Llama 3、Qwen2.5 同思路）。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "后训练远小于预训练",
+      "rel": "起点",
+      "problem": "对齐只需少量 SFT/RLHF。",
+      "change": "InstructGPT 式流程。",
+      "effect": "后训练算力不到预训练的 1%。",
+      "refs": [
+       "InstructGPT (Ouyang 2022)"
+      ],
+      "link": "PO.1.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "长上下文阶段放最后",
+      "rel": "改进",
+      "problem": "全程长序列训练 T² 成本过高。",
+      "change": "预训练短序列，mid-training 逐级扩长。",
+      "effect": "Llama 3、Qwen2.5 以小比例算力扩到 128K。",
+      "refs": [
+       "Llama 3 (2024)",
+       "Qwen2.5 (2024)"
+      ],
+      "link": "PT.6.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "RL 算力上升",
+      "rel": "扩展",
+      "problem": "推理能力靠大规模 RL 获得。",
+      "change": "大规模可验证奖励 RL。",
+      "effect": "RL 算力开始与预训练可比。",
+      "refs": [
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "F.3.8",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 全链路账本",
+      "rel": "案例",
+      "problem": "1M 上下文 + 大规模 RL 的预算能否闭合。",
+      "change": "24K 从零稀疏预训练；mid 20%、RL 21%。",
+      "effect": "全程无 loss spike、RL 未饱和（报告陈述）。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "A.3.11",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "RL 每 token 成本系数",
+      "tex": "c_{\\text{RL}}=\\frac{2N_{\\text{rollout}}+6N_{\\text{train}}}{6N}=\\frac{4}{3}\\quad(+\\tfrac{1}{3}\\ \\text{若教师打分})",
+      "symbols": [
+       [
+        "2N",
+        "一次前向"
+       ],
+       [
+        "6N",
+        "一次训练（前向+反向）"
+       ]
+      ],
+      "explain": "以 2N 为单位：训练 3 + rollout 1 = 4；MOPD 教师打分再加 1 次前向为 5。这只是 FLOPs 账；墙钟上 rollout 是访存受限的 decode，占比远高于 FLOPs 占比。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【ARCH-02】M4：预训练 24K 长度从零稀疏训练；mid-training 占预训练算力 20%，RL 占 21%；全程无 loss spike、RL 未饱和（P0.2#2）。"
+     },
+     {
+      "tag": "M4",
+      "text": "换算：占全部算力 14.2%（mid）/ 14.9%（RL）；MSA2 下 mid 三段合计约 0.17× 预训练 token，全注意力下只有约 0.025×——20% 预算能覆盖 1M 长度的前提是从预训练起就用稀疏注意力（minimax-m4/00）。"
+     },
+     {
+      "tag": "数字",
+      "text": "RL 每 token 需先 rollout 一次前向，成本约为训练的 4/3；若 MOPD 教师打分也算 1 次前向，系数从 4 变 5。"
+     },
+     {
+      "tag": "机制",
+      "text": "误区：把 20% 当 token 比例；用 6ND 估 RL 墙钟时间（rollout 解码受访存限制，FLOPs 小但耗时长）；「无 loss spike、RL 未饱和」需真实曲线，A 级验算无法证明。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 后训练先 scale-out 28 个领域 RL 专家并行，再 scale-in 用 MOPD 合成单模型。"
+     },
+     {
+      "tag": "演进",
+      "text": "后训练算力占比上升：从 InstructGPT 时代后训练远小于预训练的 1%，到推理模型时代 RL 算力与预训练可比（M4 mid 20% + RL 21%）（DeepSeek-R1 (2025)；MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "长上下文阶段放到最后：预训练短序列、mid-training 逐级扩长，减少 T² 成本（Llama 3 (2024)；Qwen2.5 (2024)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "ARCH-02"
+      ],
+      "sec": "1",
+      "what": "mid-training 20%、RL 21% 的预训练算力；无 loss spike、RL 未饱和。",
+      "why": "从预训练起用 MSA2，长上下文阶段每 token 成本低，20% 预算能买到约 0.17× 预训练 token。",
+      "vs": "全注意力下同样预算只够约 0.025× 预训练 token，无法覆盖 1M 长度。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "M4 的 mid-training 占预训练算力 20%，是不是说它用了预训练 20% 的 token？",
+      "a": "不是。MSA2 下约 0.17× 预训练 token；全注意力下只有约 0.025×。长序列每 token 更贵。"
+     },
+     {
+      "q": "为什么 RL 的墙钟占比通常远高于 FLOPs 占比？",
+      "a": "rollout 是逐 token decode，算术强度低、受访存带宽限制，FLOPs 少但耗时长，还有长尾等待。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.6.2",
+      "why": "长上下文继续训练的配方"
+     },
+     {
+      "id": "A.3.11",
+      "why": "从零稀疏预训练是 20% 预算能覆盖 1M 的前提"
+     },
+     {
+      "id": "PO.7.8",
+      "why": "MOPD 把 28 个 RL 专家合成单模型"
+     },
+     {
+      "id": "SYS.8.2",
+      "why": "rollout 长尾决定 RL 墙钟"
+     }
+    ],
+    "m4": [
+     "ARCH-02"
+    ],
+    "courses": [
+     "minimax-m4/00"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)",
+     "InstructGPT (Ouyang 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "compute allocation pretraining mid-training RL",
+     "post-training compute share",
+     "算力分配",
+     "等价 token",
+     "RL compute budget",
+     "mid-training"
+    ],
+    "v1": [
+     "P0.2#2"
+    ],
+    "essence": "把总算力分给预训练、长上下文中训和 RL，并检查后两段付得起。",
+    "key_formula": null,
+    "story": "推理模型时代 RL 算力已能和预训练相提并论，于是要做一本**全链路算力账**：预训练、长上下文 mid-training、RL 各花多少，折成多少 token，付不付得起。\n\nM4 的答案是 mid-training 占预训练算力 **20%**、RL 占 **21%**（折合全部算力 14.2% / 14.9%），全程无 loss spike、RL 未饱和。关键在于：MSA2 下 mid 三段合计约 0.17× 预训练 token，全注意力下只有约 0.025×——**20% 预算能覆盖 1M 长度，前提是从预训练起就用稀疏注意力**。\n\n两个常见误区：把 20% 当成 token 比例；用 6ND 估 RL 墙钟——**rollout 是逐 token 解码，受访存限制**，FLOPs 小却耗时长。",
+    "remember": [
+     "**M4：mid 20%、RL 21%**（占预训练算力），折合全部算力 14.2% / 14.9%",
+     "**稀疏注意力是前提**：MSA2 下 mid 约 0.17× 预训练 token，全注意力只 0.025×",
+     "**RL 每 token 约 4/3 训练成本**：加教师打分系数从 4 变 5",
+     "**别用 6ND 估 RL 墙钟**：rollout decode 受访存限制"
+    ]
+   }
+  ]
+ }
+]

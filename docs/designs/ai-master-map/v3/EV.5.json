@@ -1,0 +1,915 @@
+[
+ {
+  "id": "EV.5",
+  "name": "执行型、RAG 与 Agent 评测",
+  "en": "Execution-based, RAG & Agent Evaluation",
+  "summary": "需要运行代码、检索或在有状态环境中多步操作的评测：沙箱执行、失败分类、检索/生成分离指标、终态比对、轨迹与效率、Agent 基准谱系。",
+  "lineage": "HumanEval 执行判分 (2021) → RAGAS 分段指标 (2023) → WebArena/OSWorld/τ-bench 有状态环境 (2023-24) → Terminal-Bench/BrowseComp/GAIA 长程 Agent 基准 (2024-25) → METR 任务时长 (2025)",
+  "tax": [
+   "agent_eval",
+   "eval_method"
+  ],
+  "points": [
+   {
+    "id": "EV.5.1",
+    "name": "代码执行判分与沙箱隔离",
+    "from": [
+     "EV.5.1"
+    ],
+    "dims": [
+     "工程",
+     "评测"
+    ],
+    "core": "模型代码与隐藏测试拼成程序执行，退出码判分；难点在安全执行与防作弊：进程/容器/微 VM 逐级隔离、断网限资源、预构建镜像、检测改测试等 reward hacking。",
+    "keypoints": [
+     "温度 0.8、15 题×5 次采样，reducer 同时出 mean、pass_at_1/2/5、pass_k_5。",
+     "隔离梯度：子进程 → Docker → gVisor/Firecracker 微 VM。",
+     "SWE-bench 按仓库版本预构建分层镜像缓存依赖。",
+     "判分与执行环境解耦：换模型、换沙箱都不改 scorer。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "HumanEval 执行判分",
+      "rel": "起点",
+      "problem": "代码生成需要功能正确性判分。",
+      "change": "拼接隐藏测试执行，配合 pass@k。",
+      "effect": "执行判分成为代码评测标准。",
+      "refs": [
+       "Evaluating Large Language Models Trained on Code (Chen et al. 2021)"
+      ],
+      "link": "EV.1.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SWE-bench 预构建镜像",
+      "rel": "工程化",
+      "problem": "每题都要装整仓依赖，镜像数 GB。",
+      "change": "按仓库版本预构建分层镜像缓存。",
+      "effect": "仓库级评测可规模化运行。",
+      "refs": [
+       "SWE-bench (Jimenez et al. 2024)",
+       "SWE-bench/SWE-bench"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "容器/微 VM 隔离",
+      "rel": "改进",
+      "problem": "不可信代码可能联网、耗尽资源或逃逸。",
+      "change": "子进程 → Docker → gVisor/Firecracker 逐级加强。",
+      "effect": "inspect 只改 sandbox 配置即可切换。",
+      "refs": [
+       "UKGovernmentBEIS/inspect_ai"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "reward hacking 检测",
+      "rel": "扩展",
+      "problem": "模型学会改测试、跳断言来「通过」。",
+      "change": "构造不可能任务，检查作弊行为。",
+      "effect": "把作弊率变成可测指标。",
+      "refs": [
+       "ImpossibleBench (2025)"
+      ],
+      "link": "RL.5.7",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "温度 0.8、15 题 × 5 次采样，reducer 同时出 mean、pass_at_1/2/5、pass_k_5；只修掉少数失败使 4/5→5/5 时 pass^5 显著跃升而 pass@5 几乎不动。"
+     },
+     {
+      "tag": "坑",
+      "text": "同进程执行时模型代码可重定义 assert 或 sys.exit(0) 骗过测试，需进程隔离与判定方式加固。"
+     },
+     {
+      "tag": "数字",
+      "text": "Docker 沙箱：python:3.11-slim-bookworm、network_mode: none、限 1 核 512MB，同一 Task/scorer 只换 sandbox 配置。"
+     },
+     {
+      "tag": "数字",
+      "text": "换本地 Qwen2.5-0.5B 走 inspect hf/ 提供者，判分、沙箱、reducer 一行不改。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么不能在评测进程里直接 exec 模型代码？",
+      "a": "模型代码可重定义 assert 或 sys.exit(0) 骗过测试，还可能破坏环境；需要进程或容器隔离。"
+     },
+     {
+      "q": "修好少数失败使 4/5→5/5，为什么 pass^5 跳得多而 pass@5 几乎不动？",
+      "a": "pass@5 只要一次成功就算，4/5 已经算过；pass^5 要求全过，从 0 变 1。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.6.1",
+      "why": "Agent 运行时的沙箱与权限预设"
+     },
+     {
+      "id": "RL.5.7",
+      "why": "代码 RL 中的奖励欺骗同样是改测试、跳断言"
+     },
+     {
+      "id": "EV.2.5",
+      "why": "reducer 同时出 pass@k 与 pass^k"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/05"
+    ],
+    "papers": [
+     "Evaluating Large Language Models Trained on Code (Chen et al. 2021)",
+     "SWE-bench (Jimenez et al. 2024)",
+     "ImpossibleBench (2025)"
+    ],
+    "oss": [
+     "UKGovernmentBEIS/inspect_ai",
+     "SWE-bench/SWE-bench"
+    ],
+    "kw": [
+     "execution-based evaluation",
+     "code sandbox",
+     "Docker sandbox",
+     "unit test grading",
+     "执行判分",
+     "沙箱"
+    ],
+    "v1": [],
+    "essence": "模型代码拼上隐藏测试跑一遍，退出码判分；难点在于安全、可靠地执行。",
+    "story": "代码评测的判分逻辑很简单：把模型写的代码和隐藏测试拼成一个程序执行，**退出码 0 就算过**。难的是「执行」这一步——你在运行一段不可信代码。\n\n第一个风险是作弊：同进程执行时，模型代码能**重定义 assert 或调 sys.exit(0)**骗过测试，要进程隔离并检查改测试、跳断言这类 reward hacking。第二个是安全：课上用 Docker 沙箱，**断网、限 1 核 512MB**，再往上是 gVisor、Firecracker 微 VM；SWE-bench 按仓库版本预构建镜像，免得每题重装依赖。\n\n好的框架把判分与执行环境**解耦**：同一 scorer 只换 sandbox 配置，换成本地 Qwen2.5-0.5B 也一行不改。",
+    "remember": [
+     "**同进程执行可被骗**：重定义 assert 或 sys.exit(0)",
+     "**沙箱配置**：断网、限 1 核 512MB，逐级到 gVisor/Firecracker",
+     "**4/5→5/5** 时 pass^5 显著跃升，pass@5 几乎不动"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.5.2",
+    "name": "失败分类与逐样本错误分析",
+    "from": [
+     "EV.5.2"
+    ],
+    "dims": [
+     "评测"
+    ],
+    "core": "按错误类型（语法、抽取、逻辑、超时、违规）聚类失败样本，并归因到检索、政策、注入等环节，比总分更能指导改进；样本量大时用 LLM 辅助做轨迹失败模式归类。",
+    "keypoints": [
+     "失败模式标签需按任务定义，并在报告中给出各类占比。",
+     "抽取失败与能力失败要分开（见 EV.1.1）。",
+     "LLM 辅助归类需人工抽检，避免标签漂移。",
+     "失败分类结果回流为新的回归样本。"
+    ],
+    "timeline": [
+     {
+      "year": "2026",
+      "title": "任务级错误分类法",
+      "rel": "起点",
+      "problem": "只看总分无法定位问题。",
+      "change": "为每个任务定义失败模式标签并逐样本归类。",
+      "effect": "改进方向从「调分数」变为「修环节」。",
+      "refs": [
+       "llm-eval 第 5/11 课"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "自动轨迹诊断",
+      "rel": "扩展",
+      "problem": "Agent 轨迹太长，人工看不过来。",
+      "change": "用 LLM 对轨迹做失败模式归类，建立分类法。",
+      "effect": "多 Agent 系统失败模式有了系统分类。",
+      "refs": [
+       "Why Do Multi-Agent LLM Systems Fail? (Cemri et al. 2025)"
+      ],
+      "link": "AG.11.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "代码评测把失败分为语法错、运行时异常、断言失败、超时等，「错在哪比错多少更有用」。"
+     },
+     {
+      "tag": "机制",
+      "text": "综合项目要求逐条看未通过样本，再归因到检索、政策、注入等环节。"
+     },
+     {
+      "tag": "机制",
+      "text": "RAG 中把 faithfulness 最低的几条拿出来看它多说了什么。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "代码题通过率从 60% 降到 55%，第一步做什么？",
+      "a": "逐条看新增失败样本并按语法/运行时/断言/超时分类，判断是能力退化还是格式、环境问题。"
+     },
+     {
+      "q": "RAG 回答 faithfulness 很低，怎么定位？",
+      "a": "取最低的几条，看回答比检索资料多说了什么，归因到生成器越界还是检索缺资料。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.11.4",
+      "why": "Agent 侧的失败轨迹诊断与症状分桶"
+     },
+     {
+      "id": "KR.3.2",
+      "why": "RAG 管线的失败归因"
+     },
+     {
+      "id": "PO.1.1",
+      "why": "线上 Badcase 归因路由到对应的后训练手段"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/05",
+     "llm-eval/11",
+     "llm-eval/06"
+    ],
+    "papers": [
+     "Why Do Multi-Agent LLM Systems Fail? (Cemri et al. 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "error analysis",
+     "failure taxonomy",
+     "failure mode clustering",
+     "失败分类"
+    ],
+    "v1": [],
+    "essence": "把失败样本按错误类型归类，比一个总分更能告诉你下一步改哪里。",
+    "story": "总分告诉你「错了多少」，失败分类告诉你**「错在哪」**——后者才能指导改进。代码评测里，失败可以分成语法错、运行时异常、断言失败、超时；每一类对应的修法完全不同。\n\n做法是**逐条看未通过样本**，给每个任务定义失败模式标签，再归因到具体环节：客服综合项目里归到检索、政策、注入；RAG 里把 faithfulness 最低的几条拿出来，看它**多说了什么**。样本一多，人工看不过来，可以让 LLM 先对轨迹做初分类——Cemri 2025 就用这种方法给多 Agent 系统的失败模式建了分类法。",
+    "remember": [
+     "**错在哪比错多少有用**：语法、运行时、断言、超时各有修法",
+     "**归因到环节**：检索、政策、注入，而不是笼统说「答错」",
+     "**RAG 看 faithfulness 最低的几条**，找它多说了什么"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.5.3",
+    "name": "RAG 评测：检索与生成分开量",
+    "from": [
+     "EV.5.3"
+    ],
+    "dims": [
+     "评测",
+     "算法"
+    ],
+    "core": "用 context precision/recall 评检索、faithfulness/answer relevancy 评生成，区分「没检索到」与「检索到没用好」；有标注时用 Hit@k、MRR；指标先用扰动（注入幻觉、删资料、打乱排序）验证敏感性。",
+    "keypoints": [
+     "三配置×12 题：检索不相关的配置 precision/recall 断崖下跌，faithfulness 却不一定低。",
+     "faithfulness 无需参考答案，可用于线上流量。",
+     "ARES 用合成数据训练轻量判官，并用 PPI 给置信区间。",
+     "课程设置：14 篇客服规则 + 12 道带标注题，检索用本地 bge-small-zh。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "RAGAS 分段指标",
+      "rel": "起点",
+      "problem": "RAG 端到端准确率无法定位是检索还是生成的问题。",
+      "change": "四指标分别覆盖检索（precision/recall）与生成（faithfulness/relevancy）。",
+      "effect": "RAG 评测的通行指标体系。",
+      "refs": [
+       "RAGAS (Es et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "ARES",
+      "rel": "改进",
+      "problem": "LLM 判官全量判分贵，缺统计保证。",
+      "change": "用合成数据微调轻量判官 + 预测驱动推断（PPI）给置信区间。",
+      "effect": "少量人工标注即可得到带区间的评测。",
+      "refs": [
+       "ARES (Saad-Falcon et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "扰动验证指标",
+      "rel": "工程化",
+      "problem": "指标本身可能不敏感。",
+      "change": "注入幻觉、删关键资料、打乱排序，看指标是否按预期变化。",
+      "effect": "先证明指标有效再用它判分。",
+      "refs": [
+       "llm-eval 第 6 课"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "例：问「工作满 3 年有几天年假」（满 1 年 5 天、满 3 年 10 天），检索回 3 段、第 1 段无关第 3 段才是年假条款，precision 被排序拉低。"
+     },
+     {
+      "tag": "机制",
+      "text": "有标注相关文档 id 时用 Hit@k、MRR 直接算检索质量，无需 LLM；盲目拉大 top-k 刷高 Hit@k 但拉低 precision 并诱发大海捞针失误。"
+     },
+     {
+      "tag": "数字",
+      "text": "三配置 × 12 题：检索不相关的配置 precision/recall 断崖下跌但 faithfulness 不一定低（守规矩的生成器说不确定）。"
+     },
+     {
+      "tag": "数字",
+      "text": "faithfulness 不需参考答案，可用于线上流量；指标先验证：在回答末尾注入资料没有的承诺（30 天价格保护），faithfulness 应明显下降。"
+     },
+     {
+      "tag": "数字",
+      "text": "知识库 14 篇客服规则 + 12 道带标注题，检索用本地 bge-small-zh。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "多跳与长文档 RAG 的引用级正确性评测"
+    ],
+    "quiz": [
+     {
+      "q": "检索全是不相关段落，faithfulness 却很高，可能吗？",
+      "a": "可能。生成器守规矩说「资料中没有」，没有超出资料的陈述，faithfulness 就不低。"
+     },
+     {
+      "q": "为什么不能靠把 top-k 从 3 调到 20 来提升检索质量？",
+      "a": "Hit@k 会变高，但 precision 下降，长上下文中更容易出现「大海捞针」式失误。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.3.2",
+      "why": "RAG 管线失败归因依赖检索/生成分段指标"
+     },
+     {
+      "id": "KR.7.1",
+      "why": "引用生成与归因评测是 faithfulness 的细化"
+     },
+     {
+      "id": "EV.7.4",
+      "why": "门禁漏测忠实度会放过高幻觉版本"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/06",
+     "llm-eval/10",
+     "llm-eval/11"
+    ],
+    "papers": [
+     "RAGAS (Es et al. 2023)",
+     "ARES (Saad-Falcon et al. 2023)"
+    ],
+    "oss": [
+     "explodinggradients/ragas",
+     "confident-ai/deepeval"
+    ],
+    "kw": [
+     "RAG evaluation",
+     "faithfulness",
+     "context precision",
+     "context recall",
+     "answer relevancy",
+     "RAG 评测"
+    ],
+    "v1": [
+     "P7.1#2"
+    ],
+    "essence": "检索和生成分开打分，才能分清「没检索到」还是「检索到了没用好」。",
+    "story": "RAG 答错了，可能是**没检索到**，也可能是**检索到了没用好**，一个总分分不清。RAGAS（2023）拆成四个指标：检索侧 **context precision / recall**（准不准、全不全），生成侧 faithfulness / answer relevancy（是否超出资料、是否切题）。\n\n举例：问「工作满 3 年有几天年假」，检索回 3 段，第 1 段无关、第 3 段才是年假条款，precision 被排序拉低。有标注时直接算 Hit@k、MRR；**盲目拉大 top-k** 会刷高 Hit@k、拉低 precision。\n\n指标本身也要验证：在回答末尾注入资料里没有的承诺（30 天价格保护），**faithfulness 应明显下降**；不降就说明指标不灵。",
+    "remember": [
+     "**检索不相关时 faithfulness 不一定低**：守规矩的生成器会说不确定",
+     "**盲目拉大 top-k** 刷高 Hit@k、拉低 precision",
+     "**先扰动验证指标**：注入资料外承诺，faithfulness 应明显下降"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{MRR}=\\frac{1}{|Q|}\\sum_{q}\\frac{1}{\\mathrm{rank}_q}",
+     "read": "第一个相关文档排得越靠前越好"
+    }
+   },
+   {
+    "id": "EV.5.4",
+    "name": "Agent 有状态环境与终态比对",
+    "from": [
+     "EV.5.4"
+    ],
+    "dims": [
+     "评测",
+     "工程"
+    ],
+    "core": "在可复位的模拟环境中让 Agent 多步调工具，以最终数据库状态与期望比对判分；工具不内置政策，才能测出 Agent 是否违规；每样本独立环境保证可复现。",
+    "keypoints": [
+     "小满商城：4 用户、11 订单、6 工具（核身份、列订单、查订单、取消、改地址、退款）、15 任务。",
+     "init_db 放入 inspect store()，ReAct 循环直到 submit，温度 1.0。",
+     "终态比对只看结果，过程合规要另做轨迹检查（EV.5.5）。",
+     "τ²-bench：用户也能操作环境的双控协作场景。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "WebArena",
+      "rel": "起点",
+      "problem": "网页 Agent 缺少可复现的真实环境。",
+      "change": "自托管真实网站，按功能性检查判分。",
+      "effect": "Web Agent 评测基础设施。",
+      "refs": [
+       "WebArena (Zhou et al. 2023)"
+      ],
+      "link": "EV.5.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "τ-bench",
+      "rel": "改进",
+      "problem": "Agent 基准多为单轮或无用户交互。",
+      "change": "LLM 模拟用户 + 数据库终态比对，并提出 pass^k。",
+      "effect": "客服类 Agent 的标准评测。",
+      "refs": [
+       "τ-bench (Yao et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "OSWorld",
+      "rel": "扩展",
+      "problem": "模拟环境与真实操作系统差距大。",
+      "change": "在真实 VM 中执行任务，脚本化检查终态。",
+      "effect": "桌面 Agent 评测。",
+      "refs": [
+       "OSWorld (Xie et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "τ²-bench",
+      "rel": "扩展",
+      "problem": "真实场景中用户也会动手操作。",
+      "change": "双控环境：用户与 Agent 都能改环境。",
+      "effect": "测协作与指导能力。",
+      "refs": [
+       "τ²-bench (Barres et al. 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "课上照 τ-bench 搭「小满商城订单库」：4 用户、11 订单、6 工具（核身份、列订单、查订单、取消、改地址、退款）、15 个任务覆盖正常办理与政策拒绝。"
+     },
+     {
+      "tag": "机制",
+      "text": "工具不替 Agent 守规矩：refund_order 被调用就退款，政策只写在系统提示，才能测出 Agent 是否违规。"
+     },
+     {
+      "tag": "数字",
+      "text": "每样本一份新数据库（init_db 放入 inspect store()），epoch 间互不影响；ReAct 循环直到 submit，温度 1.0。"
+     },
+     {
+      "tag": "机制",
+      "text": "τ-bench 原设计用 LLM 扮演用户多轮对话，课上简化为一次性给全信息以省钱可复现。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么工具里不应该内置政策检查？",
+      "a": "工具替 Agent 守规矩后，Agent 违规也不会产生后果，就测不出它是否遵守政策。"
+     },
+     {
+      "q": "多个 epoch 共用一个数据库会怎样？",
+      "a": "前一次的取消、退款会改变初始状态，后面的样本不再可比，结果不可复现。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.5.5",
+      "why": "终态对了过程未必合规，需要轨迹级判分"
+     },
+     {
+      "id": "RL.7.1",
+      "why": "RL 环境的 (Query, World, Verifier) 与终态比对同构"
+     },
+     {
+      "id": "EV.2.5",
+      "why": "τ-bench 提出 pass^k 衡量可靠性"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/07",
+     "llm-eval/11"
+    ],
+    "papers": [
+     "τ-bench (Yao et al. 2024)",
+     "OSWorld (Xie et al. 2024)",
+     "WebArena (Zhou et al. 2023)",
+     "τ²-bench (Barres et al. 2025)"
+    ],
+    "oss": [
+     "sierra-research/tau-bench",
+     "xlang-ai/OSWorld"
+    ],
+    "kw": [
+     "stateful environment",
+     "end-state comparison",
+     "tau-bench",
+     "tool-use agent evaluation",
+     "终态比对",
+     "Agent 评测"
+    ],
+    "v1": [],
+    "essence": "在可复位的模拟环境里让 Agent 多步调工具，按最终数据库状态判分。",
+    "story": "Agent 的工作是**改变世界状态**：取消订单、改地址、退款。所以判分不看它说了什么，而看**最终数据库**是否与期望一致。τ-bench（2024）就是这个思路：模拟零售/航空后台，LLM 扮演用户多轮对话，结束后做终态比对。\n\n课上照它搭了「小满商城」：4 个用户、11 个订单、6 个工具、15 个任务，覆盖正常办理和政策拒绝。关键设计是**工具不替 Agent 守规矩**——refund_order 一调用就退款，政策只写在系统提示里，这样才测得出 Agent 会不会违规。每个样本一份**新数据库**，epoch 间互不影响。\n\n后续扩展：τ²-bench 让用户也能操作环境（双控），OSWorld 在真实 VM 里用脚本检查终态。",
+    "remember": [
+     "**工具不替 Agent 守规矩**，政策只在系统提示里，才能测出违规",
+     "**每样本一份新数据库**，epoch 间互不影响",
+     "**τ-bench 用 LLM 扮用户**；课上简化为一次给全信息，省钱可复现"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.5.5",
+    "name": "轨迹级判分与效率指标",
+    "from": [
+     "EV.5.5"
+    ],
+    "dims": [
+     "评测",
+     "产品"
+    ],
+    "core": "结果对不代表过程合规；用轨迹规则检查工具调用序列中的政策违规，同时度量步数、token 与每次成功的成本；里程碑式部分分可细化长任务进度。",
+    "keypoints": [
+     "轨迹断言：对工具调用序列写政策规则（先核身份后改单）。",
+     "成本-准确率联合报告，避免简单基线被忽略。",
+     "里程碑部分分：长任务按完成的检查点给分。",
+     "效率指标与 EV.2.7 的分数-token Pareto 同一口径。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "成本-准确率联合报告",
+      "rel": "起点",
+      "problem": "Agent 排行榜只比准确率，复杂系统花费高几十倍。",
+      "change": "同时报告成本，画 accuracy-cost 前沿。",
+      "effect": "简单基线常在前沿上。",
+      "refs": [
+       "AI Agents That Matter (Kapoor et al. 2024)"
+      ],
+      "link": "EV.2.7",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "里程碑部分分",
+      "rel": "扩展",
+      "problem": "长任务只看最终成败，信息太少。",
+      "change": "按检查点给部分分。",
+      "effect": "能区分「做了一半」与「完全没做」。",
+      "refs": [
+       "TheAgentCompany (Xu et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "轨迹规则检查",
+      "rel": "工程化",
+      "problem": "终态比对放过过程违规。",
+      "change": "对工具调用序列做政策断言。",
+      "effect": "与终态比对互补。",
+      "refs": [
+       "llm-eval 第 7 课"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 computer use 效率局限",
+      "rel": "案例",
+      "problem": "能完成不等于实用。",
+      "change": "技术报告 §7 显式列为局限。",
+      "effect": "效率成为独立评测维度。",
+      "refs": [
+       "MiniMax-M4 Tech Report §7 (2026)"
+      ],
+      "link": "EV.6.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "结果级与轨迹级判分会不一致：没核身份就改订单（结果对、过程违规）；核身份查订单后忘执行（过程对、结果错）。"
+     },
+     {
+      "tag": "机制",
+      "text": "按任务汇总平均 token、工具调用数与「每成功一次的成本」，同成功率下越少越好。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 §7 将实际 computer use 效率列为局限之一。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "LIM-01"
+      ],
+      "sec": "7",
+      "what": "局限章节列出「实际 computer use 效率」。",
+      "why": "任务能完成，但步数与耗时离实用仍有距离。",
+      "vs": "与只报成功率的做法相比，承认效率维度未达标。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "Agent 没核身份就把订单改对了，终态比对能发现吗？",
+      "a": "不能，终态一致；需要轨迹规则检查「改单前必须先核身份」。"
+     },
+     {
+      "q": "两个 Agent 成功率都是 70%，怎么比？",
+      "a": "比每成功一次的成本、平均 token 与工具调用数。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.5.4",
+      "why": "终态比对与轨迹判分互补"
+     },
+     {
+      "id": "AG.11.2",
+      "why": "Agent 侧的成本账本与预算记账"
+     },
+     {
+      "id": "RL.5.3",
+      "why": "过程奖励模型与里程碑部分分思路相同"
+     }
+    ],
+    "m4": [
+     "LIM-01"
+    ],
+    "courses": [
+     "llm-eval/07"
+    ],
+    "papers": [
+     "AI Agents That Matter (Kapoor et al. 2024)",
+     "TheAgentCompany (Xu et al. 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "trajectory evaluation",
+     "process compliance",
+     "cost per success",
+     "agent efficiency",
+     "轨迹评测"
+    ],
+    "v1": [],
+    "essence": "结果对不等于过程合规；同时量轨迹违规、步数、token 和每次成功的成本。",
+    "story": "终态比对有盲区：**结果对、过程错**——没核身份就改了订单；**过程对、结果错**——核了身份、查了订单，却忘了执行。两种都要抓，所以要对工具调用序列做**轨迹规则检查**，比如「改订单前必须先核身份」。\n\n第二个维度是效率。同样成功率下，步数更少、token 更少的 Agent 更好。按任务汇总**平均 token、工具调用数和「每成功一次的成本」**；Kapoor 2024 指出 Agent 评测不报成本时，简单基线常被复杂系统「虚假超越」。TheAgentCompany 则按里程碑给部分分，像过程奖励。\n\nM4 §7 把**实际 computer use 效率**列为局限之一——即使能做完，花的步数和时间也还不够实用。",
+    "remember": [
+     "**结果级与轨迹级判分会不一致**：两个方向都可能出错",
+     "**每成功一次的成本**：同成功率下越低越好",
+     "**M4 §7** 把实际 computer use 效率列为局限"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{Cost/Success}=\\frac{\\sum_{\\text{runs}}\\mathrm{cost}}{\\#\\text{成功次数}}",
+     "read": "总花费除以成功次数"
+    }
+   },
+   {
+    "id": "EV.5.6",
+    "name": "Agent 基准谱系：SWE/Terminal/OS/Web/通用助理",
+    "from": [
+     "EV.5.6"
+    ],
+    "dims": [
+     "评测",
+     "数据"
+    ],
+    "core": "按环境类型组织的 Agent 基准：代码仓库（SWE-bench）、终端（Terminal-Bench）、操作系统 GUI（OSWorld）、网页（WebArena、BrowseComp）、通用助理（GAIA、AgentBench）与长周期任务（METR 时间跨度）。",
+    "keypoints": [
+     "终态/测试脚本判分是共同点，环境搭建成本是主要差异。",
+     "难找易验：答案短、验证易、搜索难，使网页检索可自动判分。",
+     "METR：以 50% 成功率对应的人类任务时长衡量进展。",
+     "长周期（数天）任务的评测成本与可复现性仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "AgentBench / GAIA / WebArena",
+      "rel": "起点",
+      "problem": "Agent 能力缺少多环境统一评测。",
+      "change": "AgentBench 多环境；GAIA 466 道通用助理题；WebArena 自托管网站。",
+      "effect": "Agent 评测基础设施成形。",
+      "refs": [
+       "AgentBench (Liu et al. 2023)",
+       "GAIA (Mialon et al. 2023)",
+       "WebArena (Zhou et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "OSWorld",
+      "rel": "扩展",
+      "problem": "网页之外的桌面应用无法评测。",
+      "change": "真实 VM 中 369 个跨应用任务，执行式检查。",
+      "effect": "人类约 72%、最好模型约 12%。",
+      "refs": [
+       "OSWorld (Xie et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "BrowseComp",
+      "rel": "扩展",
+      "problem": "网页检索题要么易搜到、要么难判分。",
+      "change": "1,266 道难找易验题。",
+      "effect": "深度检索 Agent 的主表。",
+      "refs": [
+       "BrowseComp (Wei et al. 2025)"
+      ],
+      "link": "KR.3.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Terminal-Bench",
+      "rel": "扩展",
+      "problem": "终端工程任务缺少基准。",
+      "change": "容器内真实终端任务，测试脚本判分。",
+      "effect": "终端 Agent 主表。",
+      "refs": [
+       "Terminal-Bench (Laude Institute 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "METR 任务时长",
+      "rel": "替代",
+      "problem": "各基准分数难以跨任务比较进展速度。",
+      "change": "用 50% 成功率对应的人类任务时长度量。",
+      "effect": "约每 7 个月翻倍。",
+      "refs": [
+       "Measuring AI Ability to Complete Long Tasks (Kwa et al. 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 OSWorld 分档",
+      "rel": "案例",
+      "problem": "单档分数看不出花费。",
+      "change": "low→max 5 档报分数与 token。",
+      "effect": "+10.6 个点、约 1.9× token。",
+      "refs": [
+       "MiniMax-M4 Tech Report §6.5 (2026)"
+      ],
+      "link": "EV.2.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Terminal-Bench：容器内完成真实终端任务（编译、配置、数据处理），以测试脚本判分。"
+     },
+     {
+      "tag": "M4",
+      "text": "OSWorld 369 个跨应用真实桌面任务，发布时人类约 72%、最好模型约 12%；M4 low→max 档 OSWorld +10.6、约 1.9× token。"
+     },
+     {
+      "tag": "数字",
+      "text": "BrowseComp 1,266 道「难找易验」网页检索题；GAIA 466 道通用助理题分三级、答案唯一可验证。"
+     },
+     {
+      "tag": "数字",
+      "text": "METR 用人类完成时长度量 Agent 能完成任务的「时间跨度」，约每 7 个月翻倍。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "EVAL-01"
+      ],
+      "sec": "6.5",
+      "what": "OSWorld low→max 档 +10.6 个点，约 1.9× 输出 token。",
+      "why": "computer use 任务对推理力度有中等回报。",
+      "vs": "介于 Code++（1.5×、+18.3）与 Frontier Finance（5.7×、+7.4）之间。"
+     }
+    ],
+    "open": [
+     "长周期（数天）任务的评测成本与可复现性"
+    ],
+    "quiz": [
+     {
+      "q": "BrowseComp 为什么能自动判分？",
+      "a": "题目设计成「难找易验」：答案短且唯一，验证容易，难在搜索过程。"
+     },
+     {
+      "q": "METR 的时长指标比单一基准分数好在哪？",
+      "a": "能把不同任务放到同一尺度（人类所需时间）上，衡量进展速度。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.1.5",
+      "why": "SWE-bench 是代码仓库类 Agent 基准"
+     },
+     {
+      "id": "EV.5.4",
+      "why": "这些基准都依赖有状态环境与终态检查"
+     },
+     {
+      "id": "AG.8.1",
+      "why": "仓库级编程 Agent 的能力对应 SWE/Terminal 类基准"
+     }
+    ],
+    "m4": [
+     "EVAL-01"
+    ],
+    "courses": [],
+    "papers": [
+     "GAIA (Mialon et al. 2023)",
+     "OSWorld (Xie et al. 2024)",
+     "BrowseComp (Wei et al. 2025)",
+     "Terminal-Bench (Laude Institute 2025)",
+     "AgentBench (Liu et al. 2023)"
+    ],
+    "oss": [
+     "xlang-ai/OSWorld",
+     "laude-institute/terminal-bench",
+     "web-arena-x/webarena"
+    ],
+    "kw": [
+     "Terminal-Bench",
+     "OSWorld",
+     "BrowseComp",
+     "GAIA",
+     "agent benchmark",
+     "computer use benchmark"
+    ],
+    "v1": [],
+    "essence": "按环境类型组织的 Agent 基准：代码仓库、终端、桌面、网页检索和通用助理。",
+    "story": "Agent 基准按**它在哪个环境里干活**来分。代码仓库有 SWE-bench；**终端**有 Terminal-Bench，在容器里完成编译、配置、数据处理，用测试脚本判分；**桌面 GUI** 有 OSWorld，369 个跨应用真实任务，发布时人类约 72%、最好模型约 12%；**网页**有 WebArena 自托管网站，和 BrowseComp 1,266 道「难找易验」检索题；通用助理有 GAIA 466 题分三级。\n\n另一条线是**用时长度量进展**：METR 用人类完成任务所需时长来衡量 Agent 能独立完成多长的任务，约每 7 个月翻倍。\n\nM4 在 OSWorld 上 low→max 档 **+10.6 个点、约 1.9× token**。长周期（数天）任务的评测成本与可复现性仍是空白。",
+    "remember": [
+     "**OSWorld 369 任务**：发布时人类约 72%、最好模型约 12%",
+     "**BrowseComp 1,266 题**「难找易验」；GAIA 466 题分三级",
+     "**METR 任务时长**约每 7 个月翻倍",
+     "**M4 OSWorld** low→max +10.6，约 1.9× token"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

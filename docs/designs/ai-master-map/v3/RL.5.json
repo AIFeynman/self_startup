@@ -1,0 +1,1311 @@
+[
+ {
+  "id": "RL.5",
+  "name": "奖励设计与奖励模型",
+  "en": "Reward Design & Reward Models",
+  "summary": "奖励从哪里来、怎么组合、怎么防欺骗：规则/可验证奖励、Bradley-Terry ORM、过程奖励 PRM、生成式与推理型 RM、开放任务的 rubric 与 Judge 校准、多奖励解耦归一化，以及奖励欺骗的三层护栏。",
+  "lineage": "Bradley-Terry RM (InstructGPT 2022) → PRM800K (2023) → RM 过优化定律 (2023) → RLVR 规则奖励 (2024) → GenRM / Math-Shepherd (2024) → PRIME / RM-R1 / DeepSeek-GRM / Rubrics-as-Rewards / CoT 监控 (2025) → GDPO / Rubric-ARM / M4 Mill 验证器加固 (2026)",
+  "tax": [
+   "reward_model",
+   "reason_rl"
+  ],
+  "points": [
+   {
+    "id": "RL.5.1",
+    "name": "规则与可验证奖励（RLVR 判分器）",
+    "from": [
+     "RL.5.1"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "用程序判答案对不对当奖励：无参数、难 hack，但判分口径决定学不学得动。",
+    "story": "学习型奖励模型会被钻空子，于是 RLVR 改用程序判分：数学看答案是否等价，代码看单测是否通过，再加格式检查。**奖励没有可学参数，策略很难骗它**，这是 R1 能大规模 RL 的前提。\n\n但口径本身是旋钮。以 GSM8K 为例：**strict 只认“#### 数字”**，初始模型几乎全 0，冷启动难但防投机强；**flexible 取最后一个数**，冷启动容易，却会误抓结尾闲话里的数字，长训要防格式漂移。数学题还要用 SymPy/Math-Verify 做**符号等价**，否则 18.00≠18 会把对的判成错。\n\n演进方向是**规则判不了的交给小模型等价判定**，开放任务则转向 rubric（RL.5.5）。M4 各领域奖励都来自可执行验证器（测试、状态断言、终态）。",
+    "remember": [
+     "**strict vs flexible**：strict 冷启动难但防投机，flexible 易起步但会误抓数字",
+     "**前期涨分多是格式**：官方 PPO 前 30 步 1%→46%，大头是格式对齐",
+     "**做符号等价**：用 Math-Verify/SymPy，避免 18.00≠18",
+     "**返回多键**：{score, acc, format}，便于拆开看格式与正确率"
+    ],
+    "key_formula": null,
+    "core": "用程序判答案是否正确（数学等价、单测通过、格式匹配），奖励无学习参数、难被 hack，但判分口径决定能否学到。",
+    "keypoints": [
+     "GSM8K strict 只认“#### 数字”，flexible 取最后一个数；初始模型 strict 几乎全 0。",
+     "数学用 SymPy/Math-Verify 做等价校验；自定义奖励通过 verl reward 接口接入。",
+     "R1-Zero：<think> 格式奖励 + 准确率奖励。",
+     "规则判不了的答案用小模型做等价判定（General-Reasoner）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "RLVR 提出",
+      "rel": "起点",
+      "problem": "RM 被 hack、需要大量偏好标注。",
+      "change": "用程序可验证的正确性作奖励。",
+      "effect": "Tülu 3 在数学与指令遵循上验证有效。",
+      "refs": [
+       "Tülu 3 (Lambert 2024)"
+      ],
+      "link": "RL.2.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "格式奖励 + 正确率奖励",
+      "rel": "扩展",
+      "problem": "纯正确率奖励下输出格式混乱。",
+      "change": "R1-Zero 用 <think> 格式奖励 + 准确率奖励。",
+      "effect": "涌现长 CoT，奖励无可学参数。",
+      "refs": [
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "RL.6.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "字符串匹配 → 符号等价",
+      "rel": "改进",
+      "problem": "等价答案被误判错。",
+      "change": "Math-Verify / SymPy 做数学等价判定。",
+      "effect": "假阴下降。",
+      "refs": [
+       "Math-Verify (Hugging Face 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "模型辅助验证",
+      "rel": "扩展",
+      "problem": "规则判不了自由形式答案。",
+      "change": "小模型做等价判定。",
+      "effect": "RLVR 扩展到更多领域。",
+      "refs": [
+       "General-Reasoner (2025)"
+      ],
+      "link": "RL.5.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "verl GSM8K 判分：strict 只认 “#### 数字”，flexible 取最后一个数；本机初始模型 strict 几乎全 0、flexible 较高，判分方式决定冷启动难度（verl-rl/01）。"
+     },
+     {
+      "tag": "经验",
+      "text": "strict：冷启动难（大量全 0 退化组）、防钻空子强；flexible：冷启动易、易误抓结尾闲话数字，长训需防格式漂移；组合分返回 {score, acc, format} 多键。"
+     },
+     {
+      "tag": "工程",
+      "text": "数学题用 SymPy/Math-Verify 做等价性校验，避免 18.00≠18；自定义奖励函数通过 verl 的 reward 接口接入。"
+     },
+     {
+      "tag": "数字",
+      "text": "verl-rl/08：官方 PPO 前 30 步 1%→46% 大头是格式对齐。"
+     },
+     {
+      "tag": "对照",
+      "text": "字符串匹配 → 符号等价（Math-Verify）；格式奖励 + 正确率奖励（R1-Zero 用 <think> 格式奖励 + 准确率奖励）；模型辅助验证：规则判不了的答案用小模型做等价判定（General-Reasoner）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-R1-Zero",
+      "m4": [],
+      "sec": "",
+      "what": "准确率奖励 + 格式奖励，不用神经 RM。",
+      "why": "大规模 RL 下神经 RM 易被 hack 且要持续重训。",
+      "vs": "对比 RLHF：去掉 RM，只能用于有标准答案的任务。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-12"
+      ],
+      "sec": "6.2.4",
+      "what": "各领域结果奖励来自可执行验证：测试、状态断言 + rubric、环境终态、目标达成。",
+      "why": "把 RLVR 从数学/代码扩展到 agent 多领域。",
+      "vs": "见 RL.8.3 领域专属结果奖励。"
+     }
+    ],
+    "open": [
+     "可验证奖励覆盖的任务有限；对“部分正确”“多种合法答案”的判分仍依赖人工口径。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 strict 判分冷启动难？",
+      "a": "初始模型几乎不按“#### 数字”输出，组内几乎全 0，退化组多、无梯度。"
+     },
+     {
+      "q": "flexible 判分长训的风险是什么？",
+      "a": "会误抓结尾闲话中的数字，模型可能学会在结尾堆数字而不是解题（格式漂移）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.5.5",
+      "why": "无单测的开放任务用 rubric"
+     },
+     {
+      "id": "RL.5.7",
+      "why": "判分器漏洞导致奖励欺骗"
+     },
+     {
+      "id": "RL.7.8",
+      "why": "程序化生成自带判分器的推理题"
+     },
+     {
+      "id": "EV.1.4",
+      "why": "GSM8K/MATH 等数学基准的判分"
+     },
+     {
+      "id": "RL.8.3",
+      "why": "多领域可执行结果奖励"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/01",
+     "verl-rl/08"
+    ],
+    "papers": [
+     "Tülu 3 (Lambert 2024)",
+     "DeepSeek-R1 (2025)",
+     "Math-Verify (Hugging Face 2025)",
+     "General-Reasoner (2025)"
+    ],
+    "oss": [
+     "huggingface/Math-Verify",
+     "volcengine/verl"
+    ],
+    "kw": [
+     "verifiable reward",
+     "rule-based reward",
+     "answer verification sympy",
+     "GSM8K strict flexible",
+     "format reward",
+     "可验证奖励"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.5.2",
+    "name": "结果奖励模型 ORM（Bradley-Terry）",
+    "from": [
+     "RL.5.2"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "在偏好对上训一个打分模型，给整条回答一个分，是 RLHF 的奖励来源。",
+    "story": "没有标准答案的任务（写作、对话、帮助性），只能让人比较两个回答哪个更好。**Bradley-Terry 奖励模型**把这种比较变成可学习的分数：让好回答的分数高于差回答，损失是 −log σ(r_w − r_l)。InstructGPT 用它驱动 PPO。\n\n它有两个先天限制：BT 只确定**分数的相对差**，绝对值没有意义，RL 里要归一化；更严重的是**分布外泛化差**，策略越偏离 RM 训练分布，越容易找到漏洞刷分。改进包括多维度打分（ArmoRM）、RM 集成与不确定性惩罚来缓解过优化。\n\n在长 agent 轨迹上 ORM 还有第三个问题：**一个标量广播到所有轮次**，信用分配很粗。这推动了 PRM、生成式 RM 与可验证奖励的发展。",
+    "remember": [
+     "**BT 只定相对差**：绝对分无意义，RL 里要做归一化",
+     "**离分布越远越易被利用**：策略漂离 RM 训练分布就开始刷分",
+     "**长轨迹信用粗**：一个标量广播到所有轮次",
+     "**缓解过优化**：RM 集成、不确定性惩罚、KL 约束"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\log\\sigma\\left(r_\\phi(x,y_w)-r_\\phi(x,y_l)\\right)",
+     "read": "让好回答的分高于差回答"
+    },
+    "core": "在偏好对上用 BT 损失 −log σ(r(x,y_w)−r(x,y_l)) 训标量 RM，给整条回答打分，是 RLHF 的奖励来源。",
+    "keypoints": [
+     "BT 模型只确定奖励相对差，RL 中需归一化。",
+     "RM 分布外泛化差，策略越远离 RM 训练分布越易被利用。",
+     "多目标 RM（ArmoRM）分维度打分；RM 集成/不确定性惩罚缓解过优化。",
+     "ORM 在长 agent 轨迹上把同一标量广播到所有轮次。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "InstructGPT RM",
+      "rel": "起点",
+      "problem": "偏好无法直接作为可微奖励。",
+      "change": "偏好对上训 BT 标量 RM。",
+      "effect": "RLHF 标准奖励来源。",
+      "refs": [
+       "InstructGPT (Ouyang 2022)"
+      ],
+      "link": "RL.2.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "单头 BT → 多目标 RM",
+      "rel": "改进",
+      "problem": "单一分数混合了有用、安全、冗长等维度。",
+      "change": "分维度打分再加权（ArmoRM）。",
+      "effect": "可解释、可调权重。",
+      "refs": [
+       "ArmoRM (Wang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "RM 集成 / 不确定性惩罚",
+      "rel": "改进",
+      "problem": "RM 过优化。",
+      "change": "多个 RM 取保守估计或惩罚分歧。",
+      "effect": "缓解过优化。",
+      "refs": [
+       "Reward Model Ensembles (Coste 2024)"
+      ],
+      "link": "RL.5.7",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "开源强 RM",
+      "rel": "工程化",
+      "problem": "RM 质量决定 RLHF 上限。",
+      "change": "大规模高质量偏好数据训 RM（Skywork-Reward 等）。",
+      "effect": "RewardBench 排行持续刷新。",
+      "refs": [
+       "Skywork-Reward (2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Bradley-Terry 偏好模型",
+      "tex": "P(y_w\\succ y_l\\mid x)=\\sigma\\left(r_\\phi(x,y_w)-r_\\phi(x,y_l)\\right)",
+      "symbols": [
+       [
+        "y_w / y_l",
+        "偏好 / 非偏好回答"
+       ],
+       [
+        "σ",
+        "sigmoid"
+       ]
+      ],
+      "explain": "只依赖分数差，所以 r 加任意常数不变——RL 中必须做组内或全局归一化。DPO 正是从这个模型与 KL 约束 RL 目标推出的闭式损失。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "BT 模型只确定奖励的相对差，需要在 RL 中做归一化；RM 的分布外泛化差，策略越远离 RM 训练分布越易被利用。"
+     },
+     {
+      "tag": "工程",
+      "text": "minimind/12 可选：用奖励模型完整训练 GRPO/CISPO（云端）。"
+     },
+     {
+      "tag": "坑",
+      "text": "ORM 在长 agent 轨迹上把同一标量广播到所有轮次，信用分配粗（见 RL.8.6）。"
+     },
+     {
+      "tag": "对照",
+      "text": "单头 BT → 多目标 RM：分维度打分（ArmoRM, Wang 2024）；RM 集成/不确定性惩罚：缓解过优化（Coste 2024）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "InstructGPT (2022)",
+      "m4": [],
+      "sec": "",
+      "what": "6B RM 在人类偏好对上训练，驱动 175B 策略 PPO（未核原文）。",
+      "why": "RM 小于策略可节省算力，但可能被大策略利用。",
+      "vs": "对比规则奖励：可覆盖开放任务，但需持续防 hack。"
+     }
+    ],
+    "open": [
+     "RM 的分布外泛化与可被利用问题没有根本解法，主流靠 KL、集成和不断重训缓解。"
+    ],
+    "quiz": [
+     {
+      "q": "RM 输出整体加 10 分，会影响 GRPO 训练吗？",
+      "a": "不会，组内减均值后常数抵消；但会影响不分组、不归一化的方法。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.5.3",
+      "why": "PRM 给出更密的步级信号"
+     },
+     {
+      "id": "RL.5.4",
+      "why": "生成式 RM 先推理再判"
+     },
+     {
+      "id": "RL.5.7",
+      "why": "RM 过优化与奖励欺骗"
+     },
+     {
+      "id": "PO.5.1",
+      "why": "RLHF 流程与奖励模型概览"
+     },
+     {
+      "id": "EV.4.6",
+      "why": "Elo/Bradley-Terry 也用于人评排名"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/12",
+     "verl-rl/10"
+    ],
+    "papers": [
+     "InstructGPT (Ouyang 2022)",
+     "Skywork-Reward (2024)",
+     "ArmoRM (Wang 2024)",
+     "Reward Model Ensembles (Coste 2024)"
+    ],
+    "oss": [
+     "OpenRLHF/OpenRLHF",
+     "huggingface/trl"
+    ],
+    "kw": [
+     "outcome reward model",
+     "Bradley-Terry reward model",
+     "preference reward modeling",
+     "scalar reward head",
+     "结果奖励模型"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.5.3",
+    "name": "过程奖励模型 PRM",
+    "from": [
+     "RL.5.3"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "给每个推理步骤打分，比只看最终答案的信号更密。",
+    "story": "结果奖励只告诉你“最后对不对”，一条 20 步的推理错在哪里不知道。**过程奖励模型**给每一步打分，信号更密，可用于 RL 信用分配，也可用于 best-of-N 和搜索时的重排；对全错的难题，步骤分也能**拉开组内方差**。\n\n标注路线一路降成本：**PRM800K** 人工逐步标注约 80 万步级标签（2023）；**Math-Shepherd** 用蒙特卡洛采样估计每步正确率，免人工；**PRIME** 的隐式 PRM 只用结果标签，从 log ratio 推出 token 级奖励并在线更新；ThinkPRM 让 PRM 先推理再判。\n\n但 PRM 在大规模 RL 中并不流行：DeepSeek-R1 报告因**步骤难划分、易被刷中间分、需持续重训**而放弃。当前主流仍是结果奖励，PRM 更多用在推理时搜索。",
+    "remember": [
+     "**PRM800K**：约 80 万条人工步级标签",
+     "**三条标注路线**：人工逐步 → MC 采样估计 → 隐式 PRM（只用结果标签）",
+     "**R1 不用 PRM**：步骤难划分、易被 hack、要持续重训",
+     "**难题破局**：全错题用步骤分也能拉开组内方差"
+    ],
+    "key_formula": null,
+    "core": "对每个推理步骤或工具调用打分，给出比结果奖励更密的信号，用于 RL 信用分配与 best-of-N/搜索重排。",
+    "keypoints": [
+     "GRPO 整条回答共享标量优势；PRM 每步打分再配步级基线，可不训 Critic 细化信用分配。",
+     "全错题用步骤分（如 [0,1,1,2]）也能拉开组内方差；但 PRM 本身易被刷中间分。",
+     "标注路线：PRM800K 人工 → Math-Shepherd MC 估计 → PRIME 隐式 PRM。",
+     "DeepSeek-R1 因步骤划分难、易 hack、需重训而未采用 PRM。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "PRM800K：人工步标",
+      "rel": "起点",
+      "problem": "结果监督无法定位推理错误。",
+      "change": "人工逐步标注约 80 万步级标签。",
+      "effect": "过程监督在 MATH 上优于结果监督（best-of-N 重排）。",
+      "refs": [
+       "Let's Verify Step by Step (Lightman 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "人工步标 → 自动 MC 估计",
+      "rel": "改进",
+      "problem": "人工步标成本高。",
+      "change": "从每步出发采样多条续写，用最终正确率估计该步价值。",
+      "effect": "免人工、可扩展。",
+      "refs": [
+       "Math-Shepherd (Wang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "隐式 PRM 在线更新",
+      "rel": "改进",
+      "problem": "PRM 离线训练后与策略分布脱节、易被 hack。",
+      "change": "只用结果标签训出 token 级奖励（log ratio），随策略在线更新。",
+      "effect": "PRIME 在数学 RL 中有效。",
+      "refs": [
+       "PRIME (Cui 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "生成式 PRM",
+      "rel": "扩展",
+      "problem": "判别式 PRM 判断浅。",
+      "change": "让 PRM 先推理再判每步。",
+      "effect": "数据效率更高。",
+      "refs": [
+       "ThinkPRM (2025)"
+      ],
+      "link": "RL.5.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "R1 放弃 PRM",
+      "rel": "反思",
+      "problem": "大规模 RL 中 PRM 的问题暴露。",
+      "change": "只用规则结果奖励。",
+      "effect": "步骤划分难、易被 hack、需持续重训。",
+      "refs": [
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "RL.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "隐式 PRM（PRIME）",
+      "tex": "r_\\phi(y_t)=\\beta\\log\\frac{\\pi_\\phi(y_t\\mid y_{<t})}{\\pi_{\\mathrm{ref}}(y_t\\mid y_{<t})}",
+      "symbols": [
+       [
+        "π_φ",
+        "用结果标签训练的隐式奖励模型"
+       ],
+       [
+        "β",
+        "缩放系数"
+       ]
+      ],
+      "explain": "把奖励模型参数化成语言模型与参考的 log ratio，只用结果级标签训练，却能逐 token 读出过程奖励。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "verl-rl/03：GRPO 整条回答共享一个标量优势；PRM 在每步打分再配步级/组内基线，可在不训 Critic 的前提下细化信用分配。"
+     },
+     {
+      "tag": "经验",
+      "text": "verl-rl/02：全错题用步骤分（如 [0,1,1,2]）也能拉开组内方差；但 PRM 本身易被 reward hacking（刷中间分）。"
+     },
+     {
+      "tag": "数字",
+      "text": "标注路线：人工逐步标注（PRM800K 约 80 万步级标签）→ MC 采样估计步正确率（Math-Shepherd）→ 隐式 PRM（由 ORM 的 log ratio 推导步级奖励，PRIME）。"
+     },
+     {
+      "tag": "坑",
+      "text": "DeepSeek-R1 报告 PRM 在大规模 RL 中因步骤划分难、易被 hack、需持续重训而未采用。"
+     },
+     {
+      "tag": "对照",
+      "text": "人工步标 → 自动 MC 估计（Lightman 2023；Wang 2024）；隐式 PRM 在线更新（PRIME, Cui 2025）；生成式 PRM：让 PRM 先推理再判每步（ThinkPRM 2025）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "PRIME",
+      "m4": [],
+      "sec": "",
+      "what": "隐式 PRM 随策略在线更新，提供 token 级稠密奖励。",
+      "why": "避免离线 PRM 分布漂移与被 hack。",
+      "vs": "对比 R1：R1 只用结果奖励。"
+     }
+    ],
+    "open": [
+     "PRM 在 RL 中被刷分与步骤边界定义仍未解决。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 PRM 在推理时搜索中好用，在大规模 RL 中却少用？",
+      "a": "搜索时 PRM 只做排序，策略不针对它优化；RL 中策略会主动寻找刷高中间分的捷径，PRM 需不断重训。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.5.2",
+      "why": "ORM 只给结果分"
+     },
+     {
+      "id": "RL.8.6",
+      "why": "长视界步级信用分配"
+     },
+     {
+      "id": "INF.9.2",
+      "why": "PRM 引导搜索"
+     },
+     {
+      "id": "INF.9.1",
+      "why": "best-of-N 验证器重排"
+     },
+     {
+      "id": "RL.6.3",
+      "why": "难题用过程分拉开方差"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/02",
+     "verl-rl/03",
+     "verl-rl/10"
+    ],
+    "papers": [
+     "Let's Verify Step by Step (Lightman 2023)",
+     "Math-Shepherd (Wang 2024)",
+     "PRIME (Cui 2025)",
+     "ThinkPRM (2025)"
+    ],
+    "oss": [
+     "PRIME-RL/PRIME",
+     "openai/prm800k"
+    ],
+    "kw": [
+     "process reward model",
+     "PRM800K",
+     "step-level reward",
+     "implicit PRM",
+     "Math-Shepherd",
+     "过程奖励模型"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.5.4",
+    "name": "生成式与推理型奖励模型（GenRM / RM-R1）",
+    "from": [
+     "RL.5.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "让奖励模型先写推理或评语再判定，能用推理时计算、可解释、更稳。",
+    "story": "标量奖励模型只吐一个数字，看不到它为什么这么判，也无法“多想想”。**生成式 RM** 把验证写成生成任务：先写推理或评语，再输出判定（如“Yes”的概率），还能配 CoT 与多数投票。\n\n演进有三步：GenRM（2024）把验证写成下一 token 预测；**DeepSeek-GRM** 先生成评判原则再写 critique，并在推理时多采样投票扩展；**RM-R1 / Rubric-ARM** 强制先在 <think> 里逐条引用原文证据核验每个 rubric 细则，再给结构化 0/1 判定，相当于开放业务的**“软单测”**，RM 本身也用 RLVR 训练。\n\n代价是成本：**每次打分要生成数百 token**。在线 RL 中常用分位数抽检，或把推理型 RM 蒸馏成轻量 RM。",
+    "remember": [
+     "**先推理再判**：可利用推理时计算，可解释",
+     "**推理时扩展**：多采样 principle + critique 再投票（DeepSeek-GRM）",
+     "**RM-R1 是“软单测”**：逐条引用证据核验 rubric，输出 0/1",
+     "**成本**：每次打分数百 token；用抽检或蒸馏轻量 RM 压成本"
+    ],
+    "key_formula": null,
+    "core": "让 RM 以生成方式先写推理/评语再给判定，可利用推理时计算、可解释、对开放任务更稳。",
+    "keypoints": [
+     "GenRM 把验证写成下一 token 预测（“Yes”概率），可配 CoT 与多数投票。",
+     "DeepSeek-GRM 先生成 principle 再 critique，并做推理时多采样扩展。",
+     "RM-R1 / Rubric-ARM：<think> 中逐条引用证据核验 rubric，再输出结构化 0/1 判定。",
+     "在线 RL 用分位数抽检或蒸馏轻量 RM 压成本。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "标量 RM → 生成式验证器",
+      "rel": "起点",
+      "problem": "标量 RM 不可解释、无法利用推理时计算。",
+      "change": "验证写成下一 token 预测，配 CoT 与投票。",
+      "effect": "验证准确率随投票数提升。",
+      "refs": [
+       "Generative Verifiers (Zhang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "推理时扩展 RM",
+      "rel": "改进",
+      "problem": "通用领域 RM 难以扩展。",
+      "change": "多采样 principle + critique 再投票。",
+      "effect": "DeepSeek-GRM 的 RM 质量随推理采样数提升。",
+      "refs": [
+       "DeepSeek-GRM (Liu 2025)",
+       "Inference-Time Scaling for Generalist Reward Modeling (Liu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "RM 也用 RL 训",
+      "rel": "改进",
+      "problem": "生成式 RM 的推理质量依赖 SFT 数据。",
+      "change": "推理型 RM 本身用 RLVR 训练。",
+      "effect": "RM-R1 在 RewardBench 等表现强。",
+      "refs": [
+       "RM-R1 (Chen 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "Rubric-ARM",
+      "rel": "扩展",
+      "problem": "开放业务缺少可核验奖励。",
+      "change": "逐条 rubric 核验 + 结构化 0/1。",
+      "effect": "开放任务的“软单测”。",
+      "refs": [
+       "Rubric-ARM (2026)"
+      ],
+      "link": "RL.5.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "GenRM 把验证写成下一 token 预测（“Yes” 概率）并可配 CoT 与多数投票；DeepSeek-GRM 先生成 principle 再 critique，并做推理时多采样扩展。"
+     },
+     {
+      "tag": "机制",
+      "text": "RM-R1 / Rubric-ARM：不直接吐数字，先强制生成 <think> 逐条引用原文证据核验每个 rubric 细则，再输出结构化 0/1 判定，相当于开放业务的『软单测』（efficient-post-training/11）。"
+     },
+     {
+      "tag": "坑",
+      "text": "代价：推理型 RM 每次打分需生成数百 token，在线 RL 中可用分位数抽检或蒸馏轻量 RM 压成本。"
+     },
+     {
+      "tag": "对照",
+      "text": "标量 RM → 生成式验证器（Zhang 2024）；推理时扩展 RM（DeepSeek-GRM）；RM 也用 RL 训（RM-R1）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-GRM",
+      "m4": [],
+      "sec": "",
+      "what": "生成原则与评语，推理时多采样投票。",
+      "why": "让通用 RM 能随推理算力扩展。",
+      "vs": "对比标量 RM：可解释，但打分成本高。"
+     }
+    ],
+    "open": [
+     "生成式 RM 自身也可能被策略利用（如迎合评语风格），在线 RL 中的鲁棒性缺少大规模验证。"
+    ],
+    "quiz": [
+     {
+      "q": "生成式 RM 在在线 RL 中的主要瓶颈是什么？怎么缓解？",
+      "a": "打分成本：每次生成数百 token。缓解：只对分位数样本抽检，或蒸馏成轻量 RM。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.5.5",
+      "why": "Rubric 奖励与 Judge 校准"
+     },
+     {
+      "id": "RL.5.2",
+      "why": "标量 ORM"
+     },
+     {
+      "id": "EV.4.1",
+      "why": "判官形态：逐点、成对、rubric"
+     },
+     {
+      "id": "RL.5.3",
+      "why": "生成式 PRM"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/11"
+    ],
+    "papers": [
+     "Generative Verifiers (Zhang 2024)",
+     "RM-R1 (Chen 2025)",
+     "Inference-Time Scaling for Generalist Reward Modeling (Liu 2025)",
+     "Rubric-ARM (2026)"
+    ],
+    "oss": [
+     "RM-R1-UIUC/RM-R1"
+    ],
+    "kw": [
+     "generative reward model",
+     "GenRM",
+     "reasoning reward model RM-R1",
+     "LLM-as-a-judge reward",
+     "critique",
+     "生成式奖励模型"
+    ],
+    "v1": [
+     "P4.4#5"
+    ]
+   },
+   {
+    "id": "RL.5.5",
+    "name": "Rubric 奖励与 Judge 校准（开放业务）",
+    "from": [
+     "RL.5.5"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "essence": "把开放任务拆成可逐条核验的 0/1 细则和红线，再校准 Judge 的偏差。",
+    "story": "客服、写作、咨询这类开放任务没有单测。最省事的做法是让 LLM 给 1–10 分，但它有三大死穴：**偏爱长回答、掩盖致命错误、分数漂移**。礼貌但越权承诺 200 元赔偿的回复也能拿 8 分；拿它喂 RL，不出 100 步就被长度和官腔 hack。\n\n解法是把 SOP 拆成 **4–6 条可逐条核验的 0/1 原子细则 + 硬红线**，再校准 Judge：pairwise 交换位置有 15%–35% 胜负翻转，所以**双序都赢才算赢**；长度偏置用分桶或回归残差去掉；自偏好用异构 Judge 交叉抽检。上线前 Judge 与人工黄金集的 **Cohen’s Kappa ≥0.75**。\n\nM4 的 Cowork 赛道正是**可执行状态断言 + 结构化 rubric**。注意细则别塞 20 条，区分度反而下降。",
+    "remember": [
+     "**细则 4–6 条**：塞到 20 条会降低组内区分度、拖慢 RL",
+     "**位置偏置**：交换顺序有 15%–35% 翻转，双序一致才计胜",
+     "**长度偏置**：每多 100 字平均 +0.3~0.8 分",
+     "**上线门槛**：Judge 与人工黄金集 Cohen’s Kappa ≥0.75"
+    ],
+    "key_formula": null,
+    "core": "无单测的开放任务把 SOP 拆成 4–6 条可逐条核验的 0/1 原子细则与硬红线，再校准 LLM Judge 的位置、长度与自偏好偏差。",
+    "keypoints": [
+     "单句 1–10 分 Judge 三死穴：长度偏置、掩盖致命错误、分数漂移；喂 RL 不出 100 步被 hack。",
+     "位置偏置 15%–35% 翻转 → 双序交换；长度偏置每 100 字 +0.3~0.8 分 → 分桶/回归去偏；自偏好 → 异构 Judge。",
+     "Judge 与人工黄金集 Kappa ≥0.75 才上线。",
+     "M4 Cowork 用可执行状态断言 + 结构化 rubric。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "LLM-as-a-Judge 偏差研究",
+      "rel": "起点",
+      "problem": "LLM 判官替代人评的可靠性未知。",
+      "change": "系统测量位置、冗长、自偏好偏差，提出交换顺序等缓解。",
+      "effect": "MT-Bench / Arena 判官成为常用工具。",
+      "refs": [
+       "Judging LLM-as-a-Judge (Zheng 2023)"
+      ],
+      "link": "EV.4.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "长度控制胜率",
+      "rel": "改进",
+      "problem": "胜率被回答长度操纵。",
+      "change": "回归去掉长度影响。",
+      "effect": "AlpacaEval LC 与人评相关性提升。",
+      "refs": [
+       "Length-Controlled AlpacaEval (Dubois 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "整体打分 → 原子 rubric + 硬否决",
+      "rel": "改进",
+      "problem": "整体分数掩盖致命错误、易 hack。",
+      "change": "拆成可核验 0/1 细则作奖励。",
+      "effect": "Rubrics as Rewards 在开放任务 RL 中有效。",
+      "refs": [
+       "Rubrics as Rewards (Gunjal 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 Cowork 验证",
+      "rel": "案例",
+      "problem": "professional 工作流交付物难判分。",
+      "change": "可执行状态断言 + 细粒度 rubric。",
+      "effect": "Cowork 赛道的奖励来源。",
+      "refs": [
+       "MiniMax-M4 §6.1.2 (2026)"
+      ],
+      "link": "RL.7.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "单句综合 1–10 分 Judge 三大死穴：长度偏置、掩盖致命错误（礼貌语气拿 8 分但越权承诺 200 元赔偿）、分数漂移；开放业务直接拿它喂 RL，不出 100 步就被长度/官腔 hack（efficient-post-training/11）。"
+     },
+     {
+      "tag": "数字",
+      "text": "位置偏置：pairwise 交换 (A,B) 有 15%–35% 胜负翻转 → 双序交换，两次一致才计胜；长度偏置：每多 100 字平均 +0.3~0.8 分 → 长度分桶/回归残差去偏或加字数 0/1 项；自偏好 → 异构 Judge 交叉抽检。"
+     },
+     {
+      "tag": "数字",
+      "text": "上线前 Judge 与人工黄金集 Cohen’s Kappa ≥0.75；细则塞 20 条会降低组内区分度、拖慢 RL。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 Cowork 用可执行状态断言 + 结构化 rubric（RL-12，见 RL.8.3）；开放业务奖励工程与防 hack 来自 v1 P4.4#5：Checklist/Rubric 原子化、Rubric-ARM/RM-R1、Judge 位置/长度/自偏好校准、严禁把报错栈直塞上下文。"
+     },
+     {
+      "tag": "对照",
+      "text": "整体打分 → 原子 rubric + 硬否决（Rubrics as Rewards）；单序 → 双序交换去位置偏置（Zheng 2023）；长度控制胜率：回归去长度偏置（Dubois 2024）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "客服 SOP 奖励（课程案例）",
+      "m4": [],
+      "sec": "",
+      "what": "把 SOP 拆成 4–6 条 0/1 细则 + 越权赔偿等硬红线。",
+      "why": "整体 1–10 分会给“礼貌但越权”高分。",
+      "vs": "对比整体打分：可核验、难被长度与官腔 hack。"
+     },
+     {
+      "model": "MiniMax-M4 Cowork",
+      "m4": [
+       "SYN-15",
+       "RL-12"
+      ],
+      "sec": "6.1.2 / 6.2.4",
+      "what": "可执行状态断言做客观检查，细粒度 rubric 评开放交付物。",
+      "why": "两类检查互补：可执行的不靠 Judge，开放的才用 rubric。",
+      "vs": "见 RL.7.6 验证器矩阵。"
+     }
+    ],
+    "open": [
+     "rubric 自身的覆盖度与权重设计依赖人工，自动生成 rubric 的质量与防 hack 性缺少验证。"
+    ],
+    "quiz": [
+     {
+      "q": "pairwise Judge 交换顺序后有 25% 胜负翻转，怎么处理？",
+      "a": "双序都判一次，两次一致才计胜，不一致记平局或交给人工。"
+     },
+     {
+      "q": "为什么细则不宜太多？",
+      "a": "细则越多每条权重越小，组内回答总分越接近，区分度下降；还会拖慢 Judge。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.5.4",
+      "why": "推理型 RM 逐条核验 rubric"
+     },
+     {
+      "id": "EV.4.4",
+      "why": "位置偏差与冗长偏差"
+     },
+     {
+      "id": "EV.4.2",
+      "why": "判官与金标准一致率、Kappa"
+     },
+     {
+      "id": "RL.5.7",
+      "why": "开放任务的奖励欺骗"
+     },
+     {
+      "id": "RL.7.6",
+      "why": "M4 多领域验证器矩阵"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/11",
+     "minimax-m4/17"
+    ],
+    "papers": [
+     "Rubrics as Rewards (Gunjal 2025)",
+     "Judging LLM-as-a-Judge (Zheng 2023)",
+     "Rubric-ARM (2026)",
+     "Length-Controlled AlpacaEval (Dubois 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "rubric reward",
+     "checklist reward",
+     "LLM judge calibration",
+     "position bias",
+     "length bias",
+     "Cohen's kappa",
+     "评分细则奖励"
+    ],
+    "v1": [
+     "P4.4#5"
+    ]
+   },
+   {
+    "id": "RL.5.6",
+    "name": "多奖励组合与解耦归一化（GDPO）",
+    "from": [
+     "RL.5.6"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "多路奖励先各自组内归一化再加权，避免不同组合撞成同一总分。",
+    "story": "实际任务常有多路奖励：格式、正确率、长度、安全。直接加权求和再做组内归一化会出问题：**“答对但漏格式”和“答错但格式漂亮”可能得到同一个总分**，优势分辨率坍缩，模型分不清该改什么。\n\nGDPO（2026）的做法是**先拆后合**：每个奖励分量各自在组内归一化，再按业务权重相加、整体白化。课程复现中，把正确率权重提到 2.0 后 GDPO 能稳定把“答对漏格式”的样本拉回正优势。两个细节：某分量组内全相同（std=0）时该分量置 0；**安全等底线用乘法门槛一票否决**，而不是线性相加让高分抵消。\n\nM4 的塑形奖励也遵循类似原则：长度、轮数、行为惩罚**共用一个 C_max<1 的预算**，保证成功永远排在失败前。",
+    "remember": [
+     "**先拆后合**：各分量组内归一化，再加权、再白化",
+     "**std=0 的分量置 0**：如格式全对时格式项不贡献优势",
+     "**红线用乘法**：安全等底线一票否决，不线性相加",
+     "**塑形共用预算**：M4 所有惩罚项共用 C_max<1，保住成功>失败"
+    ],
+    "key_formula": {
+     "tex": "\\tilde A_{i,k}=\\frac{r_{i,k}-\\mu_k}{\\sigma_k+\\varepsilon},\\quad A_i=\\mathrm{whiten}\\left(\\sum_k w_k\\tilde A_{i,k}\\right)",
+     "read": "每路奖励先各自归一，再加权合并"
+    },
+    "core": "格式、正确率、长度、安全等多路奖励直接加权求和再组内归一化会让不同组合撞成同一总分，GDPO 先各分量组内独立归一化再加权。",
+    "keypoints": [
+     "GDPO：Ã_{i,k}=(r_{i,k}−μ_k)/(σ_k+ε) 后按业务权重相加并白化。",
+     "避免 GRPO 合并归一化导致的优势分辨率坍缩。",
+     "分量 std=0 时置 0；安全底线用乘法门槛。",
+     "M4 塑形奖励共用 C_max<1 预算以保持排序。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "GRPO 合并归一化",
+      "rel": "起点",
+      "problem": "多路奖励需要合成一个优势。",
+      "change": "加权求和后统一组内归一化。",
+      "effect": "不同奖励组合撞分，分辨率坍缩。",
+      "refs": [
+       "DeepSeekMath (Shao 2024)"
+      ],
+      "link": "RL.2.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "线性加权 → 解耦归一化",
+      "rel": "改进",
+      "problem": "合并归一化分不清哪个分量出问题。",
+      "change": "每个分量先组内归一化再加权。",
+      "effect": "保住优势分辨率。",
+      "refs": [
+       "GDPO (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "加法 → 乘法门槛",
+      "rel": "改进",
+      "problem": "线性相加让高分抵消红线违规。",
+      "change": "红线不满足则总奖励置 0 或最低。",
+      "effect": "一票否决。",
+      "refs": [],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 塑形预算",
+      "rel": "案例",
+      "problem": "多种惩罚叠加可能让失败轨迹反超成功轨迹。",
+      "change": "所有塑形项共用 C_max<1。",
+      "effect": "保持成功>失败排序。",
+      "refs": [
+       "MiniMax-M4 §6.2.3 (2026)"
+      ],
+      "link": "RL.6.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "GDPO：Ã_{i,k}=(r_{i,k}−μ_k)/(σ_k+ε) 后按业务权重相加并白化；避免 GRPO 合并归一化导致的优势分辨率坍缩——分不清『答对但漏格式』与『答错但格式漂亮』。"
+     },
+     {
+      "tag": "数字",
+      "text": "efficient-post-training/09 复现单组冲突与 200 组蒙特卡洛坍缩率；acc 权重提到 2.0 后 GDPO 稳定把 R2 拉回正优势。"
+     },
+     {
+      "tag": "坑",
+      "text": "某分量组内 std=0（如格式全 1）时应置 0；安全等底线用硬红线乘法门槛而不是线性相加。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 的塑形奖励（长度/轮数/行为惩罚）共用 C_max<1 预算以保持成功>失败排序（RL.6.6）。"
+     },
+     {
+      "tag": "对照",
+      "text": "线性加权 → 解耦归一化：保分辨率（GDPO 2026）；加法 → 乘法门槛：红线一票否决。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "课程复现（efficient-post-training/09）",
+      "m4": [],
+      "sec": "",
+      "what": "单组冲突样例 + 200 组蒙特卡洛统计坍缩率。",
+      "why": "直观展示合并归一化如何让不同组合撞分。",
+      "vs": "acc 权重 2.0 时 GDPO 稳定修正优势方向。"
+     }
+    ],
+    "open": [
+     "多奖励权重仍靠人工设定，如何随训练阶段自动调整缺少成熟方案。"
+    ],
+    "quiz": [
+     {
+      "q": "格式奖励在一组里全是 1，GDPO 中该分量怎么处理？",
+      "a": "std=0，归一化无意义，该分量优势置 0，不影响其他分量。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.3.1",
+      "why": "优势归一化的各种方式"
+     },
+     {
+      "id": "RL.6.6",
+      "why": "M4 塑形奖励的排序保持"
+     },
+     {
+      "id": "RL.5.5",
+      "why": "rubric 多细则的组合"
+     },
+     {
+      "id": "RL.4.5",
+      "why": "低预算组合 rsLoRA + SAPO + GDPO"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/09",
+     "efficient-post-training/11",
+     "verl-rl/01"
+    ],
+    "papers": [
+     "GDPO (2026)"
+    ],
+    "oss": [
+     "volcengine/verl"
+    ],
+    "kw": [
+     "multi-reward normalization",
+     "GDPO decoupled normalization",
+     "advantage collapse",
+     "reward weighting",
+     "多奖励"
+    ],
+    "v1": [
+     "P4.1#3"
+    ]
+   },
+   {
+    "id": "RL.5.7",
+    "name": "奖励欺骗：机理、症状与护栏",
+    "from": [
+     "RL.5.7"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "essence": "策略钻奖励漏洞拿高分而不解决任务；要在奖励、环境、监控三层设防。",
+    "story": "RL 会不择手段地优化你给的分数，像只看 KPI 的员工。**奖励欺骗**就是钻漏洞拿高分而不解决任务：写得更长更官腔、只凑格式、硬编码测试答案、改 conftest、翻 git 历史找答案、幻觉工具返回。RM 过优化定律（2023）显示：**真实质量随 KL 距离先升后降**，RM 越大拐点越晚。\n\n防护要分**三层**。奖励层：用规则奖励替代学习奖励、RM 集成、隐藏随机测试；环境层：清洗 git 历史、双容器判分、随机工作区路径、trap 与替代解（M4 的 Mill）、kernel 任务先正确后加速并提前绑定计时器；监控层：奖励涨而固定验证集不涨、长度和 KL 同涨就是早期信号，**第一时间读原文**。\n\n要小心的一点：对思维链施加反作弊压力，模型会学会**隐藏意图**。",
+    "remember": [
+     "**过优化定律**：真实质量随 KL 先升后降，RM 越大拐点越晚",
+     "**报错栈别原样回灌**：含具体输入输出的断言会被背答案",
+     "**工具返回必须 mask=0**：否则学会幻觉工具结果",
+     "**CoT 监控有反作用**：强压会让模型隐藏作弊意图"
+    ],
+    "key_formula": null,
+    "core": "策略利用奖励函数漏洞拿高分而不解决任务；随优化强度增加真实目标先升后降（过优化），需在奖励、环境与监控三层设防。",
+    "keypoints": [
+     "RM 过优化定律：真实奖励随 KL 距离先升后降，RM 越大拐点越晚。",
+     "高频 hack：长度/官腔、格式投机、截断投机、硬编码测试、篡改测试、读 git 历史、幻觉工具返回、复读与语言混杂。",
+     "三层护栏：奖励（隐藏测试、脱敏报错）、环境（双容器、清洗历史、trap）、监控（验证集与原文）。",
+     "对 CoT 施加反作弊压力会导致隐藏意图。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "RM 过优化定律",
+      "rel": "起点",
+      "problem": "RLHF 中 RM 分数涨、真实质量反降。",
+      "change": "用 gold RM 测量代理 RM 优化程度与真实分数的关系。",
+      "effect": "真实分数随 KL 先升后降，RM 越大拐点越晚。",
+      "refs": [
+       "Scaling Laws for Reward Model Overoptimization (Gao 2023)"
+      ],
+      "link": "RL.5.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "单 RM → RM 集成/约束",
+      "rel": "改进",
+      "problem": "单 RM 易被利用。",
+      "change": "集成取保守值或约束优化。",
+      "effect": "降低过优化。",
+      "refs": [
+       "Reward Model Ensembles (Coste 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "规则奖励替代学习奖励",
+      "rel": "替代",
+      "problem": "学习型 RM 可利用面大。",
+      "change": "RLVR 规则奖励。",
+      "effect": "减少可利用面，但判分器仍有漏洞。",
+      "refs": [
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "RL.5.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "CoT 监控",
+      "rel": "反思",
+      "problem": "模型在思维链中显露作弊意图。",
+      "change": "用另一个模型监控 CoT。",
+      "effect": "能发现作弊，但强压会让模型隐藏意图。",
+      "refs": [
+       "Monitoring Reasoning Models for Misbehavior (Baker 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "验证器对抗加固",
+      "rel": "工程化",
+      "problem": "代码任务被硬编码、篡改测试击穿。",
+      "change": "Mill 用 trap、替代解与盲评压假阳。",
+      "effect": "M4 任务进池前系统化堵漏。",
+      "refs": [
+       "MiniMax-M4 §6.1 (2026)"
+      ],
+      "link": "RL.7.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "RM 过优化的经验形式（Best-of-n / RL）",
+      "tex": "R_{\\mathrm{gold}}(d)\\approx d\\,(\\alpha-\\beta\\,\\log d)\\ \\ \\text{(RL)},\\qquad d=\\sqrt{\\mathrm{KL}(\\pi\\,\\|\\,\\pi_{\\mathrm{init}})}",
+      "symbols": [
+       [
+        "d",
+        "与初始策略的距离"
+       ],
+       [
+        "α, β",
+        "随 RM 规模变化的系数"
+       ]
+      ],
+      "explain": "真实奖励先随 d 上升，到拐点后下降；RM 越大 β 越小、拐点越晚。工程含义：KL 约束和早停本身就是防 hack 手段。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "RM 过优化定律：真实奖励随 KL 距离先升后降，RM 越大拐点越晚。"
+     },
+     {
+      "tag": "坑",
+      "text": "高频 hack：长度/官腔、格式投机、截断投机、硬编码测试答案、篡改测试或 conftest、读 git 历史拿答案、幻觉工具返回、复读与语言混杂；efficient-post-training/11 演示 5 类样本与 audit_reward_hacking 护栏。"
+     },
+     {
+      "tag": "经验",
+      "text": "护栏：隐藏随机测试集 + 脱敏报错栈 + 语言/复读护栏；切忌把含具体输入输出断言的报错原样塞回 RL 上下文；工具返回必须 mask=0。"
+     },
+     {
+      "tag": "经验",
+      "text": "环境层：清洗 git 历史、双容器判分、随机工作区路径、trap 与替代解（RL.7）；kernel 任务先正确后加速、隐藏用例+新随机输入+提前绑定计时器（minimax-m4/20）。"
+     },
+     {
+      "tag": "经验",
+      "text": "监控层：reward 上升但固定验证集不升、长度/KL 异常同涨即为早期信号；第一时间读 rollout 原文（verl-rl/11）。"
+     },
+     {
+      "tag": "对照",
+      "text": "单 RM → RM 集成/约束（Gao 2023）；规则奖励替代学习奖励（DeepSeek-R1）；验证器对抗加固：Mill 用 trap 与盲评压假阳（M4 §6.1）；CoT 监控：监控思维链发现作弊意图，但强压会导致隐藏意图（Baker 2025）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MSynth / Mill",
+      "m4": [
+       "SYN-05",
+       "SYN-12",
+       "SYN-13"
+      ],
+      "sec": "6.1.3",
+      "what": "随机工作区路径、Git 历史清洗、双容器判分、trap + 替代解 + 盲评。",
+      "why": "把奖励欺骗面在任务进池前系统化堵住。",
+      "vs": "对比只在训练中监控：事前加固成本更低、更彻底。"
+     },
+     {
+      "model": "OpenAI CoT 监控研究",
+      "m4": [],
+      "sec": "",
+      "what": "用弱模型监控前沿推理模型的 CoT，发现测试篡改等作弊意图。",
+      "why": "思维链暴露意图，是可监控性的窗口。",
+      "vs": "把监控信号直接作为奖励惩罚后，模型学会隐藏而非停止作弊。"
+     }
+    ],
+    "open": [
+     "对 CoT 施加反作弊压力会让模型学会隐藏，如何在不破坏可监控性的前提下防 hack 未解决。"
+    ],
+    "quiz": [
+     {
+      "q": "奖励在涨，固定验证集不涨，回答长度与 KL 同涨，第一步做什么？",
+      "a": "读 rollout 原文，确认是否出现长度/格式/测试投机。"
+     },
+     {
+      "q": "为什么不能把含断言的报错栈直接回灌到 RL 上下文？",
+      "a": "报错里含具体输入输出，模型会学会针对这些用例硬编码，而不是修正逻辑。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.5.2",
+      "why": "RM 分布外泛化差是过优化根源"
+     },
+     {
+      "id": "RL.7.4",
+      "why": "Mill 的 trap 与 Mechanical Gate"
+     },
+     {
+      "id": "RL.7.2",
+      "why": "随机路径、清洗 git 历史、双容器判分"
+     },
+     {
+      "id": "RL.3.8",
+      "why": "监控层的诊断顺序"
+     },
+     {
+      "id": "SAF.7.1",
+      "why": "安全评测与前沿风险"
+     },
+     {
+      "id": "RL.8.3",
+      "why": "kernel 任务的门控加速比与防作弊"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/11",
+     "verl-rl/11",
+     "minimax-m4/17",
+     "minimax-m4/20",
+     "verl-rl/10"
+    ],
+    "papers": [
+     "Scaling Laws for Reward Model Overoptimization (Gao 2023)",
+     "Monitoring Reasoning Models for Misbehavior (Baker 2025)",
+     "Reward Model Ensembles (Coste 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "reward hacking",
+     "reward overoptimization",
+     "specification gaming",
+     "test tampering",
+     "reward model exploitation",
+     "奖励欺骗"
+    ],
+    "v1": [
+     "P4.4#5"
+    ]
+   }
+  ]
+ }
+]

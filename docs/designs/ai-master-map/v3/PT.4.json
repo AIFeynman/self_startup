@@ -1,0 +1,1077 @@
+[
+ {
+  "id": "PT.4",
+  "name": "低精度训练",
+  "en": "Low-Precision Training",
+  "summary": "用 FP16/BF16/FP8/FP4 训练时的数值问题与对策：损失缩放、FP32 主权重、随机舍入、细粒度缩放与累加精度、微缩放 FP4、优化器内部精度；数值格式本身归 F.4，推理量化与 QAT kernel 归 INF。",
+  "lineage": "FP32 → FP16 + 损失缩放 + FP32 主权重 (2018) → BF16 (2019) → FP8 E4M3/E5M2 延迟缩放 (2022) → DeepSeek-V3 细粒度块缩放 FP8 (2024) → Smooth-SwiGLU 长程 FP8 (2024) → NVFP4/MXFP4 预训练 (2025) → M4 1M 阶段起 FP4/FP8 QAT 贯穿 SFT 与 RL (2026)",
+  "tax": [
+   "optim",
+   "quant"
+  ],
+  "points": [
+   {
+    "id": "PT.4.1",
+    "name": "FP16 损失缩放与 BF16",
+    "from": [
+     "PT.4.1",
+     "SYS.5.8"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "前反向用 BF16/FP16 计算，FP32 保存主权重与优化器状态；FP16 动态范围小，需要动态损失缩放防梯度下溢；BF16 与 FP32 同指数位，动态范围足够，一般不需要，成为 LLM 训练默认格式。",
+    "keypoints": [
+     "Micikevicius 2018：FP16 前向/反向 + FP32 主权重 + 动态损失缩放（溢出则减半、长期无溢出则加倍）。",
+     "BF16：1 符号 + 8 指数 + 7 尾数位，动态范围同 FP32，精度只有约 2–3 位十进制有效数字。",
+     "每参数显存：BF16 权重 2 + 梯度 2（或 FP32 梯度 4）+ FP32 主权重 4 + Adam 两动量 8 字节。",
+     "梯度 AllReduce 用 BF16 会引入归约误差，大规模训练常用 FP32 归约或分块。",
+     "FP4 RL：FP32 master 单步更新可能小于半个 NVFP4 量化格，同步到 rollout 的低比特码字不翻转（FV2-06）。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "FP32 → FP16 + 损失缩放",
+      "rel": "起点",
+      "problem": "FP32 训练慢、显存大；直接用 FP16 梯度下溢、更新被吞。",
+      "change": "FP16 计算 + FP32 主权重 + 动态 loss scaling。",
+      "effect": "提速省显存且精度不降，成为混合精度标准做法。",
+      "refs": [
+       "Mixed Precision Training (Micikevicius 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "FP16 → BF16",
+      "rel": "替代",
+      "problem": "损失缩放调参麻烦，仍偶发溢出。",
+      "change": "用 8 位指数的 BF16，动态范围同 FP32。",
+      "effect": "去掉损失缩放需求，成为 LLM 默认格式。",
+      "refs": [
+       "A Study of BFLOAT16 for Deep Learning Training (Kalamkar 2019)",
+       "BFloat16 (Kalamkar 2019)"
+      ],
+      "link": "F.4.2",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "随机舍入",
+      "rel": "改进",
+      "problem": "BF16 尾数短，小更新被舍入为 0。",
+      "change": "按余数概率向上/向下舍入，期望无偏。",
+      "effect": "低精度更新期望无偏，可替代部分 FP32 主权重（见 PT.4.2）。",
+      "refs": [
+       "Revisiting BFloat16 Training (Zamirai 2020)"
+      ],
+      "link": "PT.4.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "FP4 RL 冷启动的同一问题",
+      "rel": "案例",
+      "problem": "RL 小学习率下 FP32 master 单步更新小于半个 NVFP4 格，rollout 端码字几乎不翻转。",
+      "change": "从高精度 SFT master 初始化保留格内余量 + FP4 权重同步时随机舍入。",
+      "effect": "格内更新在期望上无偏地传到 rollout（FV2-06）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "RL.4.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "格式对比",
+      "tex": "\\text{FP16: }1+5+10\\;(\\max 65504,\\ \\min_{\\text{normal}}\\approx6.1\\times10^{-5})\\qquad \\text{BF16: }1+8+7\\;(\\text{范围同 FP32})",
+      "symbols": [
+       [
+        "1+5+10",
+        "符号 + 指数 + 尾数位数"
+       ]
+      ],
+      "explain": "FP16 精度更高但范围窄，小梯度会掉到最小正规数以下；BF16 范围与 FP32 相同、尾数更短，用精度换范围。"
+     },
+     {
+      "title": "动态损失缩放",
+      "tex": "\\tilde g=\\frac{1}{S}\\nabla_w(S\\mathcal{L}),\\qquad S\\leftarrow\\begin{cases}S/2 & \\text{出现 inf/NaN，跳过本步}\\\\ 2S & \\text{连续 N 步无溢出}\\end{cases}",
+      "symbols": [
+       [
+        "S",
+        "缩放因子"
+       ],
+       [
+        "N",
+        "增长间隔（常取约 2000 步）"
+       ]
+      ],
+      "explain": "把 loss 放大 S 倍，链式法则使所有梯度同比放大，越过 FP16 下溢阈值；更新前在 FP32 里除回 S。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Micikevicius 2018：FP16 前向/反向 + FP32 主权重 + 动态损失缩放（溢出则减半、长期无溢出则加倍）。"
+     },
+     {
+      "tag": "数字",
+      "text": "BF16：1 符号 + 8 指数 + 7 尾数位，动态范围同 FP32，但精度只有约 2–3 位十进制有效数字。"
+     },
+     {
+      "tag": "案例",
+      "text": "minimind：bf16 混合精度前向反向省显存提速，权重更新用 fp32 主副本防下溢；Mac 上走 fp32。"
+     },
+     {
+      "tag": "数字",
+      "text": "每参数显存：BF16 权重 2 + 梯度 2（或 FP32 梯度 4）+ FP32 主权重 4 + Adam 两动量 8 字节。"
+     },
+     {
+      "tag": "坑",
+      "text": "BF16 只有 8 位尾数（含隐含位），小更新会被“吞掉”，需 FP32 主权重累加（efficient-post-training/05 的 BF16 吞噬，见 PT.4.2）。"
+     },
+     {
+      "tag": "坑",
+      "text": "梯度 AllReduce 用 BF16 会引入归约误差，大规模训练常用 FP32 归约或分块。"
+     },
+     {
+      "tag": "案例",
+      "text": "【FV2-06】RL 小学习率下 FP32 master 单步更新可能小于半个 NVFP4 量化格，导致同步到 rollout 的低比特码字不翻转（低精度权重同步细节见 SYS.9.1 / RL.4.3）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：混合精度 + loss scaling（FP16 计算、FP32 主权重）；BF16 训练（更大指数范围，免 loss scaling）；随机舍入（低精度更新期望无偏，Zamirai 2020）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind",
+      "m4": [],
+      "sec": "",
+      "what": "bf16 混合精度前反向，fp32 主副本更新；Mac 上走 fp32。",
+      "why": "省显存提速，同时防止小更新下溢。",
+      "vs": "相对纯 FP32：速度与显存优势明显，精度基本不变。"
+     },
+     {
+      "model": "MiniMax-M4 / Forge V2",
+      "m4": [
+       "FV2-06"
+      ],
+      "sec": "Forge V2 博客",
+      "what": "FP4 RL 中从高精度 SFT master 初始化，并在 FP4 权重同步时随机舍入。",
+      "why": "RL 小学习率下单步更新小于半个 NVFP4 格，码字不翻转导致冷启动慢。",
+      "vs": "相对从预量化权重冷启动：格内更新能无偏传到 rollout。"
+     }
+    ],
+    "open": [
+     "BF16 梯度归约误差在万卡规模上对收敛的影响缺少系统量化，多数团队按经验选 FP32 归约。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 BF16 训练一般不需要损失缩放？",
+      "a": "BF16 指数位与 FP32 相同，最小可表示数同样极小，梯度不会下溢；FP16 只有 5 位指数才需要缩放。"
+     },
+     {
+      "q": "7B 模型 AdamW 混合精度训练，权重+梯度+主权重+优化器状态约多少显存？",
+      "a": "每参数约 16 字节，7B×16≈112 GB（推算），还不含激活。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.4.2",
+      "why": "FP8/BF16 等数值格式本身"
+     },
+     {
+      "id": "PT.4.2",
+      "why": "BF16 更新吞噬与随机舍入"
+     },
+     {
+      "id": "F.2.3",
+      "why": "训练显存账本"
+     },
+     {
+      "id": "RL.4.3",
+      "why": "FP4 主权重冷启动：格内余量与随机舍入"
+     },
+     {
+      "id": "SYS.9.1",
+      "why": "训推逐位对齐与低精度权重同步"
+     }
+    ],
+    "m4": [
+     "FV2-06"
+    ],
+    "courses": [
+     "minimind/05",
+     "efficient-post-training/05"
+    ],
+    "papers": [
+     "Mixed Precision Training (Micikevicius 2018)",
+     "A Study of BFLOAT16 for Deep Learning Training (Kalamkar 2019)",
+     "BFloat16 (Kalamkar 2019)",
+     "Revisiting BFloat16 Training (Zamirai 2020)"
+    ],
+    "oss": [
+     "NVIDIA/apex"
+    ],
+    "kw": [
+     "mixed precision training",
+     "loss scaling",
+     "bfloat16",
+     "FP32 master weights",
+     "stochastic rounding",
+     "混合精度"
+    ],
+    "v1": [],
+    "essence": "前反向用 16 位算、FP32 存主权重；FP16 需损失缩放防梯度下溢，BF16 一般不需要。",
+    "key_formula": {
+     "tex": "\\tilde g=\\frac{1}{S}\\nabla_w\\big(S\\cdot\\mathcal{L}\\big)",
+     "read": "loss 乘 S 让梯度浮上来，更新前再除回去"
+    },
+    "story": "16 位计算快一倍、显存省一半，但 FP16 只有 5 位指数，**最小可表示数太大**，小梯度直接下溢成 0。Micikevicius（2018）的混合精度配方是三件套：16 位前反向、**FP32 主权重**、**动态损失缩放**——先把 loss 乘一个大数让梯度“浮上来”，更新前再除回去；溢出就减半，长期无溢出就加倍。\n\nBF16（2019）换了思路：**8 位指数与 FP32 相同**，动态范围够大，基本不需要损失缩放，代价是尾数只有 7 位、精度仅 2–3 位十进制有效数字，于是成了 LLM 训练默认格式。\n\n精度不够的后果落在两处：小更新会被“吞掉”，所以仍要 FP32 主权重；梯度 AllReduce 用 BF16 会引入归约误差，大规模训练常用 FP32 归约。到 FP4 RL 时更尖锐（FV2-06）。",
+    "remember": [
+     "**FP16 vs BF16**：FP16 5 位指数需损失缩放；BF16 8 位指数同 FP32，基本免缩放",
+     "**每参数约 16 字节**：BF16 权重 2 + 梯度 2 + FP32 主权重 4 + Adam 两动量 8",
+     "**归约用 FP32**：BF16 AllReduce 会引入归约误差",
+     "**FP4 RL 更尖锐**：FP32 master 单步更新可能小于半个 NVFP4 格，码字不翻转"
+    ]
+   },
+   {
+    "id": "PT.4.2",
+    "name": "BF16 更新吞噬、FP32 主权重与随机舍入",
+    "from": [
+     "PT.4.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "BF16 在 w≈1 附近最小步进 2⁻⁷，小学习率的单步更新远小于半个 ULP 时被舍入为 0；FP32 主权重或随机舍入可保住更新。",
+    "keypoints": [
+     "BF16 在 w=1.0 附近 1 ULP = 2⁻⁷ = 0.0078125；lr=2e-6、g=0.05 时单步更新约 1e-7，比半个 ULP 小约 39,000 倍。",
+     "现象：DPO/RL 阶段 lr=1e-6 训了半天 loss 和 reward 纹丝不动，代码不报错、梯度也非 0。",
+     "随机舍入：按余数概率向上/向下进位 1 个 ULP，期望无偏；单步进位概率约 0.001%，4096 参数并行 200 步后均值更新量贴合 100%。",
+     "Kahan 补偿求和用补偿项保存舍入误差。"
+    ],
+    "timeline": [
+     {
+      "year": "2015",
+      "title": "低精度下的随机舍入",
+      "rel": "起点",
+      "problem": "定点/低位宽训练中小更新被舍掉。",
+      "change": "随机舍入：按距离概率选择上下两个可表示值。",
+      "effect": "16 位定点也能训练收敛。",
+      "refs": [
+       "Deep Learning with Limited Numerical Precision (Gupta 2015)",
+       "Gupta (2015)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "纯 BF16 原地更新 → FP32 主权重",
+      "rel": "改进",
+      "problem": "低精度权重无法累积小更新。",
+      "change": "保留 FP32 主权重副本累加更新，再转回低精度计算。",
+      "effect": "额外显存换精度，成为混合精度标准做法。",
+      "refs": [
+       "Mixed Precision Training (Micikevicius 2018)"
+      ],
+      "link": "PT.4.1",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "FP32 主权重 → BF16 + 随机舍入 / Kahan 求和",
+      "rel": "改进",
+      "problem": "FP32 主权重每参数多占 4 字节。",
+      "change": "纯 BF16 权重 + 随机舍入，或 Kahan 补偿求和保存舍入误差。",
+      "effect": "不存 FP32 副本也能无偏更新。",
+      "refs": [
+       "Revisiting BFloat16 Training (Zamirai 2020)",
+       "Gupta (2015)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "FP4 RL 主权重",
+      "rel": "案例",
+      "problem": "FP4 格更粗，RL 小学习率更新更易被吞。",
+      "change": "保留高精度主权重，同步时随机舍入。",
+      "effect": "小更新得以传到 rollout（见 RL.4.3）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "RL.4.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "更新吞噬判据",
+      "tex": "\\mathrm{ulp}(w)=2^{\\lfloor\\log_2|w|\\rfloor-7},\\qquad |\\Delta w|<\\tfrac{1}{2}\\mathrm{ulp}(w)\\Rightarrow \\mathrm{round}_{\\text{BF16}}(w+\\Delta w)=w",
+      "symbols": [
+       [
+        "ulp(w)",
+        "w 所在区间相邻可表示数的间距"
+       ],
+       [
+        "7",
+        "BF16 显式尾数位数"
+       ]
+      ],
+      "explain": "w=1 时 ulp=2⁻⁷≈0.0078，半格 0.0039；lr=2e-6×g=0.05=1e-7，相差约 39,000 倍，确定性舍入下永远加不上去。"
+     },
+     {
+      "title": "随机舍入",
+      "tex": "\\mathrm{SR}(x)=\\begin{cases}\\lceil x\\rceil & \\text{概率 }\\dfrac{x-\\lfloor x\\rfloor}{\\mathrm{ulp}}\\\\[4pt] \\lfloor x\\rfloor & \\text{否则}\\end{cases}\\qquad \\mathbb{E}[\\mathrm{SR}(x)]=x",
+      "symbols": [
+       [
+        "⌈x⌉, ⌊x⌋",
+        "上下两个相邻可表示值"
+       ]
+      ],
+      "explain": "1e-7 的更新每步只有约 1e-7/0.0078≈0.001% 的概率进一个格，但期望恰好等于真实更新；参数多、步数多时平均效果贴合。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "BF16 在 w=1.0 附近 1 ULP = 2⁻⁷ = 0.0078125；DPO/RL 常用 lr=2e-6、g=0.05 时单步更新约 1e-7，比半个 ULP 小约 39,000 倍，纯 BF16 原地更新 100% 被舍入归零。"
+     },
+     {
+      "tag": "坑",
+      "text": "现象：DPO/RL 阶段 lr=1e-6 训了半天 loss 和 reward 纹丝不动，代码不报错、梯度也非 0。"
+     },
+     {
+      "tag": "数字",
+      "text": "随机舍入（Stochastic Rounding）：按余数概率向上/向下进位 1 个 ULP，期望无偏；单步进位概率仅约 0.001%，但 4096 参数并行 200 步后均值更新量贴合 100%。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 FP4 RL 也保留高精度主权重（第 08 课），并关注 AdamW ε 对小梯度更新的影响（第 18 课，见 RL.4.2）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：纯 BF16 原地更新 → FP32 主权重（额外显存换精度）；FP32 主权重 → BF16 + 随机舍入（不存 FP32 副本也能无偏更新，Zamirai 2020 / Gupta 2015）；FP32 主权重 → Kahan 补偿求和（用补偿项保存舍入误差）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT 第 05 课",
+      "m4": [],
+      "sec": "",
+      "what": "复现 DPO/RL 小学习率下纯 BF16 更新被吞的现象，并用随机舍入实验对照。",
+      "why": "后训练学习率比预训练小 1–2 个数量级，最容易踩坑。",
+      "vs": "相对 FP32 主权重：随机舍入省显存，但单步噪声更大。"
+     }
+    ],
+    "open": [
+     "随机舍入带来的额外噪声在长程训练中对收敛与最终质量的影响，与 FP32 主权重相比缺少大规模对照。"
+    ],
+    "quiz": [
+     {
+      "q": "权重 w≈4 时，BF16 的 1 ULP 是多少？",
+      "a": "ulp(4)=2^{2−7}=2⁻⁵≈0.031，比 w≈1 时大 4 倍，更容易吞掉小更新。"
+     },
+     {
+      "q": "训练 DPO 时 loss 完全不动、梯度非 0，第一步查什么？",
+      "a": "优化器是否在 BF16 权重上原地更新（没有 FP32 主权重或随机舍入）；再看 lr×g 是否远小于半个 ULP。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.4.1",
+      "why": "混合精度的 FP32 主权重三件套"
+     },
+     {
+      "id": "RL.4.1",
+      "why": "低精度 RL：FP4 主权重更新被吃掉与随机舍入"
+     },
+     {
+      "id": "RL.4.2",
+      "why": "AdamW ε 窗口与小梯度更新"
+     },
+     {
+      "id": "PT.4.5",
+      "why": "优化器状态与内部计算的精度"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/05",
+     "minimax-m4/08",
+     "minimax-m4/18"
+    ],
+    "papers": [
+     "Deep Learning with Limited Numerical Precision (Gupta 2015)",
+     "Revisiting BFloat16 Training (Zamirai 2020)",
+     "Mixed Precision Training (Micikevicius 2018)",
+     "Gupta (2015)"
+    ],
+    "oss": [],
+    "kw": [
+     "BF16 update swallowing",
+     "stochastic rounding",
+     "FP32 master weights",
+     "Kahan summation",
+     "精度吞噬",
+     "small learning rate underflow"
+    ],
+    "v1": [
+     "P2.2#6"
+    ],
+    "essence": "BF16 在 1 附近步进 2⁻⁷，小更新被舍成 0；FP32 主权重或随机舍入保住它。",
+    "key_formula": {
+     "tex": "|\\eta\\,\\Delta|<\\tfrac12\\,\\mathrm{ulp}(w)\\;\\Rightarrow\\;w_{\\text{BF16}}\\text{ 不变},\\;\\;\\mathrm{ulp}(1)=2^{-7}",
+     "read": "更新小于半个格就被舍入成 0"
+    },
+    "story": "BF16 尾数只有 7 位，w≈1 附近相邻两个可表示数差 **2⁻⁷≈0.0078**。DPO/RL 常用 lr=2e-6、梯度 0.05，单步更新约 1e-7，**比半个格小约 39,000 倍**——纯 BF16 原地更新会被**100% 舍入归零**。现象非常迷惑：loss 和 reward 纹丝不动，代码不报错，梯度也不是 0。\n\n三种解法。最常用的是 **FP32 主权重**：在 FP32 副本上累加更新，用显存换精度。**随机舍入**按余数概率决定向上还是向下进位，期望无偏：单步进位概率仅约 0.001%，但 4096 个参数并行 200 步后，平均更新量与真实值吻合。Kahan 补偿求和则用一个补偿项记住被舍掉的部分。\n\n更低精度下问题更严重，M4 的 FP4 RL 同样保留高精度主权重。",
+    "remember": [
+     "**1 附近 1 ULP=2⁻⁷=0.0078125**：lr=2e-6、g=0.05 的更新小约 39,000 倍",
+     "**症状**：loss/reward 纹丝不动，不报错，梯度非 0",
+     "**随机舍入**：单步进位概率约 0.001%，大量参数与步数上期望无偏",
+     "**低精度 RL 更危险**：M4 FP4 RL 保留高精度主权重"
+    ]
+   },
+   {
+    "id": "PT.4.3",
+    "name": "FP8 训练：格式、缩放粒度与累加精度",
+    "from": [
+     "PT.4.3",
+     "SYS.5.9"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "用 FP8（E4M3 前向 / E5M2 反向或全 E4M3）做 GEMM，靠缩放因子把张量映射到可表示范围；缩放粒度（per-tensor、delayed、block-wise）、累加精度、哪些算子保留高精度以及与通信的结合决定能否无损。",
+    "keypoints": [
+     "E4M3 最大值 448、E5M2 最大值 57344；Micikevicius 2022 提出前向 E4M3、梯度 E5M2 与延迟缩放。",
+     "DeepSeek-V3：激活 1×128 tile、权重 128×128 block 细粒度缩放，全 E4M3；每 128 个元素提升到 FP32 累加；相对 BF16 loss 误差 <0.25%。",
+     "延迟缩放在 loss spike 或离群值出现时滞后，易溢出；改用当前缩放或细粒度缩放。",
+     "FP8 训练长程不稳：约 200B token 后 SwiGLU 激活离群值放大导致发散，Smooth-SwiGLU 缓解。",
+     "FP8 rollout 务必用 1×128 block-wise + TIS（C=1.5~2.0），忌粗粒度 per-tensor（EPT/12）；TorchTitan Float8 + FSDP2 支持 FP8 all-gather。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "Transformer Engine FP8：per-tensor 延迟缩放",
+      "rel": "起点",
+      "problem": "BF16 GEMM 吞吐已到瓶颈，Hopper 提供 FP8 Tensor Core。",
+      "change": "前向 E4M3、梯度 E5M2；按历史 amax 做 per-tensor delayed scaling。",
+      "effect": "FP8 训练首次工程可用。",
+      "refs": [
+       "FP8 Formats for Deep Learning (Micikevicius 2022)",
+       "NVIDIA/TransformerEngine"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "张量级延迟缩放 → 细粒度块缩放",
+      "rel": "改进",
+      "problem": "离群值拉偏整张量缩放，大规模训练易溢出、精度损失。",
+      "change": "激活 1×128、权重 128×128 block 缩放，全 E4M3。",
+      "effect": "离群值只影响所在块；671B MoE 全程 FP8 训练可行。",
+      "refs": [
+       "DeepSeek-V3 (DeepSeek 2024)",
+       "DeepSeek-V3 Technical Report (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FP8 累加 → 周期性提升 FP32 累加",
+      "rel": "改进",
+      "problem": "H800 Tensor Core FP8 累加精度约 14 位，长 K 维累加误差大。",
+      "change": "每 128 个元素把部分和提升到 CUDA core 的 FP32 累加。",
+      "effect": "相对 BF16 的 loss 误差 <0.25%。",
+      "refs": [
+       "DeepSeek-V3 (DeepSeek 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SwiGLU 离群 → Smooth-SwiGLU",
+      "rel": "改进",
+      "problem": "约 200B token 后 SwiGLU 激活离群值放大，FP8 训练发散。",
+      "change": "平滑 SwiGLU 输出尺度，抑制离群值。",
+      "effect": "万亿 token 级 FP8 训练稳定。",
+      "refs": [
+       "Scaling FP8 training to trillion-token LLMs (Fishman 2024)"
+      ],
+      "link": "PT.5.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FP8 通信",
+      "rel": "工程化",
+      "problem": "参数 all-gather、MoE dispatch 通信量大。",
+      "change": "TorchTitan Float8 + FSDP2 做 FP8 all-gather；DeepEP 支持 FP8 dispatch。",
+      "effect": "降低通信带宽。",
+      "refs": [
+       "TorchTitan (Liang 2024)",
+       "deepseek-ai/DeepEP"
+      ],
+      "link": "SYS.4.7",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "MXFP8 / NVFP4 训练",
+      "rel": "扩展",
+      "problem": "per-block 缩放需要软件管理。",
+      "change": "Blackwell 原生支持 MXFP8/NVFP4 硬件块缩放格式，开始 FP4 预训练探索。",
+      "effect": "块缩放下沉到硬件（见 PT.4.4）。",
+      "refs": [
+       "Microscaling Formats (Rouhani 2023)",
+       "NVFP4 pretraining (NVIDIA 2025)"
+      ],
+      "link": "PT.4.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：1M 阶段起 FP8/FP4 QAT",
+      "rel": "案例",
+      "problem": "训练、rollout、部署的量化方案不一致会带来训推偏差。",
+      "change": "从 1M mid-training 起：注意力投影与 shared expert 走 FP8，routed expert 走 FP4；稀疏注意力用 FP8 E4M3 qkv（不做块缩放）。",
+      "effect": "训练前向、RL rollout、推理部署共享同一量化方案。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "INF.2.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "块缩放 FP8 GEMM",
+      "tex": "C=\\sum_{b}\\big(s^{A}_{b}\\,s^{W}_{b}\\big)\\,\\big(A^{\\text{FP8}}_{b}W^{\\text{FP8}}_{b}\\big)_{\\text{FP32 累加}},\\qquad s=\\frac{\\max_{\\text{block}}|x|}{448}",
+      "symbols": [
+       [
+        "b",
+        "K 维上的 128 元素块"
+       ],
+       [
+        "s^A, s^W",
+        "激活（1×128）与权重（128×128）的块缩放因子"
+       ],
+       [
+        "448",
+        "E4M3 最大可表示值"
+       ]
+      ],
+      "explain": "每个 128 元素块用自己的最大值缩放，离群值只“污染”一个块；块内 FP8 乘加后立即在 FP32 中乘缩放因子并累加，绕开 Tensor Core FP8 累加精度不足。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "E4M3 最大值 448、E5M2 最大值 57344；Micikevicius 2022 提出前向 E4M3、梯度 E5M2 与延迟缩放（基于历史 amax）。"
+     },
+     {
+      "tag": "数字",
+      "text": "DeepSeek-V3：激活按 1×128 tile、权重按 128×128 block 细粒度缩放，全部用 E4M3；Tensor Core 累加每 128 个元素提升到 FP32（CUDA core）累加；相对 BF16 的 loss 误差 <0.25%。"
+     },
+     {
+      "tag": "坑",
+      "text": "延迟缩放在 loss spike 或离群值出现时缩放因子滞后，易溢出；改用当前缩放（current/just-in-time scaling）或细粒度缩放。"
+     },
+     {
+      "tag": "数字",
+      "text": "FP8 训练长程不稳：Fishman 2024 发现约 200B token 后 SwiGLU 激活离群值放大导致发散，提出 Smooth-SwiGLU。"
+     },
+     {
+      "tag": "对照",
+      "text": "Transformer Engine 用 delayed scaling（按历史 amax）per-tensor 缩放；DeepSeek-V3 改为激活 1×128、权重 128×128 的细粒度块缩放，并每 128 元素提升到 FP32 累加（H800 Tensor Core FP8 累加精度约 14 位不足）。"
+     },
+     {
+      "tag": "经验",
+      "text": "efficient-post-training/12：FP8 rollout 务必用 1×128 block-wise FP8 + TIS（C=1.5~2.0），忌粗粒度 per-tensor 量化。"
+     },
+     {
+      "tag": "案例",
+      "text": "Blackwell 原生支持 MXFP8/NVFP4 块缩放格式；M4 FP4/FP8 QAT 与一维块缩放见 minimax-m4/08（量化算法归 INF.2）。"
+     },
+     {
+      "tag": "机制",
+      "text": "TorchTitan Float8 与 FSDP2 结合支持 FP8 all-gather，减少参数通信量；DeepEP 支持 FP8 dispatch 降带宽。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 §2.4.2：QAT 从 1M mid-training 阶段开始直到 SFT 与 RL；FP8 范围包括注意力投影与 shared expert 线性层；稀疏注意力使用无块缩放的 FP8 E4M3 qkv；反向重算 P 时复现前向缩放与 FP8 舍入（类似 Attn-QAT 的前后向精度匹配）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-V3",
+      "m4": [],
+      "sec": "",
+      "what": "671B MoE 全程 FP8 训练：1×128 / 128×128 块缩放 + FP32 累加提升。",
+      "why": "降低训练成本，同时控制精度损失。",
+      "vs": "相对 TE per-tensor 延迟缩放：离群值鲁棒，loss 误差 <0.25%。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "2.4.2",
+      "what": "1M 阶段起 QAT：attention 投影与 shared expert FP8，稀疏注意力 FP8 E4M3 qkv。",
+      "why": "训练、rollout、部署共用量化方案，让模型提前适应低精度。",
+      "vs": "相对训练 BF16、部署再 PTQ：消除训推数值偏差。"
+     }
+    ],
+    "open": [
+     "FP8 训练在万亿 token 后期的长程稳定性（离群值随训练增长）仍需结构与缩放双管齐下，缺少通用保证。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么细粒度块缩放比 per-tensor 缩放更抗离群值？",
+      "a": "per-tensor 下一个离群值决定整张量的缩放，其他值被压到 FP8 的少数几个格里；块缩放只让离群值所在的 128 元素块受影响。"
+     },
+     {
+      "q": "DeepSeek-V3 为什么每 128 个元素就把累加提升到 FP32？",
+      "a": "H800 Tensor Core 的 FP8 累加只有约 14 位精度，K 维很长时误差累积；分段提升到 FP32 累加控制误差。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.4.2",
+      "why": "FP8 E4M3 / E5M2 格式与分工"
+     },
+     {
+      "id": "PT.4.4",
+      "why": "FP4 训练：MXFP4 / NVFP4"
+     },
+     {
+      "id": "INF.2.2",
+      "why": "M4 线性层精度分区：Routed Expert FP4、Attention/Shared FP8"
+     },
+     {
+      "id": "INF.2.4",
+      "why": "注意力 QAT：FP8 qkv 与前后向匹配"
+     },
+     {
+      "id": "PT.5.4",
+      "why": "激活离群值与稳定性监控"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/08",
+     "efficient-post-training/15",
+     "efficient-post-training/12"
+    ],
+    "papers": [
+     "FP8 Formats for Deep Learning (Micikevicius 2022)",
+     "DeepSeek-V3 (DeepSeek 2024)",
+     "Scaling FP8 training to trillion-token LLMs (Fishman 2024)",
+     "DeepSeek-V3 Technical Report (2024)",
+     "Microscaling Formats (Rouhani 2023)",
+     "NVFP4 pretraining (NVIDIA 2025)",
+     "TorchTitan (Liang 2024)"
+    ],
+    "oss": [
+     "NVIDIA/TransformerEngine",
+     "deepseek-ai/DeepGEMM",
+     "pytorch/ao",
+     "deepseek-ai/DeepEP"
+    ],
+    "kw": [
+     "FP8 training",
+     "E4M3 E5M2",
+     "fine-grained block scaling",
+     "delayed scaling",
+     "FP32 accumulation promotion",
+     "Transformer Engine",
+     "MXFP8 NVFP4",
+     "FP8 训练"
+    ],
+    "v1": [],
+    "essence": "用 FP8 做 GEMM，靠缩放因子把张量映射进可表示范围；缩放粒度与累加精度决定能否无损。",
+    "key_formula": {
+     "tex": "x_{\\text{FP8}}=\\mathrm{round}\\!\\Big(\\frac{x}{s}\\Big),\\;\\;s=\\frac{\\max_{\\text{block}}|x|}{448}",
+     "read": "按块最大值缩放后再塞进 FP8"
+    },
+    "story": "FP8 的 E4M3 最大只到 448，张量必须先乘**缩放因子**才能塞进去。早期方案（2022）前向 E4M3、梯度 E5M2，按历史最大值做**整张量延迟缩放**；一个离群值就会拉偏整张量，loss spike 时缩放还滞后。\n\nDeepSeek-V3（2024）给出大规模可用的配方：**激活 1×128、权重 128×128 细粒度缩放**，离群值只影响所在块；Tensor Core FP8 累加只有约 14 位，就**每 128 元素提升到 FP32 累加**，loss 误差 <0.25%。长程还有坑：约 200B token 后 **SwiGLU 离群值放大**导致发散（Fishman 2024）。\n\nM4 从 1M 阶段起做 QAT，注意力投影和 shared expert 走 FP8。",
+    "remember": [
+     "**范围**：E4M3 最大 448，E5M2 最大 57344",
+     "**DSV3 配方**：激活 1×128、权重 128×128 块缩放，每 128 元素提升 FP32 累加，误差 <0.25%",
+     "**延迟缩放怕离群值**：loss spike 时缩放滞后易溢出，改当前缩放或细粒度",
+     "**长程隐患**：约 200B token 后 SwiGLU 离群值放大致发散（Smooth-SwiGLU）"
+    ]
+   },
+   {
+    "id": "PT.4.4",
+    "name": "FP4 训练：MXFP4 / NVFP4",
+    "from": [
+     "PT.4.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "在 4 位浮点下训练：微块缩放、随机 Hadamard 变换打散离群值、梯度随机舍入，并保留少数敏感层高精度。",
+    "keypoints": [
+     "MXFP4：32 元素块共享 E8M0（2 的幂）缩放；NVFP4：16 元素块共享 E4M3 缩放 + 张量级 FP32 缩放，精度更高。",
+     "NVIDIA 2025 NVFP4 预训练：12B 模型 10T token，随机 Hadamard + 梯度随机舍入 + 部分层 BF16，loss 接近 FP8 基线。",
+     "M4：1M 阶段起 QAT，routed expert 线性层块缩放 FP4，一维块量化、无随机 Hadamard；前后向精度匹配；FP4 RL 保留主权重。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "FP8 → MXFP4 微缩放",
+      "rel": "起点",
+      "problem": "4 位格式动态范围极小，整张量缩放不可用。",
+      "change": "OCP MX 标准：每 32 元素共享一个 E8M0 缩放（2 的幂）。",
+      "effect": "为 FP4/FP6/FP8 提供统一的块缩放格式。",
+      "refs": [
+       "Microscaling Data Formats (Rouhani 2023)",
+       "Microscaling Data Formats for Deep Learning (Rouhani 2023)"
+      ],
+      "link": "F.4.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "MXFP4 → NVFP4 + RHT + SR",
+      "rel": "改进",
+      "problem": "MXFP4 块大、缩放粗，预训练损失偏大。",
+      "change": "NVFP4 16 元素块 + E4M3 缩放；随机 Hadamard 变换打散离群值，梯度随机舍入，部分层保 BF16。",
+      "effect": "12B 模型 10T token，loss 接近 FP8 基线。",
+      "refs": [
+       "Pretraining Large Language Models with NVFP4 (NVIDIA 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：FP4 QAT 贯穿 mid-training 到 RL",
+      "rel": "案例",
+      "problem": "训练与部署精度不一致，RL rollout 与推理有数值偏差。",
+      "change": "1M 阶段起 routed expert FP4（一维块量化、无 RHT），per-token 缩放与打包融合，反向用反量化前向操作数做 BF16 GEMM。",
+      "effect": "训练前向、rollout、部署共享同一量化方案。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "INF.2.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "NVFP4 两级缩放",
+      "tex": "x_i\\approx s_{\\text{tensor}}\\cdot s_{b}\\cdot q_i,\\qquad q_i\\in\\{0,\\pm0.5,\\pm1,\\pm1.5,\\pm2,\\pm3,\\pm4,\\pm6\\},\\quad s_b\\in\\mathrm{E4M3},\\;|b|=16",
+      "symbols": [
+       [
+        "q_i",
+        "FP4 E2M1 码字（最大 6）"
+       ],
+       [
+        "s_b",
+        "16 元素块的 E4M3 缩放"
+       ],
+       [
+        "s_tensor",
+        "张量级 FP32 缩放"
+       ]
+      ],
+      "explain": "FP4 E2M1 只有 15 个不同值（±0 合并），必须靠很短的块缩放把局部数值拉进范围；E4M3 块缩放比 MXFP4 的 2 的幂缩放更精细，舍入误差更小。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "MXFP4：32 元素块共享 E8M0（2 的幂）缩放；NVFP4：16 元素块共享 E4M3 缩放 + 张量级 FP32 缩放，精度更高。"
+     },
+     {
+      "tag": "数字",
+      "text": "NVIDIA 2025 NVFP4 预训练：12B 模型 10T token，配合随机 Hadamard 变换、梯度随机舍入、部分层保持 BF16，loss 接近 FP8 基线。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 采用 FP4/FP8 QAT：一维块缩放、前后向精度匹配、FP4 RL 时保留主权重（细节在第 08 课与 INF.2）。"
+     },
+     {
+      "tag": "纠错",
+      "text": "M4 §2.4.2 原文：QAT 从 1M-token mid-training 阶段开始并延续到 SFT 与 RL（不是从预训练开始）；routed expert 线性层用块缩放 FP4，一维块量化且不使用随机 Hadamard 变换；FP4 线性层 per-token 缩放与 FP4 打包融合，反向用反量化后的前向操作数执行 BF16 GEMM。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：FP8 → MXFP4 微缩放（OCP MX 标准）；MXFP4 → NVFP4 + RHT + SR（更细块与离群值处理）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "NVIDIA NVFP4 预训练",
+      "m4": [],
+      "sec": "",
+      "what": "12B 模型 10T token 全程 NVFP4。",
+      "why": "验证 FP4 预训练可行性。",
+      "vs": "相对 FP8 基线：loss 接近，依赖 RHT + SR + 部分层 BF16。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "2.4.2",
+      "what": "routed expert FP4 QAT（1M 阶段起），无 RHT，一维块量化。",
+      "why": "MoE 专家参数占大头，FP4 收益最大；训推共用方案。",
+      "vs": "相对 NVFP4 预训练配方：不用 Hadamard，范围只限 routed expert，起点是 mid-training。"
+     }
+    ],
+    "open": [
+     "FP4 全程训练在万亿 token、MoE 规模上的长期稳定性仍缺公开证据。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 FP4 必须用很小的块（16/32 元素）缩放？",
+      "a": "FP4 只有十几种取值、最大 6，一个块里数值跨度稍大就会把小值舍成 0；块越小，局部最大值越贴近真实分布。"
+     },
+     {
+      "q": "随机 Hadamard 变换在 FP4 训练里起什么作用？",
+      "a": "把能量集中在少数通道的离群值“摊平”到所有通道，块内最大值变小，量化误差下降；M4 选择不用它以简化 kernel 与训推一致性。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.4.3",
+      "why": "微缩放 FP4：MXFP4 与 NVFP4 块缩放格式"
+     },
+     {
+      "id": "INF.2.3",
+      "why": "FP4 线性 kernel：per-token scale 融合与反向操作数一致"
+     },
+     {
+      "id": "INF.2.2",
+      "why": "M4 线性层精度分区"
+     },
+     {
+      "id": "RL.4.1",
+      "why": "FP4 精度下的 RL 训练与 rollout"
+     },
+     {
+      "id": "INF.1.1",
+      "why": "Hadamard 旋转预处理打散离群值"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/08",
+     "efficient-post-training/15"
+    ],
+    "papers": [
+     "Microscaling Data Formats for Deep Learning (Rouhani 2023)",
+     "Pretraining Large Language Models with NVFP4 (NVIDIA 2025)",
+     "Microscaling Data Formats (Rouhani 2023)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "FP4 training",
+     "NVFP4",
+     "MXFP4 microscaling",
+     "random Hadamard transform",
+     "FP4 QAT",
+     "4 位训练"
+    ],
+    "v1": [],
+    "essence": "4 位浮点训练：微块共享缩放、Hadamard 打散离群值、梯度随机舍入，少数敏感层保高精度。",
+    "key_formula": {
+     "tex": "x\\approx s_{\\text{tensor}}\\cdot s_{\\text{block}}\\cdot q,\\;\\;q\\in\\mathrm{FP4\\ E2M1}",
+     "read": "两级缩放 × 4 位码字"
+    },
+    "story": "FP4 只有十几种取值，离群值和小值挤不进同一把尺子。办法是把尺子做短：**每 16 或 32 个元素共享一个缩放**。MXFP4 32 元素一块、缩放是 2 的幂；NVFP4 16 元素一块、缩放用 E4M3，精度更高。\n\nNVIDIA（2025）用 NVFP4 预训练 12B 模型 **10T token**，靠**随机 Hadamard 变换**摊平离群值、梯度随机舍入、部分层保持 BF16，loss 接近 FP8 基线。\n\nM4 走 QAT 路线：从 **1M mid-training 阶段**起，routed expert 线性层用块缩放 FP4，**一维块量化、不用 Hadamard**；反向用反量化后的前向操作数做 BF16 GEMM，保证前后向一致，一路延续到 SFT 和 RL。",
+    "remember": [
+     "**MXFP4 vs NVFP4**：32 元素块 + 2 的幂缩放 vs 16 元素块 + E4M3 缩放",
+     "**NVFP4 预训练**：Hadamard + 随机舍入 + 部分层 BF16，12B/10T token 接近 FP8",
+     "**M4 的选择**：只给 routed expert 用 FP4，一维块量化、不用 Hadamard",
+     "**M4 起点**：QAT 从 1M mid-training 开始，并非从预训练开始"
+    ]
+   },
+   {
+    "id": "PT.4.5",
+    "name": "优化器内部计算与状态的数值精度",
+    "from": [
+     "PT.4.5"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "优化器自身的数值计算（NS 迭代、二阶矩、ε）与状态存储精度会显著影响更新质量。",
+    "keypoints": [
+     "Muon NS 迭代在 BF16 下误差被 ∏a_k≈2×10⁵ 放大，小奇异值段变成噪声，M4 系数表在 TF32 下评估（见 PT.2.9）。",
+     "Adam 二阶矩 v 在 BF16 下易下溢，√v+ε 中 ε 主导时更新退化；优化器状态一般保持 FP32 或用块量化（8-bit Adam）。",
+     "BF16 下 Adam ε=1e-8 可能小于 v 的可表示精度，Adam-atan2 用 atan2(m, √v) 去掉 ε。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "状态量化：8-bit Adam",
+      "rel": "起点",
+      "problem": "优化器状态 FP32 占显存大头。",
+      "change": "块级量化，块内独立缩放。",
+      "effect": "显存约降 75% 且精度持平，说明状态可以压，但要按块缩放。",
+      "refs": [
+       "8-bit Optimizers via Block-wise Quantization (Dettmers 2022)"
+      ],
+      "link": "PT.2.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "固定 ε → 无 ε 的 Adam-atan2",
+      "rel": "改进",
+      "problem": "ε 是隐含的尺度超参，低精度下与 v 的精度冲突。",
+      "change": "用 atan2(m, √v) 替代 m/(√v+ε)。",
+      "effect": "消除 ε 超参，尺度不变。",
+      "refs": [
+       "Scaling Exponents Across Parameterizations and Optimizers (Everett 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "BF16 NS → TF32 NS",
+      "rel": "案例",
+      "problem": "BF16 下 NS 迭代把舍入误差与小奇异值一起放大。",
+      "change": "M4 在 TF32 下评估与运行 10 步系数表。",
+      "effect": "1e-5 级奇异值可被可靠推到≈1。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "PT.2.9",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "ε 何时主导",
+      "tex": "\\frac{\\hat m}{\\sqrt{\\hat v}+\\epsilon}\\approx\\begin{cases}\\mathrm{sign}(\\hat m)\\cdot O(1) & \\sqrt{\\hat v}\\gg\\epsilon\\\\ \\hat m/\\epsilon & \\sqrt{\\hat v}\\ll\\epsilon\\ (\\text{退化成 SGD})\\end{cases}",
+      "symbols": [
+       [
+        "ε",
+        "数值稳定项，常取 1e-8"
+       ],
+       [
+        "v̂",
+        "二阶矩，梯度平方的指数平均"
+       ]
+      ],
+      "explain": "梯度量级 1e-8 以下（RL 未采样词表、深层小梯度）时 √v 小于 ε，自适应失效，步长变成 η·m/ε。Adam-atan2 用有界的 atan2 避开这个分段。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Muon NS 迭代在 BF16 下误差被 ∏a_k≈2×10⁵ 放大，小奇异值段变成噪声，M4 系数表在 TF32 下评估（见 PT.2.9）。"
+     },
+     {
+      "tag": "坑",
+      "text": "Adam 二阶矩 v 在 BF16 下易下溢，√v+ε 中 ε 主导时更新退化；优化器状态一般保持 FP32 或用块量化（8-bit Adam）。"
+     },
+     {
+      "tag": "机制",
+      "text": "BF16 下 Adam ε=1e-8 可能小于 v 的可表示精度，Adam-atan2 用 atan2(m, √v) 去掉 ε。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 第 18 课讨论 AdamW ε 对 RL 小梯度更新的影响（ε 窗口与未采样词表残差漂移，见 RL.4.2）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：BF16 NS → TF32 NS（M4 评估精度）；固定 ε → 无 ε 的 Adam-atan2（消除 ε 超参，Everett 2024）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MUON-05"
+      ],
+      "sec": "2.3 / 附录 C",
+      "what": "Muon 的 10 步 NS 在 TF32 下运行与评估。",
+      "why": "BF16 只有 8 位有效位，无法分辨被放大的小奇异值。",
+      "vs": "相对 BF16 NS：小奇异值段不再是噪声。"
+     }
+    ],
+    "open": [
+     "优化器状态与内部计算的最低可用精度（如 FP8 状态、BF16 NS）随模型规模如何变化，缺少系统研究。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 Adam 的 ε 在 RL 里比预训练更敏感？",
+      "a": "RL 梯度稀疏且小（大量未采样 token 梯度接近 0），√v 常落到 ε 以下，自适应失效、更新尺度被 ε 决定。"
+     },
+     {
+      "q": "优化器状态用 BF16 存会有什么问题？",
+      "a": "v 是梯度平方，量级极小，BF16 尾数短，小值精度差且易下溢；m 的长期指数平均也会因舍入丢失小的增量。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.2.9",
+      "why": "小奇异值与 TF32 NS 系数表"
+     },
+     {
+      "id": "RL.4.2",
+      "why": "AdamW ε 窗口与未采样词表残差漂移"
+     },
+     {
+      "id": "PT.2.3",
+      "why": "8-bit Adam 等状态压缩"
+     },
+     {
+      "id": "PT.2.2",
+      "why": "AdamW 的 ε 配置"
+     }
+    ],
+    "m4": [
+     "MUON-05"
+    ],
+    "courses": [
+     "minimax-m4/06",
+     "minimax-m4/18"
+    ],
+    "papers": [
+     "Scaling Exponents Across Parameterizations and Optimizers (Everett 2024)",
+     "MiniMax-M4 (2026)",
+     "8-bit Optimizers via Block-wise Quantization (Dettmers 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "optimizer state precision",
+     "TF32 Newton-Schulz",
+     "Adam epsilon underflow",
+     "Adam-atan2",
+     "优化器数值精度"
+    ],
+    "v1": [],
+    "essence": "优化器自己的计算（NS 迭代、二阶矩、ε）和状态存储精度，同样决定更新质量。",
+    "key_formula": {
+     "tex": "\\Delta w\\propto\\mathrm{atan2}\\big(\\hat m,\\sqrt{\\hat v}\\big)",
+     "read": "用 atan2 代替 m/(√v+ε)，不再需要 ε"
+    },
+    "story": "谈低精度训练时人们盯着前反向，却常忽略**优化器内部的数值**。三个典型坑：第一，Muon 的 NS 迭代把小奇异值放大约 2×10⁵ 倍，BF16 的舍入误差**一起被放大**，小奇异值段直接变噪声——所以 M4 的系数表**在 TF32 下评估**。第二，Adam 的二阶矩 v 是梯度平方，在 BF16 下很容易下溢，√v+ε 里 ε 一旦主导，更新就退化成近似 SGD；所以优化器状态一般**保持 FP32**，或用块量化的 8-bit Adam。第三，ε=1e-8 在 BF16 下可能比 v 的可表示精度还小，Adam-atan2（Everett 2024）干脆用 **atan2(m, √v)** 替代除法，**去掉 ε 这个超参**。\n\n这些问题在 RL 小梯度场景下被放大，M4 第 18 课专门讨论了 AdamW ε 对小梯度更新的影响。",
+    "remember": [
+     "**NS 要 TF32**：BF16 舍入误差被 ∏a≈2×10⁵ 放大，小奇异值段变噪声",
+     "**状态保持 FP32**：v 在 BF16 下易下溢，ε 主导时更新退化",
+     "**Adam-atan2**：用 atan2(m, √v) 替代除法，消除 ε 超参"
+    ]
+   }
+  ]
+ }
+]

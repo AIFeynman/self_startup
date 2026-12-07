@@ -1,0 +1,315 @@
+[
+ {
+  "id": "SYS.6",
+  "name": "显存优化",
+  "en": "Memory Optimization",
+  "summary": "激活显存的重计算 / offload 取舍，以及张量生命周期、分配器与碎片管理；静态显存账本归 F.2.3，ZeRO 分片归 SYS.4.3。",
+  "lineage": "梯度检查点 (Chen 2016) → PyTorch caching allocator → ZeRO-Offload (2021) → 选择性重算 (2022) → expandable segments (2023) → 重算而非 offload + 用完即释放 (M4 2026)",
+  "tax": [
+   "accel"
+  ],
+  "points": [
+   {
+    "id": "SYS.6.1",
+    "name": "激活重计算与 offload 的取舍",
+    "from": [
+     "SYS.5.6"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "激活放不下时，要么反向时重算一遍，要么搬到 CPU；看带宽争用来选。",
+    "story": "反向要用前向的中间激活，长序列下它们是显存大头。两种腾地方的办法：**重计算**——只存层边界，反向时再算一遍，花算力换显存；**offload**——把激活搬到 CPU 内存，花 PCIe 与内存带宽换显存。\n\n重计算也分档：全量重算每 token 计算从约 6N 涨到 8N；**选择性重算**（2022）只重算便宜但占显存大的部分（如注意力 softmax），性价比最高。课程冒烟：激活全存 4.9 MiB → 选择性 1.7 → 全量重算 0.3。\n\noffload 不是总划算。M4 选择**重计算而非 offload**：MoE 训练里 RDMA 已被 dispatch/combine 占满，host–device 传输会**抢互联与内存带宽**，反而拖慢。offload 更适合通信不密集的 dense 模型。",
+    "remember": [
+     "**全量重算**：每 token 计算 6N → 8N（MFU 不计、HFU 计）",
+     "**选择性重算**：只重算注意力核心，性价比最高",
+     "**冒烟**：激活 4.9 → 1.7 → 0.3 MiB（全存 / 选择 / 全算）",
+     "**MoE 慎用 offload**：会和 All-to-All 抢带宽"
+    ],
+    "key_formula": null,
+    "core": "激活显存可用重计算（多一次前向）或 offload 到 host（占 PCIe/内存带宽）换取；选择性重算只重算便宜但占显存大的部分。M4 因 host–device 传输会与 RDMA 的 MoE dispatch/combine 抢带宽，选择重计算而非 offload。",
+    "keypoints": [
+     "梯度检查点：只存层边界激活。",
+     "选择性重算与 SP 联用，激活大幅下降、额外计算很少。",
+     "MFU 不计重算 FLOPs，HFU 计入。",
+     "ZeRO-Offload 把优化器状态或激活卸到 CPU，适合通信不密集场景。"
+    ],
+    "timeline": [
+     {
+      "year": "2016",
+      "title": "梯度检查点",
+      "rel": "起点",
+      "problem": "激活显存随层数线性增长。",
+      "change": "只存部分层边界激活，反向重算。",
+      "effect": "显存降到 O(√L)，计算多一次前向。",
+      "refs": [
+       "Training Deep Nets with Sublinear Memory Cost (Chen 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "ZeRO-Offload / 激活 offload",
+      "rel": "扩展",
+      "problem": "单卡显存不足。",
+      "change": "把优化器状态或激活卸到 CPU。",
+      "effect": "小集群可训更大模型。",
+      "refs": [
+       "ZeRO-Offload (Ren 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "选择性重算",
+      "rel": "改进",
+      "problem": "全量重算多 33% 计算。",
+      "change": "只重算注意力核心部分，与 SP 联用。",
+      "effect": "激活大幅下降，额外开销很小。",
+      "refs": [
+       "Reducing Activation Recomputation (Korthikanti 2022)"
+      ],
+      "link": "SYS.4.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "按带宽争用选择不 offload",
+      "rel": "案例",
+      "problem": "MoE RDMA 通信密集。",
+      "change": "选择性重算替代激活 offload。",
+      "effect": "避免与 dispatch/combine 抢带宽。",
+      "refs": [
+       "MiniMax-M4 §3.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【INFRA-03】M4 选择性重计算而非激活 offload：host–device 传输会与 RDMA 的 MoE dispatch/combine 抢互联与内存带宽。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/12 冒烟：反向要用的激活全量保存 4.9 MiB → 选择性重算 1.7 → 全量重算 0.3。"
+     },
+     {
+      "tag": "数字",
+      "text": "全量重算使每 token 计算约从 6N 增至 8N（MFU 不计，HFU 计）。"
+     },
+     {
+      "tag": "机制",
+      "text": "offload 适合通信不密集的 dense 模型；MoE 大 EP 场景带宽被 All-to-All 占满时 offload 反而拖慢。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 预训练",
+      "m4": [
+       "INFRA-03"
+      ],
+      "sec": "3.2",
+      "what": "选择性重计算，不做激活 offload。",
+      "why": "host–device 传输与 RDMA MoE 通信争抢互联与内存带宽。",
+      "vs": "dense 模型训练常用 offload。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "全量重算为什么让每 token 计算从 6N 变成 8N？",
+      "a": "训练本是前向 2N + 反向 4N；重算多一次前向 2N。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.3",
+      "why": "激活在显存账本中的位置"
+     },
+     {
+      "id": "SYS.4.4",
+      "why": "选择性重算与 SP"
+     },
+     {
+      "id": "SYS.4.2",
+      "why": "带宽争用的拓扑原因"
+     },
+     {
+      "id": "SYS.6.2",
+      "why": "显存生命周期管理"
+     }
+    ],
+    "m4": [
+     "INFRA-03"
+    ],
+    "courses": [
+     "minimax-m4/12",
+     "efficient-post-training/13"
+    ],
+    "papers": [
+     "Training Deep Nets with Sublinear Memory Cost (Chen 2016)",
+     "ZeRO-Offload (Ren 2021)"
+    ],
+    "oss": [],
+    "kw": [
+     "activation recomputation",
+     "selective recompute",
+     "gradient checkpointing",
+     "activation offload",
+     "ZeRO-Offload",
+     "激活重计算"
+    ],
+    "v1": [
+     "P5.2#3"
+    ]
+   },
+   {
+    "id": "SYS.6.2",
+    "name": "显存生命周期、分配器与碎片",
+    "from": [
+     "SYS.5.7"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "张量活得越久、提交越超前，峰值越高；用完即释放、限制前瞻降峰值。",
+    "story": "OOM 很多时候不是“真不够”，而是**峰值**被抬高：中间张量用完还挂着，CPU 又提前提交了一堆没执行的分配，碎片也让缓存分配器多占。\n\nM4 的做法很朴素：MoE 激活、FC1 输出、EP 通信 buffer、置换梯度**在最后一次使用后立即释放**；冷却阶段**限制 host 提交前瞻深度**，防止挂起分配堆积。课程手写 MoE MLP：峰值 6.4 → **4.1 MiB**；前瞻上限 1 时挂起 buffer 1 个，不限时 11 个。\n\n分配器配置也有取舍：**expandable_segments** 用 CUDA 虚拟内存减少碎片，但跨进程共享显存代价变高——M4 的异步 checkpoint 因此改走 /dev/shm。同一类虚拟内存技巧也用在 RL 的 P/D 热切换上。",
+    "remember": [
+     "**峰值看生命周期**：最后一次使用后立即释放",
+     "**限前瞻深度**：上限 1 挂起 1 个 buffer，不限 11 个",
+     "**冒烟**：峰值 6.4 → 4.1 MiB",
+     "**expandable_segments 有代价**：跨进程共享显存变贵"
+    ],
+    "key_formula": null,
+    "core": "PyTorch 缓存分配器按块复用显存，生命周期过长的中间张量与异步提交堆积会抬高峰值并造成碎片；用完即释放与限制前瞻深度可降低峰值；expandable segments 降碎片但抬高跨进程共享代价。",
+    "keypoints": [
+     "缓存分配器：块缓存复用，减少 cudaMalloc，但会保留碎片。",
+     "CPU 异步提交领先 GPU 太多时，未执行 kernel 的输出 buffer 已被分配。",
+     "expandable segments / VMM：扩展段降碎片。",
+     "预留虚拟地址 + 按需映射物理显存，是 RL 热切换的基础（SYS.8.4）。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "PyTorch caching allocator",
+      "rel": "起点",
+      "problem": "cudaMalloc/Free 开销大且同步。",
+      "change": "块缓存复用。",
+      "effect": "减少分配开销，但带来碎片。",
+      "refs": [
+       "PyTorch CUDA memory management"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "expandable segments / VMM",
+      "rel": "改进",
+      "problem": "变长负载下碎片严重。",
+      "change": "用 CUDA 虚拟内存 API 扩展段。",
+      "effect": "降碎片；跨进程共享代价变高。",
+      "refs": [
+       "PyTorch 2.1+ (2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "用完即释放 + 前瞻限深",
+      "rel": "案例",
+      "problem": "MoE 中间 buffer 与异步提交抬高峰值。",
+      "change": "按最后使用点释放，限制 CPU 提前提交。",
+      "effect": "课程峰值 6.4 → 4.1 MiB。",
+      "refs": [
+       "MiniMax-M4 §3.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【INFRA-04】M4 把 MoE 激活、FC1 输出、EP 通信 buffer、置换梯度在最后一次使用后立即释放；冷却阶段限制 host 提交前瞻深度，防止挂起分配堆积。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/12 手写 MoE MLP：峰值 6.4 MiB → 4.1 MiB；前瞻上限 1 时挂起 buffer 1 个，不限时 11 个。"
+     },
+     {
+      "tag": "数字",
+      "text": "expandable_segments 可减少碎片，但跨进程共享显存代价变高；M4 异步 checkpoint 因此改走 pinned /dev/shm（STAB-06，见 SYS.7.6）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FORGE-04】推理侧 P/D 热切换用预留虚拟地址区间 + 按需映射物理显存，是同一类虚拟内存技巧（见 SYS.8.4）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 预训练",
+      "m4": [
+       "INFRA-04"
+      ],
+      "sec": "3.2",
+      "what": "MoE 激活、FC1 输出、EP buffer、置换梯度用完即释放；冷却阶段限前瞻。",
+      "why": "MoE 中间张量多且大。",
+      "vs": "默认依赖 Python 引用计数释放，常晚于最后使用点。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "nvidia-smi 显示占满但 torch.cuda.memory_allocated 只有一半，说明什么？",
+      "a": "缓存分配器保留了大量空闲块（碎片或缓存），可查 memory_reserved 与碎片情况。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.6.1",
+      "why": "激活显存的另一种降法"
+     },
+     {
+      "id": "SYS.7.6",
+      "why": "异步 checkpoint 改走 /dev/shm"
+     },
+     {
+      "id": "SYS.8.4",
+      "why": "P/D 热切换的虚拟地址预留"
+     },
+     {
+      "id": "F.2.3",
+      "why": "训练显存账本"
+     }
+    ],
+    "m4": [
+     "INFRA-04"
+    ],
+    "courses": [
+     "minimax-m4/12"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "memory fragmentation",
+     "caching allocator",
+     "expandable_segments",
+     "buffer lifetime",
+     "peak memory",
+     "显存碎片"
+    ],
+    "v1": [
+     "P5.2#3"
+    ]
+   }
+  ]
+ }
+]

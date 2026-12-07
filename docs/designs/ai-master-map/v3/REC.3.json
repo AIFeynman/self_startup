@@ -1,0 +1,1047 @@
+[
+ {
+  "id": "REC.3",
+  "name": "生成式推荐与 LLM 推荐",
+  "en": "Generative & LLM-based Recommendation",
+  "summary": "把物品 token 化为 Semantic ID、用生成模型直接解码推荐，把排序/召回重构为可 scaling 的序列转导，用单个生成模型替代级联；以及把 LLM 当推荐器、特征增强器或对话推荐 Agent。",
+  "lineage": "ReDial 对话推荐 (2018) → P5 文本化推荐 (2022) → TIGER Semantic ID 生成式检索 (2023)/TALLRec (2023)/KAR (2023) → HSTU 生成式推荐 scaling (2024)/Wukong (2024) → LC-Rec/LETTER 协同对齐 tokenizer (2024) → OneRec 端到端替代级联 (2025)",
+  "tax": [
+   "rec_gen",
+   "rec_llm",
+   "rec_classic"
+  ],
+  "points": [
+   {
+    "id": "REC.3.1",
+    "name": "Semantic ID：物品 token 化",
+    "from": [
+     "X.3.1"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "用 RQ-VAE 等残差量化把物品内容嵌入编码成多层离散码（如 3 层×256），语义相近物品共享前缀，替代随机 ID；让生成模型可以自回归解码物品，且参数量与物品数解耦、支持冷启动。",
+    "keypoints": [
+     "输入是物品内容嵌入（如文本编码器输出），RQ-VAE 编码器 → 逐层残差量化 → 解码器重建。",
+     "L 层、每层 K 码字可表示 K^L 个组合；3×256 约 1677 万，冲突时追加一位区分。",
+     "码本坍塌：大量码字从未被选中，常用 k-means 初始化码本、码字重置等缓解。",
+     "协同对齐：LC-Rec 用对齐任务把协同语义注入 LLM；LETTER 在 tokenizer 训练中加入协同正则与多样性正则；OneRec 用 RQ-Kmeans 替代 VAE。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "RQ-VAE Semantic ID",
+      "rel": "起点",
+      "problem": "随机 ID 无语义、冷启动差。",
+      "change": "内容嵌入经 3 层残差量化得到层级码，相似物品共享前缀。",
+      "effect": "生成式检索推荐成为可能。",
+      "refs": [
+       "TIGER (Rajput 2023)"
+      ],
+      "link": "REC.3.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "融合协同信号",
+      "rel": "改进",
+      "problem": "纯内容码丢失协同信息，相似内容不等于相似行为。",
+      "change": "LC-Rec 用多种对齐任务把 ID 与语言对齐；LETTER 在 tokenizer 中加协同正则。",
+      "effect": "生成式推荐效果提升。",
+      "refs": [
+       "LC-Rec (Zheng 2024)",
+       "LETTER (Wang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "RQ-Kmeans",
+      "rel": "替代",
+      "problem": "RQ-VAE 训练不稳、码本利用率低。",
+      "change": "OneRec 用残差 k-means 逐层聚类生成码。",
+      "effect": "码本利用率与稳定性更好，工业落地。",
+      "refs": [
+       "OneRec (Kuaishou 2025)"
+      ],
+      "link": "REC.3.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "残差量化与 RQ-VAE 损失",
+      "tex": "\\mathcal{L}=\\|x-\\hat x\\|^2+\\sum_{l}\\Big(\\|\\mathrm{sg}[r_{l-1}]-e_{c_l}\\|^2+\\beta\\|r_{l-1}-\\mathrm{sg}[e_{c_l}]\\|^2\\Big)",
+      "symbols": [
+       [
+        "x, \\hat x",
+        "物品内容嵌入与重建"
+       ],
+       [
+        "sg",
+        "stop-gradient"
+       ],
+       [
+        "β",
+        "承诺损失权重"
+       ]
+      ],
+      "explain": "重建项保证码能还原内容；码本项把码字拉向残差，承诺项让编码器输出贴近码字。与 VQ-VAE 相同（见 MM.1.5）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "TIGER 3 级码本各 256，加 1 位去冲突码；冷启动物品可生成。"
+     },
+     {
+      "tag": "对照",
+      "text": "与图像 RQ-VAE 同源（见 MM.1.5 离散视觉 token）。"
+     },
+     {
+      "tag": "坑",
+      "text": "码本坍塌与 ID 冲突是主要工程坑；协同信号与内容语义如何融合是关键。"
+     },
+     {
+      "tag": "对照",
+      "text": "RQ-Kmeans：OneRec 用残差 k-means 替代 VAE。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "TIGER (Google 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "Sentence-T5 编码物品文本 → RQ-VAE 3 层×256 码 → 冲突时加第 4 位。",
+      "why": "让 Transformer 像生成文本一样生成物品，且新物品无需重新训练嵌入。",
+      "vs": "相对随机 ID + 双塔：参数与物品数解耦，冷启动可用。"
+     }
+    ],
+    "open": [
+     "内容语义与协同信号如何在一套 ID 里兼顾，以及 ID 随物品库更新如何保持稳定，仍无定论。"
+    ],
+    "quiz": [
+     {
+      "q": "3 层 × 256 码字最多能表示多少物品？冲突怎么办？",
+      "a": "256³≈1677 万；多个物品撞同一码时追加一位序号区分。"
+     },
+     {
+      "q": "Semantic ID 为什么能缓解冷启动？",
+      "a": "新物品只需内容嵌入就能编码出 ID，并与相似老物品共享前缀，模型能直接生成它。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.5",
+      "why": "离散视觉 token 的 VQ/RQ 量化同源"
+     },
+     {
+      "id": "REC.3.2",
+      "why": "TIGER 用 Semantic ID 做生成式检索"
+     },
+     {
+      "id": "F.1.1",
+      "why": "Semantic ID 相当于物品的 tokenizer"
+     },
+     {
+      "id": "REC.1.7",
+      "why": "随机 ID 嵌入表随物品数增长的问题"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "TIGER: Recommender Systems with Generative Retrieval (Rajput 2023)",
+     "LC-Rec (Zheng 2024)",
+     "LETTER (Wang 2024)",
+     "OneRec (Kuaishou 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "semantic ID",
+     "item tokenization",
+     "RQ-VAE recommendation",
+     "物品 tokenization",
+     "语义 ID",
+     "RQ-Kmeans",
+     "codebook collapse"
+    ],
+    "v1": [],
+    "essence": "把每个物品编码成几位离散码，相似物品共享前缀，让生成模型能“写出”物品。",
+    "story": "传统推荐给每个物品一个随机 ID，ID 之间毫无关系：新物品没有交互就学不到嵌入，嵌入表也随物品数无限增长。**Semantic ID** 换了思路：把物品的内容嵌入用**残差量化（RQ-VAE）**编码成几层离散码，比如 3 层、每层 256 个码字——像邮政编码，逐层细化，**语义相近的物品共享前缀**。\n\nTIGER（2023）用 3 级码本各 256，再加 1 位去冲突码，让生成模型逐位“写出”下一个物品，新物品有内容就能编码。\n\n主要坑有两个：**码本坍塌**（只用到少数码字）与 ID 冲突；更根本的是只用内容会丢掉协同信号，LC-Rec、LETTER（2024）把协同信息对齐进 tokenizer，快手 OneRec 则改用残差 k-means（RQ-Kmeans）。",
+    "remember": [
+     "**典型配置**：3 层 × 256 码字 + 1 位去冲突码（TIGER）",
+     "**前缀即语义**：越前面的码越粗粒度，相似物品共享前缀",
+     "**两大坑**：码本坍塌与 ID 冲突；内容码要融合协同信号"
+    ],
+    "key_formula": {
+     "tex": "c_l=\\arg\\min_k\\|r_{l-1}-e^{(l)}_k\\|,\\quad r_l=r_{l-1}-e^{(l)}_{c_l}",
+     "read": "每层选最近码字，把剩下的残差交给下一层"
+    }
+   },
+   {
+    "id": "REC.3.2",
+    "name": "生成式检索推荐：TIGER",
+    "from": [
+     "X.3.2"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "Encoder-decoder Transformer 读用户历史 Semantic ID 序列，自回归解码下一物品的 Semantic ID，beam search 出候选；需前缀树约束解码避免非法 ID。",
+    "keypoints": [
+     "序列长度 = 历史物品数 × 码位数（如 4），输入输出共用一个小码表（几百到上千 token）。",
+     "beam search 的 beam 数决定一次召回的候选数。",
+     "trie 约束：解码第 l 位时只允许与已解码前缀匹配的真实物品码。",
+     "同一前缀下的物品语义相似，beam 结果易同质，需要多样化策略。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "DSI 可微搜索索引",
+      "rel": "起点",
+      "problem": "检索依赖外部索引。",
+      "change": "Transformer 直接把查询映射到文档 ID。",
+      "effect": "生成式检索范式出现。",
+      "refs": [
+       "Transformer Memory as a Differentiable Search Index (Tay 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "TIGER",
+      "rel": "替代",
+      "problem": "双塔召回依赖 ANN 与大嵌入表。",
+      "change": "直接自回归生成 Semantic ID，参数量与物品数解耦且支持冷启动。",
+      "effect": "Amazon 三个数据集上超过 SASRec 等。",
+      "refs": [
+       "TIGER (Rajput 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "约束解码与多样性",
+      "rel": "工程化",
+      "problem": "beam search 生成非法 ID、结果同质。",
+      "change": "trie 约束 beam，按前缀做多样化。",
+      "effect": "生成式召回可落地。",
+      "refs": [],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "OneRec 统一召回排序",
+      "rel": "扩展",
+      "problem": "生成式检索只替代召回。",
+      "change": "生成模型直接产出最终推荐会话。",
+      "effect": "替代整条级联。",
+      "refs": [
+       "OneRec (Kuaishou 2025)"
+      ],
+      "link": "REC.3.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "在 Amazon Beauty/Sports/Toys 上 Recall@5/NDCG@5 超过 SASRec 等。"
+     },
+     {
+      "tag": "坑",
+      "text": "生成非法 ID 需前缀树约束解码。"
+     },
+     {
+      "tag": "对照",
+      "text": "约束解码与多样性：trie 约束 beam。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "TIGER (Google 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "T5 式 encoder-decoder，输入历史物品的 Semantic ID 序列（含用户 ID token），解码 4 位码。",
+      "why": "统一召回与表示，免 ANN 索引。",
+      "vs": "相对 SASRec：Recall@5/NDCG@5 更高；相对双塔：冷启动物品可生成。"
+     }
+    ],
+    "open": [
+     "生成式检索在亿级物品与实时更新物品库上的推理成本与 ID 稳定性。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么生成式检索需要 trie 约束？",
+      "a": "码位组合（如 256³）远多于真实物品，不约束会解码出不对应任何物品的 ID。"
+     },
+     {
+      "q": "TIGER 的参数量为什么与物品数无关？",
+      "a": "模型只需要几百个码字 token 的嵌入，物品数增加只增加码组合，不增加嵌入表。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.3.1",
+      "why": "TIGER 依赖 Semantic ID"
+     },
+     {
+      "id": "INF.7.2",
+      "why": "trie 约束 beam 与约束解码同理"
+     },
+     {
+      "id": "REC.1.2",
+      "why": "被替代的双塔 + ANN 召回"
+     },
+     {
+      "id": "KR.1.2",
+      "why": "检索领域的稠密双塔对照"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "TIGER (Rajput 2023)",
+     "Transformer Memory as a Differentiable Search Index (Tay 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "generative retrieval recommendation",
+     "TIGER",
+     "constrained beam search",
+     "生成式检索",
+     "DSI",
+     "trie decoding"
+    ],
+    "v1": [],
+    "essence": "不查向量库，直接让模型逐位生成下一个物品的语义编号。",
+    "story": "双塔召回要维护巨大的嵌入表和 ANN 索引。**生成式检索**的想法来自信息检索的 DSI（2022）：既然模型能生成文本，就让它**直接生成文档（物品）的 ID**。\n\n**TIGER（2023）**把用户历史物品都换成 Semantic ID 序列，用 encoder-decoder Transformer 读入，**自回归解码下一个物品的几位码**，beam search 一次出多个候选。好处是参数量与物品数解耦、新物品能生成，在 Amazon 三个数据集上超过 SASRec。\n\n工程坑是会**生成不存在的 ID**：几位码的组合远多于真实物品，需要用前缀树（trie）约束 beam search，只允许走向真实物品；beam 结果还容易扎堆同一前缀。",
+    "remember": [
+     "**本质**：把召回从“查最近向量”变成“生成物品编号”",
+     "**必须约束解码**：用 trie 限制 beam，否则会生成不存在的 ID",
+     "**收益**：参数与物品数解耦，冷启动物品可被生成"
+    ],
+    "key_formula": {
+     "tex": "P(i\\mid H)=\\prod_{l=1}^{L}P(c_l\\mid c_{<l},H)",
+     "read": "物品概率 = 逐位生成各级码的概率连乘"
+    }
+   },
+   {
+    "id": "REC.3.3",
+    "name": "HSTU：生成式推荐的 scaling",
+    "from": [
+     "X.3.3"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "把排序与召回重构为序列转导任务，HSTU 层（逐点聚合注意力、无 softmax、门控调制）处理超长异构行为流，首次展示推荐模型随算力的 scaling law。",
+    "keypoints": [
+     "生成式训练：每个用户序列一次前向即可监督所有位置，训练效率远高于逐样本的 DLRM。",
+     "逐点聚合：φ2 用 SiLU 而非 softmax，配合相对注意力偏置 rab（位置与时间）。",
+     "M-FALCON：推理时把 m 个候选并入一次前向，用掩码让候选互不可见，复用用户序列计算。",
+     "Wukong：堆叠 FM 块（Factorization Machine Block）+ 线性压缩块，在两个数量级算力上保持 scaling。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "DLRM 范式",
+      "rel": "起点",
+      "problem": "推荐模型靠特征工程与交叉网络。",
+      "change": "嵌入 + MLP + 点积交互。",
+      "effect": "加算力很快饱和。",
+      "refs": [
+       "DLRM (Naumov 2019)"
+      ],
+      "link": "REC.1.7",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "HSTU",
+      "rel": "替代",
+      "problem": "传统 DLRM 随算力不 scaling、长序列慢。",
+      "change": "HSTU 逐点聚合注意力 + 生成式序列转导。",
+      "effect": "质量随算力幂律提升；1.5 万亿参数在 Meta 上线，线上 +12.4%。",
+      "refs": [
+       "Actions Speak Louder than Words (Zhai 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Wukong 推荐 scaling",
+      "rel": "扩展",
+      "problem": "交叉网络难以按参数扩展。",
+      "change": "堆叠 FM 块的 Wukong 结构。",
+      "effect": "在两个数量级算力上保持 scaling law。",
+      "refs": [
+       "Wukong (Zhang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "HSTU 层",
+      "tex": "U,V,Q,K=\\mathrm{Split}(\\phi_1(f_1(X))),\\quad A=\\phi_2(QK^\\top+\\mathrm{rab}^{p,t}),\\quad Y=f_2(\\mathrm{Norm}(AV)\\odot U)",
+      "symbols": [
+       [
+        "φ1, φ2",
+        "SiLU 非线性"
+       ],
+       [
+        "rab^{p,t}",
+        "位置与时间的相对注意力偏置"
+       ],
+       [
+        "U",
+        "门控向量"
+       ]
+      ],
+      "explain": "一层同时完成特征提取（f1 投影）、交互（注意力）和变换（门控 + f2），替代 DLRM 的嵌入/交叉/MLP 三段；不用 softmax 是因为推荐里“相关历史有多少”本身是信号。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "1.5 万亿参数规模在 Meta 上线，线上指标提升 12.4%；相比 FlashAttention2 Transformer 8192 长序列快 5.3–15.2×。"
+     },
+     {
+      "tag": "工程",
+      "text": "M-FALCON 推理复用用户序列编码批量打分候选。"
+     },
+     {
+      "tag": "经验",
+      "text": "质量随训练算力幂律提升，跨越三个数量级。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "HSTU (Meta 2024)",
+      "m4": [],
+      "sec": "",
+      "what": "把用户行为流（物品 + 动作）交织成序列，生成式训练排序与召回任务，HSTU 层堆叠。",
+      "why": "要让推荐像 LLM 一样随算力 scaling，必须去掉特征工程瓶颈。",
+      "vs": "相对 DLRM：线上 +12.4%，且质量随算力持续提升。"
+     }
+    ],
+    "open": [
+     "推荐 scaling law 的数据维度（用户行为是否会耗尽）与推理成本约束下的最优规模。"
+    ],
+    "quiz": [
+     {
+      "q": "HSTU 为什么不用 softmax 注意力？",
+      "a": "softmax 强制权重和为 1，会抹掉“相关历史有多少”这一兴趣强度信号；推荐里这个强度有用。"
+     },
+     {
+      "q": "M-FALCON 节省了什么计算？",
+      "a": "多个候选共享同一用户序列的编码，一次前向给一批候选打分，而不是每个候选重算一遍用户序列。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.3.1",
+      "why": "LLM 的 scaling law 对照"
+     },
+     {
+      "id": "REC.1.4",
+      "why": "长行为序列建模的前一代方法"
+     },
+     {
+      "id": "REC.2.2",
+      "why": "SASRec 是 HSTU 的学术前身"
+     },
+     {
+      "id": "A.1.4",
+      "why": "门控 FFN 与 HSTU 门控调制对照"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "HSTU: Actions Speak Louder than Words (Zhai 2024)",
+     "Wukong (Zhang 2024)"
+    ],
+    "oss": [
+     "facebookresearch/generative-recommenders"
+    ],
+    "kw": [
+     "HSTU",
+     "generative recommender scaling law",
+     "sequential transduction",
+     "生成式推荐 scaling",
+     "M-FALCON",
+     "Wukong"
+    ],
+    "v1": [],
+    "essence": "把排序和召回改写成行为序列生成任务，让推荐模型像 LLM 一样随算力变强。",
+    "story": "LLM 加算力就变强，传统 DLRM 类推荐模型却很快饱和，因为它靠手工特征和交叉网络。Meta 的 **HSTU（2024）**换了问题定义：把用户的点击、观看、点赞等**异构行为流当成一个超长序列**，排序和召回都变成**序列转导**（给定历史，生成下一个行为或其结果）。\n\nHSTU 层是为推荐改造的 Transformer：**逐点聚合注意力，不用 softmax**（推荐要保留兴趣强度），再用门控调制输出。结果是**质量随训练算力幂律提升，跨越三个数量级**；1.5 万亿参数模型在 Meta 上线，线上指标提升 12.4%。同期 Wukong 用堆叠 FM 块也展示了 scaling law。",
+    "remember": [
+     "**换问题定义**：推荐 = 行为序列转导，才能吃到规模红利",
+     "**无 softmax 注意力**：逐点 SiLU 聚合，保留兴趣强度",
+     "**关键数字**：1.5 万亿参数上线，线上 +12.4%，长序列快 5.3–15.2×",
+     "**M-FALCON**：用户序列编码一次，批量给候选打分"
+    ],
+    "key_formula": {
+     "tex": "Y=f_2\\!\\big(\\mathrm{Norm}(\\phi_2(QK^\\top+\\mathrm{rab})\\,V)\\odot U\\big)",
+     "read": "无 softmax 的逐点注意力，再用门控 U 调制"
+    }
+   },
+   {
+    "id": "REC.3.4",
+    "name": "OneRec：端到端替代级联",
+    "from": [
+     "X.3.4"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "单一 encoder-decoder 生成式模型直接生成推荐会话列表，替代召回-粗排-精排级联，并用偏好对齐（奖励模型 + 迭代 DPO，后续 RL）优化业务目标。",
+    "keypoints": [
+     "物品用 Semantic ID（RQ-Kmeans）表示，解码器 MoE 扩参不增推理成本。",
+     "会话级生成：一次生成一个曝光会话的多个物品，建模列表内关系（吸收了重排的职责）。",
+     "IPA：奖励模型为每个用户的多个生成结果打分，选最好/最差构成偏好对做 DPO，迭代多轮。",
+     "工程收益：生成式计算密集、MFU 高，对比级联中大量低 MFU 的小模型与特征服务。"
+    ],
+    "timeline": [
+     {
+      "year": "2016",
+      "title": "多级级联",
+      "rel": "起点",
+      "problem": "亿级候选需分级处理。",
+      "change": "召回-粗排-精排-重排。",
+      "effect": "各级目标不一致、误差累积。",
+      "refs": [
+       "Deep Neural Networks for YouTube Recommendations (Covington 2016)"
+      ],
+      "link": "REC.1.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "OneRec 会话生成 + DPO",
+      "rel": "替代",
+      "problem": "级联各级目标不一致。",
+      "change": "单模型直接生成整段会话推荐，再用奖励模型选偏好对做迭代 DPO。",
+      "effect": "快手线上观看时长提升约 1.6%。",
+      "refs": [
+       "OneRec (Deng 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "OneRec Technical Report",
+      "rel": "工程化",
+      "problem": "生成式推荐的成本与优化目标。",
+      "change": "RL 与工程化，训练/推理 MFU 提升。",
+      "effect": "运营成本约为级联的 10.6%。",
+      "refs": [
+       "OneRec Technical Report (Kuaishou 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "DPO 偏好损失（用于 IPA）",
+      "tex": "\\mathcal{L}=-\\log\\sigma\\!\\left(\\beta\\log\\frac{\\pi_\\theta(y_w|x)}{\\pi_{\\text{ref}}(y_w|x)}-\\beta\\log\\frac{\\pi_\\theta(y_l|x)}{\\pi_{\\text{ref}}(y_l|x)}\\right)",
+      "symbols": [
+       [
+        "y_w, y_l",
+        "奖励模型选出的好/坏推荐会话"
+       ],
+       [
+        "π_ref",
+        "对齐前的生成模型"
+       ],
+       [
+        "β",
+        "偏离参考的强度"
+       ]
+      ],
+      "explain": "与 LLM 的 DPO 相同（见 PO.5.2）；区别是偏好对不来自人工标注，而是奖励模型从自生成样本里挑。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "OneRec 用 MoE 解码器、会话级生成、迭代偏好对齐（IPA，奖励模型选样本做 DPO），快手线上观看时长提升约 1.6%。"
+     },
+     {
+      "tag": "数字",
+      "text": "OneRec 技术报告：训练/推理 MFU 显著高于传统排序模型，运营成本约为级联的 10.6%。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "OneRec (快手 2025)",
+      "m4": [],
+      "sec": "",
+      "what": "encoder 编码用户历史，MoE decoder 生成会话内各视频的 Semantic ID；奖励模型 + 迭代 DPO 对齐。",
+      "why": "消除级联目标不一致，并把推荐变成可 scaling、GPU 友好的生成计算。",
+      "vs": "相对级联：效果提升、运营成本大幅下降；代价是业务约束与实时特征更难接入。"
+     }
+    ],
+    "open": [
+     "生成式推荐在多业务约束与实时特征上的落地难度"
+    ],
+    "quiz": [
+     {
+      "q": "OneRec 为什么需要偏好对齐，而不是只做监督训练？",
+      "a": "监督训练只能模仿旧系统的曝光与点击，上限是旧系统；奖励模型 + DPO/RL 可以朝更好的用户偏好优化。"
+     },
+     {
+      "q": "会话级生成相比逐点打分多建模了什么？",
+      "a": "同一会话内物品之间的关系（多样性、顺序），相当于把重排并进了生成。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.1.1",
+      "why": "被替代的多级级联"
+     },
+     {
+      "id": "PO.5.2",
+      "why": "IPA 用的 DPO 损失"
+     },
+     {
+      "id": "PO.5.7",
+      "why": "迭代 DPO 飞轮"
+     },
+     {
+      "id": "REC.3.1",
+      "why": "OneRec 用 RQ-Kmeans Semantic ID"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "OneRec (Deng 2025)",
+     "OneRec Technical Report (Kuaishou 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "OneRec",
+     "end-to-end generative recommendation",
+     "replace cascade ranking",
+     "端到端生成式推荐",
+     "iterative preference alignment",
+     "session-wise generation"
+    ],
+    "v1": [],
+    "essence": "一个生成模型直接产出整段推荐列表，替代召回-粗排-精排级联，再用偏好对齐优化。",
+    "story": "多级漏斗的根本问题是**各级目标不一致**：召回、粗排、精排各训各的，误差层层累积。快手 **OneRec（2025）**直接拆掉级联：一个 encoder-decoder 生成模型读用户历史，**逐个生成整段会话要推的视频的 Semantic ID**（会话级生成），解码器用 MoE 扩容量。\n\n光靠模仿历史曝光，模型最多学到旧系统的水平。OneRec 借鉴 LLM 后训练做**偏好对齐**：先训一个奖励模型模拟用户偏好，对同一用户生成多个候选会话，用奖励模型挑出好坏对做 **DPO**，并迭代进行（IPA）；技术报告进一步引入 RL。\n\n快手线上观看时长提升约 1.6%；技术报告称训练/推理 MFU 显著高于传统排序模型，**运营成本约为级联的 10.6%**。这说明生成式推荐不只是效果问题，更是把推荐变成“GPU 友好的大模型计算”。",
+    "remember": [
+     "**会话级生成**：一次生成整段推荐，而不是逐个物品打分",
+     "**偏好对齐**：奖励模型挑样本做迭代 DPO（IPA），后续加 RL",
+     "**关键数字**：观看时长 +1.6%，运营成本约为级联的 10.6%"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "REC.3.5",
+    "name": "LLM 作为推荐器",
+    "from": [
+     "X.3.5"
+    ],
+    "dims": [
+     "算法",
+     "产品"
+    ],
+    "core": "把用户历史和候选写成文本，让 LLM 直接排序/生成推荐，或经指令微调成推荐模型；主要障碍是位置/流行度偏差和推理成本。",
+    "keypoints": [
+     "P5：多任务统一为文本到文本，个性化 prompt 模板，支持零样本迁移到新 prompt。",
+     "TALLRec：两阶段（指令微调 + 推荐微调），LoRA 微调 LLaMA，少于 100 样本即有效。",
+     "零样本排序：LLM 能利用历史，但顺序信息利用不足；候选靠前、物品热门会被偏爱。",
+     "缓解：提示中强调历史顺序（如“最近看过”）、多次打乱候选取平均。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "P5 文本化统一",
+      "rel": "起点",
+      "problem": "各推荐任务模型分散。",
+      "change": "评分、序列、解释等全部转成文本到文本。",
+      "effect": "一个模型统一多任务。",
+      "refs": [
+       "P5 (Geng 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "TALLRec 指令微调",
+      "rel": "改进",
+      "problem": "通用 LLM 零样本推荐能力弱。",
+      "change": "LoRA 少样本微调 LLaMA 做二元偏好判断。",
+      "effect": "少于 100 样本即有效，跨域泛化较好。",
+      "refs": [
+       "TALLRec (Bao 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "零样本排序与偏差",
+      "rel": "反思",
+      "problem": "LLM 零样本排序受候选位置与流行度影响。",
+      "change": "用历史顺序提示与多次打乱投票（bootstrapping）缓解。",
+      "effect": "零样本排序可接近部分传统模型。",
+      "refs": [
+       "Large Language Models are Zero-Shot Rankers for Recommender Systems (Hou 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "P5 把评分、序列、解释等多任务统一为文本到文本。"
+     },
+     {
+      "tag": "数字",
+      "text": "TALLRec 用 LoRA 少样本微调 LLaMA 做二元偏好判断，少于 100 样本即有效。"
+     },
+     {
+      "tag": "坑",
+      "text": "零样本 LLM 排序存在位置偏差与流行度偏差，需打乱多次投票。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "TALLRec (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "把用户历史喜欢/不喜欢的物品与目标物品写成指令，LLaMA-7B + LoRA 回答 Yes/No。",
+      "why": "推荐数据与 LLM 预训练分布差异大，需要少量对齐。",
+      "vs": "相对零样本 LLM：AUC 大幅提升；相对传统模型：极少样本时更强。"
+     }
+    ],
+    "open": [
+     "LLM 推荐的推理成本与延迟如何满足线上要求，以及如何融入协同信号。"
+    ],
+    "quiz": [
+     {
+      "q": "LLM 零样本排序的两种主要偏差？怎么缓解？",
+      "a": "位置偏差（候选排前面更易被选）和流行度偏差；多次打乱候选顺序后投票。"
+     },
+     {
+      "q": "为什么 LLM 很少直接放进主排序链路？",
+      "a": "每个用户要对几百个候选生成或打分，LLM 推理延迟和成本远超排序预算。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.3.6",
+      "why": "更常见的落地：LLM 只做特征增强"
+     },
+     {
+      "id": "EV.4.4",
+      "why": "LLM 判官的位置偏差同理"
+     },
+     {
+      "id": "PO.4.1",
+      "why": "TALLRec 依赖 LoRA 微调"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "P5 (Geng 2022)",
+     "TALLRec (Bao 2023)",
+     "Large Language Models are Zero-Shot Rankers for Recommender Systems (Hou 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "LLM as recommender",
+     "P5",
+     "TALLRec",
+     "LLM 推荐",
+     "zero-shot ranking",
+     "position bias"
+    ],
+    "v1": [],
+    "essence": "把用户历史和候选写成文字，让 LLM 直接排序或生成推荐。",
+    "story": "LLM 懂世界知识，也能读懂“这个人最近看了三部诺兰电影”，那能不能**直接让它当推荐器**？最直接的做法是把用户历史和候选写进 prompt。P5（2022）把评分预测、序列推荐、解释生成等**全都改写成文本到文本**任务，用一个 T5 统一训练。\n\nTALLRec（2023）发现通用 LLM 零样本推荐很差，但用 **LoRA 微调 LLaMA**、只给**不到 100 个样本**做“用户会不会喜欢这个物品”的二元判断，就能明显有效。直接零样本排序还有偏差：Hou 等（2024）发现 LLM 受**候选位置**和流行度影响大，需要把候选**多次打乱再投票**（bootstrapping）。\n\n现实约束是成本：LLM 逐个读候选太贵，工业上更多把它放在特征增强或对话入口，而不是主排序链路。",
+    "remember": [
+     "**少样本微调有效**：TALLRec 用 LoRA，不到 100 个样本就能起效",
+     "**零样本有偏差**：位置偏差与流行度偏差，需多次打乱投票",
+     "**成本是硬约束**：LLM 很少直接进主排序链路"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "REC.3.6",
+    "name": "LLM 增强推荐特征与知识",
+    "from": [
+     "X.3.6"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "LLM 生成物品/用户画像文本、知识或嵌入，作为传统推荐模型的特征，不改线上主链路；关键是把 LLM 语义对齐到协同空间。",
+    "keypoints": [
+     "KAR：因子化提示让 LLM 分别输出用户偏好推理与物品事实知识，编码后经适配器转换为增强向量。",
+     "增强向量可离线预计算缓存，线上推理延迟几乎不增加。",
+     "LLM 嵌入作为物品内容表征，对无交互的新物品尤其有用。",
+     "LLMRec：LLM 生成潜在交互边、物品属性与用户画像，并做去噪，提升图推荐。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "开放世界知识增强 KAR",
+      "rel": "起点",
+      "problem": "推荐模型只能用封闭域数据。",
+      "change": "LLM 生成推理与事实知识，经适配器注入 CTR 模型。",
+      "effect": "多个 CTR 模型上一致提升，华为应用上线。",
+      "refs": [
+       "KAR (Xi 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LLM 嵌入对齐协同空间",
+      "rel": "改进",
+      "problem": "LLM 语义嵌入与协同信号空间不一致。",
+      "change": "用 LLM 做图增强与特征增强后对齐到推荐模型。",
+      "effect": "稀疏数据上效果提升。",
+      "refs": [
+       "LLMRec (Wei 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "KAR：LLM 生成推理知识与事实知识，经适配器转成特征注入 CTR 模型。"
+     },
+     {
+      "tag": "经验",
+      "text": "LLM 嵌入作为物品内容表征改善冷启动。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "KAR (华为 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "LLM 离线为用户和物品生成知识文本 → 文本编码 → 混合专家适配器 → 与原 CTR 特征拼接。",
+      "why": "引入开放世界知识，又不让 LLM 进入线上延迟路径。",
+      "vs": "相对 LLM 直接推荐：成本低、易落地；相对原模型：AUC 提升。"
+     }
+    ],
+    "open": [
+     "LLM 生成知识的幻觉对推荐特征的影响如何度量与过滤。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 LLM 增强特征比 LLM 直接推荐更容易上线？",
+      "a": "LLM 只在离线运行、结果可缓存，线上仍是原来的低延迟 CTR 模型。"
+     },
+     {
+      "q": "LLM 语义嵌入直接当物品向量会有什么问题？",
+      "a": "语义相似不等于行为相似（协同信号），直接用会让推荐偏向“内容像”而非“同一批人喜欢”。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.3.5",
+      "why": "另一条路：LLM 直接当推荐器"
+     },
+     {
+      "id": "REC.1.3",
+      "why": "增强特征最终进入 CTR 模型"
+     },
+     {
+      "id": "KR.1.3",
+      "why": "文本嵌入模型"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "KAR (Xi 2023)",
+     "LLMRec (Wei 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "LLM-enhanced recommendation",
+     "knowledge augmentation CTR",
+     "LLM 增强特征",
+     "KAR",
+     "LLMRec",
+     "cold start"
+    ],
+    "v1": [],
+    "essence": "LLM 离线生成物品/用户的知识或嵌入，喂给传统模型，线上链路不动。",
+    "story": "LLM 当推荐器太贵，更务实的用法是让它**当特征工厂**：离线让 LLM 读物品描述和用户历史，生成“这个用户偏好什么、为什么”的推理知识，以及物品的事实知识，再变成特征喂给原来的 CTR 模型。**线上主链路完全不变**，LLM 成本摊在离线。\n\n华为的 **KAR（2023）**就是这样：用 LLM 生成用户偏好的推理知识和物品的事实知识，经文本编码器和**混合专家适配器**转成稠密向量，注入任意 CTR 模型。另一种用法是直接拿 LLM 的语义嵌入当物品内容表示，改善**冷启动**。\n\n难点是 **LLM 语义空间和协同信号空间不一致**：语义上相似的物品不一定被同一批人喜欢。LLMRec（2024）用 LLM 做图增强（补用户-物品边）和特征增强，再对齐到推荐模型。",
+    "remember": [
+     "**最务实的落地**：LLM 离线产特征，线上 CTR 模型不变",
+     "**KAR**：推理知识 + 事实知识，经混合专家适配器注入",
+     "**空间不一致**：语义相似 ≠ 被同一批人喜欢，需要对齐"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "REC.3.7",
+    "name": "对话式推荐与推荐 Agent",
+    "from": [
+     "X.3.7"
+    ],
+    "dims": [
+     "产品",
+     "算法"
+    ],
+    "core": "多轮对话澄清偏好并推荐；LLM Agent 把传统推荐模型当工具调用，或用 LLM Agent 模拟用户进行推荐仿真评测。",
+    "keypoints": [
+     "ReDial：对话数据集 + 对话生成与推荐模块拼接，电影领域。",
+     "InteRecAgent：工具集包括查询、召回、排序模块，配合记忆与动态示例，LLM 做计划-执行。",
+     "Agent4Rec：带用户画像、记忆、情绪模块的生成式 Agent，在推荐页面上翻页、点击、评分、退出。",
+     "仿真用途：评估推荐策略、研究过滤气泡等长期效应。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "CRS 对话推荐",
+      "rel": "起点",
+      "problem": "静态推荐无法澄清意图。",
+      "change": "对话中询问偏好并推荐，早期用对话生成 + 推荐模块拼接。",
+      "effect": "建立对话推荐数据集与任务。",
+      "refs": [
+       "ReDial (Li 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "LLM Agent 推荐",
+      "rel": "替代",
+      "problem": "LLM 缺乏物品库知识与实时性。",
+      "change": "把传统召回排序模型作为工具由 LLM 规划调用。",
+      "effect": "对话自然度与推荐准确度兼顾。",
+      "refs": [
+       "InteRecAgent (Huang 2023)"
+      ],
+      "link": "AG.3.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Agent 模拟用户评测",
+      "rel": "扩展",
+      "problem": "线上 A/B 成本高、周期长。",
+      "change": "用 LLM Agent 模拟用户行为做推荐仿真。",
+      "effect": "可离线评估推荐策略与长期效应。",
+      "refs": [
+       "Agent4Rec (Zhang 2024)",
+       "RecAgent (Wang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "RecAgent / Agent4Rec 用 LLM Agent 模拟用户行为做推荐仿真。"
+     },
+     {
+      "tag": "机制",
+      "text": "InteRecAgent 把传统推荐模型包装为 LLM 工具。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "InteRecAgent (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "LLM 作为大脑，调用查询、召回、排序工具，带候选记忆总线与计划-执行流程。",
+      "why": "LLM 不可能记住百万物品，专业模型才能高效检索。",
+      "vs": "相对纯 LLM 推荐：能覆盖真实物品库；相对传统 CRS：对话更自然。"
+     }
+    ],
+    "open": [
+     "LLM 模拟用户与真实用户行为的一致性如何量化，仿真结论能否迁移到线上。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么推荐 Agent 要把传统推荐模型当工具，而不是让 LLM 自己推荐？",
+      "a": "LLM 不掌握完整物品库与实时数据，也无法高效在百万物品中检索；专业模型做检索排序，LLM 做理解与对话。"
+     },
+     {
+      "q": "用 LLM Agent 模拟用户做评测，主要风险是什么？",
+      "a": "Agent 行为与真人分布不一致（如过度理性、流行度偏好不同），仿真结论可能无法迁移。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.3.1",
+      "why": "Function calling 与工具执行器"
+     },
+     {
+      "id": "AG.2.2",
+      "why": "计划-执行式 Agent"
+     },
+     {
+      "id": "REC.3.5",
+      "why": "LLM 直接当推荐器"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "InteRecAgent (Huang 2023)",
+     "ReDial (Li 2018)",
+     "Agent4Rec (Zhang 2024)",
+     "RecAgent (Wang 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "conversational recommendation",
+     "recommender agent",
+     "user simulation LLM",
+     "对话式推荐",
+     "InteRecAgent",
+     "Agent4Rec"
+    ],
+    "v1": [],
+    "essence": "多轮对话问清偏好再推荐；Agent 调推荐模型当工具或扮演用户仿真。",
+    "story": "静态推荐只能从行为里猜意图，**对话式推荐（CRS）**可以直接问：“想看轻松的还是烧脑的？”。早期如 ReDial（2018）把对话生成模块和推荐模块拼接，对话不自然、推荐不准。\n\nLLM 让对话变得自然，但它**不认识你的物品库，也没有实时数据**。于是出现 **推荐 Agent**：InteRecAgent（2023）把传统召回、排序模型包装成工具，由 LLM 规划调用——LLM 负责理解和对话，**专业模型负责从百万物品里找东西**。\n\n另一条用法是**让 Agent 扮演用户**：RecAgent、Agent4Rec（2024）用带画像和记忆的 LLM Agent 模拟用户浏览、点击、评分，做推荐系统的离线仿真评测，降低线上实验成本，但仿真与真人的差距需要校准。",
+    "remember": [
+     "**CRS 的价值**：能主动澄清意图，而不只靠行为猜",
+     "**分工**：LLM 管对话和规划，传统推荐模型当工具找物品",
+     "**Agent 模拟用户**：可做离线仿真，但要和真人行为校准"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

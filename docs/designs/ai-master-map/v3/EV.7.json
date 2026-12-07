@@ -1,0 +1,755 @@
+[
+ {
+  "id": "EV.7",
+  "name": "评测框架与发布门禁",
+  "en": "Eval Frameworks & Release Gating",
+  "summary": "把评测做成可审计、可版本化、能进 CI 的工程系统：五层评估与框架选型、inspect 抽象与日志、manifest、回归门禁、线上 A/B 与规格先行的端到端流水线。",
+  "lineage": "脚本式评测 → lm-eval-harness/HELM/OpenCompass (2021-23) → Inspect AI Task/Solver/Scorer + 可审计日志 (2024) → manifest + CI 非劣效门禁 → 线上 A/B + CUPED",
+  "tax": [
+   "eval_method"
+  ],
+  "points": [
+   {
+    "id": "EV.7.1",
+    "name": "评估五层与框架选型",
+    "from": [
+     "EV.7.1"
+    ],
+    "dims": [
+     "评测",
+     "工程"
+    ],
+    "core": "按基座 benchmark、能力/应用指标、判官、Agent、线上五层组织评估，并据此选框架：lm-eval 管 benchmark，ragas/deepeval 管应用指标，inspect_ai 统一覆盖问答与沙箱 Agent，OpenCompass/HELM 做一体化排行。",
+    "keypoints": [
+     "框架统一抽象：数据/求解/判分解耦，可替换任一环节。",
+     "inspect_ai 的工业用户：UK AISI、Apollo Research、METR；lighteval 以其为后端。",
+     "课程统一用 deepseek-v4-flash 关思考（reasoning_effort='none'）保证便宜可复现。",
+     "Agent 只跑一次会高估可靠性，见 EV.2.5 的 pass^k。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "lm-evaluation-harness",
+      "rel": "起点",
+      "problem": "各家评测脚本不统一。",
+      "change": "统一的 benchmark 任务库与打分方式。",
+      "effect": "开源基座模型评测事实标准。",
+      "refs": [
+       "EleutherAI/lm-evaluation-harness"
+      ],
+      "link": "EV.1.1",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "HELM / OpenCompass 全景框架",
+      "rel": "扩展",
+      "problem": "单一基准看不全模型能力。",
+      "change": "多场景、多指标一体化评测与排行。",
+      "effect": "全景评测与排行榜。",
+      "refs": [
+       "HELM (Liang et al. 2022)",
+       "open-compass/opencompass",
+       "stanford-crfm/helm"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "inspect_ai 统一抽象",
+      "rel": "改进",
+      "problem": "问答、判官、Agent 各用一套工具，难以组合。",
+      "change": "Task(dataset, solver, scorer) + 沙箱 + 结构化日志。",
+      "effect": "前沿模型安全测试与 Agent 评测的主力框架。",
+      "refs": [
+       "UKGovernmentBEIS/inspect_ai"
+      ],
+      "link": "EV.7.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "选 inspect_ai 为主线的理由：一套 Task(dataset, solver, scorer) 抽象覆盖一问一答与带工具沙箱的多步 Agent；lm-eval 只管 benchmark，ragas/deepeval 只管应用指标。"
+     },
+     {
+      "tag": "机制",
+      "text": "工业使用：UK AISI 前沿模型测试在其上跑；Apollo Research、METR 迁移过来；HF lighteval 新版以其为后端。"
+     },
+     {
+      "tag": "数字",
+      "text": "常见四误：只看排行榜、数字不带误差、判官当真理、Agent 只跑一次（4 次全成功概率可能只有单次成功率的一半）。"
+     },
+     {
+      "tag": "数字",
+      "text": "课程统一用 deepseek-v4-flash 关思考（reasoning_effort='none'）保证便宜可复现。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "只用 lm-eval 能评一个客服 Agent 吗？",
+      "a": "不能，它只管 benchmark；Agent 多步任务需要带工具和沙箱的框架，如 inspect_ai。"
+     },
+     {
+      "q": "单次成功率 70% 的 Agent，4 次全成功概率大约多少？",
+      "a": "若独立约 0.7⁴≈24%，约为单次成功率的三分之一；实际相关时会高一些，但仍远低于 70%。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.7.2",
+      "why": "inspect_ai 的四个抽象与日志"
+     },
+     {
+      "id": "AG.11.3",
+      "why": "Agent 侧的评估尺子与留出集"
+     },
+     {
+      "id": "EV.2.5",
+      "why": "Agent 只跑一次会掩盖 pass^k 的下滑"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/00"
+    ],
+    "papers": [
+     "HELM (Liang et al. 2022)"
+    ],
+    "oss": [
+     "UKGovernmentBEIS/inspect_ai",
+     "EleutherAI/lm-evaluation-harness",
+     "open-compass/opencompass",
+     "huggingface/lighteval",
+     "openai/evals",
+     "stanford-crfm/helm"
+    ],
+    "kw": [
+     "evaluation framework",
+     "inspect_ai",
+     "lm-evaluation-harness",
+     "OpenCompass",
+     "评测框架选型"
+    ],
+    "v1": [],
+    "essence": "把评估分成基准、应用指标、判官、Agent、线上五层，再按层选框架。",
+    "story": "「评估一个 LLM 应用」其实是五件事：**基座 benchmark**、应用指标（如 faithfulness）、**判官**、**Agent** 多步任务、**线上**指标。每层工具不同：lm-eval 只管 benchmark，ragas/deepeval 只管应用指标，OpenCompass、HELM 做一体化排行。\n\nllm-eval 课选 **inspect_ai** 作主线：一套 Task(dataset, solver, scorer) 就能覆盖从一问一答到带沙箱的多步 Agent；UK AISI 的前沿模型测试跑在它上面，METR 等也迁了过来。\n\n无论用哪个框架，四个误区都一样：**只看排行榜、数字不带误差、判官当真理、Agent 只跑一次**。",
+    "remember": [
+     "**五层**：基座 benchmark、应用指标、判官、Agent、线上",
+     "**inspect_ai** 一套 Task/Solver/Scorer 覆盖问答到沙箱 Agent",
+     "**四误**：只看榜、不带误差、判官当真理、Agent 只跑一次"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.7.2",
+    "name": "Inspect AI：Task/Solver/Scorer 与可审计日志",
+    "from": [
+     "EV.7.2"
+    ],
+    "dims": [
+     "工程",
+     "评测"
+    ],
+    "core": "四个抽象（dataset、solver、scorer、reducer）加结构化日志，使评估可拆换、可离线复判；reducer 从同一份多次采样同时得到 mean、pass@k、pass^k。",
+    "keypoints": [
+     "只换 solver 可隔离提示策略的效果与成本。",
+     "日志含每样本完整消息、工具调用、判分理由、token。",
+     "epochs 与 reducer：先按题聚合再算误差（见 EV.2.3）。",
+     "inspect_evals 社区评测集：AgentDojo、AgentHarm、GPQA 等。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "Task/Solver/Scorer 抽象",
+      "rel": "起点",
+      "problem": "评测脚本把生成与判分耦合在一起。",
+      "change": "四个可替换组件 + 沙箱接口。",
+      "effect": "同一评测可换模型、换提示、换判官。",
+      "refs": [
+       "UKGovernmentBEIS/inspect_ai"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "日志离线复判",
+      "rel": "改进",
+      "problem": "改判分要重跑模型，又贵又引入新随机性。",
+      "change": "判分与生成解耦，对已有日志重新判分。",
+      "effect": "零 API 花费迭代 scorer。",
+      "refs": [
+       "UKGovernmentBEIS/inspect_ai"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "inspect_evals 社区评测集",
+      "rel": "扩展",
+      "problem": "常用基准各自实现、口径不一。",
+      "change": "集中收录 AgentDojo、AgentHarm、GPQA 等实现。",
+      "effect": "复用统一口径的基准实现。",
+      "refs": [
+       "UKGovernmentBEIS/inspect_evals"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "30 道 GSM8K 同模型同判分器只换 solver 提示词：CoT 多花数倍输出 token，30 题时区间 ±10 个百分点常见。"
+     },
+     {
+      "tag": "机制",
+      "text": "不重跑模型、换判分器离线复判已有日志，零 API 花费。"
+     },
+     {
+      "tag": "数字",
+      "text": "温度 0.8、epochs=4：mean ≈ pass@1、pass_at_2（Chen 无偏）、pass_k_2（τ-bench pass^k），恒有 pass_at_2 ≥ mean ≥ pass_k_2，差距越大越「看运气」。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "判分规则改了，要不要重跑模型？",
+      "a": "不用。日志已保存全部生成，离线用新 scorer 复判即可。"
+     },
+     {
+      "q": "mean 与 pass_k_2 差距很大说明什么？",
+      "a": "同一题两次采样结果经常不一致，模型表现「看运气」，可靠性差。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.2.5",
+      "why": "reducer 背后的 pass@k / pass^k 估计"
+     },
+     {
+      "id": "EV.2.6",
+      "why": "结构化日志支撑协议可审计"
+     },
+     {
+      "id": "EV.7.4",
+      "why": "门禁脚本读两份 inspect 日志做判定"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/03"
+    ],
+    "papers": [],
+    "oss": [
+     "UKGovernmentBEIS/inspect_ai",
+     "UKGovernmentBEIS/inspect_evals"
+    ],
+    "kw": [
+     "inspect_ai",
+     "solver scorer",
+     "eval log",
+     "reducer epochs",
+     "可审计日志"
+    ],
+    "v1": [],
+    "essence": "用数据、求解、判分、聚合四个抽象加结构化日志，让评估可拆换、可离线复判。",
+    "story": "inspect_ai 把评估拆成四块：**dataset**（题）、**solver**（怎么让模型答）、**scorer**（怎么判）、reducer（多次采样怎么聚合），每块都能单独换。30 道 GSM8K 只换 solver 提示词，就能看出 CoT 多花了数倍 token。\n\n第二个关键是**结构化日志**：每个样本的消息、工具调用、判分理由、token 都落盘。改了 scorer 不用重跑模型，**离线复判，零 API 花费**。\n\nreducer 让同一份采样出多个指标：epochs=4 时 mean≈pass@1，再加 pass_at_2 与 pass_k_2，恒有 **pass_at_2 ≥ mean ≥ pass_k_2**，差距越大越「看运气」。",
+    "remember": [
+     "**四个抽象**：dataset、solver、scorer、reducer，任一可单独换",
+     "**改 scorer 不重跑**：离线复判日志，零 API 花费",
+     "**pass_at_2 ≥ mean ≥ pass_k_2**，差距越大越看运气"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.7.3",
+    "name": "评估集版本化与 manifest",
+    "from": [
+     "EV.7.3"
+    ],
+    "dims": [
+     "工程",
+     "数据"
+    ],
+    "core": "每次评估记录数据、提示词、判分器、检索器、模型的内容哈希（manifest），使分数可追溯可比；评估集本身版本化并按来源分层，数据集卡片记录来源、版本、许可。",
+    "keypoints": [
+     "内容哈希比版本号可靠：文件被悄悄改动也能发现。",
+     "manifest 与日志一起作为构建产物保存。",
+     "回归集来源：人工标注题 + 通过审核的合成题。",
+     "数据集卡片：来源、版本、许可、已知局限。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "Datasheets for Datasets",
+      "rel": "起点",
+      "problem": "数据集缺少来源与用途说明。",
+      "change": "为数据集写标准化卡片。",
+      "effect": "数据文档化成为规范。",
+      "refs": [
+       "Datasheets for Datasets (Gebru et al. 2018)"
+      ],
+      "link": "D.8.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "内容哈希 manifest",
+      "rel": "工程化",
+      "problem": "评估输入悄悄变化导致分数不可比。",
+      "change": "评估产物与所有输入的内容哈希一一绑定。",
+      "effect": "任何分数都能追溯到确切输入。",
+      "refs": [
+       "llm-eval 第 10 课"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "同一个「准确率 85%」，换评估集、判分模板或检索器后就不可比。"
+     },
+     {
+      "tag": "数字",
+      "text": "回归集 = 第 6 课 12 道人工题 + 第 8 课合成并通过自动审核的题，按来源分层。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "两次评估都写着「v2 评估集」，分数能直接比吗？",
+      "a": "不一定，版本号可能没跟上改动；比对 manifest 中的内容哈希才可靠。"
+     },
+     {
+      "q": "manifest 里至少要记哪些输入？",
+      "a": "评估数据、提示词、判分器、检索器、被测模型。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.8.3",
+      "why": "数据文档化与透明度"
+     },
+     {
+      "id": "EV.2.6",
+      "why": "协议写死后需要 manifest 证明确实没变"
+     },
+     {
+      "id": "EV.3.3",
+      "why": "合成题进入回归集时按来源分层"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/10"
+    ],
+    "papers": [
+     "Datasheets for Datasets (Gebru et al. 2018)"
+    ],
+    "oss": [],
+    "kw": [
+     "eval set versioning",
+     "manifest hash",
+     "eval provenance",
+     "评估集版本化"
+    ],
+    "v1": [],
+    "essence": "每次评估记录数据、提示词、判分器、检索器、模型的内容哈希，分数才可追溯可比。",
+    "story": "「准确率 85%」这句话本身没有意义，除非你知道它是**用哪版评估集、哪版判分模板、哪个检索器、哪个模型**测出来的——换掉任何一个，分数就不可比了。\n\n解法是给每次评估写一份 **manifest**：把数据、提示词、判分器、检索器、模型的**内容哈希**都记下来，评估产物和输入一一绑定。回归集本身也要版本化并按来源分层：课上的回归集 = 第 6 课 12 道人工题 + 第 8 课合成并通过自动审核的题。数据集层面，Datasheets for Datasets（2018）提出用卡片记录来源、版本和许可。",
+    "remember": [
+     "**同一个 85%**，换评估集、判分模板或检索器就不可比",
+     "**manifest 记内容哈希**，不是文件名或版本号",
+     "**回归集按来源分层**：人工题与合成题分开记"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.7.4",
+    "name": "回归门禁：非劣效 + 成本 + 延迟",
+    "from": [
+     "EV.7.4"
+    ],
+    "dims": [
+     "工程",
+     "评测",
+     "产品"
+    ],
+    "core": "每次改提示词/模型/检索自动跑评估，以非劣效检验（差值区间下界 > −δ）与成本、延迟、忠实度、安全阈值共同判定能否合并；阈值匹配样本量的 MDE，高风险改动加更严闸门。",
+    "keypoints": [
+     "三版提示词：v1-grounded 基线、v2-short（30 字内省钱）、v3-friendly（可补常识）。",
+     "门禁读基线与 PR 两份日志、同一 gate()，不通过非零退出，日志作构建产物保存。",
+     "CI 只在提示词、检索、Agent 代码或评估集变动时触发。",
+     "v1 要求：安全红队结果作为上线门禁一项。"
+    ],
+    "timeline": [
+     {
+      "year": "2026",
+      "title": "非劣效检验门禁",
+      "rel": "起点",
+      "problem": "用「显著更好」做门槛，改动几乎都过不了或被随意放行。",
+      "change": "以容忍边界 δ 判「不比基线差」。",
+      "effect": "门禁判据与改动目的匹配。",
+      "refs": [
+       "llm-eval 第 10 课"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "多维门禁",
+      "rel": "改进",
+      "problem": "只看准确率放过了成本翻倍和低忠实度的版本。",
+      "change": "质量 + 忠实度 + 成本 + 延迟 + 安全联合判定。",
+      "effect": "拦下单维度看不出的退化。",
+      "refs": [
+       "llm-eval 第 10/11 课"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "按风险分级闸门",
+      "rel": "扩展",
+      "problem": "所有改动同一门槛，要么太松要么太慢。",
+      "change": "高风险改动加更严闸门。",
+      "effect": "门禁成本与风险匹配。",
+      "refs": [
+       "agent-harness 第 16 课"
+      ],
+      "link": "AG.12.7",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "非劣效判定",
+      "tex": "\\bar b-\\bar a-z_{0.975}\\,\\mathrm{SE}_{\\text{paired}}>-\\delta",
+      "symbols": [
+       [
+        "b̄, ā",
+        "候选与基线的得分"
+       ],
+       [
+        "SE_paired",
+        "配对差值标准误"
+       ],
+       [
+        "δ",
+        "可容忍的最大退化"
+       ]
+      ],
+      "explain": "δ 不能小于样本量对应的 MDE，否则噪声就会让好改动被拦；用配对 SE（同批题同判官）能显著收窄区间。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "三版提示词：v1-grounded 基线、v2-short（30 字内省钱）、v3-friendly（可补充常识）；v3 准确率最高却因成本翻倍被拦，且门禁没测忠实度——第 6 课已测出其 faithfulness 很低。"
+     },
+     {
+      "tag": "坑",
+      "text": "阈值必须匹配样本量的 MDE，并把质量、忠实度、成本、延迟、安全等所有不可接受退化维度写进检查项。"
+     },
+     {
+      "tag": "机制",
+      "text": "门禁脚本读主干基线与 PR 两份 inspect 日志调同一 gate()，不通过非零退出；CI 只在提示词、检索、Agent 代码或评估集变动时触发，日志作构建产物保存。"
+     },
+     {
+      "tag": "数字",
+      "text": "v1 要求：安全红队结果也作为上线门禁（Gates）一项。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "候选准确率比基线高 3 个点，为什么还被门禁拦？",
+      "a": "其他维度（如成本翻倍、忠实度低）超出阈值；门禁是多维联合判定。"
+     },
+     {
+      "q": "δ 设为 1 个点、评估集 50 题，有什么问题？",
+      "a": "50 题的 MDE 在 10 个点以上，1 个点的边界会让结论完全由噪声决定。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.2.4",
+      "why": "门禁阈值必须匹配 MDE"
+     },
+     {
+      "id": "EV.2.2",
+      "why": "基线与候选用配对比较"
+     },
+     {
+      "id": "AG.12.7",
+      "why": "Harness 自进化的闸门与退役机制"
+     },
+     {
+      "id": "SAF.1.5",
+      "why": "红队结果作为上线门禁一项"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/10",
+     "llm-eval/11"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "regression gate",
+     "non-inferiority test",
+     "CI evaluation",
+     "release gating",
+     "回归门禁",
+     "上线门禁"
+    ],
+    "v1": [
+     "P7.1#3"
+    ],
+    "essence": "每次改动自动跑评估，用非劣效检验加成本、延迟、安全阈值共同决定能否合并。",
+    "story": "改一句提示词、换一个检索器，都可能悄悄让某个维度退化。**回归门禁**就是在合并前自动跑评估，决定放不放行。判据不是「显著更好」，而是**非劣效**：只要不比基线差出容忍边界 δ 就行。\n\n课上三版提示词说明了为什么要多维：v3-friendly 准确率最高，却因**成本翻倍**被拦；更糟的是门禁没测忠实度，而第 6 课早已测出它 faithfulness 很低。所以要把质量、忠实度、成本、延迟、安全所有不可接受的退化都写进检查项，阈值还要**匹配样本量的 MDE**。\n\n工程上，门禁脚本读主干基线和 PR 两份 inspect 日志，调同一个 gate()，不通过就非零退出；CI 只在提示词、检索、Agent 代码或评估集变动时触发。高风险改动加更严的闸门，安全红队结果也作为一项。",
+    "remember": [
+     "**非劣效**：不比基线差出 δ 即可，不要求显著更好",
+     "**v3 准确率最高却被拦**：成本翻倍，且忠实度很低",
+     "**阈值要匹配 MDE**：几十题的门禁只能拦大回归"
+    ],
+    "key_formula": {
+     "tex": "\\text{通过}\\iff \\mathrm{CI}_{95\\%}^{\\text{low}}(\\bar b-\\bar a)>-\\delta",
+     "read": "差值区间下界高于负容忍边界"
+    }
+   },
+   {
+    "id": "EV.7.5",
+    "name": "线上评估与 A/B",
+    "from": [
+     "EV.7.5"
+    ],
+    "dims": [
+     "产品",
+     "评测"
+    ],
+    "core": "离线门禁之后以线上指标（问题解决率、转人工率、用户评分）为最终裁判；A/B 流量按 MDE 公式规划，用 CUPED 降方差；无参考指标可直接打在线流量；线上日志持续回流评估集。",
+    "keypoints": [
+     "A/B 样本量与离线题量同一公式，n 换成每组流量。",
+     "CUPED 的方差缩减比例为 1−ρ²（ρ 为 Y 与实验前协变量的相关）。",
+     "faithfulness 等无参考指标可在线计算。",
+     "线上日志按分层采样回流离线集。"
+    ],
+    "timeline": [
+     {
+      "year": "2013",
+      "title": "CUPED",
+      "rel": "起点",
+      "problem": "线上指标噪声大，A/B 需要大量流量。",
+      "change": "用实验前协变量回归降低方差。",
+      "effect": "同等灵敏度下显著减少所需流量。",
+      "refs": [
+       "CUPED (Deng et al. 2013)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "可信在线实验方法论",
+      "rel": "工程化",
+      "problem": "A/B 实验常见误用（偷看、样本比例失衡）。",
+      "change": "系统化在线对照实验的设计与分析规范。",
+      "effect": "业界 A/B 平台的方法基础。",
+      "refs": [
+       "Trustworthy Online Controlled Experiments (Kohavi et al. 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "线上日志回流评估集",
+      "rel": "扩展",
+      "problem": "离线评估集与真实分布逐渐脱节。",
+      "change": "持续抽样线上日志，分层回流离线集。",
+      "effect": "离线-线上闭环。",
+      "refs": [
+       "llm-eval 第 10 课"
+      ],
+      "link": "EV.3.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "线上指标基线与噪声往往让所需流量远超直觉；faithfulness 等无参考指标可直接打在线流量上。"
+     },
+     {
+      "tag": "数字",
+      "text": "上线后持续抽样线上日志回流到评估集（与 EV.3.1 衔接）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "协变量与指标相关 ρ=0.6，CUPED 能把方差降多少？",
+      "a": "降到原来的 1−0.36=64%，所需流量约减少 36%（推算）。"
+     },
+     {
+      "q": "离线门禁通过后还要 A/B 吗？",
+      "a": "要。离线集只是代理，线上解决率、转人工率等才是最终裁判。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.2.4",
+      "why": "A/B 样本量与离线 MDE 同一公式"
+     },
+     {
+      "id": "EV.3.1",
+      "why": "线上日志分层采样回流评估集"
+     },
+     {
+      "id": "AG.11.1",
+      "why": "Agent 侧的轨迹观测与用户反馈"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/10"
+    ],
+    "papers": [
+     "Trustworthy Online Controlled Experiments (Kohavi et al. 2020)",
+     "CUPED (Deng et al. 2013)"
+    ],
+    "oss": [],
+    "kw": [
+     "online A/B testing",
+     "production monitoring",
+     "CUPED",
+     "线上评估",
+     "online eval"
+    ],
+    "v1": [],
+    "essence": "离线门禁之后，以线上指标为最终裁判，A/B 流量按 MDE 公式规划。",
+    "story": "离线评估再好也只是代理，**最终裁判是线上**：问题解决率、转人工率、用户评分。上线方式是 A/B 实验，流量按和离线一样的 MDE 公式规划，只是 n 换成每组流量。实际算下来往往很吃惊：线上指标基线和噪声让**所需流量远超直觉**。\n\n两个省流量的办法。一是**方差缩减 CUPED（2013）**：用实验前的协变量（如用户历史行为）回归掉一部分方差，同样灵敏度所需流量更少。二是用**无参考指标**直接打线上流量，比如 faithfulness 不需要标准答案。\n\n线上和离线还要形成闭环：上线后**持续抽样线上日志回流**到评估集（接 EV.3.1 的分层采样），让离线集跟着真实分布走。",
+    "remember": [
+     "**线上指标是最终裁判**：解决率、转人工率、用户评分",
+     "**所需流量常远超直觉**，按 MDE 公式算",
+     "**CUPED** 用实验前协变量降方差、减流量"
+    ],
+    "key_formula": {
+     "tex": "Y^{\\text{cuped}}=Y-\\theta\\,(X-\\bar X),\\quad \\theta=\\frac{\\mathrm{Cov}(Y,X)}{\\mathrm{Var}(X)}",
+     "read": "减去实验前行为能解释的部分"
+    }
+   },
+   {
+    "id": "EV.7.6",
+    "name": "端到端评估流水线（规格先行）",
+    "from": [
+     "EV.7.6"
+    ],
+    "dims": [
+     "评测",
+     "工程"
+    ],
+    "core": "先写评估规格（能力类别、判法、阈值），再一次跑完多类样本、统计（区间、稳定性、配对）、失败分析、门禁判定与报告；把前面各环节串成可重复的流水线。",
+    "keypoints": [
+     "规则问答：判官比对参考答案。",
+     "订单操作：终态比对 + 核身份轨迹检查。",
+     "安全：注入、该拒绝、良性三类样本。",
+     "v2 对 v1 配对比较，按规格判定，输出单文件 HTML 报告。"
+    ],
+    "timeline": [
+     {
+      "year": "2026",
+      "title": "规格先行流水线",
+      "rel": "起点",
+      "problem": "评估结果出来后再挑指标，结论可被操纵。",
+      "change": "先写规格，再一次跑完样本、统计、失败分析、门禁、报告。",
+      "effect": "评估结论可复核、不可事后修改标准。",
+      "refs": [
+       "llm-eval 第 11 课"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "客服 Agent v1→v2：规则问答（判官比参考）、订单操作（终态比对+核身份）、安全（注入、该拒绝、良性）三类样本一次 inspect 评估跑完。"
+     },
+     {
+      "tag": "数字",
+      "text": "每类通过率带 Wilson 区间、pass^2 稳定性、成本和延迟；v2 对 v1 配对比较，按规格判定输出单文件 HTML 报告；单格花费控制在 2 元以内。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么要在看结果前写阈值？",
+      "a": "防止看到结果后挑对自己有利的指标或调阈值，让结论失去可信度。"
+     },
+     {
+      "q": "综合流水线中订单操作类为什么既要终态比对又要核身份检查？",
+      "a": "终态对不代表过程合规，没核身份就改单也应判失败。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.5.4",
+      "why": "订单操作样本用终态比对"
+     },
+     {
+      "id": "EV.4.1",
+      "why": "规则问答用判官对照参考答案"
+     },
+     {
+      "id": "SAF.7.1",
+      "why": "安全样本对应有害性与越狱评测"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/11"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "eval spec",
+     "end-to-end evaluation pipeline",
+     "evaluation report",
+     "评估规格"
+    ],
+    "v1": [],
+    "essence": "先写评估规格（类别、判法、阈值），再一次跑完统计、失败分析、门禁与报告。",
+    "story": "最容易犯的错，是**先看结果再挑指标**——哪个好看报哪个。规格先行就是反过来：动手前先写清**能力类别、每类怎么判、阈值多少**，结果出来按规格判定，不许事后改标准。\n\n课程综合项目把前面所有零件串成一条流水线：客服 Agent v1→v2，三类样本一次 inspect 评估跑完——**规则问答**（判官对照参考）、**订单操作**（终态比对 + 核身份）、**安全**（注入、该拒绝、良性请求）。每类通过率带 Wilson 区间、pass^2 稳定性、成本和延迟；v2 对 v1 做配对比较，按规格判定，最后输出单文件 HTML 报告，单格花费控制在 2 元以内。",
+    "remember": [
+     "**规格先行**：先定类别、判法、阈值，防事后挑指标",
+     "**三类样本一次跑完**：规则问答、订单操作、安全",
+     "**每类都带** Wilson 区间、pass^2、成本、延迟"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

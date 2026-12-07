@@ -1,0 +1,953 @@
+[
+ {
+  "id": "MM.4",
+  "name": "多模态训练",
+  "en": "Multimodal Training",
+  "summary": "VLM 怎么训：投影层对齐、对齐效果度量、视觉指令 SFT 与 loss 掩码、解冻与文本能力退化、工业多阶段配方与数据、偏好对齐与 RL；多模态幻觉的评测与检测归 KR.6.5。",
+  "lineage": "LLaVA 两阶段（对齐+指令）(2023) → ShareGPT4V 高质 caption (2023) → MMC4/OBELICS 交错语料 (2023) → Qwen2-VL/InternVL 多阶段全参 (2024) → RLHF-V/MPO 偏好对齐 (2024) → 多模态 RLVR 推理 (2025) → M4 原生联合 24K 预训练 (2026)",
+  "tax": [
+   "vlm"
+  ],
+  "points": [
+   {
+    "id": "MM.4.1",
+    "name": "对齐预训练：冻住两头只训投影层",
+    "from": [
+     "MM.4.1"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "随机初始化的投影层先在图文 caption 上单独训，冻住视觉塔和 LLM。",
+    "story": "刚接上的投影层是随机的，输出全是噪声。此时如果连 LLM 一起训，大梯度几百步就能**冲坏对话能力**。所以 LLaVA（2023）的第一阶段是**冻住视觉塔和 LLM，只训投影层**，在图文 caption 上让视觉特征先“说 LLM 的语言”，像新员工先学公司术语再上岗。\n\nminimind-v 里这一阶段可训参数只有约 **118 万，占全模型 0.7%**，学习率 4e-4；解冻 LLM 后要降到 5e-6~1e-5。之后 Qwen2-VL、LLaVA-OneVision 等工业配方在对齐后**解冻全模型做多模态继续预训练**。\n\n课里的数据技巧：127 万条、4.3GB 的 parquet 每 5000 条一个 row group，**用 HTTP Range 只读一个约 18MB 的 row group** 就能本机试跑。",
+    "remember": [
+     "**先只训投影**：随机 projector + 解冻 LLM，几百步冲坏对话能力",
+     "**minimind-v**：对齐阶段可训约 118 万参数（0.7%），lr 4e-4",
+     "**解冻后降 lr**：LLM 解冻时 lr 降到 5e-6~1e-5",
+     "**freeze_llm 档位**：2 只训投影、1 解冻首尾层、0 全解冻"
+    ],
+    "key_formula": null,
+    "core": "对齐预训练是晚融合 VLM 的第一阶段：视觉塔与 LLM 冻结，只训练随机初始化的投影层，在图文 caption 上把视觉特征映射到 LLM 的嵌入空间，避免随机投影的大梯度破坏语言能力。工业配方在此后解冻全模型继续多模态预训练。",
+    "keypoints": [
+     "minimind-v 对齐阶段可训参数约 118 万，占全模型 1.6 亿的 0.7%；lr 4e-4（解冻 LLM 须降到 5e-6~1e-5）（multimodal/04）。",
+     "--freeze_llm：2 只训投影，1 解冻首尾层，0 全解冻；全解冻也只占约 41%，因视觉塔约 95M 始终冻结。",
+     "数据 pretrain_i2t.parquet 127 万条/4.3GB，每 5000 条一个 row group，可用 HTTP Range 只读一个约 18MB 的 row group。",
+     "刚接随机 projector 就全参解冻 LLM，几百步即冲坏对话能力（multimodal/00 坑 2）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "LLaVA 阶段 1：只训 projector",
+      "rel": "起点",
+      "problem": "随机投影层的梯度会破坏冻结前的 LLM。",
+      "change": "冻结视觉塔与 LLM，在 CC3M 子集 caption 上只训投影层。",
+      "effect": "低成本完成模态对齐，成为晚融合标准第一步。",
+      "refs": [
+       "LLaVA (Liu 2023)"
+      ],
+      "link": "MM.3.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "对齐后全参多模态继续预训练",
+      "rel": "扩展",
+      "problem": "只训 projector 能力上限低。",
+      "change": "先训 merger 再解冻全模型，在大规模图文、OCR、交错数据上继续预训练。",
+      "effect": "工业 VLM 标配（Qwen2-VL、LLaVA-OneVision）。",
+      "refs": [
+       "Qwen2-VL (2024)",
+       "LLaVA-OneVision (2024)"
+      ],
+      "link": "MM.4.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：不设独立对齐阶段",
+      "rel": "替代",
+      "problem": "晚融合有切换点；但 projector 仍随机初始化。",
+      "change": "原生联合训练，ViT 用 CoCa 预训练并以 1/10 lr 与 projector、LLM 一起训。",
+      "effect": "绕开“冻两头”阶段，用预训练 ViT 降低 projector 初期噪声。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "MM.3.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "minimind-v 对齐阶段可训参数约 118 万，占全模型 1.6 亿的 0.7%；lr 4e-4（解冻 LLM 须降到 5e-6~1e-5）（multimodal/04）。"
+     },
+     {
+      "tag": "机制",
+      "text": "--freeze_llm：2 只训投影，1 解冻首尾层，0 全解冻；全解冻也只占约 41%，因视觉塔约 95M 始终冻结。"
+     },
+     {
+      "tag": "工程",
+      "text": "数据 pretrain_i2t.parquet 127 万条/4.3GB，每 5000 条一个 row group，可用 HTTP Range 只读一个约 18MB 的 row group。"
+     },
+     {
+      "tag": "坑",
+      "text": "刚接随机 projector 就全参解冻 LLM，几百步即冲坏对话能力（multimodal/00 坑 2）。"
+     },
+     {
+      "tag": "对照",
+      "text": "全部冻结只训 projector（LLaVA 阶段 1）；对齐后全参多模态继续预训练：Qwen2-VL / LLaVA-OneVision 先训 merger 再解冻全模型。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "minimind-v 全解冻时可训参数为什么只占约 41%？",
+      "a": "视觉塔约 95M 参数始终冻结，不计入可训部分。"
+     },
+     {
+      "q": "对齐阶段 loss 只降了 0.2，能说明没学到吗？",
+      "a": "不能，大部分 token 是通用语法；要看正确配图与错位配图的 loss 差（MM.4.2）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.3.3",
+      "why": "被训练的就是 LLaVA 式投影层"
+     },
+     {
+      "id": "MM.4.2",
+      "why": "对齐阶段该用图像信息增益而非训练 loss 判断效果"
+     },
+     {
+      "id": "MM.4.4",
+      "why": "对齐后解冻 LLM 的策略与风险"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "解冻时的灾难性遗忘"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/04",
+     "multimodal/00"
+    ],
+    "papers": [],
+    "oss": [
+     "jingyaogong/minimind-v"
+    ],
+    "kw": [
+     "projector alignment pretraining",
+     "freeze LLM",
+     "modality alignment stage",
+     "对齐预训练",
+     "冻结策略"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.4.2",
+    "name": "视觉对齐度量：图像信息增益",
+    "from": [
+     "MM.4.2"
+    ],
+    "dims": [
+     "评测"
+    ],
+    "essence": "比较正确配图与错位配图的验证 loss 差，量化模型用了多少图像信息。",
+    "story": "对齐训练时 loss 只降了 0.2，是没学到吗？不一定：一句描述里大部分 token 是“这是一张……的图片”这类通用语法，**不看图也能猜**，loss 总量被它们主导。真正该问的是：**模型到底用了多少图像信息？**\n\n做法很简单：把验证集的图像错位一下（第 i 条配第 i−1 条的图），再算一次 loss。**错图 loss − 原图 loss** 就是图像信息增益，增益越大说明模型越依赖真实图像，像考试时换掉题目配图看成绩掉多少。课内用它对比未对齐、本机对齐、官方对齐三个模型。\n\n切分验证集也有坑：同一张图有中英两条描述，**按行随机切分会让它们分落训练和验证集**，造成泄漏，应按图切分。评测侧的同类思路是 MMStar 的盲测：去掉图还能答对，说明靠的是语言先验。",
+    "remember": [
+     "**训练 loss 降得少≠没学到**：通用语法 token 主导 loss",
+     "**图像信息增益**：错位配图 loss − 正确配图 loss",
+     "**按图切分验证集**：同图中英两条描述按行切会泄漏",
+     "**盲测基线**：去图仍答对说明依赖语言先验"
+    ],
+    "key_formula": {
+     "tex": "\\Delta=\\mathcal{L}_{\\text{val}}(x_{i-1},y_i)-\\mathcal{L}_{\\text{val}}(x_i,y_i)",
+     "read": "换成错图后 loss 涨多少，就用了多少图"
+    },
+    "core": "图像信息增益比较正确配图与错位配图（第 i 条配第 i−1 条的图）的验证 loss 之差，衡量模型生成文本时对真实图像的依赖程度，比训练 loss 更能反映视觉对齐质量。与之配套要按图切分验证集，评测侧可用去图盲测检验语言先验。",
+    "keypoints": [
+     "训练 loss 只降 0.2 不代表没学到，大部分 token 是通用语法，必须看原图 vs 错图 loss（multimodal/04 坑 1）。",
+     "按行随机切分会让同一图的中英两条描述分落训练/验证集造成泄漏，应按图切分。",
+     "课内对比三个模型（未对齐/本机对齐/官方对齐）的图像信息增益。",
+     "盲测基线：去图/换图仍答对说明依赖语言先验（MMStar）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023–2024",
+      "title": "训练 loss 作对齐指标",
+      "rel": "起点",
+      "problem": "需要判断对齐是否有效。",
+      "change": "看 caption 训练/验证 loss 下降。",
+      "effect": "被通用语法 token 稀释，信号弱。",
+      "refs": [],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MMStar 盲测基线",
+      "rel": "改进",
+      "problem": "很多多模态基准题目不看图也能答对。",
+      "change": "筛掉无需视觉即可答对的题，并以去图结果作基线。",
+      "effect": "评测更能反映真实视觉依赖。",
+      "refs": [
+       "MMStar (Chen 2024)"
+      ],
+      "link": "EV.1.8",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "图像信息增益（课内）",
+      "rel": "改进",
+      "problem": "训练期需要便宜的对齐度量。",
+      "change": "错位配图 vs 正确配图的验证 loss 差。",
+      "effect": "直接量化图像贡献，能区分未对齐/对齐模型。",
+      "refs": [],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "训练 loss 只降 0.2 不代表没学到，大部分 token 是通用语法，必须看原图 vs 错图 loss（multimodal/04 坑 1）。"
+     },
+     {
+      "tag": "坑",
+      "text": "按行随机切分会让同一图的中英两条描述分落训练/验证集造成泄漏，应按图切分。"
+     },
+     {
+      "tag": "验证",
+      "text": "课内对比三个模型（未对齐/本机对齐/官方对齐）的图像信息增益。"
+     },
+     {
+      "tag": "对照",
+      "text": "盲测基线：去图/换图仍答对说明依赖语言先验（MMStar, Chen 2024）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "某模型原图 val loss 2.10、错图 2.12，说明什么？",
+      "a": "图像信息增益仅 0.02，生成几乎不依赖图像，对齐基本失败。"
+     },
+     {
+      "q": "为什么按行随机切分会泄漏？",
+      "a": "同一图的中英两条描述可能一条进训练一条进验证，模型在训练中已见过该图及其内容。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.4.1",
+      "why": "对齐阶段用它判断投影层是否学到"
+     },
+     {
+      "id": "EV.1.8",
+      "why": "多模态评测中的盲测与语言先验问题"
+     },
+     {
+      "id": "KR.6.5",
+      "why": "依赖语言先验是多模态幻觉的主因之一"
+     },
+     {
+      "id": "D.3.5",
+      "why": "按实体切分防泄漏与评测去污染同理"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/04"
+    ],
+    "papers": [
+     "MMStar (Chen 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "image information gain",
+     "shuffled image baseline",
+     "language prior",
+     "视觉依赖度",
+     "图像信息增益"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.4.3",
+    "name": "视觉指令 SFT：数据格式与 loss 掩码",
+    "from": [
+     "MM.4.3"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "多轮图文问答套 chat template，只在助手回复上算 loss。",
+    "story": "对齐后模型会看图说一句描述，但还不会按指令回答。视觉指令 SFT 用**多轮图文问答**教它对话：LLaVA（2023）让纯文本 GPT-4 根据 caption 和检测框合成问答，ShareGPT4V、LLaVA-1.5 补上高质量 caption 和学术 VQA。minimind-v 的 SFT 有 290 万条，**约 8% 是纯文本对话**，用来保住语言能力。\n\n训练**只在 assistant 回复上算 loss**，图像占位和用户输入标为 −100，否则模型会学着输出 <|image_pad|>。\n\n最隐蔽的坑是**训练与推理 chat template 不一致**：多一个换行或 <think> 块，大学习率下就可能引爆重复循环，上线前要逐字符 diff。",
+    "remember": [
+     "**只算 assistant 的 loss**：图像占位与用户输入标 −100",
+     "**混约 8% 纯文本**：minimind-v 290 万条 SFT 保语言能力",
+     "**模板逐字符对齐**：多一个换行或 <think> 就可能引发重复循环",
+     "**工具**：LlamaFactory / ms-swift 对 Qwen3-VL 做 LoRA 或全参 SFT"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\frac{1}{|A|}\\sum_{t\\in A}\\log p_\\theta(y_t\\mid y_{<t},\\,x_{\\text{img}})",
+     "read": "只在助手回复的 token 上算损失"
+    },
+    "core": "视觉指令 SFT 把多轮图文问答与少量纯文本对话套入 chat template，只对 assistant 回复 token 计算交叉熵，图像占位与用户输入的标签置为 −100。数据来源从 GPT-4 合成指令扩展到高质量 caption、学术 VQA 与大规模开源指令集；训练与推理模板必须逐字符一致。",
+    "keypoints": [
+     "minimind-v SFT 数据 290 万条，约 8% 为纯文本对话（图像列填 8×8 黑图占位）以保住语言能力（multimodal/05）。",
+     "generate_labels 找 <|im_start|>assistant 到 <|im_end|> 的 token 算 loss；图像占位若参与 loss，模型会学预测 <|image_pad|>。",
+     "训练与推理 chat template 多一个换行或 <think> 块不一致，大学习率下会引爆重复循环；上线前逐字符 diff。",
+     "工业：LlamaFactory / ms-swift 对 Qwen3-VL 做 LoRA 或全参 SFT。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "LLaVA-Instruct：GPT-4 合成指令",
+      "rel": "起点",
+      "problem": "缺少图文指令数据。",
+      "change": "用纯文本 GPT-4 基于 caption/框生成对话、描述、推理三类问答。",
+      "effect": "15.8 万条指令即带来对话能力。",
+      "refs": [
+       "LLaVA (Liu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "高质 caption 与学术任务混合",
+      "rel": "改进",
+      "problem": "合成问答质量有限、短答任务缺失。",
+      "change": "ShareGPT4V 高质 caption；LLaVA-1.5 把学术 VQA 格式化加入。",
+      "effect": "基准成绩大幅提升。",
+      "refs": [
+       "ShareGPT4V (Chen 2023)",
+       "LLaVA-1.5 (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "大规模开源指令集",
+      "rel": "扩展",
+      "problem": "单一来源覆盖窄。",
+      "change": "Cauldron、LLaVA-OneVision 数据、Cambrian-7M 汇聚多源任务。",
+      "effect": "开源 VLM 指令数据进入百万级。",
+      "refs": [
+       "Cambrian-1 (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "LlamaFactory / ms-swift",
+      "rel": "工程化",
+      "problem": "VLM SFT 工程门槛高。",
+      "change": "统一框架支持 Qwen-VL 等的 LoRA/全参 SFT。",
+      "effect": "工业落地标配。",
+      "refs": [],
+      "link": "PO.4.7",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "minimind-v SFT 数据 290 万条，约 8% 为纯文本对话（图像列填 8×8 黑图占位）以保住语言能力（multimodal/05）。"
+     },
+     {
+      "tag": "机制",
+      "text": "generate_labels 找 <|im_start|>assistant 到 <|im_end|> 的 token 算 loss；图像占位若参与 loss，模型会学预测 <|image_pad|>。"
+     },
+     {
+      "tag": "坑",
+      "text": "训练与推理 chat template 多一个换行或 <think> 块不一致，大学习率下会引爆重复循环；上线前逐字符 diff。"
+     },
+     {
+      "tag": "工程",
+      "text": "工业：LlamaFactory / ms-swift 对 Qwen3-VL 做 LoRA 或全参 SFT。"
+     },
+     {
+      "tag": "对照",
+      "text": "LLaVA-Instruct GPT-4 合成指令；高质 caption 与学术任务混合（ShareGPT4V、LLaVA-1.5）；大规模开源指令集（Cauldron、LLaVA-OneVision 数据、Cambrian-7M）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "图像占位 token 的 label 没设 −100 会怎样？",
+      "a": "模型被训练去预测 <|image_pad|>，推理时可能输出一串占位符或浪费容量。"
+     },
+     {
+      "q": "SFT 后推理出现重复循环，第一步该查什么？",
+      "a": "训练与推理 chat template 是否逐字符一致（换行、<think> 块、特殊 token）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.2.1",
+      "why": "Chat Template 与 Loss Mask 的通用规则"
+     },
+     {
+      "id": "F.1.5",
+      "why": "特殊 token 与训推逐位对齐"
+     },
+     {
+      "id": "MM.4.4",
+      "why": "SFT 中的解冻策略与纯文本回放"
+     },
+     {
+      "id": "PO.2.3",
+      "why": "指令数据合成方法"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/05"
+    ],
+    "papers": [
+     "LLaVA (Liu 2023)",
+     "ShareGPT4V (Chen 2023)",
+     "LLaVA-1.5 (Liu 2024)",
+     "Cambrian-1 (Tong 2024)"
+    ],
+    "oss": [
+     "hiyouga/LLaMA-Factory",
+     "modelscope/ms-swift"
+    ],
+    "kw": [
+     "visual instruction tuning",
+     "loss mask assistant only",
+     "chat template mismatch",
+     "视觉指令微调",
+     "多模态 SFT 数据"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.4.4",
+    "name": "解冻策略与纯文本能力退化",
+    "from": [
+     "MM.4.4"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "essence": "解冻越多拟合越快、越易忘语言能力；要双验证集和纯文本回放。",
+    "story": "多模态 SFT 时解冻多少层是个跷跷板：**解冻越多，图文任务拟合越快，但越容易忘掉原来的语言能力**。课内用同样 2400 条数据、lr 2e-5 对比只解冻首尾层与全解冻，全解冻的小模型纯文本能力掉得更明显；学习率再大到 5e-5，模型直接陷入 <think> 循环。工业全参 SFT 的 lr 通常 **5e-6~1e-5**。\n\n防退化的三件事：**混 8%–20% 纯文本回放**（降到 0% 易灾难性遗忘，过高稀释视觉指令）；用 LoRA 只训低秩增量；或像 M4 那样原生联合训练，从源头消除切换点。规模也影响选择：64M 的小模型只解冻首尾层，7B 以上一般全参解冻。\n\n最常见的事故是**只看图文验证集就上线**，结果通用对话、格式遵循、代码能力严重退化——必须同时盯图文与纯文本两个验证集。",
+    "remember": [
+     "**双验证集**：图文 + 纯文本，只看图文就上线会翻车",
+     "**纯文本回放 8%–20%**：0% 易遗忘，过高稀释视觉指令",
+     "**lr**：工业全参 SFT 5e-6~1e-5；5e-5 时小模型陷入循环",
+     "**规模**：64M 只解冻首尾层，7B+ 一般全参解冻"
+    ],
+    "key_formula": null,
+    "core": "多模态 SFT 中解冻 LLM 的层数决定拟合速度与语言能力遗忘之间的权衡；需同时监控图文与纯文本验证集，配合 8%–20% 纯文本回放、合适学习率或 LoRA 缓解退化；原生联合训练从源头避免切换点。",
+    "keypoints": [
+     "课内同 2400 条、lr 2e-5（默认 5e-6 的 4 倍）对比 freeze_llm=1 vs 0：全解冻小模型更易遗忘纯文本（multimodal/05）。",
+     "学习率过大（5e-5）时模型陷入 <think> 循环；工业全参 SFT lr 通常 5e-6~1e-5。",
+     "纯文本占比 8%–20%；降到 0% 易灾难性遗忘，过高稀释视觉指令。",
+     "小模型（64M）只解冻首尾层，7B+ 一般全参解冻（multimodal/00）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "冻结 LLM 只训投影",
+      "rel": "起点",
+      "problem": "怕破坏语言能力。",
+      "change": "LLM 全冻结。",
+      "effect": "安全但能力上限低。",
+      "refs": [
+       "LLaVA (Liu 2023)"
+      ],
+      "link": "MM.4.1",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "全参解冻 + 文本回放",
+      "rel": "改进",
+      "problem": "冻结 LLM 学不会复杂视觉指令。",
+      "change": "解冻 LLM，混 10–20% 纯文本。",
+      "effect": "能力提升，遗忘可控。",
+      "refs": [
+       "LLaVA-1.5 (2024)"
+      ],
+      "link": "PT.7.3",
+      "case": ""
+     },
+     {
+      "year": "2022–2024",
+      "title": "LoRA 只训低秩增量",
+      "rel": "替代",
+      "problem": "全参解冻遗忘重、成本高。",
+      "change": "冻结主干，只训 LoRA。",
+      "effect": "遗忘更少，适合资源受限微调。",
+      "refs": [
+       "LoRA (Hu 2022)"
+      ],
+      "link": "PO.4.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "原生联合训练",
+      "rel": "替代",
+      "problem": "晚融合天然有切换点。",
+      "change": "图文视频从预训练开始联合。",
+      "effect": "从源头避免切换点退化。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "MM.3.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "验证",
+      "text": "课内同 2400 条、lr 2e-5（默认 5e-6 的 4 倍）对比 freeze_llm=1 vs 0：全解冻小模型更易遗忘纯文本（multimodal/05）。"
+     },
+     {
+      "tag": "坑",
+      "text": "学习率过大（5e-5）时模型陷入 <think> 循环；工业全参 SFT lr 通常 5e-6~1e-5。"
+     },
+     {
+      "tag": "数字",
+      "text": "纯文本占比 8%–20%；降到 0% 易灾难性遗忘，过高稀释视觉指令。"
+     },
+     {
+      "tag": "坑",
+      "text": "只看图文验证集上线，通用对话、格式遵循、代码能力严重退化（multimodal/05 坑 2）。"
+     },
+     {
+      "tag": "经验",
+      "text": "小模型（64M）只解冻首尾层，7B+ 一般全参解冻（multimodal/00）。"
+     },
+     {
+      "tag": "对照",
+      "text": "文本数据回放：混 10–20% 纯文本；LoRA 只训低秩增量降低遗忘（Hu 2022）；原生联合训练从源头避免切换点（MiniMax-M4）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "上线前只看图文验证集有什么风险？",
+      "a": "纯文本能力（对话、格式、代码）可能已严重退化却未被发现。"
+     },
+     {
+      "q": "纯文本回放比例从 15% 降到 0%，预期会怎样？",
+      "a": "图文指标可能略升，但纯文本能力出现灾难性遗忘。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.7.2",
+      "why": "灾难性遗忘的度量与缓解"
+     },
+     {
+      "id": "PT.7.3",
+      "why": "Replay、KL Anchor 等防遗忘配方"
+     },
+     {
+      "id": "PO.4.2",
+      "why": "LoRA 作为低遗忘的微调方式"
+     },
+     {
+      "id": "MM.3.6",
+      "why": "原生联合训练从源头避免切换点"
+     },
+     {
+      "id": "MM.4.3",
+      "why": "SFT 数据中的纯文本占比"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/05",
+     "multimodal/00"
+    ],
+    "papers": [
+     "LoRA (Hu 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "catastrophic forgetting VLM",
+     "text-only replay",
+     "unfreeze strategy",
+     "文本能力退化",
+     "解冻层"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.4.5",
+    "name": "工业多阶段训练配方与多模态数据",
+    "from": [
+     "MM.4.5"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "essence": "先对齐、再全参预训练、拉长上下文，最后 SFT 与偏好/RL。",
+    "story": "工业 VLM 很少一步到位，典型是一条流水线：**先只训 merger 对齐**，再解冻全模型在亿级交错图文、OCR、字幕、grounding、视频上继续预训练，然后拉长上下文，最后 SFT 和 DPO/GRPO。像职业培训：先学术语，再大量实习，最后专项考核。\n\n数据是重头。**交错图文语料**教模型在长文档里图文穿插阅读：MMC4 有 5.7 亿图、1 亿文档，OBELICS 有 1.41 亿网页；OCR、图表靠**渲染合成**扩充；MM1、Idefics2（2024）系统消融了配比。\n\nM4 走原生路线：预训练上下文 **24K**，ViT 与 LLM 联合训练；专门构造 grounding、OCR、视频、**GUI、视觉代码**等数据，为 Agent 能力打底。",
+    "remember": [
+     "**典型五段**：merger 对齐 → 全参预训练 → 长上下文 → SFT → 偏好/RL",
+     "**交错图文**：MMC4 5.7 亿图/1 亿文档，OBELICS 1.41 亿网页",
+     "**M4**：原生联合，预训练上下文 24K，ViT 与 LLM 一起训",
+     "**M4 专项数据**：含 GUI 交互与视觉代码，为 Agent 打底"
+    ],
+    "key_formula": null,
+    "core": "工业 VLM 通常分阶段训练：merger 对齐 → 全参多模态预训练（交错文档、OCR、grounding、视频）→ 长上下文 → SFT → 偏好/RL；大型模型会解冻更多 LLM 层甚至联合微调视觉编码器，并引入高分辨率切图。M4 走原生联合路线，预训练上下文 24K，并构造 GUI、视觉代码等专项数据。",
+    "keypoints": [
+     "Qwen3-VL/LLaVA-OneVision 预训练分子阶段：先仅训 projector，再解冻全模型在亿级图文交错文档、OCR、字幕上做长上下文继续预训练（multimodal/04）。",
+     "M4 预训练上下文 24K，ViT 与 LLM 联合训练（PT-03）。",
+     "交错图文数据集：MMC4（5.7 亿图、1 亿文档）、OBELICS（1.41 亿网页）。",
+     "工业 7B–72B 常解冻更多 LLM 层甚至联合微调视觉编码器，引入高分辨率切图与 DPO/GRPO（multimodal/00）。",
+     "M4 语料：web、书籍、学术、PDF、代码、视频与领域视觉数据；全部文本管线加图像感知处理（M4 报告 4.1）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "交错图文语料",
+      "rel": "起点",
+      "problem": "单图 caption 学不到文档级图文交错理解。",
+      "change": "从网页抽取图文交错文档。",
+      "effect": "MMC4（5.7 亿图、1 亿文档）、OBELICS（1.41 亿网页）支撑 few-shot 与长文档能力。",
+      "refs": [
+       "MMC4 (Zhu 2023)",
+       "OBELICS (Laurençon 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "数据配比消融",
+      "rel": "改进",
+      "problem": "VLM 设计与数据选择缺系统研究。",
+      "change": "MM1、Idefics2 系统消融架构与数据配比。",
+      "effect": "给出“交错 + caption + 纯文本”混合等经验结论。",
+      "refs": [
+       "MM1 (McKinzie 2024)",
+       "Idefics2 (Laurençon 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "合成 OCR/文档/图表数据",
+      "rel": "扩展",
+      "problem": "真实 OCR 与图表数据稀缺。",
+      "change": "渲染文本、表格与图表批量合成。",
+      "effect": "OCR 与文档理解大幅提升。",
+      "refs": [
+       "Qwen2-VL (2024)"
+      ],
+      "link": "D.6.5",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "多阶段全参配方",
+      "rel": "工程化",
+      "problem": "单阶段难兼顾对齐、能力与长上下文。",
+      "change": "merger 对齐 → 全参预训练 → 长上下文 → SFT → 偏好/RL。",
+      "effect": "工业 VLM 通用流程。",
+      "refs": [
+       "Qwen2-VL (2024)",
+       "LLaVA-OneVision (2024)"
+      ],
+      "link": "MM.4.1",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：原生联合 + 专项视觉数据",
+      "rel": "案例",
+      "problem": "Agent 需要 GUI、视觉代码等能力。",
+      "change": "预训练即联合图文视频，上下文 24K；构造 alt-text、caption、grounding、OCR、视频、GUI、视觉代码专项数据。",
+      "effect": "为长上下文 mid-training 与 Agent 后训练打下原生多模态底座。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "PT.6.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "Qwen3-VL/LLaVA-OneVision 预训练分子阶段：先仅训 projector，再解冻全模型在亿级图文交错文档、OCR、字幕上做长上下文继续预训练（multimodal/04）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 预训练上下文 24K，ViT 与 LLM 联合训练（PT-03）。"
+     },
+     {
+      "tag": "数字",
+      "text": "交错图文数据集：MMC4（5.7 亿图、1 亿文档）、OBELICS（1.41 亿网页）。"
+     },
+     {
+      "tag": "经验",
+      "text": "工业 7B–72B 常解冻更多 LLM 层甚至联合微调视觉编码器，引入高分辨率切图与 DPO/GRPO（multimodal/00）。"
+     },
+     {
+      "tag": "对照",
+      "text": "交错图文语料 MMC4 / OBELICS / OmniCorpus；合成 OCR/文档/图表数据（Qwen2-VL）；数据配比消融（MM1、Idefics2）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 报告 4.1：所有文本管线加图像感知处理（启发式图像过滤、图像去重、图文相关性评估、模型打分图文质量），并构造 alt-text、captioning、grounding、OCR、视频理解、GUI 交互、视觉代码专项数据集。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "PT-03"
+      ],
+      "sec": "4.1 / 4.2",
+      "what": "原生联合预训练 24K 上下文；图像感知数据管线 + 7 类专项视觉数据。",
+      "why": "后续 mid-training 扩到长上下文、后训练做 Agent，需要从预训练起就有 GUI/视觉代码能力。",
+      "vs": "相对 Qwen2-VL 式多阶段：没有独立的对齐与多模态继续预训练阶段。"
+     }
+    ],
+    "open": [
+     "多模态数据配比的 scaling law 缺少公开研究。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么交错图文数据比单图 caption 更重要？",
+      "a": "真实文档与网页是图文穿插的，交错数据教模型在长上下文中跨多图引用与推理，也支撑多模态 few-shot。"
+     },
+     {
+      "q": "M4 为什么在预训练就加入 GUI 与视觉代码数据？",
+      "a": "后训练目标是 Agent，原生多模态让这些视觉能力从预训练起与文本、代码共同学习。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.4.1",
+      "why": "配方的第一步：投影层对齐"
+     },
+     {
+      "id": "MM.3.6",
+      "why": "M4 的原生联合训练路线"
+     },
+     {
+      "id": "D.4.1",
+      "why": "数据配比的一般方法"
+     },
+     {
+      "id": "PT.6.2",
+      "why": "长上下文继续训练阶段"
+     },
+     {
+      "id": "MM.4.6",
+      "why": "配方末端的偏好对齐与 RL"
+     }
+    ],
+    "m4": [
+     "PT-03"
+    ],
+    "courses": [
+     "multimodal/04",
+     "multimodal/00",
+     "minimax-m4/05"
+    ],
+    "papers": [
+     "MM1 (Apple 2024)",
+     "OBELICS (Laurençon 2023)",
+     "MMC4 (Zhu 2023)",
+     "Idefics2 (Laurençon 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "interleaved image-text data",
+     "multimodal pretraining recipe",
+     "OCR synthetic data",
+     "多阶段训练",
+     "交错图文"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.4.6",
+    "name": "多模态偏好对齐与强化学习",
+    "from": [
+     "MM.4.6"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "用偏好或可验证奖励对 VLM 做 DPO/PPO/GRPO，降幻觉、提视觉推理。",
+    "story": "SFT 后的 VLM 常常“说得流畅但看得不准”：描述里冒出图中没有的东西。偏好对齐是第一把药。**LLaVA-RLHF（2023）**提出事实增强 RLHF：奖励模型额外拿到图像 caption 等事实，免得被流畅的胡话骗；**RLHF-V（2024）**让标注员**逐段纠正**错误描述，用细粒度偏好做 DPO，幻觉率显著下降；InternVL2.5 的 **MPO** 把偏好、质量、生成三种损失混合。\n\n2025 年 R1 风潮传到多模态：几何题、图表题有标准答案，于是用**可验证奖励 + GRPO**训练视觉推理（R1-V、Vision-R1、MM-Eureka）。像只批改最终答案的数学考试，奖励便宜又难作弊。\n\n未决的问题是：视觉推理 RL 的收益里，**有多少来自真正看图，多少只是语言推理变强**，目前仍有争议。",
+    "remember": [
+     "**事实增强 RLHF**：奖励模型看 caption 等事实，防被流畅胡话骗",
+     "**细粒度纠正偏好**：RLHF-V 段级纠正做 DPO，显著降幻觉",
+     "**视觉 RLVR**：几何/图表题用可验证答案奖励做 GRPO",
+     "**存疑**：RL 收益多少来自真正看图仍有争议"
+    ],
+    "key_formula": null,
+    "core": "多模态偏好对齐与强化学习在 SFT 之后，用人类/AI 偏好（DPO/PPO、事实增强奖励、段级纠正、MPO 混合损失）或可验证奖励（几何、图表题答案，GRPO）优化 VLM，主要目标是降低幻觉与提升视觉推理。",
+    "keypoints": [
+     "RLHF-V 用细粒度段级纠正偏好做 DPO，显著降低幻觉率。",
+     "LLaVA-RLHF 引入 Factually Augmented RLHF：奖励模型额外看图像 caption 等事实。",
+     "多模态 RLVR：几何/图表题以答案可验证奖励做 GRPO（如 R1-V、MM-Eureka）。",
+     "混合偏好优化 MPO：偏好 + 质量 + 生成损失（InternVL2.5-MPO）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "LLaVA-RLHF：事实增强",
+      "rel": "起点",
+      "problem": "奖励模型被流畅但错误的描述欺骗。",
+      "change": "奖励模型额外输入图像 caption 等事实信息。",
+      "effect": "多模态 RLHF 可行，幻觉下降。",
+      "refs": [
+       "LLaVA-RLHF (Sun 2023)"
+      ],
+      "link": "PO.5.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "RLHF-V：细粒度纠正偏好",
+      "rel": "改进",
+      "problem": "整句偏好信号粗，难定位幻觉。",
+      "change": "人工段级纠正，构造细粒度偏好做 DPO。",
+      "effect": "幻觉率显著下降，数据效率高。",
+      "refs": [
+       "RLHF-V (Yu 2024)"
+      ],
+      "link": "PO.5.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MPO 混合偏好优化",
+      "rel": "改进",
+      "problem": "纯 DPO 可能损害生成质量。",
+      "change": "偏好损失 + 质量损失 + 生成损失混合。",
+      "effect": "InternVL2.5 推理与综合能力提升。",
+      "refs": [
+       "InternVL2.5-MPO (Wang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "视觉 RLVR / GRPO",
+      "rel": "扩展",
+      "problem": "视觉推理缺少可扩展的训练信号。",
+      "change": "几何、图表等可验证答案作奖励，GRPO 训练。",
+      "effect": "视觉数学推理提升；收益来源有争议。",
+      "refs": [
+       "Vision-R1 (2025)",
+       "MM-Eureka (2025)",
+       "R1-V (2025)"
+      ],
+      "link": "RL.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "RLHF-V 用细粒度段级纠正偏好做 DPO，显著降低幻觉率。"
+     },
+     {
+      "tag": "机制",
+      "text": "LLaVA-RLHF 引入 Factually Augmented RLHF：奖励模型额外看图像 caption 等事实。"
+     },
+     {
+      "tag": "对照",
+      "text": "多模态 RLVR：几何/图表题以答案可验证奖励做 GRPO（如 R1-V、MM-Eureka）。"
+     },
+     {
+      "tag": "对照",
+      "text": "事实增强 RLHF（Sun 2023）；细粒度纠正偏好 DPO（Yu 2024）；混合偏好优化 MPO（InternVL2.5-MPO）；视觉 RLVR / GRPO（Vision-R1、MM-Eureka 2025）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "视觉推理 RL 收益中多少来自真正看图而非语言推理仍有争议。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么多模态 RLHF 的奖励模型需要额外的事实信息？",
+      "a": "只看回复文本的奖励模型偏爱流畅详细的描述，无法判断描述是否与图像一致，会奖励幻觉。"
+     },
+     {
+      "q": "如何检验视觉 RLVR 的提升是否来自“看图”？",
+      "a": "做去图/换图对照：若去图后提升仍在，说明主要是语言推理变强。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.5.2",
+      "why": "DPO 的通用推导与失效模式"
+     },
+     {
+      "id": "RL.2.2",
+      "why": "GRPO 等 critic-free 算法"
+     },
+     {
+      "id": "RL.6.1",
+      "why": "R1 范式迁移到视觉推理"
+     },
+     {
+      "id": "KR.6.5",
+      "why": "偏好对齐要解决的多模态幻觉"
+     },
+     {
+      "id": "MM.7.2",
+      "why": "带图思考的 RL 训练"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/00"
+    ],
+    "papers": [
+     "LLaVA-RLHF (Sun 2023)",
+     "RLHF-V (Yu 2024)",
+     "InternVL2.5-MPO (Wang 2024)",
+     "Vision-R1 (2025)",
+     "MM-Eureka (2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "multimodal RLHF",
+     "VLM DPO",
+     "visual GRPO",
+     "多模态偏好对齐",
+     "multimodal RLVR"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

@@ -1,0 +1,638 @@
+[
+ {
+  "id": "MM.11",
+  "name": "具身智能",
+  "en": "Embodied AI",
+  "summary": "多模态模型落到物理世界：VLA 视觉-语言-动作模型、扩散策略与模仿学习、端到端与 VLM 自动驾驶、具身数据与仿真；经典深度 RL 归 ML.4。",
+  "lineage": "BEVFormer (2022) → RT-2 动作 token (2023) → ACT/ALOHA、Diffusion Policy (2023) → UniAD 端到端驾驶 (2023) → Open X-Embodiment (2023) → OpenVLA (2024) → π0 流匹配动作 (2024) → FAST / GR00T N1 快慢双系统 (2025)",
+  "tax": [
+   "embodied"
+  ],
+  "points": [
+   {
+    "id": "MM.11.1",
+    "name": "VLA：视觉-语言-动作模型",
+    "from": [
+     "MM.8.5"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "essence": "把 VLM 扩展成输出机器人动作：动作离散成 token 或接连续动作头。",
+    "story": "VLM 能看懂“把杯子放进抽屉”，机器人要的却是关节角。VLA 让 VLM 直接输出动作。**RT-2（2023）**把动作每维离散成 256 个 bin 当文本 token 预测，借来网络常识；OpenVLA（2024）开源 7B，用 SigLIP + DINOv2 接 Llama 2，在 97 万条轨迹上训练，**超过 55B 的 RT-2-X**。\n\n离散 token 精度和频率有限，于是有了**连续动作头**：π0（2024）接 flow matching 动作专家，输出 50Hz 动作块；π0-FAST 用 DCT 频域重新 token 化动作。2025 年 GR00T N1、Helix 采用**快慢双系统**：慢 VLM 理解，快模型高频控制。\n\n核心矛盾是**大模型延迟 vs 高频控制**，外加跨本体泛化与数据稀缺。",
+    "remember": [
+     "**RT-2**：动作每维离散 256 bin 当文本 token",
+     "**OpenVLA 7B**：SigLIP+DINOv2+Llama 2，97 万轨迹，超 55B RT-2-X",
+     "**π0**：flow matching 动作专家，输出 50Hz 动作块",
+     "**核心矛盾**：大模型延迟 vs 高频控制 → 快慢双系统"
+    ],
+    "key_formula": null,
+    "core": "VLA 在 VLM 上输出机器人动作：或将动作离散为 token 与语言统一预测（RT-2、OpenVLA、FAST 频域 token），或接连续动作头（π0 的 flow matching 动作专家输出动作块），并用跨本体机器人轨迹微调；快慢双系统（GR00T N1、Helix）缓解延迟与控制频率的矛盾。",
+    "keypoints": [
+     "RT-2：动作每维离散为 256 bin 作文本 token，在 PaLI-X/PaLM-E 上与网络数据共训。",
+     "OpenVLA 7B（Prismatic: SigLIP+DINOv2 + Llama 2），Open X-Embodiment 97 万条轨迹，优于 55B RT-2-X。",
+     "π0：PaliGemma + flow matching 动作专家，输出 50Hz 动作块；π0-FAST 用 DCT 频域 token 化动作。",
+     "双系统快慢：Helix / GR00T N1。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "RT-2：动作即 token",
+      "rel": "起点",
+      "problem": "机器人策略缺少网络知识与泛化。",
+      "change": "动作离散为 256 bin 文本 token，VLM 与网络数据共训。",
+      "effect": "语义泛化显著提升；控制频率与精度有限。",
+      "refs": [
+       "RT-2 (Brohan 2023)"
+      ],
+      "link": "MM.3.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "OpenVLA",
+      "rel": "工程化",
+      "problem": "RT-2 闭源、规模大。",
+      "change": "7B 开源：SigLIP+DINOv2 + Llama 2，OXE 97 万轨迹。",
+      "effect": "以 7B 超过 55B RT-2-X，开源 VLA 基线。",
+      "refs": [
+       "OpenVLA (Kim 2024)"
+      ],
+      "link": "MM.2.7",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "π0：流匹配动作专家",
+      "rel": "替代",
+      "problem": "离散动作精度低、难高频。",
+      "change": "PaliGemma + flow matching 动作专家，50Hz 动作块。",
+      "effect": "灵巧操作（叠衣服等）能力突破。",
+      "refs": [
+       "π0 (Physical Intelligence 2024)"
+      ],
+      "link": "MM.8.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "FAST 频域动作 token",
+      "rel": "改进",
+      "problem": "简单分 bin 在高频下 token 冗余、学不好。",
+      "change": "DCT 频域压缩动作序列再 token 化。",
+      "effect": "自回归 VLA 也能学高频灵巧动作。",
+      "refs": [
+       "FAST (Pertsch 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "快慢双系统",
+      "rel": "扩展",
+      "problem": "大模型推理慢，控制要高频。",
+      "change": "慢系统 VLM 理解规划，快系统小模型高频控制（Helix、GR00T N1）。",
+      "effect": "人形机器人实时全身控制。",
+      "refs": [
+       "GR00T N1 (NVIDIA 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "RT-2：动作每维离散为 256 bin 作文本 token，在 PaLI-X/PaLM-E 上与网络数据共训。"
+     },
+     {
+      "tag": "数字",
+      "text": "OpenVLA 7B（Prismatic: SigLIP+DINOv2 + Llama 2），Open X-Embodiment 97 万条轨迹，优于 55B RT-2-X。"
+     },
+     {
+      "tag": "数字",
+      "text": "π0：PaliGemma + flow matching 动作专家，输出 50Hz 动作块；π0-FAST 用 DCT 频域 token 化动作。"
+     },
+     {
+      "tag": "对照",
+      "text": "动作离散 token RT-2 / OpenVLA；连续流匹配动作头 π0；频域动作 token FAST；双系统快慢 Helix / GR00T N1。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "跨本体泛化与数据稀缺。",
+     "推理频率与大模型延迟矛盾。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 π0 输出“动作块”而不是单步动作？",
+      "a": "一次生成未来多步（如 50Hz 下一段），降低大模型调用频率，也让动作更平滑、减少复合误差。"
+     },
+     {
+      "q": "OpenVLA 为什么用 SigLIP + DINOv2 双视觉塔？",
+      "a": "SigLIP 提供语义对齐，DINOv2 提供精细空间信息，操作任务两者都需要。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.11.2",
+      "why": "扩散策略与动作块的模仿学习基础"
+     },
+     {
+      "id": "MM.11.4",
+      "why": "VLA 依赖的跨本体数据"
+     },
+     {
+      "id": "MM.8.5",
+      "why": "π0 的流匹配动作头"
+     },
+     {
+      "id": "MM.2.7",
+      "why": "DINOv2 补空间信息"
+     },
+     {
+      "id": "ML.4.3",
+      "why": "离线 RL 与序列建模策略"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "RT-2 (Brohan 2023)",
+     "OpenVLA (Kim 2024)",
+     "π0 (Black 2024)",
+     "Open X-Embodiment (2023)",
+     "FAST (Pertsch 2025)",
+     "GR00T N1 (NVIDIA 2025)"
+    ],
+    "oss": [
+     "openvla/openvla",
+     "Physical-Intelligence/openpi",
+     "huggingface/lerobot"
+    ],
+    "kw": [
+     "vision-language-action",
+     "VLA",
+     "RT-2",
+     "OpenVLA",
+     "pi0 flow matching policy",
+     "机器人大模型"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.11.2",
+    "name": "扩散策略与模仿学习",
+    "from": [
+     "MM.8.6"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "用扩散模型建模多峰动作分布，按观测去噪出一段动作块。",
+    "story": "模仿学习就是看人怎么做、照着做。但同一场景人有多种做法（左绕或右绕），MSE 回归会取**平均**，直直撞上中间。**Diffusion Policy（2023）**用扩散建模动作分布，能表达多峰：以观测为条件去噪出未来 16 步、执行 8 步再重规划，多任务基准**平均提升 46.9%**。\n\n另一条线是 ACT（2023）：CVAE + Transformer 预测动作块，用 temporal ensembling 平滑，配合低成本双臂 ALOHA 做出穿鞋带等精细操作；DP3（2024）改用点云观测，3D 泛化更好。\n\n共同经验：行为克隆会**复合误差**，一步偏、步步偏，**动作块 + 闭环重规划**最有效。",
+    "remember": [
+     "**多峰**：MSE 回归取平均会撞中间，扩散能表达多种做法",
+     "**Diffusion Policy**：预测 16 步执行 8 步，平均提升 46.9%",
+     "**ACT**：CVAE + 动作块 + temporal ensembling，ALOHA 双臂",
+     "**复合误差**：用动作块 + 闭环重规划缓解"
+    ],
+    "key_formula": {
+     "tex": "A_t^{k-1}=\\alpha\\big(A_t^k-\\gamma\\,\\epsilon_\\theta(O_t,A_t^k,k)\\big)+\\mathcal{N}(0,\\sigma^2 I)",
+     "read": "以观测为条件，把一段动作从噪声里去噪出来"
+    },
+    "core": "扩散策略把机器人动作序列（动作块）视为以观测为条件的扩散生成对象，能建模多峰动作分布；ACT 以 CVAE + Transformer 预测动作块并做时间集成。两者都以动作块与闭环重规划缓解行为克隆的复合误差。",
+    "keypoints": [
+     "Diffusion Policy 预测 16 步动作块执行 8 步，在多任务基准平均提升 46.9%。",
+     "ACT：CVAE + Transformer 预测动作块，temporal ensembling 平滑，ALOHA 双臂低成本硬件。",
+     "行为克隆的复合误差需动作块与闭环重规划缓解。",
+     "3D 扩散策略 DP3：点云观测。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "ACT / ALOHA",
+      "rel": "起点",
+      "problem": "精细双臂操作模仿难，复合误差大。",
+      "change": "CVAE + Transformer 预测动作块，temporal ensembling；低成本双臂硬件。",
+      "effect": "精细操作成功率显著提升。",
+      "refs": [
+       "ACT/ALOHA (Zhao 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Diffusion Policy",
+      "rel": "改进",
+      "problem": "回归策略无法表示多峰动作。",
+      "change": "条件扩散生成动作块，滚动时域执行。",
+      "effect": "多任务平均提升 46.9%。",
+      "refs": [
+       "Diffusion Policy (Chi 2023)"
+      ],
+      "link": "MM.8.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DP3：3D 扩散策略",
+      "rel": "扩展",
+      "problem": "图像观测对视角/外观变化敏感。",
+      "change": "点云观测 + 扩散策略。",
+      "effect": "3D 泛化与数据效率提升。",
+      "refs": [
+       "DP3 (Ze 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "π0：流匹配动作头",
+      "rel": "扩展",
+      "problem": "扩散策略缺少语言与网络知识。",
+      "change": "VLM + flow matching 动作专家。",
+      "effect": "生成式策略与 VLA 融合。",
+      "refs": [
+       "π0 (Physical Intelligence 2024)"
+      ],
+      "link": "MM.11.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Diffusion Policy 预测 16 步动作块执行 8 步，在多任务基准平均提升 46.9%。"
+     },
+     {
+      "tag": "机制",
+      "text": "ACT：CVAE + Transformer 预测动作块，temporal ensembling 平滑，ALOHA 双臂低成本硬件。"
+     },
+     {
+      "tag": "经验",
+      "text": "行为克隆的复合误差需动作块与闭环重规划缓解。"
+     },
+     {
+      "tag": "对照",
+      "text": "动作块预测 ACT 减小复合误差（Zhao 2023）；Diffusion Policy 多峰动作（Chi 2023）；3D 扩散策略点云观测（DP3, Ze 2024）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么预测 16 步却只执行 8 步？",
+      "a": "长预测保证动作连贯、表达意图；只执行一半后用新观测重规划，及时纠偏，缓解复合误差。"
+     },
+     {
+      "q": "用 MSE 回归学“绕障碍”会出什么问题？",
+      "a": "数据里左绕右绕各半，MSE 学到平均值——直直撞上障碍。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.8.2",
+      "why": "扩散模型基础"
+     },
+     {
+      "id": "MM.11.1",
+      "why": "VLA 吸收了动作块与生成式动作头"
+     },
+     {
+      "id": "MM.11.4",
+      "why": "模仿学习依赖遥操作数据"
+     },
+     {
+      "id": "ML.4.3",
+      "why": "离线 RL 与序列建模的相邻方法"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Diffusion Policy (Chi 2023)",
+     "ALOHA/ACT (Zhao 2023)",
+     "DP3 (Ze 2024)"
+    ],
+    "oss": [
+     "real-stanford/diffusion_policy",
+     "tonyzhaozh/act"
+    ],
+    "kw": [
+     "diffusion policy",
+     "action chunking",
+     "imitation learning",
+     "behavior cloning",
+     "扩散策略"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.11.3",
+    "name": "自动驾驶：端到端与 VLM 驾驶",
+    "from": [
+     "MM.8.7"
+    ],
+    "dims": [
+     "架构",
+     "产品"
+    ],
+    "essence": "感知-预测-规划从模块化走向端到端联合优化，VLM 补推理与长尾。",
+    "story": "传统自动驾驶是**模块流水线**：感知 → 预测 → 规划，各模块单独优化，误差层层传递，像接力赛每棒都可能掉棒。第一步统一是 **BEV 表征**：BEVFormer（2022）用时空 Transformer 把多摄像头融合成鸟瞰图特征。**UniAD（2023）**再用一串 query 把感知、预测、规划**串成一个网络端到端训练**，以规划为导向；VAD 等跟进。\n\n长尾场景（奇怪的施工、交警手势）靠数据难穷尽，于是引入 VLM：**DriveVLM（2024）**是双系统，慢系统 VLM 推理、快系统传统规划执行；Waymo 的 EMMA（2024）直接用多模态大模型输出轨迹。\n\n最大的坑在评测：**开环 nuScenes 指标与闭环（CARLA、NAVSIM）结论常不一致**，开环分高不代表真能开好；长尾安全验证仍是难题。",
+    "remember": [
+     "**BEV**：多摄像头融合成鸟瞰图，是端到端的基础",
+     "**UniAD**：query 串联感知-预测-规划，规划导向端到端",
+     "**DriveVLM**：慢 VLM 推理 + 快传统规划的双系统",
+     "**开环指标不可信**：与闭环（CARLA/NAVSIM）结论常不一致"
+    ],
+    "key_formula": null,
+    "core": "自动驾驶从感知-预测-规划模块化流水线走向以 BEV 表征为基础的端到端联合优化（UniAD、VAD），再引入 VLM/VLA 处理推理与长尾（DriveVLM 双系统、EMMA）；评测须重视闭环指标，开环指标常与真实驾驶能力不一致。",
+    "keypoints": [
+     "BEVFormer 时空 Transformer 生成 BEV 特征；UniAD 用 query 串联感知、预测、规划全任务。",
+     "开环 nuScenes 评测与闭环（CARLA、NAVSIM）结论常不一致。",
+     "DriveVLM 慢系统 VLM + 快系统传统规划双系统。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "BEVFormer",
+      "rel": "起点",
+      "problem": "多摄像头特征难以统一到规划可用的空间。",
+      "change": "时空 Transformer 生成 BEV 特征。",
+      "effect": "BEV 成为感知与端到端的标准表征。",
+      "refs": [
+       "BEVFormer (Li 2022)"
+      ],
+      "link": "ML.1.3",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "UniAD / VAD",
+      "rel": "替代",
+      "problem": "模块化流水线误差累积、目标不一致。",
+      "change": "query 串联检测、跟踪、建图、预测、规划，规划导向联合训练。",
+      "effect": "端到端规划性能提升。",
+      "refs": [
+       "UniAD (Hu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DriveVLM / EMMA",
+      "rel": "扩展",
+      "problem": "长尾场景需要常识推理。",
+      "change": "DriveVLM 慢 VLM + 快规划双系统；EMMA 多模态大模型直接出轨迹。",
+      "effect": "长尾理解能力增强；实时性与安全验证待解。",
+      "refs": [
+       "DriveVLM (Tian 2024)",
+       "EMMA (Waymo 2024)"
+      ],
+      "link": "MM.11.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "闭环评测反思",
+      "rel": "反思",
+      "problem": "开环 L2/碰撞率不能反映驾驶能力。",
+      "change": "推广 CARLA、NAVSIM 等闭环/伪闭环评测。",
+      "effect": "暴露开环高分模型的闭环失败。",
+      "refs": [
+       "NAVSIM (2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "BEVFormer 时空 Transformer 生成 BEV 特征；UniAD 用 query 串联感知、预测、规划全任务。"
+     },
+     {
+      "tag": "坑",
+      "text": "开环 nuScenes 评测与闭环（CARLA、NAVSIM）结论常不一致。"
+     },
+     {
+      "tag": "对照",
+      "text": "DriveVLM 慢系统 VLM + 快系统传统规划双系统。"
+     },
+     {
+      "tag": "对照",
+      "text": "BEV 感知 BEVFormer；规划导向端到端 UniAD / VAD；VLM 驾驶 DriveVLM / EMMA。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "开环指标不可信。",
+     "长尾安全验证。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么开环指标会误导？",
+      "a": "开环只比较预测轨迹与人类轨迹的偏差，不让模型的决策影响后续状态，无法体现误差累积与交互。"
+     },
+     {
+      "q": "DriveVLM 的双系统与 VLA 的快慢系统有何共通？",
+      "a": "都用慢速大模型做理解推理、快速小模型做高频控制，解决延迟与频率矛盾。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.11.1",
+      "why": "VLA 的快慢双系统思路相同"
+     },
+     {
+      "id": "ML.1.3",
+      "why": "BEV 之前的经典检测"
+     },
+     {
+      "id": "MM.10.4",
+      "why": "世界模型用于驾驶仿真"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "UniAD (Hu 2023)",
+     "BEVFormer (Li 2022)",
+     "DriveVLM (Tian 2024)",
+     "EMMA (Waymo 2024)",
+     "NAVSIM (2024)"
+    ],
+    "oss": [
+     "OpenDriveLab/UniAD"
+    ],
+    "kw": [
+     "end-to-end autonomous driving",
+     "BEV perception",
+     "UniAD",
+     "driving VLM",
+     "自动驾驶"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.11.4",
+    "name": "具身数据与仿真",
+    "from": [
+     "MM.8.8"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "essence": "机器人数据靠遥操作、跨本体汇聚与仿真，是 VLA 扩展的主要瓶颈。",
+    "story": "LLM 有整个互联网当语料，机器人每条轨迹却要真人遥操作采集，**数据是 VLA 扩展的头号瓶颈**。解法分三路。\n\n**汇聚**：Open X-Embodiment（2023）把 22 种机器人、100 万+ 条轨迹拼成一个数据集，DROID（2024）采了 7.6 万条真实轨迹、564 个场景。**降成本采集**：ALOHA 低成本双臂、UMI 手持夹爪。**仿真与生成**：Isaac、MuJoCo、ManiSkill 批量产数据，用**域随机化**缓解 sim-to-real；Cosmos 等世界模型合成轨迹，人类视频也可学隐动作。\n\n经验：真实数据保质量、仿真数据保规模，**跨本体混训**学到可迁移的操作常识。",
+    "remember": [
+     "**OXE**：22 种机器人、100 万+ 轨迹",
+     "**DROID**：7.6 万条真实轨迹、564 个场景",
+     "**低成本采集**：ALOHA 双臂、UMI 手持夹爪",
+     "**sim-to-real**：域随机化；世界模型合成轨迹补规模"
+    ],
+    "key_formula": null,
+    "core": "具身数据通过遥操作采集、跨本体数据集汇聚（Open X-Embodiment、DROID）、低成本采集硬件（ALOHA、UMI）、仿真平台与域随机化、以及世界模型/人类视频合成获得，是 VLA 规模化的主要瓶颈。",
+    "keypoints": [
+     "Open X-Embodiment 汇集 22 种机器人、100 万+ 轨迹。",
+     "DROID 76k 条真实轨迹、564 场景；仿真平台 Isaac、MuJoCo、ManiSkill。",
+     "域随机化缓解 sim-to-real；人类视频学隐动作补数据。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Open X-Embodiment",
+      "rel": "起点",
+      "problem": "各实验室数据孤立、本体各异。",
+      "change": "汇集 22 种机器人、100 万+ 轨迹统一格式。",
+      "effect": "跨本体训练成为可能（RT-X、OpenVLA）。",
+      "refs": [
+       "Open X-Embodiment (2023)"
+      ],
+      "link": "MM.11.1",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "低成本遥操作",
+      "rel": "工程化",
+      "problem": "采集设备昂贵。",
+      "change": "ALOHA 低成本双臂；UMI 手持夹爪采集。",
+      "effect": "数据采集大众化。",
+      "refs": [
+       "ACT/ALOHA (Zhao 2023)",
+       "UMI (Chi 2024)"
+      ],
+      "link": "MM.11.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DROID",
+      "rel": "扩展",
+      "problem": "真实场景多样性不足。",
+      "change": "多机构采集 7.6 万条真实轨迹、564 场景。",
+      "effect": "野外场景泛化提升。",
+      "refs": [
+       "DROID (Khazatsky 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "生成式仿真数据",
+      "rel": "扩展",
+      "problem": "真实数据规模受限。",
+      "change": "Cosmos 等世界模型合成轨迹；人类视频学隐动作。",
+      "effect": "数据规模扩展的新途径；真实性待验证。",
+      "refs": [
+       "Cosmos (NVIDIA 2025)"
+      ],
+      "link": "MM.10.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Open X-Embodiment 汇集 22 种机器人、100 万+ 轨迹。"
+     },
+     {
+      "tag": "数字",
+      "text": "DROID 76k 条真实轨迹、564 场景；仿真平台 Isaac、MuJoCo、ManiSkill。"
+     },
+     {
+      "tag": "经验",
+      "text": "域随机化缓解 sim-to-real；人类视频学隐动作补数据。"
+     },
+     {
+      "tag": "对照",
+      "text": "跨本体数据集 OXE / DROID；低成本遥操作 ALOHA / UMI（Chi 2024）；生成式仿真数据：世界模型合成轨迹（Cosmos 2025）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "域随机化为什么能缓解 sim-to-real？",
+      "a": "在仿真中大量随机化外观与物理参数，让真实世界只是训练分布中的又一种变化。"
+     },
+     {
+      "q": "跨本体混训的风险是什么？",
+      "a": "动作空间与动力学差异大，处理不当会相互干扰，需要统一动作表示或本体条件化。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.11.1",
+      "why": "VLA 依赖这些数据规模化"
+     },
+     {
+      "id": "MM.10.4",
+      "why": "世界模型合成轨迹"
+     },
+     {
+      "id": "D.6.6",
+      "why": "合成数据比例与模型坍缩的风险"
+     },
+     {
+      "id": "MM.10.3",
+      "why": "3D 重建用于构建仿真场景"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Open X-Embodiment (2023)",
+     "DROID (Khazatsky 2024)",
+     "UMI (Chi 2024)",
+     "Cosmos (NVIDIA 2025)"
+    ],
+    "oss": [
+     "google-deepmind/open_x_embodiment",
+     "haosulab/ManiSkill"
+    ],
+    "kw": [
+     "robot teleoperation data",
+     "Open X-Embodiment",
+     "sim-to-real",
+     "具身数据",
+     "domain randomization"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

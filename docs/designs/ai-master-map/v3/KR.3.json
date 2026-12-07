@@ -1,0 +1,1070 @@
+[
+ {
+  "id": "KR.3",
+  "name": "RAG 管线与进阶范式",
+  "en": "RAG Pipelines & Advanced Paradigms",
+  "summary": "检索增强生成从联合训练到推理时拼接、从固定检索到自适应与 Agent 式检索、从文本块到知识图，以及与长上下文的取舍。",
+  "lineage": "REALM / RAG / FiD (2020) → RETRO (2021) → Atlas、IRCoT、ReAct (2022) → RAGAS、Self-RAG、FLARE (2023) → GraphRAG、HippoRAG、CRAG、Self-Route (2024) → Search-R1、Deep Research (2025) → M4 稀疏注意力内化检索 (2026)",
+  "tax": [
+   "rag"
+  ],
+  "points": [
+   {
+    "id": "KR.3.1",
+    "name": "经典 RAG：检索器与生成器联合",
+    "from": [
+     "KR.3.1"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "essence": "把检索到的文档作为生成条件，检索器与生成器可端到端联合训练。",
+    "story": "参数里的知识有截止日期、记不住长尾、改起来也难。**检索增强生成（RAG）**让模型开卷考试：先查资料，再看着资料作答。\n\n2020 年是奠基年：REALM 在预训练阶段就联合训练检索器；Lewis 等人的 **RAG** 用 DPR 检索 + BART 生成，把文档当隐变量边缘化，分 RAG-Sequence 和 RAG-Token；FiD 让编码器独立编码多段、解码器统一融合，能吃下 100 段证据。2021 年 DeepMind 的 **RETRO** 把检索库扩到 2T token，7.5B 模型可比肩 25 倍参数的模型——**知识可以从参数搬到检索库**。\n\n今天主流 RAG 已不再联合训练，而是**冻结检索器 + 通用 LLM** 拼接，但“检索是隐变量”的视角仍是理解 RAG 的基础。",
+    "remember": [
+     "**RAG-Sequence vs RAG-Token**：整句一篇文档 vs 每词可换文档",
+     "**RETRO**：2T token 检索库，7.5B 比肩 25 倍参数模型",
+     "**FiD**：编码器独立编码多段、解码器融合，可用 100 段",
+     "**今天主流**：冻结检索器 + 通用 LLM，不再联合训练"
+    ],
+    "key_formula": {
+     "tex": "p(y\\mid x)=\\sum_{z\\in\\mathrm{top}\\text{-}k}p_\\eta(z\\mid x)\\,p_\\theta(y\\mid x,z)",
+     "read": "按检索概率对各文档下的答案加权求和"
+    },
+    "core": "经典 RAG 把检索文档作为生成的条件：REALM 在预训练中联合训练检索器，RAG（DPR + BART）把文档当隐变量边缘化，FiD 多段编码后在解码器融合，RETRO 以万亿级检索库让小模型比肩大模型；当前主流转为冻结检索器 + 通用 LLM 的推理时拼接。",
+    "keypoints": [
+     "RAG-Sequence：对整条输出边缘化文档；RAG-Token：每个 token 位置分别边缘化，可融合多篇文档信息。",
+     "联合训练：只更新查询编码器与生成器，文档编码器与索引固定，避免反复重建索引。",
+     "RETRO：按 chunk 检索近邻，用 chunked cross-attention 注入，检索库可在训练后替换。",
+     "Atlas：检索增强的少样本学习，用较小模型在知识密集任务上取得强结果。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "REALM",
+      "rel": "起点",
+      "problem": "知识隐式存储在参数中，不可解释、难更新。",
+      "change": "掩码语言模型预训练中联合训练检索器。",
+      "effect": "开放域 QA 显著提升，证明检索可端到端学习。",
+      "refs": [
+       "REALM (Guu et al. 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "RAG",
+      "rel": "改进",
+      "problem": "检索增强缺乏通用的生成框架。",
+      "change": "DPR + BART，文档作隐变量边缘化。",
+      "effect": "知识密集任务全面提升，命名了 RAG 这一范式。",
+      "refs": [
+       "Retrieval-Augmented Generation for Knowledge-Intensive NLP (Lewis et al. 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "Fusion-in-Decoder",
+      "rel": "改进",
+      "problem": "拼接多段受输入长度限制。",
+      "change": "编码器独立编码每段，解码器交叉注意全部编码。",
+      "effect": "可利用 100 段证据，效果随段数增长。",
+      "refs": [
+       "FiD (Izacard & Grave 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "RETRO",
+      "rel": "扩展",
+      "problem": "大模型参数存知识代价高。",
+      "change": "2T token 检索库 + chunked cross-attention。",
+      "effect": "7.5B 模型可比肩 25 倍参数模型。",
+      "refs": [
+       "RETRO (Borgeaud et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Atlas",
+      "rel": "扩展",
+      "problem": "检索增强在少样本场景的潜力未知。",
+      "change": "联合预训练检索器与 FiD 生成器。",
+      "effect": "较小模型在少样本知识任务上表现强。",
+      "refs": [
+       "Atlas (Izacard et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "冻结检索 + LLM 拼接",
+      "rel": "工程化",
+      "problem": "联合训练成本高、难跟上 LLM 迭代。",
+      "change": "现成 embedding 检索 + 提示拼接 + 通用 LLM。",
+      "effect": "成为工业 RAG 的默认形态。",
+      "refs": [
+       "RAGAS (Es et al. 2023)"
+      ],
+      "link": "KR.3.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "RAG（Lewis 2020）用 DPR + BART，RAG-Sequence/RAG-Token 两种边缘化方式。"
+     },
+     {
+      "tag": "数字",
+      "text": "REALM 在预训练阶段联合训练检索器；RETRO 用 2T token 检索库，7.5B 模型可比肩 25 倍参数模型。"
+     },
+     {
+      "tag": "机制",
+      "text": "FiD 在编码器端独立编码多段、解码器融合，能利用 100 段证据。"
+     },
+     {
+      "tag": "对照",
+      "text": "联合训练 RAG 优化检索器以服务生成；拼接式 RAG 的检索器与生成器各自优化，靠评测分段定位问题。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "RETRO (DeepMind 2021)",
+      "m4": [],
+      "sec": "",
+      "what": "7.5B 模型 + 2T token 检索库，chunk 级近邻检索与交叉注意。",
+      "why": "证明知识可以从参数转移到可替换的检索库。",
+      "vs": "相对 RAG 在微调阶段检索，RETRO 在预训练阶段就引入检索。"
+     }
+    ],
+    "open": [
+     "联合训练检索器与 LLM 的收益能否在百亿以上规模保持，相对冻结拼接是否值得。"
+    ],
+    "quiz": [
+     {
+      "q": "RAG-Sequence 和 RAG-Token 的区别？",
+      "a": "前者整条输出基于同一篇文档边缘化；后者每个 token 可依赖不同文档，能融合多篇信息。"
+     },
+     {
+      "q": "RETRO 结果说明了什么？",
+      "a": "大量知识可存放在外部检索库而非参数中，小模型加检索可比肩大得多的模型。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.2",
+      "why": "DPR 是 RAG 的检索器"
+     },
+     {
+      "id": "KR.3.2",
+      "why": "推理时拼接式 RAG 管线"
+     },
+     {
+      "id": "KR.3.6",
+      "why": "长上下文是另一种把知识放进输入的方式"
+     },
+     {
+      "id": "KR.5.5",
+      "why": "微调注入知识与检索的取舍"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "RAG (Lewis et al. 2020)",
+     "REALM (Guu et al. 2020)",
+     "RETRO (Borgeaud et al. 2021)",
+     "Atlas (Izacard et al. 2022)",
+     "FiD (Izacard & Grave 2020)"
+    ],
+    "oss": [],
+    "kw": [
+     "retrieval-augmented generation",
+     "REALM",
+     "RETRO",
+     "Fusion-in-Decoder",
+     "RAG 原理"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.3.2",
+    "name": "推理时 RAG 管线与失败归因",
+    "from": [
+     "KR.3.2"
+    ],
+    "dims": [
+     "工程",
+     "评测"
+    ],
+    "essence": "检索→组装→生成的流水线；答错时先分清是没检索到，还是检索到没用好或编造。",
+    "story": "生产 RAG 是一条流水线：**检索 → 组装 → 生成**。答错时最重要的是归因：是**没检索到**，还是**检索到却没用好、甚至编造**？两类问题的修法完全不同，混在一起看只会乱调。\n\nllm-eval 第 6 课用 14 篇客服规则 + 12 道标注题对比三种配置，一个反直觉的发现是：检索不相关时，守规矩的生成器会说“不确定”，**faithfulness 不一定低**——所以检索指标和生成指标必须**分开评**（RAGAS 等框架）。第 10 课又发现，“热情、可补充常识”的提示词会**降低 faithfulness**，所以门禁必须测忠实度。\n\n提示层的基本约束是只依据资料作答、无资料时拒答。综合项目的 Agent 同时查规则知识库和订单库，按“规则问答类”单独报通过率，避免被其他题型平均掉。",
+    "remember": [
+     "**两类失败**：没检索到 vs 检索到没用好/编造，修法不同",
+     "**分开评**：检索指标与生成指标各自看（RAGAS）",
+     "**“热情”提示会降 faithfulness**：门禁必须测忠实度",
+     "**基本约束**：只依据资料作答，无资料时拒答"
+    ],
+    "key_formula": null,
+    "core": "推理时 RAG 管线由检索、上下文组装、生成三段组成；失败归因区分检索失败与生成失败（未用好或编造），评测按段分开（RAGAS 等），提示约束要求只依据资料、无资料时拒答，并把忠实度纳入门禁。",
+    "keypoints": [
+     "归因流程：先看检索指标（Hit@k、context recall）；检索到了再看 faithfulness 与答案正确率。",
+     "RAGAS 指标：faithfulness（回答陈述是否被上下文支持）、answer relevancy、context precision、context recall。",
+     "常见失败点：内容缺失、排名靠后未进上下文、组装截断、未抽取到、格式错误、具体程度不对、答案不完整（Barnett 2024 的七类）。",
+     "框架：LlamaIndex、LangChain、Haystack 提供可组合的检索、组装与生成组件。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "RAGAS",
+      "rel": "起点",
+      "problem": "RAG 评测依赖人工标注。",
+      "change": "无参考指标：faithfulness、answer relevancy、context precision/recall。",
+      "effect": "检索与生成可分段自动评估。",
+      "refs": [
+       "RAGAS (Es et al. 2023)"
+      ],
+      "link": "EV.5.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "RAG 七类失败点",
+      "rel": "扩展",
+      "problem": "工程中 RAG 失败原因缺乏系统归纳。",
+      "change": "从三个案例系统总结七类失败点。",
+      "effect": "为失败归因提供检查清单。",
+      "refs": [
+       "Seven Failure Points When Engineering a RAG System (Barnett et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "课程：三配置对比",
+      "rel": "案例",
+      "problem": "如何定位 RAG 错误来源。",
+      "change": "14 篇规则 + 12 道标注题，三种配置分段评测。",
+      "effect": "检索不相关时守规矩的生成器会说不确定，faithfulness 不一定低。",
+      "refs": [
+       "llm-eval 第 6/10 课"
+      ],
+      "link": "",
+      "case": "llm-eval/06"
+     },
+     {
+      "year": "2025",
+      "title": "提示词影响忠实度",
+      "rel": "反思",
+      "problem": "提示风格对 RAG 的影响常被忽视。",
+      "change": "比较“只依据资料”与“热情、可补充常识”两种提示。",
+      "effect": "后者显著降低 faithfulness，门禁必须测忠实度。",
+      "refs": [
+       "llm-eval 第 6/10 课"
+      ],
+      "link": "EV.7.4",
+      "case": "llm-eval/10"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "课程",
+      "text": "llm-eval 第 6 课：14 篇客服规则 + 12 道标注题，三种配置对比；检索不相关时守规矩的生成器说「不确定」，faithfulness 不一定低。"
+     },
+     {
+      "tag": "课程",
+      "text": "「热情、可补充常识」的提示词会降低 faithfulness，门禁必须测忠实度（llm-eval 第 10 课）。"
+     },
+     {
+      "tag": "课程",
+      "text": "综合项目 Agent 同时查规则知识库（bge 检索）与订单库，按规则问答类单独报通过率。"
+     },
+     {
+      "tag": "坑",
+      "text": "只看最终答案正确率无法定位问题；检索与生成指标缺一不可。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "llm-eval 综合项目",
+      "m4": [],
+      "sec": "",
+      "what": "Agent 同时查规则知识库（bge 检索）与订单库，按规则问答类单独报通过率。",
+      "why": "避免不同题型混合平均掩盖 RAG 部分的问题。",
+      "vs": "相对单一 RAG 问答，Agent 场景还需区分工具调用错误。"
+     }
+    ],
+    "open": [
+     "无参考的 faithfulness 判官本身的准确性需与人工标注对齐，否则归因结论不可靠。"
+    ],
+    "quiz": [
+     {
+      "q": "检索结果不相关时，faithfulness 一定低吗？",
+      "a": "不一定。生成器若守规矩回答“不确定”，没有不受支持的陈述，faithfulness 仍可能高。"
+     },
+     {
+      "q": "为什么要把检索指标与生成指标分开？",
+      "a": "两类失败修法不同：检索失败要改分块、模型、重排；生成失败要改提示、模型或约束。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.5.3",
+      "why": "RAG 评测：检索与生成分开"
+     },
+     {
+      "id": "KR.1.7",
+      "why": "检索段的指标"
+     },
+     {
+      "id": "KR.6.1",
+      "why": "检索到却编造属于忠实性幻觉"
+     },
+     {
+      "id": "KR.2.4",
+      "why": "组装环节的失败点"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/06",
+     "llm-eval/10",
+     "llm-eval/11"
+    ],
+    "papers": [
+     "RAGAS (Es et al. 2023)",
+     "Seven Failure Points When Engineering a RAG System (Barnett et al. 2024)"
+    ],
+    "oss": [
+     "run-llama/llama_index",
+     "langchain-ai/langchain",
+     "deepset-ai/haystack"
+    ],
+    "kw": [
+     "RAG pipeline",
+     "grounded generation",
+     "retrieval failure",
+     "faithfulness",
+     "RAG 管线"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.3.3",
+    "name": "自适应与自反思检索：Self-RAG、CRAG、FLARE",
+    "from": [
+     "KR.3.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "让模型自己决定何时检索、评估检索质量并纠错，而不是每次固定检索一次。",
+    "story": "固定流程“每问必检索一次”有两个毛病：简单问题白检索、引入噪声；复杂问题检索一次不够、检索错了也不知道。**自适应检索**让模型自己掌握节奏。\n\n2023 年的 **Self-RAG** 训练模型输出几种**反思 token**：要不要检索、这段资料相关吗、我的回答有资料支持吗、回答有用吗，推理时按这些 token 控制流程，像学生边写边自问“这里需要查书吗”。同年的 **FLARE** 在生成中遇到**低置信 token** 时，用刚预测的句子主动去检索。2024 年的 **CRAG** 加一个轻量评估器给检索结果打分，置信度低就触发网页搜索，并把文档分解-重组过滤掉无关部分。Adaptive-RAG 则按问题复杂度路由：不检索、单步检索或多步检索。\n\n这些思想后来被 Agentic RAG 吸收：检索变成模型可随时调用的工具。",
+    "remember": [
+     "**Self-RAG 反思 token**：是否检索、是否相关、是否有支持、是否有用",
+     "**FLARE**：生成中遇低置信 token 时用预测句主动检索",
+     "**CRAG**：评估器打分，低置信触发网页搜索 + 分解重组过滤",
+     "**Adaptive-RAG**：按复杂度路由到不检索/单步/多步"
+    ],
+    "key_formula": null,
+    "core": "自适应与自反思检索让模型控制检索时机与质量：Self-RAG 训练反思 token 决定检索并评估相关性与支持度，FLARE 在低置信处主动检索，CRAG 以评估器纠正低质检索并补充网页搜索，Adaptive-RAG 按问题复杂度选择检索策略。",
+    "keypoints": [
+     "Self-RAG 训练：用 GPT-4 生成反思 token 标注训练评论模型，再用其标注数据训练生成器同时输出内容与反思 token。",
+     "推理控制：可调反思 token 的阈值与权重，在事实性与流畅性之间权衡。",
+     "CRAG：评估器输出正确/错误/模糊三档，分别使用内部文档、网页搜索或二者结合。",
+     "FLARE：先生成下一句草稿，若含低概率 token 则以草稿（屏蔽低置信词）为查询检索后重写。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "FLARE 主动检索",
+      "rel": "起点",
+      "problem": "长文本生成中一次检索不够。",
+      "change": "按 token 置信度触发检索，用预测句作查询。",
+      "effect": "长文生成事实性提升。",
+      "refs": [
+       "Active Retrieval Augmented Generation (Jiang et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Self-RAG",
+      "rel": "改进",
+      "problem": "固定检索引入噪声且无自检。",
+      "change": "训练反思 token 控制检索与自评。",
+      "effect": "事实性与引用准确性超过 ChatGPT 与 RAG 基线（未核原文）。",
+      "refs": [
+       "Self-RAG (Asai et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "CRAG",
+      "rel": "改进",
+      "problem": "检索质量差时生成被误导。",
+      "change": "轻量评估器 + 网页搜索补充 + 分解-重组过滤。",
+      "effect": "对检索错误更鲁棒，可即插即用。",
+      "refs": [
+       "Corrective Retrieval Augmented Generation (Yan et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Adaptive-RAG",
+      "rel": "扩展",
+      "problem": "单一策略对不同难度问题不经济。",
+      "change": "分类器预测问题复杂度并路由。",
+      "effect": "效率与效果兼顾。",
+      "refs": [
+       "Adaptive-RAG (Jeong et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "被 Agentic RAG 吸收",
+      "rel": "替代",
+      "problem": "专门训练反思 token 成本高。",
+      "change": "强推理模型把检索作为工具自主调用。",
+      "effect": "自适应检索成为 Agent 的内生行为。",
+      "refs": [
+       "Search-R1 (Jin et al. 2025)"
+      ],
+      "link": "KR.3.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Self-RAG 训练模型输出反思 token（是否检索、相关性、是否有支持、有用性），推理时按 token 控制。"
+     },
+     {
+      "tag": "机制",
+      "text": "CRAG 用轻量评估器给检索打分，低置信时触发网页搜索并做分解-重组过滤。"
+     },
+     {
+      "tag": "机制",
+      "text": "FLARE 在生成中遇低置信 token 时主动以预测句检索。"
+     },
+     {
+      "tag": "坑",
+      "text": "评估器本身的误判会把好资料丢掉；CRAG 类方法要单独评估评估器的准确率。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Self-RAG (Asai et al. 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "7B/13B 模型输出反思 token，推理时可调检索阈值与批评权重。",
+      "why": "把检索决策与自我评估内化为生成的一部分。",
+      "vs": "相对 FLARE 的置信度启发式，Self-RAG 通过训练学会何时检索。"
+     }
+    ],
+    "open": [
+     "反思 token 的判断是否可靠、能否泛化到训练分布外的领域。"
+    ],
+    "quiz": [
+     {
+      "q": "Self-RAG 的反思 token 有哪几类？",
+      "a": "是否需要检索、检索段是否相关、回答是否被支持、回答是否有用。"
+     },
+     {
+      "q": "CRAG 在检索置信度低时做什么？",
+      "a": "触发网页搜索补充资料，并对文档做分解-重组过滤无关内容。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.3.5",
+      "why": "Agentic RAG 把自适应检索变成工具调用"
+     },
+     {
+      "id": "KR.7.3",
+      "why": "不确定性量化可作为触发检索的信号"
+     },
+     {
+      "id": "KR.2.3",
+      "why": "检索前的查询改写"
+     },
+     {
+      "id": "KR.6.4",
+      "why": "检索 grounding 用于缓解幻觉"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Self-RAG (Asai et al. 2023)",
+     "CRAG (Yan et al. 2024)",
+     "FLARE (Jiang et al. 2023)"
+    ],
+    "oss": [
+     "AkariAsai/self-rag"
+    ],
+    "kw": [
+     "Self-RAG",
+     "corrective RAG",
+     "adaptive retrieval",
+     "FLARE",
+     "自反思检索"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.3.4",
+    "name": "图结构 RAG：GraphRAG、HippoRAG",
+    "from": [
+     "KR.3.4"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "从语料抽实体关系建图与社区摘要，回答“全局性”和多跳问题。",
+    "story": "普通 RAG 擅长找“哪句话回答了问题”，却答不好两类问题：**全局性问题**（“这批访谈的主要主题是什么”），答案散在所有文档里；**多跳问题**（“A 的导师的母校在哪”），要沿关系链一步步找。\n\n2024 年微软的 **GraphRAG** 用 LLM 从语料中抽实体和关系建图，用 Leiden 算法做社区检测，再为每个社区生成层次摘要，全局问题由各社区摘要分别作答再汇总；代价是**建图成本高**。同年的 **HippoRAG** 在知识图上跑个性化 PageRank，一步完成多跳检索；LightRAG 用图 + 向量双层检索降低建图与增量更新成本。\n\n选型经验：局部事实为主时普通 RAG 更便宜；**全局与多跳问题占比高**时图 RAG 才值得。",
+    "remember": [
+     "**GraphRAG**：实体关系图 + Leiden 社区 + 层次摘要，答全局问题",
+     "**建图贵**：每块都要 LLM 抽取，增量更新难",
+     "**HippoRAG**：个性化 PageRank，一步完成多跳检索",
+     "**LightRAG**：图 + 向量双层，降建图与更新成本"
+    ],
+    "key_formula": {
+     "tex": "\\pi=(1-\\alpha)\\,\\pi P+\\alpha\\,s",
+     "read": "从问题里的实体出发随机游走，停在哪里多就取哪里"
+    },
+    "core": "图结构 RAG 先用 LLM 从语料抽取实体与关系构图：GraphRAG 以 Leiden 社区检测与层次社区摘要回答全局问题，HippoRAG 以个性化 PageRank 在图上做单步多跳检索，LightRAG 以图 + 向量双层检索降低建图与增量更新成本。",
+    "keypoints": [
+     "GraphRAG 查询：全局搜索对社区摘要 map-reduce 作答；局部搜索从相关实体扩展邻居与原文块。",
+     "HippoRAG：查询中的实体作为种子节点，个性化 PageRank 的稳态概率决定节点与对应段落的排序。",
+     "LightRAG：低层检索具体实体、高层检索主题关系，新文档增量合并到图中。",
+     "成本：建图阶段 LLM 调用数与语料块数成正比，是普通 RAG 入库成本的数倍以上。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "GraphRAG",
+      "rel": "起点",
+      "problem": "普通 RAG 无法回答全局性问题。",
+      "change": "LLM 抽实体关系 → Leiden 社区 → 层次社区摘要 → map-reduce 作答。",
+      "effect": "全局问题的全面性与多样性显著优于向量 RAG，建图成本高。",
+      "refs": [
+       "From Local to Global: GraphRAG (Edge et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "HippoRAG",
+      "rel": "改进",
+      "problem": "多跳问题需多轮迭代检索。",
+      "change": "知识图 + 个性化 PageRank 单步多跳。",
+      "effect": "多跳 QA 效果提升，成本低于迭代检索。",
+      "refs": [
+       "HippoRAG (Gutiérrez et al. 2024)"
+      ],
+      "link": "KR.3.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LightRAG",
+      "rel": "工程化",
+      "problem": "GraphRAG 建图与增量更新昂贵。",
+      "change": "图 + 向量双层检索，增量合并。",
+      "effect": "成本大幅降低，便于生产部署。",
+      "refs": [
+       "LightRAG (Guo et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "RAPTOR 摘要树",
+      "rel": "替代",
+      "problem": "全局问题也可不建图。",
+      "change": "递归聚类摘要成树。",
+      "effect": "以更低成本覆盖部分全局问题。",
+      "refs": [
+       "RAPTOR (Sarthi et al. 2024)"
+      ],
+      "link": "KR.2.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "个性化 PageRank",
+      "tex": "\\pi=(1-\\alpha)\\,\\pi P+\\alpha\\,s",
+      "symbols": [
+       [
+        "\\pi",
+        "节点稳态概率"
+       ],
+       [
+        "P",
+        "图的转移矩阵"
+       ],
+       [
+        "s",
+        "以查询实体为中心的重启分布"
+       ],
+       [
+        "\\alpha",
+        "重启概率"
+       ]
+      ],
+      "explain": "随机游走以 α 概率回到查询实体，否则沿边走；稳态概率高的节点是与查询实体多跳相连、连接紧密的节点，一次计算即可覆盖多跳关系。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "GraphRAG 用 LLM 抽实体关系建图、Leiden 社区检测并生成层次社区摘要，面向「整个语料讲了什么」类全局问题；建图成本高。"
+     },
+     {
+      "tag": "机制",
+      "text": "HippoRAG 模仿海马索引，用个性化 PageRank 在知识图上做单步多跳检索。"
+     },
+     {
+      "tag": "工程",
+      "text": "LightRAG 用图 + 向量双层检索降低 GraphRAG 的建图与增量更新成本。"
+     },
+     {
+      "tag": "经验",
+      "text": "先抽样评估问题分布：全局/多跳问题占比低时，图 RAG 的建图成本难以回收。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GraphRAG (Microsoft 2024)",
+      "m4": [],
+      "sec": "",
+      "what": "播客转录与新闻语料上建图，比较全局问题回答的全面性与多样性。",
+      "why": "把“整个语料讲了什么”变成可回答的问题。",
+      "vs": "相对向量 RAG 只取若干块，社区摘要覆盖全语料。"
+     }
+    ],
+    "open": [
+     "LLM 抽取的实体关系质量与一致性（同名实体合并、关系标准化）直接决定图 RAG 上限。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么普通 RAG 难回答“整个语料的主要主题是什么”？",
+      "a": "答案分布在全部文档中，检索若干块只能看到局部。"
+     },
+     {
+      "q": "HippoRAG 为什么能单步完成多跳？",
+      "a": "个性化 PageRank 在图上一次扩散，就能把与查询实体多跳相连的节点排到前面。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.2.1",
+      "why": "RAPTOR 摘要树是另一种全局检索"
+     },
+     {
+      "id": "KR.3.5",
+      "why": "迭代检索是多跳的另一条路线"
+     },
+     {
+      "id": "ML.3.1",
+      "why": "图上的随机游走与图学习基础"
+     },
+     {
+      "id": "KR.3.2",
+      "why": "图 RAG 仍需检索与生成分段评测"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "GraphRAG (Edge et al. 2024)",
+     "HippoRAG (Gutiérrez et al. 2024)",
+     "LightRAG (Guo et al. 2024)"
+    ],
+    "oss": [
+     "microsoft/graphrag",
+     "HKUDS/LightRAG",
+     "OSU-NLP-Group/HippoRAG"
+    ],
+    "kw": [
+     "GraphRAG",
+     "knowledge graph RAG",
+     "community summary",
+     "HippoRAG",
+     "图 RAG"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.3.5",
+    "name": "Agentic RAG 与搜索智能体",
+    "from": [
+     "KR.3.5"
+    ],
+    "dims": [
+     "算法",
+     "产品"
+    ],
+    "essence": "让模型在推理中多轮调用搜索、交替思考与检索，并用 RL 训练搜索策略。",
+    "story": "复杂问题往往不是查一次就能答的：要先查 A，看了结果才知道该查 B。**Agentic RAG** 把检索变成模型可以随时调用的工具，让它边想边查。\n\n2022 年的 IRCoT 让思维链每推进一步就检索一次，用新资料指导下一步推理；同年的 ReAct 把“思考—行动—观察”变成通用循环，搜索只是其中一种行动。2025 年的 **Search-R1** 更进一步，用**结果奖励的强化学习**训练模型在推理中插入搜索调用，检索回来的 token 做 **loss mask**，模型只为自己写的部分负责。\n\n产品形态是 Deep Research：多轮浏览、汇总、写报告。评测用 BrowseComp 这类“难找易验”的基准。M4 的 RL 阶段有 28 条专家轨道，深度研究属于终端与 Agent 领域的训练任务之一。",
+    "remember": [
+     "**IRCoT**：每推进一步思维链就检索一次",
+     "**Search-R1**：结果奖励 RL 训练搜索调用，检索 token 做 loss mask",
+     "**难找易验**：BrowseComp 类基准评深度搜索",
+     "**M4**：28 条 RL 专家轨道，深度研究在终端/Agent 领域内"
+    ],
+    "key_formula": null,
+    "core": "Agentic RAG 让模型在推理过程中多轮自主调用搜索工具：IRCoT 交替思维链与检索，ReAct 把搜索作为通用工具，Search-R1 以结果奖励 RL 训练搜索策略并对检索 token 做 loss mask；Deep Research 类产品以多轮浏览生成报告，用 BrowseComp 等难找易验基准评测。",
+    "keypoints": [
+     "loss mask：检索返回内容不是模型生成的，不应计入策略梯度，否则模型会被奖励“背诵”检索结果。",
+     "奖励：多用答案精确匹配等结果奖励，避免过程奖励被投机；需惩罚无效或过量搜索调用。",
+     "Deep Research：规划子问题 → 多轮搜索浏览 → 证据汇总 → 带引用的长报告。",
+     "难找易验：答案埋得深、需要多步搜索，但一旦找到容易核对，便于自动判分。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "IRCoT",
+      "rel": "起点",
+      "problem": "多跳问题单次检索不够。",
+      "change": "思维链与检索交替进行。",
+      "effect": "多跳 QA 检索与答案质量显著提升。",
+      "refs": [
+       "Interleaving Retrieval with Chain-of-Thought (Trivedi et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "ReAct",
+      "rel": "扩展",
+      "problem": "推理与行动分离，模型不能根据观察调整。",
+      "change": "思考—行动—观察循环，搜索作为工具。",
+      "effect": "成为 Agent 的基础循环。",
+      "refs": [
+       "ReAct (Yao et al. 2022)"
+      ],
+      "link": "AG.1.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Search-R1",
+      "rel": "改进",
+      "problem": "提示驱动的搜索策略难以优化。",
+      "change": "结果奖励 RL 训练搜索调用，检索 token loss mask。",
+      "effect": "搜索增强推理显著优于 RAG 基线。",
+      "refs": [
+       "Search-R1 (Jin et al. 2025)"
+      ],
+      "link": "RL.8.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Deep Research 与 BrowseComp",
+      "rel": "工程化",
+      "problem": "长程信息搜集缺少产品化与评测。",
+      "change": "多轮浏览生成报告的产品；难找易验基准。",
+      "effect": "搜索智能体成为独立产品类别。",
+      "refs": [
+       "BrowseComp (Wei et al. 2025)"
+      ],
+      "link": "EV.5.6",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：深度研究进入 RL 专家组合",
+      "rel": "案例",
+      "problem": "单一策略难覆盖异构 Agent 任务。",
+      "change": "28 条专家轨道并行 RL，终端与 Agent 领域含深度研究等任务，再经 MOPD 合并。",
+      "effect": "搜索类能力与其他 Agent 能力合并进统一模型。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "RL.8.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "IRCoT 交替 CoT 与检索解多跳问题；ReAct 把搜索作为工具。"
+     },
+     {
+      "tag": "机制",
+      "text": "Search-R1 用结果奖励 RL 训练模型在推理中插入 <search> 调用，检索 token 做 loss mask。"
+     },
+     {
+      "tag": "评测",
+      "text": "Deep Research 类产品多轮浏览 + 报告生成，评测用 BrowseComp（EV.5.6）等难找易验基准。"
+     },
+     {
+      "tag": "坑",
+      "text": "搜索 Agent 容易陷入重复搜索或过早停止，需要在奖励或运行时限制中处理搜索预算。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "6.2.1",
+      "what": "RL 阶段 28 条专家训练轨道跨 7+ 领域，终端与 Agent 领域涵盖企业流程自动化、专业知识交付、深度研究与商业模拟。",
+      "why": "按任务族分开训练避免跨领域干扰，再由 MOPD 合并。",
+      "vs": "相对单独训练一个搜索模型，深度研究是统一 Agent 能力的一部分。"
+     }
+    ],
+    "open": [
+     "长程搜索的信用分配与搜索预算控制，以及搜索结果中的提示注入风险。"
+    ],
+    "quiz": [
+     {
+      "q": "Search-R1 为什么要对检索 token 做 loss mask？",
+      "a": "检索内容不是策略生成的，计入梯度会扭曲学习信号。"
+     },
+     {
+      "q": "BrowseComp 类基准“难找易验”有什么好处？",
+      "a": "答案需要多步搜索才能找到，但核对简单，便于自动可靠地判分。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.3.3",
+      "why": "自适应检索是 Agentic RAG 的前身"
+     },
+     {
+      "id": "RL.8.1",
+      "why": "多轮 agent loop 的 RL 训练"
+     },
+     {
+      "id": "EV.5.6",
+      "why": "Agent 基准谱系中的搜索类评测"
+     },
+     {
+      "id": "SAF.3.1",
+      "why": "搜索结果是间接提示注入的入口"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "IRCoT (Trivedi et al. 2022)",
+     "Search-R1 (Jin et al. 2025)",
+     "ReAct (Yao et al. 2022)",
+     "BrowseComp (Wei et al. 2025)"
+    ],
+    "oss": [
+     "PeterGriffinJin/Search-R1"
+    ],
+    "kw": [
+     "agentic RAG",
+     "search agent",
+     "Search-R1",
+     "multi-hop retrieval",
+     "deep research",
+     "搜索智能体"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.3.6",
+    "name": "长上下文 vs RAG",
+    "from": [
+     "KR.3.6"
+    ],
+    "dims": [
+     "架构",
+     "产品"
+    ],
+    "essence": "百万 token 窗口下塞全文还是先检索：精度、成本、延迟的取舍。",
+    "story": "当上下文窗口长到百万 token，一个自然的问题是：**还要 RAG 吗？**直接把整本手册塞进去，不就不用担心检索漏了？2024 年的对比研究给出答案：资源充足时**长上下文平均效果优于 RAG**，但 RAG 便宜得多。于是有了 Self-Route：先让模型判断检索结果够不够回答，够就用 RAG，不够再走长上下文，**成本大降、效果接近**。\n\n长上下文也有自己的坑：**有效长度常短于标称**（RULER），中间位置的信息利用差；检索段塞得太多会引入“难负例”干扰，效果**先升后降**，仍需重排与段数控制。\n\nM4 提供了另一个视角：1M 上下文下它的稀疏注意力每个 query 只**检索 2,048 个 token** 参与计算，相当于把检索做进了注意力层里——长上下文和 RAG 的边界正在模糊。",
+    "remember": [
+     "**长上下文效果略好，RAG 便宜得多**：用 Self-Route 混合路由",
+     "**有效长度 < 标称长度**，中间位置利用差",
+     "**检索段过多先升后降**：难负例干扰，需重排控段数",
+     "**M4**：1M 窗口，稀疏注意力每 query 只取 2,048 token"
+    ],
+    "key_formula": null,
+    "core": "长上下文与 RAG 的取舍在于精度、成本与延迟：长上下文在资源充足时略优，RAG 成本低得多，Self-Route 先尝试 RAG、不可答再回退长上下文；长上下文存在有效长度不足与中间遗失，检索段过多会因难负例效果先升后降；稀疏注意力把检索内化到注意力层。",
+    "keypoints": [
+     "Self-Route：模型先基于检索结果判断“可回答/不可回答”，只对不可回答的少数查询走全文长上下文。",
+     "RAG 与长上下文结合：检索 + 长窗口优于各自单独使用（Xu 2023）。",
+     "难负例：与问题语义相近但不含答案的检索段最干扰模型；重排与限制段数可缓解。",
+     "KV 成本：长上下文的 KV cache 与预填充成本随长度增长，前缀缓存可在多次查询同一文档时摊薄。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "检索遇上长上下文",
+      "rel": "起点",
+      "problem": "长窗口出现后 RAG 是否还必要。",
+      "change": "比较检索、长窗口及二者结合。",
+      "effect": "检索 + 长窗口组合优于各自单独使用。",
+      "refs": [
+       "Retrieval meets Long Context LLMs (Xu et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Self-Route",
+      "rel": "改进",
+      "problem": "长上下文贵、RAG 有时不够。",
+      "change": "模型自判检索结果是否可答，再决定是否回退长上下文。",
+      "effect": "成本大幅下降，效果接近长上下文。",
+      "refs": [
+       "Retrieval Augmented Generation or Long-Context LLMs? (Li et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "长上下文 RAG 的难负例",
+      "rel": "反思",
+      "problem": "检索段越多是否越好。",
+      "change": "系统增加检索段数观察效果。",
+      "effect": "效果先升后降，难负例干扰明显。",
+      "refs": [
+       "Long-Context LLMs Meet RAG (Jin et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "RULER 有效长度",
+      "rel": "反思",
+      "problem": "标称上下文长度是否可信。",
+      "change": "合成多类长上下文任务测有效长度。",
+      "effect": "多数模型有效长度显著短于标称。",
+      "refs": [
+       "RULER (Hsieh et al. 2024)"
+      ],
+      "link": "EV.1.6",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：稀疏注意力内化检索",
+      "rel": "案例",
+      "problem": "1M 窗口下全注意力代价过高。",
+      "change": "MSA2 主分支块大小 16，每个 query 选取 2,048 个 token 参与注意力。",
+      "effect": "长上下文推理成本可控，检索与注意力边界模糊。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "A.3.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "长上下文在资源充足时平均效果优于 RAG，但 RAG 成本低得多；Self-Route 让模型先判断 RAG 能否回答，不能再走长上下文，成本大降而效果接近。"
+     },
+     {
+      "tag": "反思",
+      "text": "有效上下文长度常短于标称（RULER，EV.1.5），中间位置信息利用差。"
+     },
+     {
+      "tag": "机制",
+      "text": "长上下文 + 检索结合：检索后放入长窗口时检索段过多会引入「难负例」干扰，需重排与段数控制。"
+     },
+     {
+      "tag": "经验",
+      "text": "同一文档被多次查询时，长上下文 + 前缀缓存的摊薄成本可能低于反复检索。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "4.2",
+      "what": "1M token 上下文，MSA2 稀疏注意力主分支块大小 16、每 query 检索 2,048 个 token；索引分支 16 个 query 头、单 key 头 128 维。",
+      "why": "让超长上下文的计算与带宽成本可控。",
+      "vs": "相对外部 RAG 由检索器选段，M4 由学习到的索引器在注意力内部选块。"
+     }
+    ],
+    "open": [
+     "稀疏注意力的“内部检索”与外部 RAG 在可解释性、可更新性上的差异如何权衡。"
+    ],
+    "quiz": [
+     {
+      "q": "Self-Route 如何节省成本？",
+      "a": "多数查询用 RAG 即可回答，只有模型判断不可答的少数查询才走昂贵的长上下文。"
+     },
+     {
+      "q": "为什么检索段越多效果可能反而下降？",
+      "a": "更多段带来更多语义相近但无答案的难负例，干扰模型定位答案。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.1.6",
+      "why": "长上下文评测与有效长度"
+     },
+     {
+      "id": "A.3.5",
+      "why": "稀疏注意力双分支：索引器选块"
+     },
+     {
+      "id": "INF.5.3",
+      "why": "前缀缓存摊薄长文档多次查询成本"
+     },
+     {
+      "id": "KR.2.4",
+      "why": "段数控制与重排"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Retrieval Augmented Generation or Long-Context LLMs? (Li et al. 2024)",
+     "Retrieval meets Long Context Large Language Models (Xu et al. 2023)",
+     "RULER (Hsieh et al. 2024)",
+     "Long-Context LLMs Meet RAG (Jin et al. 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "long context vs RAG",
+     "Self-Route",
+     "context window",
+     "hard negatives in context",
+     "长上下文与检索取舍"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

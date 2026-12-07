@@ -1,0 +1,1152 @@
+[
+ {
+  "id": "SYS.2",
+  "name": "Kernel 编程、编译与算子融合",
+  "en": "Kernel Programming, Compilers & Operator Fusion",
+  "summary": "从手写 CUDA 到 Triton、CUTLASS/CuTe、tile DSL，再到 torch.compile 自动融合、手工融合算子与持久化 megakernel；主线是减少 HBM 往返与 kernel 发射开销。",
+  "lineage": "CUDA C (2007) → CUTLASS (2017) → Triton (2019) → CUTLASS 3 CuTe (2023) → torch.compile/Inductor (2023) → ThunderKittens / Liger-Kernel (2024) → TileLang / CuTe-DSL / Mirage megakernel (2025) → MSA CuTe-DSL + Fast MegaEngine (M4 2026)",
+  "tax": [
+   "accel"
+  ],
+  "points": [
+   {
+    "id": "SYS.2.1",
+    "name": "CUDA 编程模型：grid/block/thread、合并访存、bank conflict、warp 原语",
+    "from": [
+     "SYS.2.1"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "三级线程组织并行；快慢取决于访存是否合并、有无 bank 冲突。",
+    "story": "CUDA 把任务切成 grid→block→thread 三级，一个 block 落在一个 SM 上，32 个线程组成 warp 齐步走。写对容易，写快靠三条纪律：**合并访存**——warp 读连续 128 字节才是一次事务，跨步读成倍放大事务数；**避开 bank conflict**——共享内存 32 个 bank，撞同一 bank 就排队，用 padding 或 swizzle 错开；**warp 原语归约**——shuffle 蝶形交换，省掉共享内存与同步。\n\n全局 atomicAdd 竞争重，稀疏反向要**先片上合并再原子写**。M4 的 TopK 把 16 位保序分数和 16 位块 ID **打包成 32 位 key**，一次原生比较加 warp 归约同时选出分数和索引。",
+    "remember": [
+     "**合并访存**：warp 读连续 128 B 才是一次事务",
+     "**bank conflict**：32 个 bank，用 padding / swizzle 错开",
+     "**warp shuffle**：蝶形归约不需要共享内存与 __syncthreads",
+     "**原子写先片上合并**：全局 atomicAdd 竞争是稀疏反向的大坑"
+    ],
+    "key_formula": null,
+    "core": "CUDA 以 grid→block→thread 组织并行，性能关键在合并访存、避免共享内存 bank conflict、用 warp shuffle/subgroup 归约减少同步，以及把全局原子操作压到最少。",
+    "keypoints": [
+     "合并访存：warp 内 32 线程访问连续 128 字节合成一次事务；跨步访问放大事务数。",
+     "共享内存 32 个 bank，同 warp 多线程访问同 bank 不同地址会串行化。",
+     "warp 级原语（shuffle、vote、subgroup reduce）替代共享内存归约。",
+     "异步拷贝（cp.async、TMA）让全局→共享内存搬运与计算流水重叠。"
+    ],
+    "timeline": [
+     {
+      "year": "2007",
+      "title": "CUDA C",
+      "rel": "起点",
+      "problem": "GPU 通用计算门槛高。",
+      "change": "grid/block/thread 层次 + 共享内存 + 同步原语。",
+      "effect": "奠定后续所有 kernel 编程的抽象。",
+      "refs": [
+       "NVIDIA CUDA (2007)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "warp 级原语替代共享内存归约",
+      "rel": "改进",
+      "problem": "共享内存归约需要多次 __syncthreads。",
+      "change": "__shfl_xor_sync 做蝶形归约，Cooperative Groups 显式表达线程组。",
+      "effect": "省共享内存与同步，TopK/softmax 归约变快。",
+      "refs": [
+       "CUDA 9 Cooperative Groups (2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "异步拷贝 cp.async / TMA",
+      "rel": "改进",
+      "problem": "全局→共享内存搬运占用线程且阻塞。",
+      "change": "Ampere cp.async、Hopper TMA 把搬运异步化。",
+      "effect": "实现多级软件流水，是 FA2/FA3 的基础。",
+      "refs": [
+       "NVIDIA Ampere (2020)",
+       "NVIDIA Hopper (2022)"
+      ],
+      "link": "SYS.1.1",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 TopK 打包 key",
+      "rel": "案例",
+      "problem": "选块要同时比较分数并携带块 ID。",
+      "change": "16 位保序分数 + 16 位块 ID 打成 32 位 key，用原生比较与 subgroup 归约。",
+      "effect": "一次比较同时完成取值与取索引。",
+      "refs": [
+       "MiniMax-M4 §3.1 (2026)"
+      ],
+      "link": "SYS.3.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "一个 warp 32 线程同时访问连续 128 字节时才能合并为一次事务；跨步访问会成倍放大内存事务。"
+     },
+     {
+      "tag": "数字",
+      "text": "共享内存 32 个 bank，同一 warp 内多个线程访问同一 bank 不同地址会串行化，常用 padding 或 swizzle 解决。"
+     },
+     {
+      "tag": "M4",
+      "text": "【SYS-06】M4 TopK 把 16 位保序分数与 16 位块 ID 打包成 32 位 key，正是为了用原生 32 位比较与 subgroup（warp）归约一次完成选择。"
+     },
+     {
+      "tag": "数字",
+      "text": "原子操作（atomicAdd）在全局内存上竞争严重，稀疏反向的 dK/dV 累加需要先片上合并再原子写（SYS-04）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 稀疏反向",
+      "m4": [
+       "SYS-04"
+      ],
+      "sec": "3.1",
+      "what": "Shared KV 的 dK/dV 先在片上合并成一份，再一次全局原子累加。",
+      "why": "原子流量降为 d_k/(d_k+d_v)。",
+      "vs": "朴素实现对 K、V 各做一次原子写。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "warp 内每个线程按步长 2 读 float，事务数怎么变？",
+      "a": "跨度翻倍，覆盖 256 字节，事务数约翻倍，有效带宽减半。"
+     },
+     {
+      "q": "为什么打包成 32 位 key 能加速 TopK？",
+      "a": "单条原生整数比较同时排序分数并带出 ID，warp 归约一步完成，不必维护两路数组。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.1.1",
+      "why": "编程模型对应的硬件层次"
+     },
+     {
+      "id": "SYS.3.6",
+      "why": "TopK 打包 key 的完整设计"
+     },
+     {
+      "id": "SYS.3.5",
+      "why": "稀疏反向的原子合并"
+     },
+     {
+      "id": "SYS.2.2",
+      "why": "Triton 自动处理线程映射与共享内存"
+     }
+    ],
+    "m4": [
+     "SYS-06"
+    ],
+    "courses": [
+     "minimax-m4/04"
+    ],
+    "papers": [],
+    "oss": [
+     "NVIDIA/cuda-samples"
+    ],
+    "kw": [
+     "CUDA kernel",
+     "coalesced memory access",
+     "bank conflict",
+     "warp shuffle reduction",
+     "atomicAdd",
+     "cp.async",
+     "CUDA 编程"
+    ],
+    "v1": [
+     "P5.1#6"
+    ]
+   },
+   {
+    "id": "SYS.2.2",
+    "name": "Triton：块级 Python DSL 与 autotune",
+    "from": [
+     "SYS.2.2"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "用 Python 按块写 kernel，编译器管线程与流水，自动调块大小。",
+    "story": "手写 CUDA 要管每个线程，门槛太高。**Triton**（2019）把编程单位提到“块”：你写这块数据怎么加载、相乘、写回，编译器负责线程映射、共享内存和流水，**autotune** 自动搜块大小与 warp 数。\n\n它成了训练算子的通用语言：**Liger-Kernel**、Unsloth 的融合算子都用它写，torch.compile 也默认生成它。短板是新硬件特性跟进慢，FA3 这类极限 kernel 仍用 CUTLASS；2025 年的 Gluon 方言开始补这块。\n\n编译与 autotune 本身有成本：M4 把 **Triton kernel 与 autotune 结果放共享缓存**，重启时不再重编。",
+    "remember": [
+     "**tile 是一等公民**：写块级逻辑，线程细节交给编译器",
+     "**autotune 要缓存**：M4 快速重启把结果放共享缓存",
+     "**极限性能仍看 CUTLASS**：FA3 用 CUTLASS 写",
+     "**验证 roofline**：minimax-m4/04 用 Triton 扫 G 画实测屋顶"
+    ],
+    "key_formula": null,
+    "core": "Triton 让开发者按 tile（block）写 kernel，由编译器负责线程映射、共享内存与流水，配 autotune 搜索 BLOCK 尺寸与 num_warps；是训练融合算子与 torch.compile 的默认后端。",
+    "keypoints": [
+     "编程模型：每个 program 处理一个 tile，tl.load/tl.dot/tl.store 操作块。",
+     "autotune 在若干配置中实测选最快，结果与编译产物需缓存。",
+     "生态：Liger、Unsloth、torch.compile Inductor 都产出 Triton。",
+     "对新硬件特性跟进慢，Gluon 等更底层方言在补。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "Triton 原始论文",
+      "rel": "起点",
+      "problem": "CUDA 门槛高，库算子覆盖不了新结构。",
+      "change": "以 tile 为一等公民的中间表示与编译器。",
+      "effect": "降低 GPU 编程门槛，研究者可自写融合算子。",
+      "refs": [
+       "Triton (Tillet 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Triton 写训练算子库",
+      "rel": "扩展",
+      "problem": "HF 训练栈里大量未融合的小算子。",
+      "change": "Unsloth、Liger-Kernel 用 Triton 写 RMSNorm/RoPE/SwiGLU/CE 融合。",
+      "effect": "一行打补丁就能省显存、提吞吐。",
+      "refs": [
+       "Liger-Kernel (Hsu 2024)"
+      ],
+      "link": "SYS.2.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Gluon / 更底层的 Triton 方言",
+      "rel": "改进",
+      "problem": "自动 layout 追不上 Hopper/Blackwell 峰值。",
+      "change": "暴露 layout 与 warp specialization 控制。",
+      "effect": "在 Triton 生态内逼近 CUTLASS 性能。",
+      "refs": [
+       "triton-lang/triton (2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "实验",
+      "text": "minimax-m4/04 用 Triton kernel 扫 G 并把点画在实测 roofline 上验证 SYS-01。"
+     },
+     {
+      "tag": "数字",
+      "text": "Triton autotune 结果与编译产物需要缓存；M4 快速恢复把 Triton kernel 与 autotune 结果放共享缓存，避免每次重启重新编译（STAB-05，见 SYS.7.5）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Triton 对 Hopper WGMMA/TMA 支持晚于 CUTLASS，极致性能 kernel（FA3）仍用 CUTLASS 写。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimax-m4/04 课程",
+      "m4": [],
+      "sec": "",
+      "what": "用 Triton kernel 扫 Q/KV 复用倍率 G，把点画在实测 roofline 上。",
+      "why": "验证 G 增大时算术强度上升、逼近算力屋顶（SYS-01）。",
+      "vs": "比手写 CUDA 快得多地搭出实验。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "Triton 和 CUDA 的编程粒度差在哪？",
+      "a": "CUDA 写单线程逻辑；Triton 写一个 tile 的逻辑，线程映射、共享内存分配由编译器做。"
+     },
+     {
+      "q": "为什么快速重启要缓存 autotune 结果？",
+      "a": "每次启动重新编译并实测多个配置会花分钟级时间，直接加长 T_restart。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.2.5",
+      "why": "Liger 融合算子用 Triton 实现"
+     },
+     {
+      "id": "SYS.2.6",
+      "why": "Inductor 生成 Triton"
+     },
+     {
+      "id": "SYS.2.3",
+      "why": "极限性能场景用 CUTLASS/CuTe"
+     },
+     {
+      "id": "SYS.7.5",
+      "why": "共享编译缓存缩短重启"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/04"
+    ],
+    "papers": [
+     "Triton (Tillet 2019)"
+    ],
+    "oss": [
+     "triton-lang/triton"
+    ],
+    "kw": [
+     "Triton kernel",
+     "triton autotune",
+     "tile-based DSL",
+     "block pointer",
+     "Gluon",
+     "Triton 编程"
+    ],
+    "v1": [
+     "P5.1#9"
+    ]
+   },
+   {
+    "id": "SYS.2.3",
+    "name": "CUTLASS / CuTe 与 CuTe-DSL：layout 代数与模板化 GEMM",
+    "from": [
+     "SYS.2.3"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "用 layout 代数统一描述数据与线程映射，写出贴硬件的 GEMM。",
+    "story": "写一个跑满 Tensor Core 的 GEMM，难点不在乘法，而在“哪个线程搬哪块数据、放到哪”。**CUTLASS**（2017）把 GEMM 拆成可组合模板；3.x 引入 **CuTe**，用 Layout=(Shape, Stride) 的代数描述一切映射，swizzle 消 bank 冲突，Hopper 的新指令因此不必手写索引。\n\n2025 年的 **CuTe-DSL** 把这套抽象搬进 Python 并即时编译，开发效率接近 Triton、性能接近 C++，FA3/FA4 都在这条栈上。\n\nM4 开源的 **MSA 内核**（MIT）也是：一套 JIT 栈做稠密注意力与选块，一套 CuTe-DSL 栈做稀疏前向与 paged FP8 decode。",
+    "remember": [
+     "**Layout = (Shape, Stride)**：线程、数据映射统一成代数",
+     "**CuTe-DSL**：Python 写、JIT 编，性能接近 C++ CUTLASS",
+     "**MSA 运行门槛**：SM100、CUDA≥12、Python≥3.10",
+     "**精度覆盖**：MSA 支持 BF16/FP8/NVFP4/FP4"
+    ],
+    "key_formula": null,
+    "core": "CUTLASS 把 GEMM 拆为可组合模板，CuTe 用 Layout=(Shape, Stride) 的代数描述线程与数据映射；CuTe-DSL 把这套抽象搬到 Python，是 FA3/FA4 与 MSA 开源内核的实现栈。",
+    "keypoints": [
+     "CuTe layout 可组合、可切分，swizzle layout 消除共享内存 bank conflict。",
+     "TiledMMA / TiledCopy：把 MMA 原子与拷贝原子组合成 tile 级操作。",
+     "CUTLASS 3 统一表达 Hopper WGMMA/TMA；4.0 起提供 Python CuTe-DSL。",
+     "MSA 可经 HF kernels 库 get_kernel(\"MiniMaxAI/msa\") 取用。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "CUTLASS",
+      "rel": "起点",
+      "problem": "cuBLAS 黑盒无法融合自定义 epilogue。",
+      "change": "GEMM 的分层模板（threadblock/warp/instruction 三级 tile）。",
+      "effect": "可定制的高性能 GEMM 成为开源基建。",
+      "refs": [
+       "NVIDIA/cutlass"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "CUTLASS 3.x 引入 CuTe",
+      "rel": "改进",
+      "problem": "Hopper 新指令让手写索引爆炸。",
+      "change": "用 layout 代数统一表达 WGMMA/TMA。",
+      "effect": "FA3 等 Hopper kernel 的实现基础。",
+      "refs": [
+       "NVIDIA/cutlass 3.0 (2023)"
+      ],
+      "link": "SYS.3.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "CuTe-DSL Python",
+      "rel": "改进",
+      "problem": "C++ 模板编译慢、门槛高。",
+      "change": "Python 内写 CuTe kernel 并 JIT。",
+      "effect": "开发效率接近 Triton，性能接近 C++。",
+      "refs": [
+       "NVIDIA/cutlass 4.0 (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MSA 开源 CuTe-DSL 稀疏注意力",
+      "rel": "案例",
+      "problem": "块稀疏 gather、paged FP8 decode 缺高性能实现。",
+      "change": "SM100 上用 CuTe-DSL 实现稀疏前向与 paged FP8 decode。",
+      "effect": "MIT 开源，支持 BF16/FP8/NVFP4/FP4。",
+      "refs": [
+       "MiniMax-AI/MSA (2026)"
+      ],
+      "link": "SYS.3.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "CuTe layout 映射",
+      "tex": "L=(S,D):\\;(i_0,\\dots,i_{r-1})\\mapsto\\sum_{j} i_j\\,d_j",
+      "symbols": [
+       [
+        "S",
+        "Shape，各维大小"
+       ],
+       [
+        "D",
+        "Stride，各维步长"
+       ],
+       [
+        "i_j",
+        "逻辑坐标"
+       ]
+      ],
+      "explain": "一个 layout 就是把逻辑坐标映到线性偏移的函数。线程分配、数据分块、swizzle 都可表达为 layout 的组合与切分，于是“谁搬哪块”变成代数运算而非手写索引。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【FV2-12】MiniMax-AI/MSA（MIT）fmha_sm100 含两套栈：csrc JIT 栈（稠密 FMHA、fmha_sm100_plan、sparse_topk_select 索引器）与 CuTe-DSL 栈（完整稀疏注意力前向 + paged FP8 decode，支持 BF16/FP8/NVFP4/FP4）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-12】MSA 内核需要 NVIDIA SM100、CUDA≥12、Python≥3.10，也可经 HF kernels 库 get_kernel(\"MiniMaxAI/msa\") 取用。"
+     },
+     {
+      "tag": "机制",
+      "text": "CuTe 的 swizzle layout 消除共享内存 bank conflict，TiledMMA/TiledCopy 把 MMA 原子与拷贝原子组合到 tile。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-AI/MSA",
+      "m4": [
+       "FV2-12"
+      ],
+      "sec": "Forge V2 博客",
+      "what": "fmha_sm100：csrc JIT 栈（稠密 FMHA、fmha_sm100_plan、sparse_topk_select）+ CuTe-DSL 栈（稀疏前向 + paged FP8 decode）。",
+      "why": "训练与推理共享同一套稀疏注意力实现，也服务逐位对齐。",
+      "vs": "FlashMLA 等用 CUDA/TileLang；MSA 选 CuTe-DSL 贴 SM100。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "Layout (4,8):(8,1) 中坐标 (2,3) 映射到哪？",
+      "a": "2·8+3·1=19，行主序。"
+     },
+     {
+      "q": "为什么 FA3 用 CUTLASS 而不是 Triton？",
+      "a": "当时 Triton 对 Hopper WGMMA/TMA/warp 专用化支持不足，CuTe 可直接表达这些硬件特性。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.2.2",
+      "why": "Triton 与 CuTe-DSL 的选型对照"
+     },
+     {
+      "id": "SYS.2.4",
+      "why": "其他 tile DSL"
+     },
+     {
+      "id": "SYS.3.6",
+      "why": "MSA 选块内核用法"
+     },
+     {
+      "id": "SYS.1.1",
+      "why": "SM100 TMEM 与 tcgen05"
+     }
+    ],
+    "m4": [
+     "FV2-12"
+    ],
+    "courses": [
+     "minimax-m4/26"
+    ],
+    "papers": [],
+    "oss": [
+     "NVIDIA/cutlass",
+     "MiniMax-AI/MSA"
+    ],
+    "kw": [
+     "CUTLASS",
+     "CuTe layout algebra",
+     "CuTe DSL",
+     "SM100 kernel",
+     "WGMMA tcgen05",
+     "MSA",
+     "模板化 GEMM"
+    ],
+    "v1": [
+     "P5.1#8"
+    ]
+   },
+   {
+    "id": "SYS.2.4",
+    "name": "新一代 tile DSL：ThunderKittens、TileLang 等",
+    "from": [
+     "SYS.2.4"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "以 tile 为原语、显式写流水与 warp 专用化，用少量代码逼近手调性能。",
+    "story": "Triton 好写但跟不上新硬件，CUTLASS 贴硬件但难写，中间长出一批 **tile DSL**。**ThunderKittens**（2024）以 16×16 寄存器 tile 为原语，几十行代码写出接近 FA3 的注意力前向。**TileLang**（2025）建在 TVM 上，用 Python 描述 tile 数据流与流水级数，自动推导布局，FlashMLA 有它的版本。再往上是 **Mirage** 这类超级优化器，自动搜索生成融合 kernel。\n\n选型按“离硬件多近”排：Triton 生态最广、新特性慢；CuTe-DSL 最贴硬件；TK/TileLang 夹在中间，适合要新硬件特性又不想写 C++ 模板的团队。",
+    "remember": [
+     "**ThunderKittens**：16×16 tile 原语，几十行写出近 FA3 的注意力",
+     "**TileLang**：TVM 体系，自动布局与流水，FlashMLA 有其版本",
+     "**选型轴**：Triton（广）→ TK/TileLang（中）→ CuTe-DSL（贴硬件）"
+    ],
+    "key_formula": null,
+    "core": "以 16×16 tile 或 tile 程序为基本单位、显式描述流水与 warp 专用化的 DSL，用较少代码写出接近手调 CUDA 的注意力与 GEMM；超级优化器（Mirage）则自动搜索融合 kernel。",
+    "keypoints": [
+     "TK：寄存器 tile + 共享内存 tile + warp 专用化模板。",
+     "TileLang：tile 级数据流 + 流水级数声明，编译器推布局。",
+     "Mirage：多级（kernel/block/thread）程序空间搜索与等价验证。",
+     "选型权衡：生态广度 vs 新硬件特性的可控性。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "ThunderKittens",
+      "rel": "起点",
+      "problem": "Hopper kernel 用 CUTLASS 写太复杂。",
+      "change": "tile 原语 + warp 专用化模板。",
+      "effect": "注意力前向几十行接近 FA3。",
+      "refs": [
+       "ThunderKittens (Spector 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Mirage / 超级优化",
+      "rel": "扩展",
+      "problem": "手工融合覆盖不了所有算子组合。",
+      "change": "搜索多级 GPU 程序空间自动生成融合 kernel。",
+      "effect": "后续发展出持久化 megakernel（SYS.2.7）。",
+      "refs": [
+       "Mirage (Wu 2024)"
+      ],
+      "link": "SYS.2.7",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "TileLang",
+      "rel": "扩展",
+      "problem": "Triton 抽象过高、CUDA 过低。",
+      "change": "可组合 tile 编程模型，自动布局推导与流水。",
+      "effect": "DeepSeek 等开源算子有 TileLang 版本。",
+      "refs": [
+       "TileLang (Wang 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "ThunderKittens 以 16×16 寄存器 tile 为原语，FlashAttention 前向几十行代码达到接近 FA3 的 H100 性能。"
+     },
+     {
+      "tag": "机制",
+      "text": "TileLang 在 TVM 体系上用 Python 描述 tile 级数据流与流水级数，DeepSeek 开源的 FlashMLA 等算子有 TileLang 版本。"
+     },
+     {
+      "tag": "机制",
+      "text": "选型权衡：Triton 生态最广但对新硬件特性跟进慢；CuTe-DSL 最贴硬件；TK/TileLang 在两者间。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek FlashMLA",
+      "m4": [],
+      "sec": "",
+      "what": "MLA decode kernel 有 CUDA 与 TileLang 版本。",
+      "why": "TileLang 让同等性能的代码量显著缩短。",
+      "vs": "对照 CuTe-DSL 写的 MSA。"
+     }
+    ],
+    "open": [
+     "tile DSL 生态分散，跨硬件（NVIDIA/AMD/国产卡）可移植性与长期维护性仍是未知数。"
+    ],
+    "quiz": [
+     {
+      "q": "团队要在 Hopper 上写一个新注意力变体，Triton 性能不够、又不想写 C++ 模板，可选什么？",
+      "a": "ThunderKittens 或 TileLang，或 Python 版 CuTe-DSL。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.2.2",
+      "why": "Triton 是最广的基线"
+     },
+     {
+      "id": "SYS.2.3",
+      "why": "CuTe-DSL 是最贴硬件的一端"
+     },
+     {
+      "id": "SYS.2.7",
+      "why": "Mirage/TK 演进出持久化 megakernel"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "ThunderKittens (Spector 2024)",
+     "TileLang (Wang 2025)"
+    ],
+    "oss": [
+     "HazyResearch/ThunderKittens",
+     "tile-ai/tilelang"
+    ],
+    "kw": [
+     "ThunderKittens",
+     "TileLang",
+     "tile programming",
+     "warp specialization",
+     "kernel DSL",
+     "Mirage superoptimizer"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SYS.2.5",
+    "name": "算子融合与 Fused Cross-Entropy：消除中间张量",
+    "from": [
+     "SYS.2.5"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "小算子并成一个 kernel，中间结果不落显存；大词表下最值钱的是融合 CE。",
+    "story": "每个独立算子都把结果写回显存、下一个再读出来，像每道工序都把半成品搬回仓库。**算子融合**把逐元素、归约、小 GEMM 并进一个 kernel，中间张量只在片上存在。\n\n最典型的是 lm_head + 交叉熵：Qwen 词表 15 万，4096 个 token 的 FP32 logits 加梯度约 **4.98 GB**。**Fused Linear CE**（Liger 2024）按 token 分块算 logits→loss→梯度，从不物化整张表；Cut CE 只在片上算正确 token 的 logit 与 LSE，内存近乎常数。\n\n经验：80G 卡跑 7B SFT 在 loss 处 OOM，**先开融合 CE**——一行打补丁，8K 上下文可省近 18 GB、吞吐 +20%。",
+    "remember": [
+     "**logits 账**：4096 token × 151,936 词表 × FP32 × 2 ≈ 4.98 GB",
+     "**融合 CE 效果**：峰值显存降 8×（课内），8K 生产省近 18 GB、吞吐 +20%",
+     "**越长越大越划算**：序列与词表越大，省显存比例可达 10× 以上",
+     "**loss 处 OOM 先开它**：比降 batch 或开重计算便宜"
+    ],
+    "key_formula": {
+     "tex": "M_{\\mathrm{logits}}=B\\,T\\,V\\times 4\\,\\mathrm{B}\\times 2",
+     "read": "logits 显存随 token 数×词表线性涨"
+    },
+    "core": "把多个 element-wise / 归约 / 小 GEMM 合并进一个 kernel，避免中间张量写回 HBM；大词表下最典型的是 lm_head 线性层与交叉熵融合，按 token 分块不物化 [B·T, V] logits。",
+    "keypoints": [
+     "融合收益 = 少一次 HBM 写 + 一次读 + 一次 kernel launch。",
+     "Chunked CE：按 token 块算 logits→loss→梯度，峰值显存与 V 解耦。",
+     "Cut CE：只算正确 token logit 与 LSE，内存近常数。",
+     "常见可融合：RMSNorm、RoPE、SwiGLU、CE；Liger/Apex 提供现成版本。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "融合 RMSNorm/RoPE/SwiGLU",
+      "rel": "起点",
+      "problem": "逐元素算子多、每个都往返 HBM。",
+      "change": "Apex 等提供融合 LayerNorm/Adam 等。",
+      "effect": "减少 kernel 数与 HBM 往返。",
+      "refs": [
+       "NVIDIA/apex"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Chunked / Fused Linear CE",
+      "rel": "改进",
+      "problem": "大词表 logits 撑爆显存。",
+      "change": "按 token 块计算 logits→loss→梯度。",
+      "effect": "峰值显存与 V 解耦，一行接入 HF 模型。",
+      "refs": [
+       "Liger-Kernel (Hsu 2024)",
+       "Cut Your Losses in Large-Vocabulary LMs (Wijmans 2024)",
+       "linkedin/Liger-Kernel"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Cut Cross-Entropy",
+      "rel": "改进",
+      "problem": "分块仍需物化块内 logits。",
+      "change": "只在 SRAM 中算正确 token 的 logit 与 log-sum-exp。",
+      "effect": "内存近乎常数。",
+      "refs": [
+       "Cut Cross-Entropy (Wijmans 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 推理侧镜像训练 RMSNorm",
+      "rel": "案例",
+      "problem": "训推逐位对齐要求两侧实现一致。",
+      "change": "推理侧镜像训练 RMSNorm，再用自定义融合 kernel 摊掉布局转换与胶水算子。",
+      "effect": "对齐不牺牲性能。",
+      "refs": [
+       "Forge V2 Blog (MiniMax 2026)"
+      ],
+      "link": "SYS.9.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "交叉熵的 log-sum-exp 形式",
+      "tex": "\\ell=-z_{y}+\\log\\sum_{j=1}^{V}e^{z_j},\\qquad \\frac{\\partial\\ell}{\\partial z_j}=\\mathrm{softmax}(z)_j-\\mathbb{1}[j=y]",
+      "symbols": [
+       [
+        "z",
+        "某个 token 的 logits，长 V"
+       ],
+       [
+        "y",
+        "正确 token"
+       ]
+      ],
+      "explain": "前向只需正确 logit 和 LSE 两个标量；反向梯度可在算出块内 softmax 后立即乘回 lm_head 权重，不需要保存整行 logits——这就是融合 CE 能不物化 [B·T,V] 的原因。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "实验",
+      "text": "efficient-post-training/13：Qwen 词表 V=151,936，B=2、T=2048 共 4096 token，FP32 logits 加反向 grad_logits 约 4096×151936×4×2 ≈ 4.98 GB 显存。"
+     },
+     {
+      "tag": "数字",
+      "text": "Liger-Kernel Fused Linear CE 一行 apply_liger_kernel_to_qwen2()，课内 1024 token 演示 logits 峰值显存降 8×，loss 数学误差 1e-6 量级；生产 8K 上下文可省近 18 GB，吞吐约 +20%。"
+     },
+     {
+      "tag": "数字",
+      "text": "序列越长、词表越大，省显存比例越大（可达 10× 以上）；单卡 80G 跑 7B SFT 在 loss 处 OOM 时首先开它。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-02】M4 训推对齐中，推理侧镜像训练 RMSNorm 实现后用自定义融合 kernel 摊掉布局转换与胶水算子开销（细节见 SYS.9.1）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training/13 课程",
+      "m4": [],
+      "sec": "",
+      "what": "Qwen 词表 V=151,936，B=2、T=2048 的 FP32 logits+grad 约 4.98 GB；Liger Fused Linear CE 课内 1024 token 峰值降 8×，loss 误差 1e-6 量级。",
+      "why": "大词表让 loss 层成为显存峰值所在。",
+      "vs": "对比开梯度检查点：后者省激活但不省 logits。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "词表从 32K 换到 152K，同样 token 数下 logits 显存怎么变？",
+      "a": "线性涨约 4.75 倍。"
+     },
+     {
+      "q": "Fused CE 为什么数值上和原实现几乎一致？",
+      "a": "只改计算顺序与分块，数学不变，差异来自浮点归约顺序（1e-6 量级）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.1.3",
+      "why": "词表大小直接决定 logits 显存"
+     },
+     {
+      "id": "F.2.3",
+      "why": "训练显存账本里的 logits 一项"
+     },
+     {
+      "id": "SYS.2.2",
+      "why": "Liger 用 Triton 写"
+     },
+     {
+      "id": "SYS.9.1",
+      "why": "训推对齐中的融合 kernel"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/13"
+    ],
+    "papers": [
+     "Liger Kernel (Hsu 2024)",
+     "Cut Your Losses in Large-Vocabulary Language Models (Wijmans 2024)"
+    ],
+    "oss": [
+     "linkedin/Liger-Kernel",
+     "apple/ml-cross-entropy"
+    ],
+    "kw": [
+     "operator fusion",
+     "fused linear cross entropy",
+     "Liger-Kernel",
+     "chunked loss",
+     "Cut Cross-Entropy",
+     "large vocabulary logits memory",
+     "算子融合"
+    ],
+    "v1": [
+     "P5.1#9"
+    ]
+   },
+   {
+    "id": "SYS.2.6",
+    "name": "torch.compile：图捕获、Inductor 代码生成与 CUDA Graph",
+    "from": [
+     "SYS.2.6"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "自动把代码抓成图、融合生成 kernel，再整图回放省发射开销。",
+    "story": "手工融合费力，**torch.compile**（PyTorch 2）想自动完成：Dynamo 在字节码层抓图，AOTAutograd 生成前反向图，**Inductor** 融合逐点与归约并生成 Triton，reduce-overhead 模式再套 CUDA Graph 省发射。\n\n坑主要两个。**graph break**：数据相关的分支、不支持的算子把图切碎，融合收益消失，用 TORCH_LOGS 排查；**动态 shape 触发重编译**：变长序列要 mark_dynamic 或分桶。编译本身也慢，regional compile 只编重复的 block。\n\nTorchTitan 把它和 FSDP2、TP、Float8 组成默认路径；**编译缓存放共享存储**能显著缩短重启，与 M4 快速恢复同一思路。",
+    "remember": [
+     "**三段式**：Dynamo 抓图 → AOTAutograd 前反向 → Inductor 出 Triton",
+     "**graph break 毁收益**：TORCH_LOGS=graph_breaks 先查",
+     "**变长要处理**：mark_dynamic 或分桶，否则反复重编译",
+     "**缓存放共享盘**：Inductor/Triton cache 缩短重启"
+    ],
+    "key_formula": null,
+    "core": "TorchDynamo 在 Python 字节码层捕获计算图，AOTAutograd 生成前反向图，Inductor 把逐点/归约融合并生成 Triton kernel，配合 CUDA Graph 降 launch 开销；主要风险是 graph break 与动态 shape 重编译。",
+    "keypoints": [
+     "graph break 把图切碎，失去融合收益。",
+     "动态 shape 触发重编译：mark_dynamic 或分桶。",
+     "regional compile / compiled autograd 降编译时间。",
+     "编译缓存放共享存储可显著降低重启时间。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "CUDA Graph",
+      "rel": "起点",
+      "problem": "eager 模式每个 kernel 都要 CPU 发射。",
+      "change": "捕获整段 kernel 序列后重放。",
+      "effect": "消除 launch 开销，但要求静态 shape。",
+      "refs": [
+       "CUDA Graphs (NVIDIA 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "PyTorch 2 编译栈",
+      "rel": "改进",
+      "problem": "手写融合覆盖面有限。",
+      "change": "Dynamo + AOTAutograd + Inductor 默认生成 Triton。",
+      "effect": "免手写融合，成为 PyTorch 默认加速路径。",
+      "refs": [
+       "PyTorch 2 (Ansel 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "compiled autograd / regional compile",
+      "rel": "改进",
+      "problem": "大模型整体编译耗时长。",
+      "change": "只编译重复的 Transformer block。",
+      "effect": "编译时间大幅下降。",
+      "refs": [
+       "PyTorch 2.5+ (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Megakernel / 持久化 kernel",
+      "rel": "扩展",
+      "problem": "CUDA Graph 仍有 kernel 边界气泡。",
+      "change": "把整个前向编进一个持久 kernel。",
+      "effect": "进一步消除 launch 与同步，推理侧见 SYS.2.7。",
+      "refs": [
+       "Mirage Persistent Kernel (2025)"
+      ],
+      "link": "SYS.2.7",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "graph break（数据相关控制流、不支持的算子）会把图切碎，失去融合收益；可用 TORCH_LOGS=graph_breaks 排查。"
+     },
+     {
+      "tag": "机制",
+      "text": "动态 shape 会触发重编译，训练中变长序列需配 mark_dynamic 或分桶。"
+     },
+     {
+      "tag": "数字",
+      "text": "TorchTitan 把 torch.compile 与 FSDP2、TP、Float8 组合成默认训练路径。"
+     },
+     {
+      "tag": "数字",
+      "text": "编译缓存（Inductor/Triton cache）放共享存储可显著降低重启时间，与 M4 STAB-05 同一思路。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "TorchTitan",
+      "m4": [],
+      "sec": "",
+      "what": "torch.compile + FSDP2 + TP + Float8 作为默认训练路径。",
+      "why": "PyTorch 原生组件可组合，代码短。",
+      "vs": "对照 Megatron 手写融合 kernel 路线。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "训练中 loss 里有 if loss.item() > x 的分支会怎样？",
+      "a": ".item() 触发同步与 graph break，图被切开，融合收益丢失。"
+     },
+     {
+      "q": "变长序列训练开了 compile 越跑越慢，可能原因？",
+      "a": "每种新长度触发重编译；应 mark_dynamic 或按长度分桶。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.2.2",
+      "why": "Inductor 后端是 Triton"
+     },
+     {
+      "id": "SYS.1.3",
+      "why": "launch-bound 的诊断"
+     },
+     {
+      "id": "SYS.2.7",
+      "why": "持久化 megakernel 是更激进的消除发射方案"
+     },
+     {
+      "id": "SYS.4.10",
+      "why": "TorchTitan 训练框架"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "PyTorch 2: Faster Machine Learning Through Dynamic Python Bytecode Transformation and Graph Compilation (Ansel 2024)"
+    ],
+    "oss": [
+     "pytorch/pytorch",
+     "pytorch/torchtitan"
+    ],
+    "kw": [
+     "torch.compile",
+     "TorchInductor",
+     "TorchDynamo graph break",
+     "CUDA Graph",
+     "kernel fusion compiler",
+     "编译优化"
+    ],
+    "v1": [
+     "P5.1#9"
+    ]
+   },
+   {
+    "id": "SYS.2.7",
+    "name": "解码 Megakernel：eager → CUDA Graph → 持久化 kernel（Fast MegaEngine）",
+    "from": [
+     "INF.7.8"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "整个解码步融成一条常驻 kernel 链，消掉启动与 host 同步。",
+    "story": "小 batch 解码一步只有几毫秒，启动、调度、同步这些“手续费”占一大块。演进三步：**eager** 逐算子发射 → **CUDA Graph** 整图回放 → **持久化 megakernel**（2025）把整个模型融进常驻 kernel；但以往多针对单请求基准，扛不住生产并发。\n\nM4 的 **Fast MegaEngine** 做成生产级：8 路 TP 分摊权重流量，每层每卡两个持久 kernel（attention 侧、MoE 侧），一组线程搬权重与 KV、一组线程算；**early dependent launch** 让一步 136 个 kernel 连成链，先完成的立即让出算力。\n\n配合 DSpark 投机解码，单请求 **>835 tok/s**，32 并发 4,550 tok/s，长尾 −60%。",
+    "remember": [
+     "**三级演进**：eager → CUDA Graph → 持久化 megakernel",
+     "**每层两个持久 kernel**：attention 侧 + MoE 侧，每 CU 一个 workgroup",
+     "**136 个 kernel 一条链**：indexer rank 137 个，一步两张执行图",
+     "**DSpark EAL=5**：单请求 >835 tok/s，32 并发 4,550 tok/s"
+    ],
+    "key_formula": null,
+    "core": "把整个解码步融成一条持久化 kernel 链，消除 kernel 启动、跨进程调度与 host 同步开销；M4 Fast MegaEngine 面向多 batch 生产负载，融合稀疏注意力、MoE 与 DSpark 投机解码。",
+    "keypoints": [
+     "持久 kernel：常驻 SM，内部按依赖调度工作，没有 kernel 边界气泡。",
+     "producer/consumer 线程组分工：搬运（bulk-copy → barrier ring）与计算（MMA）流水。",
+     "early dependent launch（PDL）：后继 kernel 提前启动，consumer 临触发前才等前驱。",
+     "下一层 normalization 直接从 all-gather 记录重建输入；中间无 host 工作。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "Eager → CUDA Graph",
+      "rel": "起点",
+      "problem": "逐 kernel 启动开销。",
+      "change": "捕获整图回放。",
+      "effect": "去掉 CPU 发射，但 kernel 边界仍有气泡。",
+      "refs": [
+       "CUDA Graphs (NVIDIA)"
+      ],
+      "link": "SYS.2.6",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "PDL / early dependent launch",
+      "rel": "改进",
+      "problem": "前驱结束才能启动后继。",
+      "change": "提前启动并细粒度等待。",
+      "effect": "相邻 kernel 尾头重叠。",
+      "refs": [
+       "NVIDIA Programmatic Dependent Launch"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "CUDA Graph → 单请求 megakernel",
+      "rel": "改进",
+      "problem": "kernel 边界仍有气泡与同步。",
+      "change": "全模型融进一个持久 kernel。",
+      "effect": "单请求延迟显著下降，但难应付生产并发。",
+      "refs": [
+       "Mirage Persistent Kernel (2025)",
+       "Hazy Research No Bubbles megakernel (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单请求 → 多 batch + TP + 投机解码",
+      "rel": "案例",
+      "problem": "生产并发波动大。",
+      "change": "每层两个持久 kernel + 静态执行图 + 8 路 TP + DSpark。",
+      "effect": "单请求 >835 tok/s，32 并发 4,550 tok/s，长尾 −60%。",
+      "refs": [
+       "MiniMax Forge V2 / M4 §3.3.5 (2026)"
+      ],
+      "link": "INF.8.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【INF-18】Fast MegaEngine：8 路 TP 分摊权重流量；每层每 GPU 两个持久 kernel（attention 侧、MoE 侧），每 CU 一个 workgroup；consumer 线程组驱动 MMA，producer 线程组经异步 bulk-copy 引擎把权重页与 KV 行流入 barrier ring。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-03】生产级多 batch 持久化 megakernel + 静态执行图，融合稀疏注意力、MoE 与 DSpark 投机解码，去掉小 batch 下跨进程调度与同步开销；以往 megakernel 多针对单请求基准，难应付真实负载并发波动。DSpark EAL=5 时单请求 >835 tok/s，32 并发 4,550 tok/s，长尾 −60%。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INF-20】early dependent launch：68 层一步 136 个 kernel（indexer rank 137 个）成一条链；consumer 线程临触发后继前才等前驱，先完成的 workgroup 立即把 CU 交给下一 kernel；下一层 normalization 直接从 all-gather 记录重建输入；一步回放为两个捕获的执行图，中间无 host 工作。"
+     },
+     {
+      "tag": "实验",
+      "text": "课中六种方式对比 eager 逐算子 → CUDA Graph → Triton 持久化 megakernel 的启动数与 ms/token（单卡、无 TP）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【v1 P6.3#4】【v1 P6.3#6 前半】8 路 TP 多 batch 持久化 megakernel；Early Dependent Launch 136/137 kernel 链。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 Fast MegaEngine",
+      "m4": [
+       "INF-18",
+       "INF-20",
+       "FV2-03"
+      ],
+      "sec": "3.3.5",
+      "what": "68 层一步 136 个 kernel 成链，回放为两个捕获的执行图；RL 中专门处理长尾轨迹。",
+      "why": "长尾解码是 RL 墙钟瓶颈，小 batch 下手续费占比最高。",
+      "vs": "对照 vLLM/SGLang 的 CUDA Graph 解码。"
+     }
+    ],
+    "open": [
+     "持久化 megakernel 的可维护性与对新模型结构的适配成本高，编译器能否自动生成生产级版本仍待验证。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 megakernel 对小 batch 收益最大？",
+      "a": "小 batch 每步计算量小，启动与同步的固定开销占比最高。"
+     },
+     {
+      "q": "68 层为什么是 136 个 kernel？",
+      "a": "每层 attention 侧与 MoE 侧各一个持久 kernel；indexer rank 多一个。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.2.6",
+      "why": "CUDA Graph 是上一代方案"
+     },
+     {
+      "id": "SYS.4.9",
+      "why": "kernel 内 TP 通信让 megakernel 不经 NCCL"
+     },
+     {
+      "id": "INF.8.5",
+      "why": "DSpark 投机解码一起融合"
+     },
+     {
+      "id": "SYS.8.5",
+      "why": "RL 中用 Fast MegaEngine 清长尾"
+     }
+    ],
+    "m4": [
+     "INF-18",
+     "INF-20",
+     "FV2-03"
+    ],
+    "courses": [
+     "minimax-m4/16",
+     "minimax-m4/26"
+    ],
+    "papers": [
+     "Mirage: A Multi-Level Superoptimizer / Persistent Kernel (2025)",
+     "ThunderKittens (Spector 2024)"
+    ],
+    "oss": [
+     "mirage-project/mirage",
+     "HazyResearch/ThunderKittens",
+     "NVIDIA/cutlass"
+    ],
+    "kw": [
+     "megakernel",
+     "persistent kernel",
+     "CUDA graph decode",
+     "programmatic dependent launch",
+     "Fast MegaEngine",
+     "持久化内核"
+    ],
+    "v1": [
+     "P6.3#4",
+     "P6.3#6"
+    ]
+   }
+  ]
+ }
+]

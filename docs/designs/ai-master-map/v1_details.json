@@ -1,0 +1,722 @@
+{
+ "P0.1#1": {
+  "sub": "P0.1 Tokenizer、词表工程与输入对齐",
+  "text": "从零实现 BPE 分词器、边界处理与压缩率权衡（CS336 L1 / minimind L01）"
+ },
+ "P0.1#2": {
+  "sub": "P0.1 Tokenizer、词表工程与输入对齐",
+  "text": "新增 Special Token 扩词表坑：随机初始化触发前 50 step 梯度爆炸 → 词表均值初始化（Mean Init）"
+ },
+ "P0.1#3": {
+  "sub": "P0.1 Tokenizer、词表工程与输入对齐",
+  "text": "LoRA 扩词表必须配置 modules_to_save=['embed_tokens','lm_head']，否则模型永远吐不出新标签"
+ },
+ "P0.1#4": {
+  "sub": "P0.1 Tokenizer、词表工程与输入对齐",
+  "text": "Padding Side 错位（训练 Right-Padding vs 推理 Left-Padding）、BOS/EOS 重复与 Special Token 拆词检测"
+ },
+ "P0.1#5": {
+  "sub": "P0.1 Tokenizer、词表工程与输入对齐",
+  "text": "训推 Chat Template 逐位 Token ID 校验探针，防隐形分布漂移"
+ },
+ "P0.2#1": {
+  "sub": "P0.2 参数/显存/FLOPs 记账与 Roofline 模型",
+  "text": "【ARCH-01】2.74T 总参 / 66B 激活 / 1M 上下文配置自洽验算（hidden 7168, 68 层前 4 层 dense, 384 routed top-4 + 1 shared, expert FFN 5120, Hq=128/Hkv=1/d_h=256, Main block=16/top-2048, Index 16q+1k/d=128）"
+ },
+ "P0.2#2": {
+  "sub": "P0.2 参数/显存/FLOPs 记账与 Roofline 模型",
+  "text": "【ARCH-02】全链路算力分配账本：预训练 24K 稀疏从零训 + Mid-training（占预训练 20% 算力）+ RL（占预训练 21% 算力），全程无 loss spike、RL 未饱和"
+ },
+ "P0.2#3": {
+  "sub": "P0.2 参数/显存/FLOPs 记账与 Roofline 模型",
+  "text": "每 token 每层 KV 字节对比（MHA / GQA / MQA / MLA / MSA / MSA2）与 1M 上下文并发显存可行区"
+ },
+ "P0.2#4": {
+  "sub": "P0.2 参数/显存/FLOPs 记账与 Roofline 模型",
+  "text": "硬件 Roofline：Arithmetic Intensity (FLOP/Byte)、Memory-bound (Decode) vs Compute-bound (Prefill)"
+ },
+ "P0.3#1": {
+  "sub": "P0.3 Scaling Law、超参迁移与算力最优配比",
+  "text": "Chinchilla 最优配比 vs 推理成本驱动的 Over-training（小模型训数十 T tokens）"
+ },
+ "P0.3#2": {
+  "sub": "P0.3 Scaling Law、超参迁移与算力最优配比",
+  "text": "µP（Maximal Update Parametrization）与 Muon 超参迁移：小模型网格搜索 LR/初始化，零调参无损迁移到大模型（CS312）"
+ },
+ "P0.3#3": {
+  "sub": "P0.3 Scaling Law、超参迁移与算力最优配比",
+  "text": "Post-training / Mid-training / RL 阶段算力占比演进（M4 达到 20% Mid + 21% RL，后训练算力已可比肩预训练）"
+ },
+ "P0.3#4": {
+  "sub": "P0.3 Scaling Law、超参迁移与算力最优配比",
+  "text": "Test-Time Scaling Law：推理期算力投入与准确率帕累托前沿"
+ },
+ "P1.1#1": {
+  "sub": "P1.1 注意力演进、KV 压缩与 Shared-KV MQA",
+  "text": "【MSA2-02】Shared-KV MQA：128 query heads 共享 1 个 KV head，每 token 每层只存单个 256 维共享向量 c_j 同时当 K/V；KV 降 4×，算术强度提升 >10×，摊薄 softmax 与反向原子流量"
+ },
+ "P1.1#2": {
+  "sub": "P1.1 注意力演进、KV 压缩与 Shared-KV MQA",
+  "text": "【MSA2-03】Partial RoPE (d_R=64) + Rotary-Free Values：v_j 仅取 192 维非旋转子空间 c_N，免去 DeepSeek-V4 VO-RoPE 反旋转在 BF16/FP8 存储下的 outlier 不可逆舍入误差（尤其 j=i 自注意位 dV 误差）"
+ },
+ "P1.1#3": {
+  "sub": "P1.1 注意力演进、KV 压缩与 Shared-KV MQA",
+  "text": "【MSA2-04】Query 先做 per-head QK-Norm 再做 partial RoPE，稳定 max attention logit 消除尖峰"
+ },
+ "P1.1#4": {
+  "sub": "P1.1 注意力演进、KV 压缩与 Shared-KV MQA",
+  "text": "与 MLA（低秩投影压缩 KV + 矩阵吸收）的路线对比：容量、算术强度、硬件 kernel 友好度"
+ },
+ "P1.2#1": {
+  "sub": "P1.2 原生稀疏注意力架构（NSA / DSA / MSA2）",
+  "text": "【MSA2-01】双分支范式：轻量 Index Branch 块级打分选稀疏 KV 子集 + Main Branch 精确 softmax"
+ },
+ "P1.2#2": {
+  "sub": "P1.2 原生稀疏注意力架构（NSA / DSA / MSA2）",
+  "text": "【MSA2-05】细粒度块稀疏 B_k=16, k=128（预算 2048 token，粒度细 8×）：Shared-KV MQA 将算术强度沿 query-head 维解耦，既避开 B_k=1 的索引/I/O 碎片化，又对齐 HBM 与 4KiB SSD 页"
+ },
+ "P1.2#3": {
+  "sub": "P1.2 原生稀疏注意力架构（NSA / DSA / MSA2）",
+  "text": "【MSA2-06】压缩多头索引器：H_I=16 index query heads + 1 index key head (d_I=128, 64 维 RoPE, Q/K 先 Norm)，128 主头共享选块集时捕捉多样检索模式"
+ },
+ "P1.2#4": {
+  "sub": "P1.2 原生稀疏注意力架构（NSA / DSA / MSA2）",
+  "text": "【MSA2-07】Key 序列压缩：文档内每 4 个连续 index key 用每层可学习 query q̂ softmax 池化为 1 个代表 key（不跨文档），索引计算与 key cache 均降 4×"
+ },
+ "P1.2#5": {
+  "sub": "P1.2 原生稀疏注意力架构（NSA / DSA / MSA2）",
+  "text": "【MSA2-08】块打分 = index heads × 压缩窗口两层 max 缩放点积，sink 块 + local 块必选；推理打分零 exp 运算"
+ },
+ "P1.2#6": {
+  "sub": "P1.2 原生稀疏注意力架构（NSA / DSA / MSA2）",
+  "text": "【MSA2-09】Index Branch 与主干 detach，用 KL 损失对齐组内 8 个主 query heads 在选中 token 上的平均注意力"
+ },
+ "P1.2#7": {
+  "sub": "P1.2 原生稀疏注意力架构（NSA / DSA / MSA2）",
+  "text": "【MSA2-10】Indexer Lookahead（m=2）：第 n 层选块在第 n−2 层 attention 后/MoE 前残差 x'_{n-2} 计算，换出 2 MoE + 1 Attn 调度窗口用于重叠 EP 通信与异步预取 KV"
+ },
+ "P1.2#8": {
+  "sub": "P1.2 原生稀疏注意力架构（NSA / DSA / MSA2）",
+  "text": "【PT-04】从预训练 24K 起即从零使用稀疏注意力（而非先 full 再切稀疏），避免分布适配损失"
+ },
+ "P1.3#1": {
+  "sub": "P1.3 MoE 架构与模态分离负载均衡",
+  "text": "【MOE-01】文本路由：sigmoid 亲和度 + 每专家偏置 b_e 仅用于 TopK 选专家，门控权重用无偏置分数在选中专家上重归一化"
+ },
+ "P1.3#2": {
+  "sub": "P1.3 MoE 架构与模态分离负载均衡",
+  "text": "【MOE-02】有界有符号不均衡计数器自适应 b_e 步长：同向连续不均衡加速至上限，方向反转做一次纠正更新并清零，加快分布突变恢复且压低振荡"
+ },
+ "P1.3#3": {
+  "sub": "P1.3 MoE 架构与模态分离负载均衡",
+  "text": "【MOE-03】视觉 token 块级 Expert-Choice：高相似视觉 patch 在 token-choice 下易扎堆成热点；在最大连续视觉段内用 EC，每专家选 c_B=min(⌈k|B|/E⌉,|B|) 个 token，限定负载上界且因块内双向无因果泄漏"
+ },
+ "P1.3#4": {
+  "sub": "P1.3 MoE 架构与模态分离负载均衡",
+  "text": "【MOE-04】仅文本 token 参与驱动 b_e 更新的负载统计，防止视觉分布扰动文本路由状态"
+ },
+ "P1.3#5": {
+  "sub": "P1.3 MoE 架构与模态分离负载均衡",
+  "text": "【MOE-05】仍保留仅基于文本统计的轻量辅助负载均衡损失，与偏置法双保险"
+ },
+ "P1.4#1": {
+  "sub": "P1.4 长上下文位置编码与外推",
+  "text": "【PE-01】文本与视觉统一 1D 位置；每个 head 仅部分通道做 RoPE（Partial RoPE），其余通道无位置，改善外推"
+ },
+ "P1.4#2": {
+  "sub": "P1.4 长上下文位置编码与外推",
+  "text": "【PE-02】MSA2 下去掉 YaRN 的 attention temperature 缩放：因固定 top-k 预算稀疏注意力下选中 token 数不随序列长度增长，注意力熵不扩张，温度缩放反而无益/有害"
+ },
+ "P1.4#3": {
+  "sub": "P1.4 长上下文位置编码与外推",
+  "text": "【PE-03】Main Branch 与 Index Branch 共享同一套缩放后的频率，防选块与主注意力脱节导致召回崩塌"
+ },
+ "P1.4#4": {
+  "sub": "P1.4 长上下文位置编码与外推",
+  "text": "【PE-04】多阶段扩展时每阶段 YaRN 缩放因子均相对原始 24K 设置，绝不在上一阶段基础上叠乘"
+ },
+ "P1.5#1": {
+  "sub": "P1.5 归一化、残差流与 FFN 微观机制",
+  "text": "【TRAIN-01】Zero-Centered RMSNorm（参数化为 1+γ，γ 初值 0，可施加 weight decay）+ 对 QK-Norm 参数施加 weight decay，防止 norm 参数无限漂移与 max logit 爆炸"
+ },
+ "P1.5#2": {
+  "sub": "P1.5 归一化、残差流与 FFN 微观机制",
+  "text": "SwiGLU 激活离群点（Outlier）成因与对低精度量化的影响"
+ },
+ "P1.5#3": {
+  "sub": "P1.5 归一化、残差流与 FFN 微观机制",
+  "text": "2026 残差流前沿：DeepSeek-V4 mHC（Sinkhorn 双随机流形约束残差连接）、Kimi K3 AttnRes / KDA（混合线性注意力）"
+ },
+ "P1.5#4": {
+  "sub": "P1.5 归一化、残差流与 FFN 微观机制",
+  "text": "微观探针监控：Max Attention Logit、层间更新范数比、激活尖峰"
+ },
+ "P1.6#1": {
+  "sub": "P1.6 草稿模型与多 Token 预测（MTP / EAGLE / DSpark）",
+  "text": "【DRAFT-01】预训练阶段单 MTP 模块从零与主模型联合训练，提供多步监督信号加速主干收敛"
+ },
+ "P1.6#2": {
+  "sub": "P1.6 草稿模型与多 Token 预测（MTP / EAGLE / DSpark）",
+  "text": "【DRAFT-02】1M 长上下文阶段起将 MTP 升级为 5 层 Dense 的 DSpark 草稿模型，读主干隐状态，贯穿全部后训练联合更新"
+ },
+ "P1.6#3": {
+  "sub": "P1.6 草稿模型与多 Token 预测（MTP / EAGLE / DSpark）",
+  "text": "【DRAFT-03】DSpark 损失对主干 stop-gradient（学 DeepSeek-V4.1-Flash），草稿独立优化不扰动主模型表征"
+ },
+ "P1.6#4": {
+  "sub": "P1.6 草稿模型与多 Token 预测（MTP / EAGLE / DSpark）",
+  "text": "对比 2026 现役草稿路线：EAGLE-3、DFlash（块扩散并行草稿）、N-gram / Prompt Lookup"
+ },
+ "P1.7#1": {
+  "sub": "P1.7 原生多模态与统一时空视觉架构",
+  "text": "【MM-01】原生多模态：文本/图像/视频从预训练一开始联合训练，交错进同一序列共享主干，避免晚融合文本退化"
+ },
+ "P1.7#2": {
+  "sub": "P1.7 原生多模态与统一时空视觉架构",
+  "text": "【MM-02】动态分辨率：保长宽比缩放，按数据源设最大像素预算，长宽对齐 28 倍数（14×14 patch × 2×2 merge）"
+ },
+ "P1.7#3": {
+  "sub": "P1.7 原生多模态与统一时空视觉架构",
+  "text": "【MM-03】MiniMax ViT-H 约 631M：GELU FFN、pre-LN、线性层带 bias、无绝对位置编码、无 CLS token"
+ },
+ "P1.7#4": {
+  "sub": "P1.7 原生多模态与统一时空视觉架构",
+  "text": "【MM-04】段内双向注意力 + varlen 打包：每张图/每 F_max=4 压缩帧（≤8 输入帧）视频切段，段间不注意，同 batch 混不同分辨率与帧数"
+ },
+ "P1.7#5": {
+  "sub": "P1.7 原生多模态与统一时空视觉架构",
+  "text": "【MM-05】3D RoPE：每 80 维 head 分 t/h/w 各 26 维旋转（θ_j=10000^{-2j/26}）+ 2 维不转，段内 t 从 0 计数，支持任意分辨率免插值"
+ },
+ "P1.7#6": {
+  "sub": "P1.7 原生多模态与统一时空视觉架构",
+  "text": "【MM-06】输入时间压缩：相邻帧两两成对（静态图复制成对），2×14×14 体素经无 bias 线性层（等价 Conv3d k=s=2×14×14）"
+ },
+ "P1.7#7": {
+  "sub": "P1.7 原生多模态与统一时空视觉架构",
+  "text": "【MM-07】输出空间压缩：按 (t,h_blk,w_blk,h_m,w_m) 排序，先单 patch 过 MLP_proj 到 LM 宽度，再拼 4 个过 MLP_merge（图 4×、视频 8× 压缩）"
+ },
+ "P1.7#8": {
+  "sub": "P1.7 原生多模态与统一时空视觉架构",
+  "text": "【MM-08】解码器侧：特殊边界 token 包裹每张图/压缩视频帧，预训练不加文字时间戳，全序列统一标准 1D RoPE"
+ },
+ "P1.7#9": {
+  "sub": "P1.7 原生多模态与统一时空视觉架构",
+  "text": "【PT-03】ViT 先用 CoCa（对比+描述）渐进高分辨率预训练 → 切 3D RoPE 迁入 VLM → Projector 从零初始化，ViT lr 设为 LLM 的 1/10"
+ },
+ "P2.1#1": {
+  "sub": "P2.1 预训练多模态数据管线与质量治理",
+  "text": "【PT-01】全部文本数据管线升级为图像感知处理：启发式图像过滤、pHash 图像去重、CLIP 图文相关性评估、基于模型的图文质量打分"
+ },
+ "P2.1#2": {
+  "sub": "P2.1 预训练多模态数据管线与质量治理",
+  "text": "【PT-02】任务/领域视觉数据体系：alt-text、captioning、grounding、OCR、视频理解、GUI 交互、visual coding"
+ },
+ "P2.1#3": {
+  "sub": "P2.1 预训练多模态数据管线与质量治理",
+  "text": "Web-scale 去重（Exact + MinHash-LSH）、评测集 n-gram 去污染与多域配比（Smol Playbook / FineWeb）"
+ },
+ "P2.2#1": {
+  "sub": "P2.2 优化器理论、数值精度与 Muon 全解",
+  "text": "【MUON-01】Muon 更新缩放 0.2·√max(m,n)（Moonlight），对齐 AdamW 约 0.2 的 update RMS，直接复用超参"
+ },
+ "P2.2#2": {
+  "sub": "P2.2 优化器理论、数值精度与 Muon 全解",
+  "text": "【MUON-02】Muon 与 per-head QK-Norm 组合抑制注意力 logit 爆炸（对照 Kimi MuonClip QK-Clip）"
+ },
+ "P2.2#3": {
+  "sub": "P2.2 优化器理论、数值精度与 Muon 全解",
+  "text": "【MUON-03】参数分组原则：除 embedding、LM head、ViT 外的二维主干矩阵用 Muon；其余及 1D 参数用 AdamW（ViT 用 AdamW 预训练，切 Muon 会掉下游点）"
+ },
+ "P2.2#4": {
+  "sub": "P2.2 优化器理论、数值精度与 Muon 全解",
+  "text": "【MUON-04】语义矩阵边界拆分：QKV 按 head 拆、MLP fc1 拆 gate/up、MTP 融合投影拆两块、MSA2 index-query 按 head 拆，各按自身维度正交化缩放再拼回"
+ },
+ "P2.2#5": {
+  "sub": "P2.2 优化器理论、数值精度与 Muon 全解",
+  "text": "【MUON-05】小奇异值难题：TF32 下 10 步 Newton-Schulz 新系数表（表 3），按较小维构 Gram，将低至 1e-5 的归一化奇异值映射近 1，消除首尾层 update RMS 偏低"
+ },
+ "P2.2#6": {
+  "sub": "P2.2 优化器理论、数值精度与 Muon 全解",
+  "text": "AdamW 工程暗坑：1D Norm/Bias/Embed 必须 wd=0；后训练 β_2 降至 0.95；BF16 小 LR 更新吞噬 → FP32 Master Weights 或随机舍入"
+ },
+ "P2.3#1": {
+  "sub": "P2.3 学习率调度与三阶段 1M Mid-Training",
+  "text": "【TRAIN-02】WSD 学习率调度（峰值 2e-5, wd=0.1）：Stable 期可随时分叉不同 Cooldown/业务分支，避免 Cosine 过早锁死训练步数"
+ },
+ "P2.3#2": {
+  "sub": "P2.3 学习率调度与三阶段 1M Mid-Training",
+  "text": "【MID-06】三阶段 Mid-Training：Stage1 扩 192K + 引入轨迹（自然长文占大头防遗忘）→ Stage2 扩 1M（lr 恒定为 Stage1 末值，重调长度分布）→ Stage3 ChatML 轨迹主导 SFT（短 warmup+cosine）"
+ },
+ "P2.3#3": {
+  "sub": "P2.3 学习率调度与三阶段 1M Mid-Training",
+  "text": "【MID-07】每阶段开始重新初始化优化器状态；按长度桶调采样比，确保新解锁长区间贡献足量 token 同时保留短样本"
+ },
+ "P2.3#4": {
+  "sub": "P2.3 学习率调度与三阶段 1M Mid-Training",
+  "text": "二阶段 Annealing / Cooldown 与 SFT 可塑性陷阱（Plasticity Trap）控制"
+ },
+ "P2.4#1": {
+  "sub": "P2.4 Agent 轨迹数据工程与多 Harness 覆盖",
+  "text": "【MID-01】轨迹五段管线：过滤敏感/低质 → 精确+模糊去重 → 评测集去污染 → 不丢弃不完美样本而在轨迹/轮次两级精修（重写低质段或对缺陷轮次做 loss mask）→ 按领域/harness/query 重平衡"
+ },
+ "P2.4#2": {
+  "sub": "P2.4 Agent 轨迹数据工程与多 Harness 覆盖",
+  "text": "【MID-02】长上下文理解数据：围绕原子能力（检索/聚合/长推理）构造，再经迭代式 agentic loop 合成多文档多步复杂任务"
+ },
+ "P2.4#3": {
+  "sub": "P2.4 Agent 轨迹数据工程与多 Harness 覆盖",
+  "text": "【MID-03】广覆盖：基础能力 + 按 task/文件系统/OS 三轴参数化的可执行环境轨迹；覆盖六大垂直（Coding, Cowork, CUA, Design, RSI, Cyber）"
+ },
+ "P2.4#4": {
+  "sub": "P2.4 Agent 轨迹数据工程与多 Harness 覆盖",
+  "text": "【MID-04】前沿深度：与领域专家共建高保真环境与数百轮长程专家轨迹，为后续 RL 提供探索先验"
+ },
+ "P2.4#5": {
+  "sub": "P2.4 Agent 轨迹数据工程与多 Harness 覆盖",
+  "text": "【MID-05】跨几十种外部 Harness（Claude Code, Codex, OpenCode, Pi, WorkBuddy 等）+ 自家 MiniMax Code 渲染训练；标注 5 档显式推理力度（low/medium/high/xhigh/max）"
+ },
+ "P3.1#1": {
+  "sub": "P3.1 SFT 数据工程、损失函数进化与工程暗坑",
+  "text": "线上 Badcase 归因路由矩阵：区分知识缺失(RAG/CPT)、格式遵循(SFT)、逻辑探索(RLVR)、风格偏好(SimPO/KTO)、过度拒答"
+ },
+ "P3.1#2": {
+  "sub": "P3.1 SFT 数据工程、损失函数进化与工程暗坑",
+  "text": "1% 脏数据毒药（截断 JSON/重复模板）、IFD 难度筛选、MinHash/聚类多样性采样、通用 Replay (7:3/8:2) + 梯度余弦相似度测业务负迁移"
+ },
+ "P3.1#3": {
+  "sub": "P3.1 SFT 数据工程、损失函数进化与工程暗坑",
+  "text": "目标函数进化：DFT（按 p_t 单行动态重加权修正隐式奖励）、CADFT（样本级兼容性降权异构数据）、RFT、Multi-Turn Tool Output 严格 Mask 与 <think>/<answer> 分权"
+ },
+ "P3.1#4": {
+  "sub": "P3.1 SFT 数据工程、损失函数进化与工程暗坑",
+  "text": "工程暗坑：梯度累积 Sample-level vs Token-level Loss 归一化 Bug；Sequence Packing 漏重置 position_ids/cu_seqlens 导致跨样本注意力串台"
+ },
+ "P3.1#5": {
+  "sub": "P3.1 SFT 数据工程、损失函数进化与工程暗坑",
+  "text": "业务专项 SFT：MoE 小数据冻结 Router 防坍塌、RAG 反事实负样本平衡幻觉率与过度拒答"
+ },
+ "P3.2#1": {
+  "sub": "P3.2 PEFT 现役变种与 LoRA Without Regret",
+  "text": "现役变种核心机制：rsLoRA（α/√r 救高 Rank 梯度消失）、DoRA（幅度+方向分解）、LoRA+（A/B 非对称 LR）、PiSSA（SVD 主成分初始化快拟合易遗忘）、QLoRA+LoftQ"
+ },
+ "P3.2#2": {
+  "sub": "P3.2 PEFT 现役变种与 LoRA Without Regret",
+  "text": "LoRA Without Regret 铁律：全线性层（含 MLP/MoE，不只 QKVO）、约 10× FullFT 学习率、Batch Size 敏感度更高"
+ },
+ "P3.2#3": {
+  "sub": "P3.2 PEFT 现役变种与 LoRA Without Regret",
+  "text": "SFT (r=32~256) vs RL (r=1~16) 的有效 Rank 断层（RL 每步信息熵极低，小 Rank 即可打平 FullFT）"
+ },
+ "P3.2#4": {
+  "sub": "P3.2 PEFT 现役变种与 LoRA Without Regret",
+  "text": "QLoRA 合并回底座时的反量化精度损失暗坑与校验"
+ },
+ "P3.3#1": {
+  "sub": "P3.3 偏好对齐算法与“穷人版 RL”飞轮",
+  "text": "四主力损失：DPO+NLL（治 Likelihood Displacement 选中与拒绝概率双降）、IPO（平方损失抗 15% 标注噪声）、SimPO（去 Ref 模型+长度平均治长度刷分）、KTO（吃非成对点赞/点踩）"
+ },
+ "P3.3#2": {
+  "sub": "P3.3 偏好对齐算法与“穷人版 RL”飞轮",
+  "text": "偏好对齐 LR 陷阱：切忌过早 Cosine 衰减到 0；Reward Over-optimization 与 KL 约束（RLHF Book）"
+ },
+ "P3.3#3": {
+  "sub": "P3.3 偏好对齐算法与“穷人版 RL”飞轮",
+  "text": "小团队“穷人版 RL”飞轮：Best-of-N 采样 → Verifier/Rubric 筛正负对 → Iterative RFT / SimPO 拿 80% RL 收益"
+ },
+ "P3.4#1": {
+  "sub": "P3.4 On-Policy Distillation、MOPD 与自蒸馏家族",
+  "text": "【RL-01】Scale-Out：28 个领域 RL 专家（Coding 9, Terminal&Agent 6, CUA 4, Design 2, Science 2, Cyber 1, Finance 2, 其他 2）从共享 SFT 独立并行训，避免异构视界/协议/奖励梯度冲突"
+ },
+ "P3.4#2": {
+  "sub": "P3.4 On-Policy Distillation、MOPD 与自蒸馏家族",
+  "text": "【MOPD-01】Scale-In MOPD 配方：学生 on-policy 采样，领域专家同上下文 prefill 打分，Δ_t=log π_E(y_t)−log π_roll(y_t)，A_t=clip(Δ_t,−c−,c+)，除裁剪外不做归一化或中心化"
+ },
+ "P3.4#3": {
+  "sub": "P3.4 On-Policy Distillation、MOPD 与自蒸馏家族",
+  "text": "【MOPD-02】【FV2-08】CISPO 优化纯蒸馏优势（无专家 rollout、无全词表 logits、不混 outcome 奖励）；3T 规模下仅采样 token 监督即达专家水平，>97% 生成 token 为有效梯度更新"
+ },
+ "P3.4#4": {
+  "sub": "P3.4 On-Policy Distillation、MOPD 与自蒸馏家族",
+  "text": "【MOPD-03】专家路由与有效 token 占比偏差：采样权重 ≠ 优化影响力（受环境失败/截断/长轨迹 token 级聚合影响）"
+ },
+ "P3.4#5": {
+  "sub": "P3.4 On-Policy Distillation、MOPD 与自蒸馏家族",
+  "text": "【MOPD-04】四信号决定领域入口权重：专家本域提升、OOD 表现、token 效率、学生吸收所需梯度预算"
+ },
+ "P3.4#6": {
+  "sub": "P3.4 On-Policy Distillation、MOPD 与自蒸馏家族",
+  "text": "【MOPD-05】【MOPD-06】MOPD 中 Muon 动量 β 从 0.95 降至 0.80：大 β 压低各向同性噪声却使弱持续偏置被 NS 放大成相干漂移；Nesterov 先行 u_s=(1-β²)g_s+β²m_{s-1}，β=0.80 时当前梯度占 36% 线性权重/74% 方差能量，100 步纯噪声位移比 0.466×（实测 0.464×）"
+ },
+ "P3.4#7": {
+  "sub": "P3.4 On-Policy Distillation、MOPD 与自蒸馏家族",
+  "text": "【MOPD-07】分阶段视界扩展：先截断前缀（如 32K）训练防尾部专家分布外系统性偏差，10–15% GPU 时补齐 ≥80% 差距；40% 预算内接近/略超专家（全长 2.5× 仍不及），按领域决定是否扩至 64K/128K"
+ },
+ "P3.4#8": {
+  "sub": "P3.4 On-Policy Distillation、MOPD 与自蒸馏家族",
+  "text": "【MOPD-08】自适应 MOPD 工作流：按 benchmark/gap/留存率/有效 token 占比切换阶段，专家只做前向打分可中途热替换无需重启"
+ },
+ "P3.4#9": {
+  "sub": "P3.4 On-Policy Distillation、MOPD 与自蒸馏家族",
+  "text": "2026 自蒸馏与进阶变体：SDPO / SDFT（特权上下文自蒸馏，0/1 奖励转稠密 token 梯度 + 抗遗忘持续学习）、G-OPD/ExOPD（超越教师）、OPD Failure Fixes（Top-K local support / Truncated Reverse-KL）、TIP"
+ },
+ "P3.5#1": {
+  "sub": "P3.5 权重融合与零算力多业务交付",
+  "text": "SWA / EMA / 尾部多点 Checkpoint Averaging：零算力平滑训练后期波动，稳定白嫖 0.5–1.5 个点"
+ },
+ "P3.5#2": {
+  "sub": "P3.5 权重融合与零算力多业务交付",
+  "text": "Model Merging 几何对比：Linear（范数收缩）vs SLERP（球面插值保模长）vs TIES（裁剪+符号表决消冲突）vs DARE（随机 Drop 去冗余）"
+ },
+ "P3.5#3": {
+  "sub": "P3.5 权重融合与零算力多业务交付",
+  "text": "与 MOPD 的定位边界：权重融合零算力适合同源小漂移业务合并，MOPD 适合跨 28 个强异构 RL 专家无损合一"
+ },
+ "P4.1#1": {
+  "sub": "P4.1 策略梯度与 RLVR 算法演进",
+  "text": "【RL-02】CISPO：J=E[1/Σ|y_i| ΣΣ sg(min(r_{i,t},c)) A_{i,t} log π_θ]，总 token 级归一化让不同长轨迹 token 等权；单侧上界截断 IS 权重且 stop-gradient，保留低概率分叉推理 token（如 'wait'）梯度"
+ },
+ "P4.1#2": {
+  "sub": "P4.1 策略梯度与 RLVR 算法演进",
+  "text": "2026 裁剪全景对照：GRPO（硬裁剪断崖+长度/方差偏置）→ Dr.GRPO（去偏）→ DAPO（Clip-Higher+动态采样）→ GSPO（序列级几何裁剪治 MoE）→ CISPO → SAPO（连续可微非对称温度 τ+/τ- Sigmoid 软门控）"
+ },
+ "P4.1#3": {
+  "sub": "P4.1 策略梯度与 RLVR 算法演进",
+  "text": "GDPO（多奖励解耦归一化）：格式+正确率+长度+安全多路奖励必须各自独立组内归一化再加权，避免直接加权求和导致优势分辨率坍缩"
+ },
+ "P4.1#4": {
+  "sub": "P4.1 策略梯度与 RLVR 算法演进",
+  "text": "RL + 自蒸馏融合：SRPO（正确走 GRPO、失败路由 SDPO）、POPE（难题全 0 奖励用特权提示引导再脱拐杖）"
+ },
+ "P4.2#1": {
+  "sub": "P4.2 RL 数值稳定与低精度优化（FP4 / AdamW ε）",
+  "text": "【RL-03】RL 训练与 rollout 全程在 FP4 精度下进行，对齐线上部署并大幅加速"
+ },
+ "P4.2#2": {
+  "sub": "P4.2 RL 数值稳定与低精度优化（FP4 / AdamW ε）",
+  "text": "【RL-04】【FV2-07】RL 中 AdamW ε 窗口（1e-15 → 1e-7）：on-policy 策略梯度中约 200K 未采样词表行仅带极小 softmax 残差 −A_t π(k) h_t，ε 过小会被归一化成满幅步长导致 LM head/Norm 漂移与复读；需设在残差噪声之上、真实信号之下"
+ },
+ "P4.2#3": {
+  "sub": "P4.2 RL 数值稳定与低精度优化（FP4 / AdamW ε）",
+  "text": "【RL-05】【FV2-06】FP4 RL 冷启动慢根因：小 LR 下 FP32 master 单步更新小于半个 NVFP4 量化格，384 个 routed expert 的 4-bit 码字几乎不翻转 → 用高精度 SFT master 初始化保留格内余量，或同步到 FP4 时启用随机舍入（按领域开关）"
+ },
+ "P4.3#1": {
+  "sub": "P4.3 推理力度控制、思维链压缩与课程调度",
+  "text": "【RL-06】【RL-07】5 档推理力度标量 b：按 (x,b) 划子组 G_{x,b} 算组相对优势；采用 k(b)=k0·exp(−(b−b_min)/τ) 力度相关惩罚系数"
+ },
+ "P4.3#2": {
+  "sub": "P4.3 推理力度控制、思维链压缩与课程调度",
+  "text": "【RL-08】Token + Turn 联合惩罚：只罚长度会诱发“伪效率”（缩短思考却疯狂增加工具调用轮数）；联合惩罚使轮数骤降、总 token 降约 20%、各档 pass 率反而更高"
+ },
+ "P4.3#3": {
+  "sub": "P4.3 推理力度控制、思维链压缩与课程调度",
+  "text": "【RL-09】组相对分位数基线：子组内减去 Q_ρ 低分位数基线再算超额惩罚，解决绝对惩罚下长轨迹全撞上限、失去压缩 P99 上尾信号的问题"
+ },
+ "P4.3#4": {
+  "sub": "P4.3 推理力度控制、思维链压缩与课程调度",
+  "text": "【RL-10】正负样本排序保持：二值奖励下取 C_max<1，数学保证任何成功轨迹的塑形奖励严格高于任何失败轨迹"
+ },
+ "P4.3#5": {
+  "sub": "P4.3 推理力度控制、思维链压缩与课程调度",
+  "text": "【RL-13】【RL-16】行为惩罚（罚无效工具调用/重复动作/大范围盲搜）+ 阶段化引入（早期只追性能不罚长度/轮数，中后期引入压长度）"
+ },
+ "P4.3#6": {
+  "sub": "P4.3 推理力度控制、思维链压缩与课程调度",
+  "text": "2026 四大厂互补配方：Kimi Prioritized Sampling (∝1-s_i) & Long2Short 四板斧、GLM-5 难度递增课程 & Interleaved Thinking、Qwen3.5 Thinking Budget"
+ },
+ "P4.4#1": {
+  "sub": "P4.4 多 Harness、长程 Agentic RL 与开放业务奖励",
+  "text": "【RL-11】多 Harness 联合训练：混合不同工具 schema/提示约定/控制循环/压缩策略的 harness，消除对单一交互协议过拟合"
+ },
+ "P4.4#2": {
+  "sub": "P4.4 多 Harness、长程 Agentic RL 与开放业务奖励",
+  "text": "【RL-12】领域专属结果奖励：Coding 看测试、Cowork 看可执行检查+结构化 rubric、CUA 看最终环境状态、Kernel/性能先验证正确再奖加速比、Cyber 看目标达成"
+ },
+ "P4.4#3": {
+  "sub": "P4.4 多 Harness、长程 Agentic RL 与开放业务奖励",
+  "text": "【RL-14】按领域定制上下文管理：长程 Coding 用轨迹过滤与视界混合；CUA 优先保留最近截图与任务相关视觉状态"
+ },
+ "P4.4#4": {
+  "sub": "P4.4 多 Harness、长程 Agentic RL 与开放业务奖励",
+  "text": "【RL-15】超长程片段化训练：无需有状态沙箱且可中间打分的任务按部分轨迹片段 rollout 与训练，中间状态存回 prompt pool 后续续跑"
+ },
+ "P4.4#5": {
+  "sub": "P4.4 多 Harness、长程 Agentic RL 与开放业务奖励",
+  "text": "开放业务奖励工程与防 Hack：Checklist/Rubric 原子化拆解、Rubric-ARM / RM-R1（推理奖励模型）、Judge 位置/长度/自偏好校准、严禁把报错栈直塞上下文防钻空子"
+ },
+ "P4.5#1": {
+  "sub": "P4.5 可验证合成环境与防作弊验证工厂（MSynth + Mill）",
+  "text": "【SYN-01】Harbor 标准格式：(Query, World, Verifier) 三元组，Query 与解法无关，World 隔离可复现，Verifier 对 rollout 严格隐藏"
+ },
+ "P4.5#2": {
+  "sub": "P4.5 可验证合成环境与防作弊验证工厂（MSynth + Mill）",
+  "text": "【SYN-02..05】MSynth 标准四段管线：仓库筛选+随机工作区路径+PR 切代码/测试 patch → 多次运行去 flaky & 分类 F2P/M2P/P2P → 规格合成与防标识符泄漏+多语言增强 → 清洗 Git 历史+双容器隔离判分"
+ },
+ "P4.5#3": {
+  "sub": "P4.5 可验证合成环境与防作弊验证工厂（MSynth + Mill）",
+  "text": "【SYN-06..09】三条定向合成管线：①弱类别定向挖掘 ②线上脱敏失败模式抽象 pattern seed + 触发校准（策略复现不了该错直接丢弃不人为加难）③工作区快照回放保留复杂依赖树；经 Mill 后必须与标准大池混训防分布偏移"
+ },
+ "P4.5#4": {
+  "sub": "P4.5 可验证合成环境与防作弊验证工厂（MSynth + Mill）",
+  "text": "【SYN-10..14】Mill 缩小任务-验证器差距（同降 FP 假阳与 FN 假阴）：Author 两阶段上下文隔离（先盲写替代解再看测试，造单需求 trap）→ 无 agent Mechanical Gate（参考过/noop挂/trap全拒/替代解过）→ 盲 Solver rollout + Reviewer 缺陷分类 → 规则 Controller 状态机（clean/usable/disputed/unsolvable）"
+ },
+ "P4.5#5": {
+  "sub": "P4.5 可验证合成环境与防作弊验证工厂（MSynth + Mill）",
+  "text": "【SYN-15】多领域验证器矩阵：Coding 确定性测试、Cowork 状态断言+rubric、CUA 全栈网站/多 OS 虚拟桌面+用户模拟器、Cyber 多语言容器/AD 网络"
+ },
+ "P5.1#1": {
+  "sub": "P5.1 GPU Kernel 工程与 MSA2 稀疏注意力内核",
+  "text": "【SYS-01】Q/KV head 比 G=128 沿 score 行维打包复用 KV 满足 MMA 形状，KV 读主导时算术强度 F/IO ≈ 2G(d_k+d_v)/s_KV"
+ },
+ "P5.1#2": {
+  "sub": "P5.1 GPU Kernel 工程与 MSA2 稀疏注意力内核",
+  "text": "【SYS-02】head_dim=256 摊薄 SFU exp 瓶颈（F_MMA/N_exp = 2(d_k+d_v)），兼顾反向片上 SRAM buffer 约束"
+ },
+ "P5.1#3": {
+  "sub": "P5.1 GPU Kernel 工程与 MSA2 稀疏注意力内核",
+  "text": "【SYS-03】反向遍历顺序：Q-outer/KV-inner vs KV-outer/Q-inner，读放大比 G/B_k；G=128, B_k=16 下 Q-outer 更优，稀疏 gather 打成大计算 tile"
+ },
+ "P5.1#4": {
+  "sub": "P5.1 GPU Kernel 工程与 MSA2 稀疏注意力内核",
+  "text": "【SYS-04】Shared-KV 反向片上合并 dK/dV 再做单次全局原子累加，原子流量降为 d_k/(d_k+d_v)"
+ },
+ "P5.1#5": {
+  "sub": "P5.1 GPU Kernel 工程与 MSA2 稀疏注意力内核",
+  "text": "【SYS-05】16 token × 256 维 × 8bit = 4 KiB = 单 SSD 页，零读放大；逻辑选块与计算 tile 解耦"
+ },
+ "P5.1#6": {
+  "sub": "P5.1 GPU Kernel 工程与 MSA2 稀疏注意力内核",
+  "text": "【SYS-06】TopK 加速：1M 上下文 65,536 块用 16-bit ID + 保序 16-bit FP16 分数打包成 32-bit key，原生 32-bit 比较与 subgroup 归约"
+ },
+ "P5.1#7": {
+  "sub": "P5.1 GPU Kernel 工程与 MSA2 稀疏注意力内核",
+  "text": "【SYS-07】四负载吞吐相对 MSA 提升：BF16 前向 3.98×、BF16 反向 1.54×、FP8 prefill 4.48×、FP8 decode 8.00×"
+ },
+ "P5.1#8": {
+  "sub": "P5.1 GPU Kernel 工程与 MSA2 稀疏注意力内核",
+  "text": "【FV2-12】开源 MiniMax-AI/MSA (SM100)：csrc JIT + CuTe-DSL 栈（proxy max-score → sparse_topk_select → 稀疏注意力/paged FP8 decode）"
+ },
+ "P5.1#9": {
+  "sub": "P5.1 GPU Kernel 工程与 MSA2 稀疏注意力内核",
+  "text": "通用训练算子加速：Liger-Kernel Fused Cross-Entropy 砍峰值显存、FlashAttention-3/4、torch.compile"
+ },
+ "P5.2#1": {
+  "sub": "P5.2 5D 并行、显存管理与多模态/MoE/CP 均衡",
+  "text": "【INFRA-01】ViT 与 LLM 主干解耦：ViT 全 rank 复制，LLM 前反向前先算全局视觉前向、结束后重算激活并做 ViT 反向，与 LLM 参数 all-gather/梯度 reduce 重叠"
+ },
+ "P5.2#2": {
+  "sub": "P5.2 5D 并行、显存管理与多模态/MoE/CP 均衡",
+  "text": "【INFRA-02】交错 combined-1F1B 流水线（PP=4, VPP=2, 8 mb）+ EP + CP，单 micro-batch 前向与另一反向重叠"
+ },
+ "P5.2#3": {
+  "sub": "P5.2 5D 并行、显存管理与多模态/MoE/CP 均衡",
+  "text": "【INFRA-03】【INFRA-04】选择性重算而非激活 offload（防与 RDMA MoE dispatch/combine 抢带宽）；MoE 激活/FC1/EP buffer 用完即释放 + 限制冷却期 host 提交前瞻深度"
+ },
+ "P5.2#4": {
+  "sub": "P5.2 5D 并行、显存管理与多模态/MoE/CP 均衡",
+  "text": "【INFRA-05】【INFRA-06】UltraEP 实时冗余专家：按 micro-batch 真实负载复制热点专家，改异步权重同步（仅 GEMM 前等待）；DMA copy engine 轻算力副本梯度归约 + 去清 buffer 前跨 rank 等待"
+ },
+ "P5.2#5": {
+  "sub": "P5.2 5D 并行、显存管理与多模态/MoE/CP 均衡",
+  "text": "【INFRA-07..09】ViT 负载均衡三级级联：①DP 级按估计代价预分配+跨节点轮换 ②图像级最小堆 LPT（二次方代价）迁移 ③token 级按需激活虚拟 ViT-CP（梯度按激活度缩放）"
+ },
+ "P5.2#6": {
+  "sub": "P5.2 5D 并行、显存管理与多模态/MoE/CP 均衡",
+  "text": "【INFRA-10】【INFRA-11】MagiSparse CP：面向 indexer-sparse-KL 无 padding 均衡 CP，拓扑感知通信全重叠；KL backward 提前预取到 MoE dispatch-backward 前执行"
+ },
+ "P5.3#1": {
+  "sub": "P5.3 集群训练稳定性、遥测诊断与异步容错",
+  "text": "【STAB-01】故障损失分解 T_lost = T_detect + T_diagnose + T_restart + T_reload 与有效训练时间比 ETTR 建模"
+ },
+ "P5.3#2": {
+  "sub": "P5.3 集群训练稳定性、遥测诊断与异步容错",
+  "text": "【STAB-02】三层遥测：硬件层（巡检/网络/fail-slow 监控）、中间件层（集合通信巡检/py-spy/GPU kernel debugger/Flight Recorder）、应用层（全局对齐时钟逐操作计时）"
+ },
+ "P5.3#3": {
+  "sub": "P5.3 集群训练稳定性、遥测诊断与异步容错",
+  "text": "【STAB-03】LLM Agent + 专家诊断 Skills 自主查指标、读日志、跨层交叉验证定位慢卡/NaN/hang"
+ },
+ "P5.3#4": {
+  "sub": "P5.3 集群训练稳定性、遥测诊断与异步容错",
+  "text": "【STAB-04】MGraph 全 rank 依赖图分析器：共享图模板 + 关键路径 + What-if 回放估算可恢复 step 时间，精准区分“受害者 rank”与根因"
+ },
+ "P5.3#5": {
+  "sub": "P5.3 集群训练稳定性、遥测诊断与异步容错",
+  "text": "【STAB-05】快速恢复：C++ 扩展预编译进镜像、Triton/autotune 共享缓存、节点级数据索引、checkpoint 预取进 page cache、启动 warm-up"
+ },
+ "P5.3#6": {
+  "sub": "P5.3 集群训练稳定性、遥测诊断与异步容错",
+  "text": "【STAB-06】异步 Checkpoint：仅在拷入 pinned /dev/shm buffer 时停顿，后台 worker 异步刷持久存储；缓存元数据与迭代遍历 state dict；续训 NaN 与 RNG 状态排雷"
+ },
+ "P5.4#1": {
+  "sub": "P5.4 RL 分布式引擎与训推双向协同（verl / slime / Forge V2）",
+  "text": "【FORGE-01】【FORGE-02】Forge 共享加速器动态角色池：Encode-Prefill-Decode 解耦，开局全 Prefill → 按预测调 P/D + 长尾送 Fast MegaEngine → 凑满 batch 半异步切 Trainer；OPD 独立 Expert 池并行打分"
+ },
+ "P5.4#2": {
+  "sub": "P5.4 RL 分布式引擎与训推双向协同（verl / slime / Forge V2）",
+  "text": "【FORGE-03】【FORGE-04】预测式 P/D 调度（AFlow 全局会话表 + 轨迹预测器 + 前瞻代价模型，吞吐比固定 +51%、比反应式 +13%）+ 预捕获虚拟地址空间实现 5–10s 原地 P/D 热切换"
+ },
+ "P5.4#3": {
+  "sub": "P5.4 RL 分布式引擎与训推双向协同（verl / slime / Forge V2）",
+  "text": "【FORGE-05】【FORGE-06】【FV2-04】Windowed FIFO 限 staleness + 快车道半异步（优先级=预测剩余耗时×阻塞窗口程度，P90 staleness −37%, P99 −68%，吞吐不降）"
+ },
+ "P5.4#4": {
+  "sub": "P5.4 RL 分布式引擎与训推双向协同（verl / slime / Forge V2）",
+  "text": "【FORGE-07..09】Checkpoint Service（3T 模型 RDMA 切换 <10s）+ Expert Scheduler（40+ 专家时分复用+阻塞抢占）+ Delta 专家热切换（压缩差值仅占 1%–10%）"
+ },
+ "P5.4#5": {
+  "sub": "P5.4 RL 分布式引擎与训推双向协同（verl / slime / Forge V2）",
+  "text": "【FORGE-10..12】【FV2-05】Tree-MSA 前缀树共享训练：按 KV 块合并共享前缀保持梯度精确等价；heavy-path-first / main-path-first 展平拆行降碎片与复制；树感知 Indexer 与按扫描负载切 CP（后期每 step 加速 1.77×）"
+ },
+ "P5.4#6": {
+  "sub": "P5.4 RL 分布式引擎与训推双向协同（verl / slime / Forge V2）",
+  "text": "【FORGE-13】【FORGE-14】Rollout 驱动两级 EPLB：训练侧 step 前跨节点 Expert Shuffle + 节点内每层临时 buffer Duplication；rollout 侧权重同步更新常驻副本（训练 +15%, Decode +18%）"
+ },
+ "P5.4#7": {
+  "sub": "P5.4 RL 分布式引擎与训推双向协同（verl / slime / Forge V2）",
+  "text": "【FORGE-15】【FORGE-16】DSpark 在线联合训练 + Rollout Anchor Replay (RAR)：记录高熵真实拒绝锚点防均匀采样浪费，EAL 稳在 4.4–4.6"
+ },
+ "P5.4#8": {
+  "sub": "P5.4 RL 分布式引擎与训推双向协同（verl / slime / Forge V2）",
+  "text": "【FORGE-17】【FV2-11】共享视觉编码器（EPD）：逐位对齐预处理下全局池复用 ViT embedding，训练零视觉重算，多模态 RL 吞吐 +4.6%（博客口径 +5%–10%）"
+ },
+ "P5.4#9": {
+  "sub": "P5.4 RL 分布式引擎与训推双向协同（verl / slime / Forge V2）",
+  "text": "【FORGE-18..20,24】【FV2-09】分层在线容错（<1min 端到端恢复）：每步异步快照释放 DRAM 挂 L3 KV 池、HBM holder 守护进程 7s 认领句柄、分级处理、可抢占备机池"
+ },
+ "P5.4#10": {
+  "sub": "P5.4 RL 分布式引擎与训推双向协同（verl / slime / Forge V2）",
+  "text": "【FORGE-21..23】【FV2-10】AFlow 网关解耦：OpenAI/Anthropic 兼容网关透明绑定 token/logprob，区分主轮与压缩/sidecar 掩码；Task/Agent/Service/Runtime 三层原生支持 Harbor/Uni-Agent/AFlow 三种 Schema（40+ 组合、百万沙箱）"
+ },
+ "P5.4#11": {
+  "sub": "P5.4 RL 分布式引擎与训推双向协同（verl / slime / Forge V2）",
+  "text": "【FV2-01】【FV2-02】训推逐位对齐作为日常生产配置：Batch Invariance（split-k=1, 固定归约树）+ 逐模块向瓶颈侧对齐（训练调推理 MegaMoE，推理镜像训练 RMSNorm），端到端效率比 95.64%；对照通用 TIS 截断重要性采样修复"
+ },
+ "P6.1#1": {
+  "sub": "P6.1 全流程量化（FP8 / NVFP4 / MXFP4）与 QAT",
+  "text": "【QAT-01】QAT 从 1M mid-training 开始贯穿 SFT 与 RL，实现训练前向、RL rollout、线上部署三端共用同一量化方案"
+ },
+ "P6.1#2": {
+  "sub": "P6.1 全流程量化（FP8 / NVFP4 / MXFP4）与 QAT",
+  "text": "【QAT-02】Routed expert 线性层采用 1D block-scaled FP4，去掉随机 Hadamard 变换（1D 块缩放已吸收大部分离群点）"
+ },
+ "P6.1#3": {
+  "sub": "P6.1 全流程量化（FP8 / NVFP4 / MXFP4）与 QAT",
+  "text": "【QAT-03】【QAT-04】Attention 投影与 shared expert 用 FP8；FP4 线性层将 per-token scaling 与 FP4 打包融合，消除中间显存流量"
+ },
+ "P6.1#4": {
+  "sub": "P6.1 全流程量化（FP8 / NVFP4 / MXFP4）与 QAT",
+  "text": "【QAT-05】线性层反向 BF16 GEMM 使用反量化后的前向操作数，使反向梯度与真实量化前向一致"
+ },
+ "P6.1#5": {
+  "sub": "P6.1 全流程量化（FP8 / NVFP4 / MXFP4）与 QAT",
+  "text": "【QAT-06】【QAT-07】稀疏注意力 qkv 用 FP8 E4M3 无块缩放；indexer q/k 做 block-scaled FP4 后反量化 BF16 算分，让训练期选块暴露在索引量化误差下"
+ },
+ "P6.1#6": {
+  "sub": "P6.1 全流程量化（FP8 / NVFP4 / MXFP4）与 QAT",
+  "text": "【QAT-08】Attn-QAT 前后向精度匹配：dV 反向重算 scores/LSE 并回放缩放统计，复现前向 FP8 舍入后的概率 P"
+ },
+ "P6.1#7": {
+  "sub": "P6.1 全流程量化（FP8 / NVFP4 / MXFP4）与 QAT",
+  "text": "业务量化救场：Reasoning 模型 PPL 无损但 Pass@1 暴跌 → 同分布 CoT 校准集 + 50–300 步轻量 QAT-OPD"
+ },
+ "P6.2#1": {
+  "sub": "P6.2 超节点推理算子、MFlashKV 与 AFD 分离架构",
+  "text": "【INF-01】推测式在线 Softmax：利用 TopK 按 indexer 分数降序特性，假设首个块即含真最大值 m 直接累加 exp(S-m)，违反时回退，加速约 10%"
+ },
+ "P6.2#2": {
+  "sub": "P6.2 超节点推理算子、MFlashKV 与 AFD 分离架构",
+  "text": "【INF-02】【INF-03】2 层前瞻 Indexer 独立放置单独设备组（时延 −10%, 吞吐损 <2%）；TP GEMM 计算通信融合 + RMSNorm/RoPE/FP8/KV 写入融合进 QK GEMM epilogue（端到端时延 −8%）"
+ },
+ "P6.2#3": {
+  "sub": "P6.2 超节点推理算子、MFlashKV 与 AFD 分离架构",
+  "text": "【INF-04..06】MFlashKV：HBM 仅存压缩索引 + 钉住 sink/local + 活跃缓存，完整历史落 4KiB 页对齐 SSD；Lookahead 驱动跨 query 去重/预留槽/prefill 预热/保护到末次使用；GPU 驱动提交/完成分离异步 I/O，零逐 I/O CPU 干预"
+ },
+ "P6.2#4": {
+  "sub": "P6.2 超节点推理算子、MFlashKV 与 AFD 分离架构",
+  "text": "【INF-07..13】Attention-FFN 分离（AFD）：利用 FFN 饱和不对称（n_e ≪ n_{1/2} 时访存受限时延平坦），汇聚多 attention rank token 到固定 FFN 组；稳态 max(T_A,T_F,T_C)；跨 micro-batch 融合 shared expert GEMM；INT8 combine 减半流量；两级均衡；选 EP16 避开 EP8 权重读翻倍与 EP32 combine 交叉减半"
+ },
+ "P6.3#1": {
+  "sub": "P6.3 功耗墙物理学与 Fast MegaEngine 持久化内核",
+  "text": "【INF-14】功耗外部性：持续 prefill 先撞功耗墙而非算力墙；高功耗投影 GEMM 降频并拖累下游 MSA2/MoE（用等时低功耗占位替投影，下游快约 10%）"
+ },
+ "P6.3#2": {
+  "sub": "P6.3 功耗墙物理学与 Fast MegaEngine 持久化内核",
+  "text": "【INF-15】接受降频而非躲避：P_dyn ∝ f^κ (κ>2), E_op ∝ f^{κ-1}，锁频/限 SM 会使受约束 kernel 慢 60–150%"
+ },
+ "P6.3#3": {
+  "sub": "P6.3 功耗墙物理学与 Fast MegaEngine 持久化内核",
+  "text": "【INF-16】【INF-17】以能耗为中心调优 kernel（降片外流量把功耗预算让给下游提频，多层 prefill 时延 −6%）；整阶段 ABBA 交错基准消除热/频率历史漂移"
+ },
+ "P6.3#4": {
+  "sub": "P6.3 功耗墙物理学与 Fast MegaEngine 持久化内核",
+  "text": "【INF-18】【FV2-03】Fast MegaEngine：8 路 TP 多 batch 持久化 megakernel + 静态执行图，融合稀疏注意力、MoE 与 DSpark 投机解码（DSpark EAL=5 时单请求 >835 tok/s, 32 并发 4,550 tok/s, 长尾 −60%）"
+ },
+ "P6.3#5": {
+  "sub": "P6.3 功耗墙物理学与 Fast MegaEngine 持久化内核",
+  "text": "【INF-19】TP 折叠进 kernel：16B 带 epoch 标签记录直推目标 rank arena，单次原子读数据+标签，零 grid barrier/集合通信库/host 同步"
+ },
+ "P6.3#6": {
+  "sub": "P6.3 功耗墙物理学与 Fast MegaEngine 持久化内核",
+  "text": "【INF-20】【INF-21】Early Dependent Launch（68 层 136/137 kernel 链，先完成 workgroup 立即移交 CU）+ 专用 Indexer Rank 维护三槽残差环 x'_{n-1} 提前算下层索引"
+ },
+ "P6.4#1": {
+  "sub": "P6.4 解码参数、结构化输出、TTC 与 Serving SLA",
+  "text": "Decoding 参数与后训练强耦合：长 CoT 模型 Greedy (T=0) 易触无限复读死循环，需校准 temperature/top_p/min_p 甜点区"
+ },
+ "P6.4#2": {
+  "sub": "P6.4 解码参数、结构化输出、TTC 与 Serving SLA",
+  "text": "结构化输出与多租户：XGrammar 零开销 100% 合法 JSON/Tool Call、Multi-LoRA Serving、Chunked Prefill"
+ },
+ "P6.4#3": {
+  "sub": "P6.4 解码参数、结构化输出、TTC 与 Serving SLA",
+  "text": "线上 Test-Time Compute (TTC) 路由：快慢思考动态切换（/no_think vs /think）、Best-of-N / Verifier Reranking / Self-Consistency"
+ },
+ "P6.4#4": {
+  "sub": "P6.4 解码参数、结构化输出、TTC 与 Serving SLA",
+  "text": "生产 Serving 选型与 SLA 账本：vLLM (PagedAttention+APC) vs SGLang (RadixAttention 多轮/Agent 复用)，TTFT / TPOT / QPS / 每百万 Token 成本"
+ },
+ "P7.1#1": {
+  "sub": "P7.1 评测方法论、统计严谨性与 Effort Pareto",
+  "text": "【EVAL-01】统一采样评测（T=1.0, top-p=0.95）+ 5 档推理力度分数-token 帕累托曲线（low→max：Code++ +18.3, OSWorld +10.6, Frontier Finance +7.4），附录显式记录 harness/判分/来源差异"
+ },
+ "P7.1#2": {
+  "sub": "P7.1 评测方法论、统计严谨性与 Effort Pareto",
+  "text": "评测统计严谨性：Pass@k 无偏估计、置信区间与配对检验、数据去污染、Code/RAG/Agent/Multimodal 幻觉评测"
+ },
+ "P7.1#3": {
+  "sub": "P7.1 评测方法论、统计严谨性与 Effort Pareto",
+  "text": "LLM-as-a-Judge 偏差治理（位置/长度/自偏好）、安全红队与上线门禁（Gates）"
+ },
+ "P7.2#1": {
+  "sub": "P7.2 真实世界前沿任务评测范式与能力边界",
+  "text": "【CASE-01】设计/工程类任务：真实参照锚定（如滑雪道导出高程 vs 2,002 测绘点中位差 0.30m）+ 跨工具复合工作流一致性检查器"
+ },
+ "P7.2#2": {
+  "sub": "P7.2 真实世界前沿任务评测范式与能力边界",
+  "text": "【CASE-02】仓库安全审计“风险收敛”：以 F2（召回权重 2× 精确率）为主指标；从 198 CVE 起用 3 模型×8 遍扫描+人工分诊扩充真值至 556 漏洞"
+ },
+ "P7.2#3": {
+  "sub": "P7.2 真实世界前沿任务评测范式与能力边界",
+  "text": "【CASE-03】金融交付评测 Finance-Last-Exam：未清洗冲突数据室 + 独立公式重算 + 跨表勾稽 + 从业者共写 rubric"
+ },
+ "P7.2#4": {
+  "sub": "P7.2 真实世界前沿任务评测范式与能力边界",
+  "text": "【CASE-04】前沿极限验证：自动密码分析（负责任披露）与芯片设计 RTL 加速器对黄金参考模型逐位验证（FPGA 100MHz, 4920 万测试向量逐位一致）"
+ },
+ "P7.2#5": {
+  "sub": "P7.2 真实世界前沿任务评测范式与能力边界",
+  "text": "【LIM-01】显式局限边界：预训练规模/覆盖、mid-training 阶段评估、effort 分配可靠性、CUA 效率、科学广度、多专家合并教师冲突"
+ },
+ "P7.3#1": {
+  "sub": "P7.3 Agent Harness、多 Agent 协作与自进化闭环",
+  "text": "生产级 Agent Harness 核心组件：最小 Core Loop、Tool Schema、Prompt Cache 命中优化、Spill & Context Compaction、Session Tree、Memory/MCP、权限与沙箱、Hooks、可观测与归因写回"
+ },
+ "P7.3#2": {
+  "sub": "P7.3 Agent Harness、多 Agent 协作与自进化闭环",
+  "text": "多 Agent 协作拓扑：Supervisor / Handoff Swarm / Ticket Board / Human-in-loop / Evaluator Gate / MCP+A2A 协议与 Fanout 开销管理"
+ },
+ "P7.3#3": {
+  "sub": "P7.3 Agent Harness、多 Agent 协作与自进化闭环",
+  "text": "自进化与递归改进（Self-Evolution / RSI）：GEPA Pareto 进化、OpenEvolve MAP-Elites、AutoResearch 闭环、Prompt/Skill/Harness 协同进化与 Model Co-evolution Gates"
+ }
+}

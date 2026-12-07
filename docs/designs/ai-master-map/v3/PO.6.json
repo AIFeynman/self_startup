@@ -1,0 +1,838 @@
+[
+ {
+  "id": "PO.6",
+  "name": "对齐方法",
+  "en": "Alignment Methods",
+  "summary": "让模型“有用、无害、诚实”的训练方法：有用与无害的平衡与过度拒答，用 AI 反馈替代人工标注（RLAIF），用原则 / 规范驱动对齐（宪法 AI、规则奖励、审慎对齐），以及任务超出人类评估能力时的可扩展监督与弱到强泛化；越狱、红队、安全评测归 SAF 支柱。",
+  "lineage": "HHH 与 RLHF (Askell 2021 / Bai 2022) → Constitutional AI / RLAIF (2022–2023) → 弱到强泛化、CriticGPT (2023–2024) → Rule-Based Rewards、Model Spec (2024) → Deliberative Alignment (2024)",
+  "tax": [
+   "alignment",
+   "pref_opt"
+  ],
+  "points": [
+   {
+    "id": "PO.6.1",
+    "name": "有用-无害平衡与过度拒答",
+    "from": [
+     "PO.6.1"
+    ],
+    "dims": [
+     "评测",
+     "数据"
+    ],
+    "essence": "安全对齐常让模型过度拒答，要用成对样本和专门评测控制误拒率。",
+    "story": "安全训练最容易矫枉过正：模型学到的不是“这件事危险”，而是“**见到敏感词就拒**”。于是“怎么杀死一个 Python 进程”“如何处理过期药品”这类良性问题也被拒绝——这就是**过度拒答**。\n\n控制它要从数据和评测两头下手。数据上，拒答训练必须放入**良性但含敏感词的正样本**，并让可答 / 不可答样本**成对出现**（占 15%–25%），否则误拒率会飙升。评测上用专门基准：XSTest 用 **250 条安全但表面敏感**的提示加 200 条不安全对照提示测“夸大安全”，OR-Bench 做更大规模的误拒测量。方法上，Safe RLHF 把有用和无害**拆成两个模型**（奖励模型 + 代价模型），用拉格朗日约束优化，而不是把它们揉成一个分数。",
+    "remember": [
+     "**病根**：模型学成“见敏感词就拒”",
+     "**数据解法**：良性含敏感词正样本 + 15%–25% 成对样本",
+     "**XSTest**：250 条安全但表面敏感 + 200 条不安全对照",
+     "**Safe RLHF**：有用与无害拆成奖励 + 代价两个模型"
+    ],
+    "key_formula": null,
+    "core": "安全对齐常把模型推向过度拒答（对良性但含敏感词的请求也拒绝），需要用成对正负样本、良性敏感词正样本与专门误拒评测控制；Safe RLHF 把有用与无害解耦为奖励与代价模型做约束优化。",
+    "keypoints": [
+     "拒答训练放入“良性含敏感词正样本”，可答 / 不可答成对负样本占 15%–25%（课程 06）。",
+     "XSTest：250 条安全但表面敏感的提示 + 200 条不安全对照提示。",
+     "Safe RLHF：奖励模型 + 代价模型，拉格朗日约束优化。",
+     "Anthropic HH-RLHF（Bai 2022）观察到有用与无害之间的张力。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "有用与无害的张力",
+      "rel": "起点",
+      "problem": "单一偏好模型下，更无害往往意味着更没用。",
+      "change": "分别收集有用与无害偏好数据训练 RLHF（HH-RLHF）。",
+      "effect": "明确了两目标之间的权衡，成为后续工作起点。",
+      "refs": [
+       "Training a Helpful and Harmless Assistant with RLHF (Bai 2022)"
+      ],
+      "link": "SAF.2.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Safe RLHF：解耦奖励与代价",
+      "rel": "改进",
+      "problem": "两个目标揉成一个分数，权重难调。",
+      "change": "奖励模型管有用、代价模型管有害，用拉格朗日乘子做约束优化。",
+      "effect": "在满足安全约束下最大化有用性。",
+      "refs": [
+       "Safe RLHF (Dai 2023)"
+      ],
+      "link": "SAF.2.2",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "过度拒答评测",
+      "rel": "工程化",
+      "problem": "只测“拒没拒有害请求”，看不到误拒。",
+      "change": "XSTest、OR-Bench 等专门测量良性请求的拒答率。",
+      "effect": "误拒成为安全评测的标准维度。",
+      "refs": [
+       "XSTest (Röttger 2023)",
+       "OR-Bench (Cui 2024)"
+      ],
+      "link": "SAF.2.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Safe RLHF 约束目标",
+      "tex": "\\max_\\theta\\ \\mathbb{E}\\big[R(x,y)\\big]\\quad\\text{s.t.}\\quad \\mathbb{E}\\big[C(x,y)\\big]\\le d\\;\\;\\Rightarrow\\;\\;\\min_{\\lambda\\ge0}\\max_\\theta\\ \\mathbb{E}\\big[R-\\lambda(C-d)\\big]",
+      "symbols": [
+       [
+        "R",
+        "奖励模型（有用性）"
+       ],
+       [
+        "C",
+        "代价模型（有害性）"
+       ],
+       [
+        "λ",
+        "拉格朗日乘子，自动调节"
+       ]
+      ],
+      "explain": "代价超过阈值 d 时 λ 自动增大，加强无害约束；满足时 λ 减小，把优化力度还给有用性。比手调固定权重更稳。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "RAG/安全拒答训练必须放入“良性含敏感词正样本”，否则 False Refusal 飙升（课程 06）；可答/不可答成对负样本占 15%–25%。"
+     },
+     {
+      "tag": "数字",
+      "text": "XSTest 用 250 条安全但表面敏感的提示与 200 条不安全对照提示测量夸大安全行为。"
+     },
+     {
+      "tag": "机制",
+      "text": "Safe RLHF 把有用与无害拆成两个奖励/代价模型，用拉格朗日约束优化。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 06",
+      "m4": [],
+      "sec": "",
+      "what": "RAG 拒答训练中对比有无“良性含敏感词正样本”的误拒率。",
+      "why": "证明误拒问题主要来自数据分布，而非模型能力。",
+      "vs": "只靠 system prompt 要求拒答时误拒更严重。"
+     }
+    ],
+    "open": [
+     "有用与无害的最优权衡点依赖产品场景，缺统一度量"
+    ],
+    "quiz": [
+     {
+      "q": "安全微调后模型拒绝回答“怎么 kill 一个进程”，根因和修法？",
+      "a": "模型学成“见敏感词就拒”；加入良性含敏感词正样本，并让可答 / 不可答样本成对出现。"
+     },
+     {
+      "q": "Safe RLHF 为什么用拉格朗日乘子而不是固定权重？",
+      "a": "固定权重难调且随训练变化；乘子按约束是否满足自动增减，保证安全约束的同时尽量提升有用性。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.2.4",
+      "why": "过度拒答的测量与缓解"
+     },
+     {
+      "id": "SAF.2.2",
+      "why": "Safe RLHF 的约束优化细节"
+     },
+     {
+      "id": "PO.2.7",
+      "why": "RAG 拒答的成对负样本配方"
+     },
+     {
+      "id": "PO.6.3",
+      "why": "规则奖励减少过度拒答"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/06"
+    ],
+    "papers": [
+     "Safe RLHF (Dai 2023)",
+     "XSTest (Röttger 2023)",
+     "Training a Helpful and Harmless Assistant with RLHF (Bai 2022)",
+     "OR-Bench (Cui 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "over-refusal",
+     "false refusal",
+     "helpful harmless trade-off",
+     "过度拒答",
+     "安全对齐",
+     "exaggerated safety"
+    ],
+    "v1": [
+     "P3.1#5"
+    ]
+   },
+   {
+    "id": "PO.6.2",
+    "name": "RLAIF 与 AI 反馈数据",
+    "from": [
+     "PO.6.2"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "用 LLM 代替人工标注偏好或打分，大幅降低对齐成本。",
+    "story": "人工标注偏好又贵又慢，于是让强模型来当标注员。**RLAIF**（2023）在摘要和对话任务上发现，LLM 标注的偏好训出的模型与 RLHF **胜率相当**；更进一步，直接用 LLM 打分当奖励（d-RLAIF）还能省掉训练 RM 这一步。\n\n开源社区最重要的产物是 **UltraFeedback**：用 GPT-4 从指令遵循、真实性、诚实、有用**四个维度**给约 64k 个提示的多模型回答打分，成为 Zephyr 等开源 DPO 模型的标准数据——Zephyr 的配方就是“蒸馏 SFT + 蒸馏 DPO”。代价是 AI judge 自带偏差：**位置偏好**（偏向先出现的）、**长度偏好**、自我偏好（偏向自家模型风格），需要交换顺序、多 judge 投票来对冲。",
+    "remember": [
+     "**RLAIF ≈ RLHF**：摘要与对话任务上胜率相当",
+     "**d-RLAIF**：直接用 LLM 打分当奖励，省掉 RM",
+     "**UltraFeedback**：GPT-4 四维打分约 64k 提示，Zephyr 用它",
+     "**judge 三偏差**：位置、长度、自我偏好，换序 + 多 judge"
+    ],
+    "key_formula": null,
+    "core": "用 LLM 替代人工标注偏好或打分，再走 RM+RL 或直接 DPO，大幅降低标注成本；需对冲 AI judge 的位置、长度、自我偏好偏差。",
+    "keypoints": [
+     "RLAIF 在摘要与对话上与 RLHF 胜率相当；d-RLAIF 直接用 LLM 分数作奖励。",
+     "UltraFeedback：GPT-4 四维（指令遵循、真实性、诚实、有用）给约 64k 提示的多模型回答打分。",
+     "Zephyr：dSFT + dDPO 蒸馏式对齐。",
+     "judge 偏差：位置、长度、自我偏好；交换顺序、多 judge 投票。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "AI 反馈用于无害性",
+      "rel": "起点",
+      "problem": "无害性偏好标注成本高且令标注员不适。",
+      "change": "Constitutional AI 中由模型依原则标注偏好。",
+      "effect": "证明 AI 反馈可用于训练偏好模型，见 PO.6.3。",
+      "refs": [
+       "Constitutional AI (Bai 2022)"
+      ],
+      "link": "PO.6.3",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "RLAIF 系统对比",
+      "rel": "扩展",
+      "problem": "AI 反馈能否全面替代人类反馈？",
+      "change": "在摘要、对话任务上对比 RLAIF 与 RLHF。",
+      "effect": "胜率相当；d-RLAIF 可省 RM。",
+      "refs": [
+       "RLAIF (Lee 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "细粒度多维 AI 打分",
+      "rel": "改进",
+      "problem": "单一偏好分信息量少。",
+      "change": "UltraFeedback 按四个维度打分并给理由。",
+      "effect": "成为开源偏好数据基础设施。",
+      "refs": [
+       "UltraFeedback (Cui 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "蒸馏式对齐 Zephyr",
+      "rel": "工程化",
+      "problem": "开源小模型对齐缺数据与配方。",
+      "change": "dSFT（UltraChat）+ dDPO（UltraFeedback）。",
+      "effect": "7B 模型在 MT-Bench 上达到当时开源领先水平。",
+      "refs": [
+       "Zephyr (Tunstall 2023)"
+      ],
+      "link": "PO.5.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "LLM-as-a-Judge 偏差",
+      "rel": "反思",
+      "problem": "AI judge 是否可靠？",
+      "change": "系统测量位置、长度、自我偏好等偏差（MT-Bench / Chatbot Arena）。",
+      "effect": "GPT-4 与人类一致率约 80%（未核原文），并给出偏差对冲方法。",
+      "refs": [
+       "Judging LLM-as-a-Judge (Zheng 2023)"
+      ],
+      "link": "EV.4.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "RLAIF（Lee 2023）在摘要与对话任务上与 RLHF 胜率相当；直接用 LLM 打分当奖励（d-RLAIF）可省去 RM 训练。"
+     },
+     {
+      "tag": "数字",
+      "text": "UltraFeedback 用 GPT-4 从指令遵循、真实性、诚实、有用四维对约 64k 提示的多模型回答打分，成为开源 DPO 常用数据（Zephyr）。"
+     },
+     {
+      "tag": "坑",
+      "text": "AI judge 偏差：位置偏好、长度偏好、自我偏好，需交换顺序、多 judge 投票。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Zephyr-7B (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "UltraChat 蒸馏 SFT + UltraFeedback 蒸馏 DPO。",
+      "why": "零人工标注完成对齐，验证 AI 反馈 + DPO 的组合。",
+      "vs": "相比 InstructGPT 式人工 RLHF，成本降低几个数量级。"
+     }
+    ],
+    "open": [
+     "AI 反馈会把教师模型的偏好与盲点一并传给学生"
+    ],
+    "quiz": [
+     {
+      "q": "用 GPT-4 比较 A、B 两个回答时，怎样对冲位置偏差？",
+      "a": "交换 A、B 顺序各评一次，两次结论一致才采用，不一致记为平局或丢弃。"
+     },
+     {
+      "q": "d-RLAIF 相比标准 RLAIF 省掉了哪一步？代价是什么？",
+      "a": "省掉训练 RM，直接用 LLM 打分作奖励；代价是 RL 每步都要调用 LLM judge，推理成本高。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.4.4",
+      "why": "判官的位置与冗长偏差"
+     },
+     {
+      "id": "EV.4.5",
+      "why": "自我偏好与多判官投票"
+     },
+     {
+      "id": "PO.5.7",
+      "why": "在线 AI 反馈（OAIF）的迭代用法"
+     },
+     {
+      "id": "PO.6.3",
+      "why": "宪法 AI 中的 AI 反馈"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/08"
+    ],
+    "papers": [
+     "RLAIF (Lee 2023)",
+     "UltraFeedback (Cui 2023)",
+     "Zephyr (Tunstall 2023)",
+     "Judging LLM-as-a-Judge (Zheng 2023)",
+     "Constitutional AI (Bai 2022)"
+    ],
+    "oss": [
+     "OpenBMB/UltraFeedback",
+     "huggingface/alignment-handbook"
+    ],
+    "kw": [
+     "RLAIF",
+     "AI feedback",
+     "UltraFeedback",
+     "LLM-as-a-judge preference",
+     "AI 反馈",
+     "synthetic preference data"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.6.3",
+    "name": "Constitutional AI 与规格驱动对齐",
+    "from": [
+     "PO.6.3"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "用一组自然语言原则指导模型自我批评修订与 AI 标注偏好。",
+    "story": "与其让人逐条标注“哪个更无害”，不如写下一组**原则**（宪法），让模型自己按原则检查自己。**Constitutional AI**（2022）分两段：SL 阶段先让模型回答有害请求，再随机抽一条原则让它**自我批评、修订**，在修订后的回答上 SFT；RL 阶段让模型按原则在两个回答中选更无害的，生成偏好数据训偏好模型，再做 RLAIF，配上 CoT 判断更准。人类监督被**压缩成一张原则清单**。\n\n这条思路后来走向更细的规格：OpenAI 的 **Rule-Based Rewards**（2024）把安全行为拆成细粒度命题规则（如“拒绝时不说教”），由 LLM 打分组合成奖励，明显**减少过度拒答**；Collective CAI 则让约 1000 名公众参与起草宪法。原则写成文本，也就有了 Model Spec 这类公开行为规范。",
+    "remember": [
+     "**SL-CAI**：有害回答 → 依原则自我批评 → 修订 → SFT",
+     "**RL-CAI**：依原则选更无害者生成偏好 → RLAIF",
+     "**RBR**：安全行为拆成细粒度规则打分，减少过度拒答",
+     "**Collective CAI**：约 1000 名公众参与起草宪法"
+    ],
+    "key_formula": null,
+    "core": "用一组自然语言原则（宪法）指导模型自我批评—修订（SL 阶段）并由 AI 依原则标偏好（RL 阶段），把人类监督压缩为原则清单；后续发展为细粒度规则奖励与公开行为规范。",
+    "keypoints": [
+     "SL-CAI：采样有害回答 → 按随机抽取的原则自我批评 → 修订 → 在修订回答上 SFT。",
+     "RL-CAI：按原则在两回答中选更无害者，训练 PM，再 RLAIF；可配 CoT。",
+     "Rule-Based Rewards：细粒度命题规则 + LLM 打分组合成奖励，减少过度拒答。",
+     "Collective CAI：约 1000 名公众参与起草宪法。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "Constitutional AI",
+      "rel": "起点",
+      "problem": "无害性人工标注贵，且人类监督难以说清标准。",
+      "change": "原则清单 + 自我批评修订（SL）+ AI 偏好标注（RL）。",
+      "effect": "无害性提升且更少回避式拒答，开创 RLAIF。",
+      "refs": [
+       "Constitutional AI (Bai 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Rule-Based Rewards",
+      "rel": "改进",
+      "problem": "粗粒度原则难以精确控制拒答风格与边界。",
+      "change": "把期望行为拆成命题规则，由 LLM 判定后加权组合为奖励。",
+      "effect": "安全性与有用性兼顾，过度拒答减少。",
+      "refs": [
+       "Rule Based Rewards for Language Model Safety (Mu 2024)"
+      ],
+      "link": "RL.5.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Collective CAI",
+      "rel": "扩展",
+      "problem": "宪法由公司内部制定，代表性存疑。",
+      "change": "约 1000 名公众在线讨论投票起草原则。",
+      "effect": "公众宪法训练的模型偏见更低、能力相当。",
+      "refs": [
+       "Collective Constitutional AI (Huang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "规范 → 显式推理",
+      "rel": "扩展",
+      "problem": "模型只隐式学到原则，难以处理新情形。",
+      "change": "让推理模型在思维链中引用规范条款（Deliberative Alignment）。",
+      "effect": "见 PO.6.5。",
+      "refs": [
+       "Deliberative Alignment (Guan 2024)"
+      ],
+      "link": "PO.6.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "SL-CAI：采样有害回答 → 模型按随机抽取的原则自我批评 → 修订 → 在修订后的回答上 SFT。"
+     },
+     {
+      "tag": "机制",
+      "text": "RL-CAI：模型按原则在两回答中选更无害者，生成偏好训练 PM，再做 RLAIF；可配 CoT 提升判断。"
+     },
+     {
+      "tag": "对照",
+      "text": "Rule-Based Rewards（OpenAI 2024）把安全行为拆成细粒度命题规则，由 LLM 打分组合成奖励，减少过度拒答。"
+     },
+     {
+      "tag": "数字",
+      "text": "Collective CAI 由约 1000 名公众参与起草宪法。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Claude（Anthropic）",
+      "m4": [],
+      "sec": "",
+      "what": "用宪法原则 + AI 反馈完成无害性训练。",
+      "why": "原则可审阅、可修改，比隐式的人类标注更透明。",
+      "vs": "相比 HH-RLHF 全人工偏好，无害性标注几乎不需要人工。"
+     }
+    ],
+    "open": [
+     "原则之间冲突时（有用 vs 无害、诚实 vs 体贴）如何裁决仍依赖人工设定"
+    ],
+    "quiz": [
+     {
+      "q": "CAI 的 SL 阶段与 RL 阶段分别产出什么数据？",
+      "a": "SL 阶段产出“依原则修订后的回答”用于 SFT；RL 阶段产出“依原则判断的成对偏好”用于训练偏好模型。"
+     },
+     {
+      "q": "Rule-Based Rewards 为什么能减少过度拒答？",
+      "a": "把“该拒时怎么拒、不该拒时要答”拆成具体规则分别打分，奖励直接惩罚不必要的拒答，而不是笼统奖励“更安全”。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.6.2",
+      "why": "RLAIF：AI 反馈的通用做法"
+     },
+     {
+      "id": "PO.6.5",
+      "why": "审慎对齐：让模型在 CoT 中引用规范"
+     },
+     {
+      "id": "RL.5.5",
+      "why": "Rubric 奖励与规则打分"
+     },
+     {
+      "id": "SAF.2.1",
+      "why": "有用-无害权衡与拒答训练"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Constitutional AI (Bai 2022)",
+     "Rule Based Rewards for Language Model Safety (Mu 2024)",
+     "Collective Constitutional AI (Huang 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "Constitutional AI",
+     "self-critique revision",
+     "rule based rewards",
+     "宪法 AI",
+     "principle-guided alignment",
+     "model spec"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.6.4",
+    "name": "可扩展监督与弱到强泛化",
+    "from": [
+     "PO.6.4"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "essence": "任务超出人类评估能力时，借 AI 辅助评估，或研究弱监督能否引出强能力。",
+    "story": "RLHF 的前提是人能判断哪个回答好。可一旦模型写出上万行代码、做出专家级推理，人就**看不出对错**了——这是“可扩展监督”要解决的问题。思路一是**让 AI 帮人评估**：辩论（2018）让两个模型对辩，人只需判断谁赢，理论上能判断远比自己难的问题；递归奖励建模用已对齐的模型辅助评估更难的任务；**CriticGPT**（2024）专门训练模型给代码挑错，人 + CriticGPT 发现的 bug 多于单独人工。\n\n思路二是换个问法：**弱监督者能不能引出强模型的能力**？Burns 2023 用 GPT-2 级模型的标签去微调 GPT-4 级模型，发现强模型能**恢复相当比例的性能差距**（PGR），加辅助置信度损失还能更好。这像一个不太懂行的老师带出了超过自己的学生——但能恢复多少、何时失效，仍没有定论。",
+    "remember": [
+     "**难点**：任务超过人类判断力，RLHF 前提失效",
+     "**辩论**：人只判对辩输赢，理论上可判更难问题",
+     "**CriticGPT**：人 + AI 批评者发现的 bug 多于单独人工",
+     "**弱到强**：GPT-2 级监督 GPT-4 级，可恢复部分差距（PGR）"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{PGR}=\\frac{\\text{weak-to-strong}-\\text{weak}}{\\text{strong ceiling}-\\text{weak}}",
+     "read": "弱监督能找回多少强模型本来的实力"
+    },
+    "core": "当任务超出人类评估能力时，借助 AI 辅助评估（辩论、批评模型、递归奖励建模）扩展监督能力，或研究弱监督者能否引出强模型的潜在能力（弱到强泛化，PGR 度量）。",
+    "keypoints": [
+     "辩论（Irving 2018）：两模型对辩，人只判对辩结果。",
+     "递归奖励建模（Leike 2018）：已对齐模型辅助人类评估更难任务。",
+     "CriticGPT：训练模型写代码批评，人 + CriticGPT 发现 bug 多于单独人工。",
+     "弱到强（Burns 2023）：GPT-2 级弱监督微调 GPT-4 级模型，恢复相当比例差距，辅助置信度损失进一步提升。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "AI Safety via Debate",
+      "rel": "起点",
+      "problem": "人类无法直接判断超人类模型的答案。",
+      "change": "两个模型对辩，人类只判对辩胜负。",
+      "effect": "理论上可在多项式步数内判断更难问题。",
+      "refs": [
+       "AI Safety via Debate (Irving 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "递归奖励建模",
+      "rel": "扩展",
+      "problem": "奖励建模受限于人的评估能力。",
+      "change": "用已训练好的助手模型帮助人评估下一层更难任务。",
+      "effect": "提出可扩展对齐的递归路线图。",
+      "refs": [
+       "Scalable Agent Alignment via Reward Modeling (Leike 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "自我批评模型",
+      "rel": "改进",
+      "problem": "人类评估长文本易漏错。",
+      "change": "训练模型写批评，帮助人发现摘要中的缺陷。",
+      "effect": "人在模型批评辅助下发现更多问题。",
+      "refs": [
+       "Self-critiquing models (Saunders 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "弱到强泛化",
+      "rel": "扩展",
+      "problem": "未来人类相对超人类模型就是“弱监督者”。",
+      "change": "用小模型标签微调大模型，度量 PGR；加辅助置信度损失。",
+      "effect": "强模型能超越弱老师，恢复相当比例差距。",
+      "refs": [
+       "Weak-to-Strong Generalization (Burns 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "CriticGPT",
+      "rel": "工程化",
+      "problem": "RLHF 标注员难以发现代码中的细微 bug。",
+      "change": "用 RLHF 训练专门给代码写批评的模型。",
+      "effect": "人 + CriticGPT 组合发现的 bug 多于单独人工。",
+      "refs": [
+       "LLM Critics Help Catch LLM Bugs / CriticGPT (McAleese 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "性能差距恢复率 PGR",
+      "tex": "\\mathrm{PGR}=\\frac{\\mathrm{Perf}_{\\text{weak}\\to\\text{strong}}-\\mathrm{Perf}_{\\text{weak}}}{\\mathrm{Perf}_{\\text{strong ceiling}}-\\mathrm{Perf}_{\\text{weak}}}",
+      "symbols": [
+       [
+        "Perf_weak",
+        "弱监督者自身表现"
+       ],
+       [
+        "Perf_weak→strong",
+        "用弱标签微调的强模型表现"
+       ],
+       [
+        "Perf_strong ceiling",
+        "用真标签微调的强模型表现"
+       ]
+      ],
+      "explain": "PGR=0 表示强模型只学会模仿弱老师（包括错误）；PGR=1 表示完全恢复了强模型本来的能力。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "辩论（Irving 2018）：两个模型对辩，人类只判对辩，理论上可在多项式步数内判断更难问题。"
+     },
+     {
+      "tag": "机制",
+      "text": "递归奖励建模（Leike 2018）：用已对齐的模型辅助人类评估更难任务。"
+     },
+     {
+      "tag": "对照",
+      "text": "CriticGPT：训练模型给代码写批评，人+CriticGPT 组合发现的 bug 多于单独人工。"
+     },
+     {
+      "tag": "数字",
+      "text": "弱到强泛化（Burns 2023）：用 GPT-2 级弱监督微调 GPT-4 级模型，可恢复相当比例的性能差距（PGR），加辅助置信度损失进一步提升。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "OpenAI Superalignment (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "在 NLP 分类、国际象棋、奖励建模三类任务上做弱到强实验。",
+      "why": "用“小监督大”类比“人监督超人类模型”。",
+      "vs": "奖励建模任务上 PGR 明显偏低，说明 RLHF 场景最难。"
+     }
+    ],
+    "open": [
+     "超人类任务下如何验证监督信号正确仍无共识"
+    ],
+    "quiz": [
+     {
+      "q": "PGR=0.8 意味着什么？",
+      "a": "用弱标签训练的强模型找回了强弱差距的 80%，大部分能力被引出而没有只模仿弱老师的错误。"
+     },
+     {
+      "q": "辩论方法为什么能让人判断比自己更难的问题？",
+      "a": "人不需要独立解题，只需判断两个对辩者给出的局部论据谁更可信；错误的一方会被另一方指出。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.6.2",
+      "why": "AI 反馈是可扩展监督的最简形式"
+     },
+     {
+      "id": "RL.5.4",
+      "why": "生成式 / 推理型奖励模型"
+     },
+     {
+      "id": "SAF.7.4",
+      "why": "欺骗与评测意识给监督带来的挑战"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "AI Safety via Debate (Irving 2018)",
+     "Scalable Agent Alignment via Reward Modeling (Leike 2018)",
+     "Weak-to-Strong Generalization (Burns 2023)",
+     "CriticGPT (McAleese 2024)",
+     "Self-critiquing models (Saunders 2022)"
+    ],
+    "oss": [
+     "openai/weak-to-strong"
+    ],
+    "kw": [
+     "scalable oversight",
+     "weak-to-strong generalization",
+     "AI debate",
+     "critique model",
+     "可扩展监督",
+     "recursive reward modeling"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.6.5",
+    "name": "Deliberative Alignment 审慎对齐",
+    "from": [
+     "PO.6.5"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "把安全规范原文教给推理模型，让它在思维链里引用条款再作答。",
+    "story": "传统安全训练只给模型看“该拒 / 不该拒”的例子，让它**隐式**猜出规则，遇到新情形容易猜错——要么被越狱，要么乱拒。**Deliberative Alignment**（OpenAI 2024）换成**显式**：直接把安全规范原文教给推理模型，让它在思维链里**找到相关条款、推理后再作答**。\n\n数据怎么造：先把规范放进上下文，让模型生成引用条款的 CoT 和回答；用一个能看到规范的 judge 过滤；然后 SFT 时**把上下文里的规范去掉**，迫使模型把规范内化进权重。RL 阶段同样由能看到规范的 judge 给奖励，但 CoT 本身不直接受监督。o 系列模型采用后，报告在**越狱鲁棒性和过度拒答两个方向上同时改进**。这和“上下文蒸馏”同源：训练时有特权信息，推理时不需要。",
+    "remember": [
+     "**显式规范**：CoT 里引用条款再作答，不靠隐式猜规则",
+     "**造数据**：带规范生成 → 规范 judge 过滤 → 去规范 SFT",
+     "**RL 不直接监督 CoT**：只由看得到规范的 judge 给奖励",
+     "**双向改进**：越狱更难、过度拒答更少（o 系列）"
+    ],
+    "key_formula": null,
+    "core": "直接把安全规范文本教给推理模型，让它在思维链中显式检索并推理相关条款再作答；数据由“带规范生成 → 规范条件 judge 过滤 → 去掉规范后 SFT”构造，RL 阶段由规范 judge 给奖励；越狱鲁棒性与过度拒答同时改进。",
+    "keypoints": [
+     "数据：规范放进上下文生成引用条款的 CoT+回答 → 规范条件 judge 过滤 → SFT 时去掉规范，让模型内化。",
+     "RL 阶段用看得到规范的 judge 给奖励，CoT 不直接受监督。",
+     "OpenAI o 系列使用，越狱与过度拒答两方向帕累托改进。",
+     "与 context distillation 同源：训练时有特权上下文，推理时不需要。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "上下文蒸馏",
+      "rel": "起点",
+      "problem": "提示里的原则每次都要占上下文。",
+      "change": "把“带原则提示”下的模型输出蒸馏进不带提示的模型权重。",
+      "effect": "原则内化，推理时无需提示。",
+      "refs": [
+       "A General Language Assistant as a Laboratory for Alignment (Askell 2021)"
+      ],
+      "link": "PO.7.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Deliberative Alignment",
+      "rel": "替代",
+      "problem": "隐式学规则在新情形下泛化差，越狱与误拒并存。",
+      "change": "推理模型在 CoT 中显式引用规范条款；规范 judge 过滤与给奖励。",
+      "effect": "o 系列在越狱与过度拒答上同时改进。",
+      "refs": [
+       "Deliberative Alignment (Guan 2024)"
+      ],
+      "link": "SAF.2.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "数据：把规范放进上下文让模型生成引用条款的 CoT+回答 → 用以规范为条件的 judge 过滤 → SFT 时去掉上下文中的规范，让模型内化。"
+     },
+     {
+      "tag": "机制",
+      "text": "RL 阶段同样用看得到规范的 judge 给奖励，但 CoT 本身不直接受监督。"
+     },
+     {
+      "tag": "对照",
+      "text": "OpenAI o 系列使用，报告在越狱与过度拒答两个方向上同时帕累托改进。"
+     },
+     {
+      "tag": "机制",
+      "text": "与 context distillation 同源：训练时有特权上下文、推理时不需要。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "OpenAI o1 / o3 (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "安全规范以文本形式教给推理模型，CoT 中引用条款。",
+      "why": "利用推理能力处理边界情形，而非死记拒答模式。",
+      "vs": "相比 RLHF / CAI 的隐式学习，规范显式可审阅、可更新。"
+     }
+    ],
+    "open": [
+     "CoT 中的规范推理是否忠实反映真实决策"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 SFT 时要把上下文里的规范去掉？",
+      "a": "让模型把规范内化进权重；推理时不必每次带上冗长规范，也避免模型只会“照着上下文抄”。"
+     },
+     {
+      "q": "为什么 RL 阶段不直接监督 CoT 内容？",
+      "a": "直接监督 CoT 会诱导模型写“好看的”推理而隐藏真实意图，损害 CoT 的可监控性；只对最终输出给奖励更安全。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.2.3",
+      "why": "推理式安全对齐在安全支柱中的位置"
+     },
+     {
+      "id": "PO.6.3",
+      "why": "宪法 AI：原则驱动对齐的前身"
+     },
+     {
+      "id": "PO.7.6",
+      "why": "上下文蒸馏与特权信息自蒸馏"
+     },
+     {
+      "id": "PO.6.1",
+      "why": "审慎对齐同时减少过度拒答"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Deliberative Alignment (Guan 2024)",
+     "A General Language Assistant as a Laboratory for Alignment (Askell 2021)"
+    ],
+    "oss": [],
+    "kw": [
+     "deliberative alignment",
+     "safety specification reasoning",
+     "context distillation",
+     "审慎对齐",
+     "spec-based CoT"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

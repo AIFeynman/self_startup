@@ -1,0 +1,421 @@
+[
+ {
+  "id": "INF.7",
+  "name": "解码与结构化输出",
+  "en": "Decoding & Structured Output",
+  "summary": "每一步从 logits 里怎么挑 token：温度、top-p、min-p、重复惩罚等采样参数及其与后训练的耦合（长 CoT 复读陷阱），以及把 JSON Schema/语法编译成自动机、逐步屏蔽非法 token 的约束解码。投机解码归 INF.8，多样本推理时计算归 INF.9。",
+  "lineage": "Greedy/Beam → Top-k (Fan 2018) → Nucleus Top-p (Holtzman 2019) → 重复惩罚 (CTRL 2019) → Min-p (2024)；Prompt 约束 → Outlines 正则/FSM 掩码 (2023) → SGLang 压缩 FSM 跳跃解码 (2024) → XGrammar 下推自动机 + 掩码预计算 (2024) → llguidance (2025)",
+  "tax": [
+   "accel"
+  ],
+  "points": [
+   {
+    "id": "INF.7.1",
+    "name": "采样参数：temperature / top-p / min-p / 重复惩罚 与复读陷阱",
+    "from": [
+     "INF.8.1"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "采样参数决定每步从 logits 里怎么挑 token，并与后训练强耦合：RLVR/长 CoT 训练后模型熵很低，用 Greedy（T=0）极易陷入复读回环直到打满 max_tokens；推理模型要用官方推荐的温度与截断组合。",
+    "keypoints": [
+     "temperature 缩放 logits：推理模型默认 0.6–0.7；T=0 易触发长 CoT 复读，>1.1 语义发散；Qwen3/DeepSeek-R1 官方禁止长思考开 Greedy。",
+     "top_p 默认 0.90–0.95，按累计概率截断；min_p 丢弃概率 < min_p×p_max 的词（默认 0.05），确定时收紧、不确定时放宽，比 top_p 稳健。",
+     "repetition_penalty 默认 1.0 或 1.05；>1.2 会破坏 JSON 字段名与代码变量名的合法重复，结构化场景切忌开高。",
+     "合理配置 temperature + top_p/min_p 往往能直接涨 3–5 点；评测必须记录采样参数，否则分数不可比。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "Top-k 采样",
+      "rel": "起点",
+      "problem": "Greedy/Beam 生成枯燥重复，纯采样又会抽到长尾垃圾。",
+      "change": "只在概率最高的 k 个词里采样。",
+      "effect": "开放生成质量提升，但固定 k 不适应分布形状。",
+      "refs": [
+       "Hierarchical Neural Story Generation (Fan 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "Top-k → Top-p",
+      "rel": "改进",
+      "problem": "固定 k 不适应分布形状。",
+      "change": "累计概率截断（nucleus）。",
+      "effect": "成为最常用的截断方法。",
+      "refs": [
+       "Nucleus Sampling (Holtzman 2019)",
+       "The Curious Case of Neural Text Degeneration (Holtzman 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "重复惩罚",
+      "rel": "扩展",
+      "problem": "生成陷入重复。",
+      "change": "对已出现 token 的 logit 做乘性惩罚。",
+      "effect": "缓解重复，但误伤合法重复（字段名、变量名）。",
+      "refs": [
+       "CTRL (Keskar 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Top-p → Min-p",
+      "rel": "改进",
+      "problem": "高确定位置仍放行长尾。",
+      "change": "相对 p_max 的动态阈值。",
+      "effect": "高温下仍保持连贯，创作与推理都更稳。",
+      "refs": [
+       "Min-p Sampling (Nguyen 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "重复惩罚 → DRY/频率惩罚",
+      "rel": "改进",
+      "problem": "乘性惩罚误伤合法重复。",
+      "change": "只惩罚序列级重复片段（DRY）或按频率加罚。",
+      "effect": "抑制复读同时保住结构化输出。",
+      "refs": [
+       "DRY sampler (text-generation-webui 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "推理模型的采样规范",
+      "rel": "反思",
+      "problem": "低熵长 CoT 模型 Greedy 复读。",
+      "change": "官方给出 T≈0.6、top_p≈0.95 等推荐并禁用 Greedy。",
+      "effect": "采样参数成为模型发布的一部分。",
+      "refs": [
+       "DeepSeek-R1 (2025)",
+       "Qwen3 Technical Report (2025)"
+      ],
+      "link": "RL.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "温度与 min-p 截断",
+      "tex": "p_i=\\frac{\\exp(z_i/T)}{\\sum_j\\exp(z_j/T)},\\qquad \\mathcal V_{\\min p}=\\{\\,i:\\ p_i\\ge p_{\\min}\\cdot\\max_j p_j\\,\\}",
+      "symbols": [
+       [
+        "z_i",
+        "logits"
+       ],
+       [
+        "T",
+        "温度"
+       ],
+       [
+        "p_min",
+        "min-p 系数，常用 0.05"
+       ]
+      ],
+      "explain": "T<1 让分布更尖、T>1 更平。min-p 的阈值跟着最大概率走：模型很确定时（p_max=0.9）阈值 0.045，长尾全砍；不确定时（p_max=0.2）阈值 0.01，保留更多候选。top-p 则不管确定与否都保留累计 90–95% 的质量。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "temperature 推理模型默认 0.6–0.7；T=0 易触发长 CoT 复读，>1.1 语义发散；Qwen3/DeepSeek-R1 官方禁止长思考开 Greedy。"
+     },
+     {
+      "tag": "机制",
+      "text": "top_p 默认 0.90–0.95；min_p 丢弃概率 < min_p×p_max 的词（默认 0.05），确定时收紧、不确定时放宽，比 top_p 稳健。"
+     },
+     {
+      "tag": "坑",
+      "text": "repetition_penalty 默认 1.0 或 1.05；>1.2 会破坏 JSON 字段名与代码变量名重复，结构化场景切忌开高。"
+     },
+     {
+      "tag": "实践",
+      "text": "合理配置 temperature + top_p/min_p 往往能直接涨 3–5 点；EPT-16 在 Qwen2.5-0.5B 上横评 5 组配置的复读率与多样性。"
+     },
+     {
+      "tag": "机制",
+      "text": "minimind/15 解释 temperature 与 top-p 改的是 logits 缩放与核截断。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.4#1】长 CoT 模型 Greedy (T=0) 易触无限复读死循环，需校准 temperature/top_p/min_p 甜点区。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-R1 / Qwen3 推理模式",
+      "m4": [],
+      "sec": "",
+      "what": "官方推荐 T≈0.6、top_p≈0.95，明确不要用 Greedy。",
+      "why": "RL 后模型熵低，Greedy 在长 CoT 里一旦进入循环就出不来。",
+      "vs": "相对指令模型：指令模型 Greedy 尚可，推理模型 Greedy 是事故源。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 RL 后的推理模型 Greedy 容易复读？",
+      "a": "RL 压低了熵，长 CoT 中一旦生成重复片段，下一步最高概率继续是重复，Greedy 没有随机性跳出，直到 max_tokens。"
+     },
+     {
+      "q": "做 JSON 抽取时 repetition_penalty 开到 1.3 会怎样？",
+      "a": "字段名、引号、括号等合法重复被压低概率，出现拼错字段名或结构错误。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.6.1",
+      "why": "RL 习得长思维链后熵降低，复读风险上升"
+     },
+     {
+      "id": "EV.2.6",
+      "why": "采样协议必须写进评测报告"
+     },
+     {
+      "id": "INF.7.2",
+      "why": "结构化场景用约束解码而不是调重复惩罚"
+     },
+     {
+      "id": "INF.9.1",
+      "why": "多样本推理需要足够的采样多样性"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/16",
+     "minimind/15"
+    ],
+    "papers": [
+     "The Curious Case of Neural Text Degeneration (Holtzman 2019)",
+     "Min-p Sampling (Nguyen 2024)",
+     "CTRL (Keskar 2019)",
+     "Hierarchical Neural Story Generation (Fan 2018)"
+    ],
+    "oss": [
+     "vllm-project/vllm"
+    ],
+    "kw": [
+     "temperature sampling",
+     "top-p nucleus",
+     "min-p sampling",
+     "repetition penalty",
+     "greedy repetition loop",
+     "采样参数"
+    ],
+    "v1": [
+     "P6.4#1"
+    ],
+    "essence": "温度与截断决定每步怎么挑词；推理模型用 Greedy 易复读。",
+    "story": "模型每步给出一个概率分布，**采样参数**决定怎么从中挑词。temperature 调分布尖锐度；top-p 只留累计 90–95% 的候选；2024 年的 **min-p** 更聪明，阈值跟着最高概率走——模型很确定时砍掉长尾，不确定时多留候选，像**按考生水平动态划分数线**。\n\n这些参数和后训练强耦合。RL 和长 CoT 训练后模型熵很低，用 **Greedy（T=0）** 一旦写出重复片段，下一步最高概率还是它，就**无限复读**到 max_tokens，所以 Qwen3、DeepSeek-R1 官方推荐 T≈0.6 并禁止 Greedy。重复惩罚别开太高：超过 1.2 会误伤 JSON 字段名和代码变量名。配对参数常能**直接涨 3–5 点**，评测时必须记录采样设置。",
+    "remember": [
+     "**推理模型禁用 Greedy**：T≈0.6–0.7，T=0 易长 CoT 复读",
+     "**min-p 比 top-p 稳**：阈值 = 0.05×p_max，确定时收紧",
+     "**重复惩罚 >1.2 伤结构**：误伤 JSON 字段名和变量名"
+    ],
+    "key_formula": {
+     "tex": "p_i\\ge p_{\\min}\\cdot\\max_j p_j",
+     "read": "只留概率不低于最高者 5% 的词"
+    }
+   },
+   {
+    "id": "INF.7.2",
+    "name": "结构化输出与约束解码：Outlines / XGrammar",
+    "from": [
+     "INF.8.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "把 JSON Schema 或上下文无关语法（CFG）编译成自动机，每步把会让输出非法的 token 的 logit 置为 −∞，保证 100% 语法合法；关键工程是让每步掩码计算足够快，不拖慢解码。",
+    "keypoints": [
+     "Prompt 约束只能到约 98% 合法，剩下 2% 就是线上告警源；约束解码从机制上保证语法合法。",
+     "Outlines：正则/JSON Schema → 有限状态机，预先为每个状态建立允许 token 的索引。",
+     "XGrammar：Schema → 下推自动机（支持嵌套），把约 15 万词表预分为上下文无关的静态掩码与少量上下文相关 token，每步仅几十微秒（<0.1ms），几乎零吞吐损失。",
+     "只保语法不保语义：588.5 被抽成 58.5 依然合法——最佳实践是少量 DFT/RFT SFT 保语义 + XGrammar 保语法。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Prompt 约束 → FSM 约束",
+      "rel": "起点",
+      "problem": "格式偶发错误。",
+      "change": "正则/JSON Schema 编译成 FSM，预建状态→合法 token 索引。",
+      "effect": "正则级结构 100% 合法。",
+      "refs": [
+       "Outlines (Willard & Louf 2023)",
+       "Efficient Guided Generation for LLMs (Willard & Louf 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FSM → 压缩 FSM 跳跃解码",
+      "rel": "改进",
+      "problem": "确定性片段（如固定字段名）逐 token 解码浪费。",
+      "change": "合并单路径状态，确定片段一次跳过。",
+      "effect": "JSON 解码吞吐明显提升。",
+      "refs": [
+       "SGLang compressed FSM (Zheng 2024)"
+      ],
+      "link": "INF.4.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "CFG/PDA + 掩码预计算",
+      "rel": "改进",
+      "problem": "CFG 每步全词表检查太慢。",
+      "change": "下推自动机 + 上下文无关 token 预计算掩码 + 持久化栈。",
+      "effect": "每步 <0.1ms，嵌套 JSON 与任意 CFG 几乎零开销。",
+      "refs": [
+       "XGrammar (Dong 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "引擎默认后端",
+      "rel": "工程化",
+      "problem": "各引擎各自实现约束。",
+      "change": "vLLM/SGLang/TRT-LLM 集成 XGrammar 或 llguidance 作为默认结构化输出后端。",
+      "effect": "tool call 与 JSON 输出默认受约束。",
+      "refs": [
+       "mlc-ai/xgrammar",
+       "guidance-ai/llguidance"
+      ],
+      "link": "AG.3.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "约束解码掩码",
+      "tex": "\\tilde z_i=\\begin{cases}z_i & i\\in\\mathcal A(s_t)\\\\-\\infty & \\text{otherwise}\\end{cases},\\qquad s_{t+1}=\\delta(s_t,y_t)",
+      "symbols": [
+       [
+        "\\mathcal A(s_t)",
+        "自动机状态 s_t 下允许的 token 集"
+       ],
+       [
+        "δ",
+        "状态转移函数"
+       ],
+       [
+        "z_i",
+        "原始 logits"
+       ]
+      ],
+      "explain": "掩码后再 softmax，非法 token 概率为 0，所以每一步都合法、整个输出必然满足语法。难点是 A(s_t) 的计算：词表 15 万、token 可跨多个语法符号，XGrammar 把绝大多数 token 的合法性预先算好，只在线检查少量依赖栈状态的 token。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "XGrammar 把 Schema 编译成下推自动机，将约 15 万词表预分为上下文无关静态掩码与少量上下文相关掩码，每步仅几十微秒（<0.1ms），几乎零吞吐损失。"
+     },
+     {
+      "tag": "坑",
+      "text": "Prompt 约束只能到约 98% 合法，剩 2% 就是线上告警源；XGrammar 保语法不保语义（588.5 被抽成 58.5 仍合法），最佳实践是少量 DFT/RFT SFT 保语义 + XGrammar 保语法。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.4#2】XGrammar 零开销 100% 合法 JSON/Tool Call。"
+     },
+     {
+      "tag": "坑",
+      "text": "约束过紧会把模型推到低概率路径（被迫在不想结束的地方闭合括号），质量下降；Schema 应留出合理自由度。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT-17 结构化抽取",
+      "m4": [],
+      "sec": "",
+      "what": "同一抽取任务对比 Prompt 约束、XGrammar、SFT+XGrammar 的 JSON 合法率与字段准确率。",
+      "why": "线上 2% 解析失败就会触发告警与重试，必须从机制上保证合法。",
+      "vs": "XGrammar 把合法率推到 100%，字段数值的语义错误要靠 SFT 解决。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "约束解码能保证 JSON 里的数字正确吗？",
+      "a": "不能。它只保证语法合法；数值、字段内容的语义正确要靠训练（SFT/RFT）或后验校验。"
+     },
+     {
+      "q": "XGrammar 为什么几乎零开销？",
+      "a": "大多数 token 是否合法与栈状态无关，可预先算成静态掩码；每步只在线检查少量上下文相关 token，耗时几十微秒。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.3.1",
+      "why": "Function calling 依赖约束解码保证 tool call 合法"
+     },
+     {
+      "id": "INF.7.1",
+      "why": "结构化场景不要靠调重复惩罚"
+     },
+     {
+      "id": "INF.4.5",
+      "why": "JSON 解析失败率是 SLA 账本的一项"
+     },
+     {
+      "id": "PO.3.2",
+      "why": "DFT 等 SFT 方法补语义正确性"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/17"
+    ],
+    "papers": [
+     "XGrammar (Dong 2024)",
+     "Efficient Guided Generation for LLMs (Willard & Louf 2023)",
+     "SGLang (Zheng 2024)"
+    ],
+    "oss": [
+     "mlc-ai/xgrammar",
+     "dottxt-ai/outlines",
+     "guidance-ai/llguidance"
+    ],
+    "kw": [
+     "constrained decoding",
+     "structured output JSON schema",
+     "XGrammar",
+     "grammar-guided generation",
+     "pushdown automaton token mask",
+     "结构化输出"
+    ],
+    "v1": [
+     "P6.4#2"
+    ],
+    "essence": "把语法编译成自动机，每步屏蔽非法 token，保证输出 100% 合法。",
+    "story": "让模型输出 JSON，光靠 prompt 叮嘱只能做到约 **98% 合法**，剩下 2% 就是线上告警。**约束解码**换成机制保证：把 JSON Schema 或语法编译成自动机，每一步把会导致非法的 token 概率直接清零，像**填表时不合格式的格子根本写不进去**。\n\n2023 年 Outlines 用有限状态机处理正则和 Schema；2024 年 SGLang 让固定字段名一次跳过；同年 **XGrammar** 用下推自动机支持任意嵌套，并把 15 万词表里绝大多数 token 的合法性**预先算好**，每步只花几十微秒，几乎不影响吞吐，现已是主流引擎的默认后端。\n\n但它**只保语法不保语义**：588.5 被抽成 58.5 依然合法。实践是少量 SFT 保语义，加 XGrammar 保语法。",
+    "remember": [
+     "**Prompt 约束只到约 98%**：剩下 2% 是线上告警源",
+     "**XGrammar 每步 <0.1ms**：词表掩码大部分预计算",
+     "**保语法不保语义**：数值对不对要靠 SFT 或校验"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

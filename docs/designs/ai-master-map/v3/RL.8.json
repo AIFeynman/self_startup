@@ -1,0 +1,1139 @@
+[
+ {
+  "id": "RL.8",
+  "name": "多轮与 Agentic RL",
+  "en": "Multi-turn & Agentic RL",
+  "summary": "在多轮工具调用、多 harness、长视界任务中做 RL：轨迹 mask、多 harness 联合训练、领域专属结果奖励、上下文管理、片段化训练、长视界信用分配，以及多领域专家并行与对齐税；harness 网关与 rollout 调度的系统实现归 SYS.8。",
+  "lineage": "WebGPT (2021) → ArCHer (2024) → Search-R1 / ReTool / ToRL / RAGEN (2025) → verl agent loop / GiGPO / TreeRL / MEM1 (2025) → Specialist-then-Distill (2025) → M4 多 Harness + 28 专家 + 片段化长程 RL (2026)",
+  "tax": [
+   "reason_rl",
+   "tool_use",
+   "code"
+  ],
+  "points": [
+   {
+    "id": "RL.8.1",
+    "name": "多轮 agent loop 与 response_mask",
+    "from": [
+     "RL.8.1"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "多轮轨迹拼成一条长序列，只对模型自己生成的 token 算策略梯度。",
+    "story": "agent RL 的一条轨迹是“生成 → 调工具 → 拿返回 → 再生成”的循环。训练时拼成一条长序列，用 **response_mask** 区分：**模型生成的 token mask=1，工具返回与模板 mask=0**，多轮时 1/0 交替。\n\n不 mask 工具输出是经典坑：工具返回对模型来说概率低、梯度大，会占损失大头，**模型学会“幻觉工具结果”**。工程上 verl 的 agent loop **全部 async**，等慢工具时 GPU 不空转；工具要设超时与沙箱。\n\n冷启动很关键：初始模型很少主动调工具，需要少量多轮工具 SFT 或 few-shot。演进上从 Search-R1 的检索多轮走到 GLM 的 Interleaved Thinking（想、调、看交织），观察段同样 mask。",
+    "remember": [
+     "**工具返回 mask=0**：否则占损失大头，模型学会幻觉工具结果",
+     "**agent loop 全 async**：等慢工具时不让 GPU 空转；工具设超时与沙箱",
+     "**冷启动依赖高**：初始模型很少主动调工具，先做少量多轮 SFT",
+     "**两个长度旋钮**：max_assistant_turns 与 max_tool_response_length"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\frac{1}{\\sum_t m_t}\\sum_t m_t\\,w_t\\log\\pi_\\theta(y_t\\mid y_{<t}),\\ m_t\\in\\{0,1\\}",
+     "read": "只在模型生成的 token 上算损失"
+    },
+    "core": "把多轮轨迹拼成一条长序列，模型生成的 token mask=1、工具返回与模板 mask=0，只对模型 token 计算策略梯度。",
+    "keypoints": [
+     "verl agent loop 三状态循环（生成→工具→生成），全部 async；工具设超时与沙箱隔离。",
+     "response_mask 单轮连续 1，多轮 1/0 交替；不 mask 工具输出会学会幻觉工具结果。",
+     "max_assistant_turns 控制段数，max_tool_response_length 截断工具返回。",
+     "Interleaved Thinking：<think>→<tool>→<obs>→<think>，严格 mask <obs>。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "WebGPT",
+      "rel": "起点",
+      "problem": "模型需要用浏览器检索回答问题。",
+      "change": "模仿 + RM 在文本浏览环境中训练。",
+      "effect": "工具使用进入 RLHF。",
+      "refs": [
+       "WebGPT (Nakano 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "单轮 RLVR → 多轮 agent RL",
+      "rel": "改进",
+      "problem": "单轮 RL 无法学会何时调工具。",
+      "change": "把搜索/代码执行纳入轨迹做 RL，工具返回 mask。",
+      "effect": "Search-R1、ReTool、ToRL、RAGEN 等。",
+      "refs": [
+       "Search-R1 (Jin 2025)",
+       "ReTool (Feng 2025)",
+       "ToRL (Li 2025)",
+       "RAGEN (Wang 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "同步生成 → async agent loop",
+      "rel": "工程化",
+      "problem": "慢工具让 GPU 空等。",
+      "change": "全异步 agent loop。",
+      "effect": "掩盖工具延迟。",
+      "refs": [
+       "verl agent loop (2025)"
+      ],
+      "link": "SYS.8.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Monolithic → Interleaved Thinking",
+      "rel": "改进",
+      "problem": "先想完再调工具，无法根据观察调整思路。",
+      "change": "边想边调，思考与观察交织。",
+      "effect": "GLM-4.5 采用。",
+      "refs": [
+       "GLM-4.5 (Zhipu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "工程",
+      "text": "verl agent loop 是三状态循环（生成→工具→生成），全部 async，避免等慢工具时 GPU 空转；需给工具设超时与沙箱隔离（verl-rl/10）。"
+     },
+     {
+      "tag": "坑",
+      "text": "response_mask 在单轮是连续 1 后接右填充 0，多轮是 1/0 交替；不 mask 工具输出时它们因概率低、梯度大占大比例损失，模型会学会『幻觉工具结果』。"
+     },
+     {
+      "tag": "工程",
+      "text": "max_assistant_turns 控制每条轨迹最多几段，max_tool_response_length 截断工具返回（tool_response_truncate_side）。"
+     },
+     {
+      "tag": "坑",
+      "text": "冷启动依赖极高：初始模型很少主动调工具，需少量多轮工具 SFT 或 few-shot（verl-rl/10，minimind/13）。"
+     },
+     {
+      "tag": "工程",
+      "text": "minimind/13：TorchRolloutEngine + rollout_single 生成多轮轨迹，用训练奖励函数打分，本机跑 3 步 rl_train_epoch；可选 sglang 做 rollout；训推分离。"
+     },
+     {
+      "tag": "机制",
+      "text": "GLM-5 Interleaved Thinking：<think>→<tool>→<obs>→<think> 交织轨迹，严格 mask <obs>（efficient-post-training/10）。"
+     },
+     {
+      "tag": "对照",
+      "text": "单轮 RLVR → 多轮 agent RL（Search-R1、ReTool）；同步生成 → async agent loop（verl）；Monolithic → Interleaved Thinking（GLM-4.5）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Search-R1",
+      "m4": [],
+      "sec": "",
+      "what": "把搜索引擎调用纳入 RL 轨迹，检索结果 mask。",
+      "why": "让模型学会何时检索、检索什么。",
+      "vs": "对比 RAG 固定检索：检索策略由 RL 学得。"
+     }
+    ],
+    "open": [
+     "工具返回截断、上下文折叠后的 mask 边界与信用分配如何处理仍不统一。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么不 mask 工具返回会让模型“幻觉工具结果”？",
+      "a": "工具返回的 token 在模型看来概率低、梯度大，训练会把它们当作模型自己的输出去拟合，模型学会自己编工具返回。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.8.6",
+      "why": "长视界信用分配"
+     },
+     {
+      "id": "SYS.8.9",
+      "why": "harness 网关与调用分类 mask"
+     },
+     {
+      "id": "D.7.2",
+      "why": "轮次级 loss mask"
+     },
+     {
+      "id": "AG.1.1",
+      "why": "Agent 核心循环"
+     },
+     {
+      "id": "AG.3.1",
+      "why": "工具调用"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/10",
+     "minimind/13",
+     "efficient-post-training/10"
+    ],
+    "papers": [
+     "Search-R1 (Jin 2025)",
+     "ReTool (Feng 2025)",
+     "ToRL (Li 2025)",
+     "RAGEN (Wang 2025)",
+     "WebGPT (Nakano 2021)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "PeterGriffinJin/Search-R1",
+     "RAGEN-AI/RAGEN",
+     "jingyaogong/minimind"
+    ],
+    "kw": [
+     "agentic RL",
+     "multi-turn tool calling RL",
+     "response mask tool output",
+     "agent loop",
+     "interleaved thinking",
+     "多轮工具强化学习"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.8.2",
+    "name": "多 Harness 联合训练",
+    "from": [
+     "RL.8.3"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "混合多种 agent 外壳训练，降低对单一交互协议的依赖。",
+    "story": "同一个模型上线后会被装进各种 agent 外壳（harness）：Claude Code、Codex、OpenCode 各有**工具 schema、提示约定、控制循环和上下文压缩策略**。只在一种 harness 里训练，模型会过拟合它的协议，换个外壳就掉分。\n\nM4 的做法是**收集多种 harness 的 rollout 联合训练**。比如混合多个命令行 agent 的 coding 轨迹，降低对单一交互协议的依赖、提高跨 harness 鲁棒性。AFlow 让外部 harness 零侵入接入，日常 40+ 个 harness×任务组合同时训练。\n\n评估要看**没见过的 harness 那一列**：混训应不差于单一训练；在见过的 harness 上可能只持平，因为样本被分摊。课程小实验差距 <0.1，不显著。",
+    "remember": [
+     "**harness 差异四项**：工具 schema、提示约定、控制循环、上下文压缩",
+     "**看未见 harness 列**：混训应 ≥ 单一训练；见过的可能只持平",
+     "**规模**：Forge 日常 40+ harness×任务组合、数百万沙箱",
+     "**小实验不显著**：单种子 8 步 24 题差距 <0.1"
+    ],
+    "key_formula": null,
+    "core": "混合不同工具 schema、提示约定、控制循环与上下文压缩策略的 harness 训练，降低对单一交互协议的依赖。",
+    "keypoints": [
+     "【RL-11】不同 harness 的工具 schema、提示约定、控制循环、上下文压缩策略不同，混合降低对单一协议的依赖。",
+     "评估看未见 harness：mixed ≥ single；样本分摊，见过的 harness 上可能持平。",
+     "AFlow 同时训练 Claude Code、Codex、OpenCode、MiniMax Code 等（FV2-10）。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "单 harness RL",
+      "rel": "起点",
+      "problem": "训练框架里写死一种 agent 外壳。",
+      "change": "在单一 scaffold 中 rollout。",
+      "effect": "过拟合该 harness 协议。",
+      "refs": [
+       "SWE-agent (Yang 2024)"
+      ],
+      "link": "AG.1.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单 harness → 多 harness 混训",
+      "rel": "改进",
+      "problem": "换外壳掉分。",
+      "change": "多 harness rollout 联合训练。",
+      "effect": "跨协议泛化。",
+      "refs": [
+       "MiniMax-M4 §6.2.4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "AFlow 零侵入接入",
+      "rel": "工程化",
+      "problem": "每个 harness 都要在训练框架里重写。",
+      "change": "网关接入，harness 只改 base_url。",
+      "effect": "40+ harness×任务组合日常训练。",
+      "refs": [
+       "Forge V2 Blog (MiniMax 2026)"
+      ],
+      "link": "SYS.8.9",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【RL-11】不同 harness 的工具 schema、提示约定、控制循环、上下文压缩策略不同，混合可降低对单一交互协议的依赖。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimax-m4/20 第 4 步：看『没见过的 harness』一列，mixed ≥ single；样本被分摊，见过的 harness 上可能持平；单种子 8 步 24 题，差距 <0.1 不显著。"
+     },
+     {
+      "tag": "案例",
+      "text": "【FV2-10】AFlow 同时训练 Claude Code、Codex、OpenCode、MiniMax Code 等黑盒/白盒 harness；日常 40+ harness×任务组合、数百万沙箱（系统实现见 SYS.8.9）。"
+     },
+     {
+      "tag": "对照",
+      "text": "单 harness → 多 harness 混训：跨协议泛化（M4 §6.2.4）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-11",
+       "FV2-10"
+      ],
+      "sec": "6.2.4 / 6.4.4",
+      "what": "混合多个命令行 agent 的 coding 轨迹联合训练。",
+      "why": "上线后模型会被装进各种第三方 harness。",
+      "vs": "对比单 harness：未见 harness 上更鲁棒。"
+     }
+    ],
+    "open": [
+     "harness 组合的配比与对未见 harness 泛化的度量缺少标准。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么多 harness 混训在见过的 harness 上可能不涨？",
+      "a": "固定预算下样本被多个 harness 分摊，每个 harness 拿到的训练量变少；收益主要体现在未见 harness 的泛化。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.8.9",
+      "why": "AFlow 网关的系统实现"
+     },
+     {
+      "id": "AG.1.2",
+      "why": "Harness 外壳的价值"
+     },
+     {
+      "id": "D.7.5",
+      "why": "跨 Harness 渲染轨迹数据"
+     },
+     {
+      "id": "RL.8.4",
+      "why": "不同 harness 的上下文压缩策略"
+     }
+    ],
+    "m4": [
+     "RL-11"
+    ],
+    "courses": [
+     "minimax-m4/20"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)"
+    ],
+    "oss": [
+     "SWE-agent/mini-swe-agent",
+     "All-Hands-AI/OpenHands"
+    ],
+    "kw": [
+     "multi-harness training",
+     "tool schema diversity",
+     "agent scaffold generalization",
+     "harness overfitting",
+     "多 harness"
+    ],
+    "v1": [
+     "P4.4#1"
+    ]
+   },
+   {
+    "id": "RL.8.3",
+    "name": "领域专属结果奖励",
+    "from": [
+     "RL.8.4"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "essence": "每个领域用最可信的结果信号当奖励：测试、状态断言、终态、目标达成。",
+    "story": "多领域 agent RL 没法用一种奖励通吃。M4 的原则是**每个领域选最可信的可验证结果**：coding 看测试；cowork 看可执行检查 + 结构化 rubric；computer use 看**最终环境状态**；cybersecurity 看指定目标是否达成；kernel 和性能任务**先验证正确，才奖励加速比**。\n\n门控加速比是最容易被钻空子的一类。课程总结的防作弊要点：**隐藏用例 + 新随机输入 + 提前绑定计时器**，候选代码放独立子进程、参考实现放在评测侧，确保作弊候选的奖励不超过参考实现。\n\n这些奖励的来源就是验证器矩阵（RL.7.6）：任务合成时就把奖励设计好，RL 阶段直接使用。",
+    "remember": [
+     "**按领域选信号**：测试 / 状态断言+rubric / 环境终态 / 目标达成",
+     "**加速比必须门控**：先验证正确才奖励速度",
+     "**kernel 防作弊**：隐藏用例、新随机输入、提前绑定计时器",
+     "**隔离**：候选放独立子进程，参考实现留在评测侧"
+    ],
+    "key_formula": {
+     "tex": "R_{\\mathrm{kernel}}=\\mathbb{1}[\\mathrm{correct}]\\cdot f\\left(\\mathrm{speedup}\\right)",
+     "read": "不正确就零分，正确才看加速"
+    },
+    "core": "各领域用最可信的结果信号做奖励：测试、状态断言+rubric、环境终态、先正确后加速比、目标达成。",
+    "keypoints": [
+     "【RL-12】coding 测试、cowork 可执行检查+rubric、computer-use 终态、kernel 先正确后加速比、cyber 目标达成。",
+     "kernel 奖励防作弊：隐藏用例+新随机输入+提前绑定计时器；候选独立子进程。",
+     "验证器来源见 RL.7.6。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "纯加速比 → 门控加速比",
+      "rel": "起点",
+      "problem": "kernel 任务按速度奖励时，错误但快的代码得高分。",
+      "change": "正确性门控后再奖励加速比。",
+      "effect": "KernelBench 的 fast_p 指标。",
+      "refs": [
+       "KernelBench (Ouyang 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单一奖励 → 领域专属奖励",
+      "rel": "改进",
+      "problem": "28 个赛道奖励结构差异大。",
+      "change": "按领域选最可信的可验证信号。",
+      "effect": "M4 各专家赛道奖励设计。",
+      "refs": [
+       "MiniMax-M4 §6.2.4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【RL-12】coding 看测试，cowork 看可执行检查+结构化 rubric，computer-use 看最终环境状态，kernel/性能任务先验证正确才奖励加速比，cyber 看指定目标是否达成。"
+     },
+     {
+      "tag": "坑",
+      "text": "kernel 奖励防作弊：隐藏用例+新随机输入+提前绑定计时器，候选代码放独立子进程、参考实现在评测侧；作弊候选奖励 ≤ 参考实现（minimax-m4/20）。"
+     },
+     {
+      "tag": "机制",
+      "text": "验证器来源见 RL.7.6。"
+     },
+     {
+      "tag": "对照",
+      "text": "单一奖励 → 领域专属奖励（M4 §6.2.4）；纯加速比 → 门控加速比（KernelBench）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-12"
+      ],
+      "sec": "6.2.4",
+      "what": "各领域用可验证结果奖励，并辅以行为惩罚。",
+      "why": "各领域视界、交互协议、奖励结构差异大。",
+      "vs": "对比通用 RM：可验证、难 hack。"
+     }
+    ],
+    "open": [
+     "开放交付物（设计、报告）的结果奖励仍依赖 rubric，跨领域奖励尺度对齐缺少方法。"
+    ],
+    "quiz": [
+     {
+      "q": "kernel 任务为什么要“提前绑定计时器”？",
+      "a": "防止候选代码篡改或替换计时函数伪造加速；计时器在候选代码加载前就绑定在评测侧。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.7.6",
+      "why": "多领域验证器矩阵"
+     },
+     {
+      "id": "RL.5.7",
+      "why": "奖励欺骗护栏"
+     },
+     {
+      "id": "RL.6.7",
+      "why": "行为惩罚补充稀疏结果奖励"
+     },
+     {
+      "id": "EV.5.4",
+      "why": "有状态环境与终态比对"
+     }
+    ],
+    "m4": [
+     "RL-12"
+    ],
+    "courses": [
+     "minimax-m4/20"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)",
+     "KernelBench (Ouyang 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "domain-specific outcome reward",
+     "kernel speedup reward",
+     "final state reward computer use",
+     "correctness-gated reward",
+     "领域奖励"
+    ],
+    "v1": [
+     "P4.4#2"
+    ]
+   },
+   {
+    "id": "RL.8.4",
+    "name": "按领域定制的上下文管理",
+    "from": [
+     "RL.8.5"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "长轨迹超出上下文时，按领域决定留什么、丢什么。",
+    "story": "agent 轨迹动辄几十上百轮，迟早超出上下文窗口。最朴素的 FIFO 截掉最早的消息，**第一个被丢的就是任务描述**，模型忘了自己在干什么。\n\nM4 按领域定制：**长程 coding** 用轨迹过滤与视界混合（长短轨迹混训）；**computer use** 优先保留最近截图和与任务相关的视觉状态，旧截图换成文字占位而不是直接删掉。另一条路线是让模型**自己学会压缩**：上下文折叠或轨迹摘要后继续 rollout，训练时要把折叠边界正确纳入 mask（MEM1 等）。\n\n这和多 harness 训练相关：不同 harness 的压缩策略不同，压缩调用本身也要从策略梯度中屏蔽（见 SYS.8.9）。",
+    "remember": [
+     "**FIFO 先丢任务描述**：最朴素的截断最伤",
+     "**coding**：轨迹过滤 + 视界混合",
+     "**computer use**：留最近截图与任务相关状态，旧图换文字占位",
+     "**折叠要进 mask**：压缩后续跑时折叠边界要正确标注"
+    ],
+    "key_formula": null,
+    "core": "长轨迹超出上下文时按领域选择保留策略：coding 过滤轨迹与视界混合，computer-use 保留任务描述与最近/相关截图。",
+    "keypoints": [
+     "【RL-14】长程 coding 用轨迹过滤与视界混合；computer-use 优先保留最近截图与任务相关视觉状态。",
+     "FIFO 截最早消息首先丢掉任务描述；旧截图换文字占位而不是删除。",
+     "上下文折叠/摘要：压缩后继续 rollout，训练时折叠边界纳入 mask。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "FIFO 截断",
+      "rel": "起点",
+      "problem": "轨迹超出上下文。",
+      "change": "丢弃最早的消息。",
+      "effect": "首先丢任务描述。",
+      "refs": [],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "上下文折叠 / 摘要 RL",
+      "rel": "改进",
+      "problem": "外部截断丢信息。",
+      "change": "让模型学会把历史压缩进内部状态。",
+      "effect": "MEM1 等在长程任务上保持常数内存。",
+      "refs": [
+       "MEM1 (Zhou 2025)"
+      ],
+      "link": "AG.4.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "FIFO → 领域化保留",
+      "rel": "改进",
+      "problem": "不同领域关键信息不同。",
+      "change": "coding 轨迹过滤与视界混合；CUA 保留最近与相关截图。",
+      "effect": "保任务与关键状态。",
+      "refs": [
+       "MiniMax-M4 §6.2.4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【RL-14】长程 coding 用轨迹过滤与视界混合；computer-use 优先保留最近截图与任务相关视觉状态。"
+     },
+     {
+      "tag": "坑",
+      "text": "FIFO 截最早消息首先丢掉任务描述；旧截图换成文字占位而不是直接删（minimax-m4/20）。"
+     },
+     {
+      "tag": "机制",
+      "text": "上下文折叠/轨迹摘要：压缩后继续 rollout，训练时把折叠边界正确纳入 mask（verl-rl/10 前沿）。"
+     },
+     {
+      "tag": "对照",
+      "text": "FIFO 截断 → 领域化保留（M4 §6.2.4）；上下文折叠/摘要 RL：让模型学会自己压缩历史（MEM1）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-14"
+      ],
+      "sec": "6.2.4",
+      "what": "coding 用轨迹过滤与视界混合，CUA 保留最近与相关截图。",
+      "why": "两类任务的关键信息分别是代码状态与视觉状态。",
+      "vs": "对比 FIFO：保住任务描述与当前状态。"
+     }
+    ],
+    "open": [
+     "让模型自学压缩与外部规则化保留哪种更好、如何结合，缺少大规模对比。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么旧截图要换成文字占位而不是直接删？",
+      "a": "保留“这里曾有一张截图”的结构信息，模型仍知道历史步骤顺序，同时省掉图像 token。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.4",
+      "why": "上下文压缩与约束衰减"
+     },
+     {
+      "id": "RL.8.2",
+      "why": "不同 harness 的压缩策略"
+     },
+     {
+      "id": "SYS.8.9",
+      "why": "压缩调用从策略梯度中屏蔽"
+     },
+     {
+      "id": "RL.8.5",
+      "why": "超长程片段化训练"
+     }
+    ],
+    "m4": [
+     "RL-14"
+    ],
+    "courses": [
+     "minimax-m4/20",
+     "verl-rl/10"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)",
+     "MEM1 (Zhou 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "context management long-horizon agent",
+     "trajectory filtering",
+     "screenshot retention",
+     "context folding",
+     "上下文管理"
+    ],
+    "v1": [
+     "P4.4#3"
+    ]
+   },
+   {
+    "id": "RL.8.5",
+    "name": "超长程片段化训练与 prompt pool 续跑",
+    "from": [
+     "RL.8.6"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "超长任务按片段训练，中间状态存回 prompt pool 下次续跑。",
+    "story": "有些任务长到一条轨迹要跑几小时。等它跑完才更新一次，训练效率极低。M4 的做法是**片段化**：对**不需要有状态沙箱、且能中间打分**的超长程任务，只 rollout 一段就打分、训练，并把中间状态**存回 prompt pool**，后续迭代从这里续跑。更新频率由片段长度决定，而不是整条轨迹长度。\n\n课程实验里，片段组**每 GPU 小时的更新次数更多**，整条评测得分不更差；评测时仍跑整条。\n\n限制很明确：**有状态沙箱无法从中间状态恢复**（如运行中的服务、修改过的文件系统），只能整条跑；不能中间打分的任务也不适用。系统侧的类似技术是 Kimi k1.5 的部分 rollout：跨步续写未完成的轨迹。",
+    "remember": [
+     "**适用条件**：无需有状态沙箱 + 可以中间打分",
+     "**收益**：每 GPU 小时更新数更多，整条评测不更差",
+     "**评测仍跑整条**：片段只用于训练",
+     "**近亲**：Kimi k1.5 部分 rollout 跨步续写未完成轨迹"
+    ],
+    "key_formula": null,
+    "core": "无需有状态沙箱、可中间打分的超长任务按部分轨迹片段 rollout 与训练，中间状态存回 prompt pool 后续续跑。",
+    "keypoints": [
+     "【RL-15】片段 rollout 与训练，中间状态存回 prompt pool；更新频率由片段长度决定。",
+     "片段组每 GPU 小时更新数更多，整条评测得分不更差；评测仍用整条。",
+     "有状态沙箱无法从中间状态恢复，不适用。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "部分 rollout",
+      "rel": "起点",
+      "problem": "长轨迹拖慢同步 RL。",
+      "change": "未完成轨迹跨步续写（系统侧）。",
+      "effect": "Kimi k1.5 长上下文 RL 采用。",
+      "refs": [
+       "Kimi k1.5 partial rollout (2025)"
+      ],
+      "link": "SYS.8.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "整条跑完才更新 → 片段化",
+      "rel": "改进",
+      "problem": "超长程任务一次更新耗时过长。",
+      "change": "片段打分训练，中间状态进 prompt pool 续跑。",
+      "effect": "提高更新频率。",
+      "refs": [
+       "MiniMax-M4 §6.2.4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【RL-15】超长程任务（无需有状态沙箱且可中间打分）按部分轨迹片段 rollout 与训练，中间状态存回 prompt pool，后续迭代续跑；更新频率由片段长度决定。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimax-m4/20 第 6 步：片段组每 GPU 小时更新数更多，整条评测得分不更差；评测仍用整条。"
+     },
+     {
+      "tag": "坑",
+      "text": "只适用于无状态沙箱、可中间打分的任务；有状态沙箱无法从中间状态恢复。"
+     },
+     {
+      "tag": "对照",
+      "text": "整条跑完才更新 → 片段化（M4 §6.2.4）；部分 rollout：跨步续写未完成轨迹（系统侧，Kimi k1.5）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-15"
+      ],
+      "sec": "6.2.4",
+      "what": "对满足条件的超长程任务片段化训练，状态进 prompt pool。",
+      "why": "提高超长程任务的训练更新频率。",
+      "vs": "对比 Kimi 部分 rollout：M4 不仅续写，还在片段上直接打分训练。"
+     }
+    ],
+    "open": [
+     "片段级中间打分与最终结果的一致性如何保证，原文未给细节。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么有状态沙箱的任务不能片段化？",
+      "a": "中间状态包含运行中的进程、文件系统修改等，存回 prompt pool 的只有文本，无法在新沙箱里还原。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.8.5",
+      "why": "部分 rollout 与快车道"
+     },
+     {
+      "id": "RL.8.4",
+      "why": "长轨迹的上下文管理"
+     },
+     {
+      "id": "RL.8.6",
+      "why": "中间打分与步级信用分配"
+     }
+    ],
+    "m4": [
+     "RL-15"
+    ],
+    "courses": [
+     "minimax-m4/20"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)",
+     "Kimi k1.5 (2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "segment-level rollout",
+     "partial trajectory training",
+     "prompt pool continuation",
+     "ultra long-horizon RL",
+     "片段化训练"
+    ],
+    "v1": [
+     "P4.4#4"
+    ]
+   },
+   {
+    "id": "RL.8.6",
+    "name": "长视界信用分配",
+    "from": [
+     "RL.8.7"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "几十轮轨迹只有一个结果分时，好步骤被“连坐”；要把信号细化到轮或步。",
+    "story": "一条 10–30 轮的 agent 轨迹只在最后得到一个分数，这个分数会被广播给所有轮次。前 3 轮定位 bug 全对、第 4 轮漏了个括号，**前 3 轮也一起被打成 −1**，这叫“连坐”。\n\n三类细化方法：**turn-level 奖励**给每轮即时分再折扣，γ 的取值决定终局信号倒灌多少——γ=0.5 时前两轮正信号还在，γ=0.95 时 −1 强烈倒灌，γ=0 则完全不看成败；**锚点状态分组**（GiGPO）把不同轨迹中相同的环境状态放一组，算步级优势；**树状分叉采样**（TreeRL）从同一中间状态分叉多条续写，直接算该步的局部组内优势。\n\n两个注意点：步级奖励要防模型刷“稳赚小分”的工具调用；多轮、稠密奖励任务里，“每 token 一个基线”（GAE）比整条一个基线重要得多。",
+    "remember": [
+     "**连坐**：ORM 把同一优势广播到所有轮，正确的前几轮也被罚",
+     "**γ 决定倒灌**：0.5 保住前两轮正信号，0.95 强烈倒灌，0 不看成败",
+     "**树状分叉**：同一中间状态分叉，直接算该步局部优势",
+     "**步级奖励防刷分**：别让“稳赚小分”的工具调用被奖励"
+    ],
+    "key_formula": {
+     "tex": "G_k=\\sum_{j\\ge k}\\gamma^{\\,j-k}r_j",
+     "read": "每轮的回报=后续奖励的折扣和"
+    },
+    "core": "10–30 轮轨迹只有一个结果奖励时，正确的中间工具调用被『连坐』；用步级奖励、树状分叉采样或分层优势细化到轮/步。",
+    "keypoints": [
+     "ORM 把同一标量优势广播到所有 mask=1 轮次。",
+     "turn-level 折扣：[+0.3,+0.3,+0.4,−1.0]、γ=0.5 时保留第 1、2 轮正向信号。",
+     "树状分叉采样：同一中间状态分叉，算局部组内优势；步级奖励需防刷分。",
+     "多轮/密集奖励任务中逐 token 基线（GAE）比整条基线重要得多。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "结果奖励 → turn-level 奖励",
+      "rel": "起点",
+      "problem": "多轮任务只有终局奖励。",
+      "change": "分层 actor-critic，轮级价值函数。",
+      "effect": "ArCHer 在多轮语言任务上提升样本效率。",
+      "refs": [
+       "ArCHer (Zhou 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "组内优势 → 锚点状态分组",
+      "rel": "改进",
+      "problem": "Critic-free 方法只有轨迹级优势。",
+      "change": "跨轨迹按相同环境状态分组算步级优势。",
+      "effect": "GiGPO 无需 Critic 即有步级信号。",
+      "refs": [
+       "GiGPO (Feng 2025)"
+      ],
+      "link": "RL.3.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "树状 rollout",
+      "rel": "改进",
+      "problem": "独立轨迹之间难以比较中间步骤。",
+      "change": "分叉共享前缀，算局部组内优势。",
+      "effect": "TreeRL 提供过程监督信号。",
+      "refs": [
+       "TreeRL (Hou 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "Tree-MSA 前缀树训练",
+      "rel": "工程化",
+      "problem": "树状轨迹共享前缀，重复计算浪费。",
+      "change": "前缀树合并训练（系统侧）。",
+      "effect": "见 SYS.9.2。",
+      "refs": [
+       "Forge V2 Blog (MiniMax 2026)"
+      ],
+      "link": "SYS.9.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "轮级折扣回报示例",
+      "tex": "G_k=\\sum_{j=k}^{K}\\gamma^{\\,j-k}r_j,\\qquad r=[+0.3,+0.3,+0.4,-1.0]",
+      "symbols": [
+       [
+        "r_j",
+        "第 j 轮即时奖励"
+       ],
+       [
+        "γ",
+        "轮级折扣"
+       ]
+      ],
+      "explain": "γ=0.5：G_1=0.3+0.15+0.1−0.125=0.425>0，前两轮仍为正；γ=0.95 时 −1 的影响几乎完整传回第 1 轮；γ=0 时每轮只看自己的即时分。（数值为推算示例）"
+     }
+    ],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "ORM 把同一标量优势广播到所有 mask=1 轮次：前 3 轮定位 bug 全对、第 4 轮漏括号，前 3 轮也被打成 −1（verl-rl/10 前沿）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Turn-level 折扣：步级即时奖励 [+0.3,+0.3,+0.4,−1.0]、γ=0.5 时折扣回报保留第 1、2 轮正向信号；γ=0.95 时 −1 强烈倒灌，γ=0 时完全不看最终成败。"
+     },
+     {
+      "tag": "机制",
+      "text": "树状分叉采样：从同一中间状态分叉多条后续，直接算该步局部组内优势；步级奖励需防刷『稳赚小分』工具。"
+     },
+     {
+      "tag": "经验",
+      "text": "verl-rl/03：多轮/密集奖励任务中『每 token 一个基线』（GAE）比整条一个基线重要得多。"
+     },
+     {
+      "tag": "对照",
+      "text": "结果奖励 → turn-level 奖励（ArCHer）；组内优势 → 锚点状态分组（GiGPO）；树状 rollout：分叉共享前缀算局部优势（TreeRL）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GiGPO",
+      "m4": [],
+      "sec": "",
+      "what": "跨轨迹找到相同环境状态作为锚点，按锚点分组算步级优势。",
+      "why": "不训 Critic 也能获得步级信号。",
+      "vs": "对比 GRPO：整条轨迹一个优势。"
+     }
+    ],
+    "open": [
+     "开放任务的步级奖励难定义且易被刷，长视界信用分配仍是 agentic RL 的核心难点。"
+    ],
+    "quiz": [
+     {
+      "q": "γ=0 的轮级奖励有什么问题？",
+      "a": "每轮只看自己的即时分，完全不看最终成败，模型可能学会刷中间分而不完成任务。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.1.3",
+      "why": "GAE 与 TD 误差"
+     },
+     {
+      "id": "RL.5.3",
+      "why": "过程奖励模型"
+     },
+     {
+      "id": "RL.3.1",
+      "why": "步级/树状优势"
+     },
+     {
+      "id": "SYS.9.2",
+      "why": "Tree-MSA 前缀树训练"
+     },
+     {
+      "id": "RL.2.5",
+      "why": "价值模型给出 token 级信用"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/10",
+     "verl-rl/03"
+    ],
+    "papers": [
+     "ArCHer (Zhou 2024)",
+     "GiGPO (Feng 2025)",
+     "TreeRL (Hou 2025)"
+    ],
+    "oss": [
+     "langfengQ/verl-agent",
+     "volcengine/verl"
+    ],
+    "kw": [
+     "credit assignment long-horizon",
+     "turn-level reward",
+     "tree rollout branching",
+     "step-level advantage",
+     "信用分配"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.8.7",
+    "name": "多领域 RL 专家并行与对齐税",
+    "from": [
+     "RL.8.8",
+     "PO.8.1"
+    ],
+    "dims": [
+     "算法",
+     "数据",
+     "工程"
+    ],
+    "essence": "不在一个策略上混训异构任务，而是按领域并行训 RL 专家，再合并。",
+    "story": "把 coding、电脑操作、金融分析混在一个策略里 RL，会互相干扰：**视界**从几步到几百步、**交互协议**从纯文本到终端到 GUI、**奖励结构**从 0/1 测试到多维评分，差异太大。\n\nM4 的做法是 Scale-Out：从**同一个共享 SFT checkpoint** 出发，按领域独立训练 **28 个 RL 专家**（Coding 9、Terminal&Agent 6、Computer Use 4 等），领域内再按任务族、环境、harness、奖励切分，各赛道跨集群并行。之后用多教师在线蒸馏（MOPD）合成一个模型。共享起点是合并可行的前提。\n\n另一面是**对齐税**：agentic RL 后工具能力增强但聊天退化。工业做法是混训通用对话任务 + 强 KL 锚定 + 沙箱隔离。",
+    "remember": [
+     "**28 个专家**：Coding 9、Terminal&Agent 6、CUA 4、其余 9，覆盖 7+ 领域",
+     "**共享 SFT 起点**：所有专家同一 checkpoint 出发，是后续合并的前提",
+     "**≥3 条业务线**：先分头 RL 再 MOPD 合一，比大杂烩联合 RL 稳",
+     "**对齐税**：混训通用对话 + 强 KL 锚定 + 沙箱隔离"
+    ],
+    "key_formula": null,
+    "core": "不在一个策略上混训高度异构任务，而是从共享 SFT 冷启动出发，按领域独立训练多个 RL 专家并行跑在不同集群上，再蒸馏/融合；或在 agent RL 中混入通用任务与 KL 锚定，避免领域互扰与通用能力退化。",
+    "keypoints": [
+     "【RL-01】28 个领域专家，领域内按任务族、环境、harness、奖励设计切分；共享 SFT 冷启动、跨集群并行。",
+     "动机：视界、交互协议、奖励结构差异大的轨迹混训会互相干扰。",
+     "DeepSeek-V4：Specialist-Then-Distill；业务线 ≥3 条时先分头 RL 再 MOPD。",
+     "对齐税：agentic RL 后聊天退化；混训通用任务 + 强 KL 锚定 + 沙箱隔离。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "联合 RL",
+      "rel": "起点",
+      "problem": "多领域能力需要在一个模型中。",
+      "change": "所有领域任务混在一个策略上 RL。",
+      "effect": "异构梯度冲突、领域互扰。",
+      "refs": [
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "RL.6.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "级联领域 RL",
+      "rel": "改进",
+      "problem": "联合 RL 互扰。",
+      "change": "按领域顺序依次 RL 再合并。",
+      "effect": "Nemotron-Cascade 采用。",
+      "refs": [
+       "Nemotron-Cascade (NVIDIA 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Joint RL → Specialist-then-Distill",
+      "rel": "替代",
+      "problem": "顺序训练仍有遗忘。",
+      "change": "领域独立训练专家，再蒸馏合并。",
+      "effect": "DeepSeek-V3.2 等采用。",
+      "refs": [
+       "DeepSeek-V3.2 (2025)"
+      ],
+      "link": "PO.7.8",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 Scale-Out 28 专家",
+      "rel": "案例",
+      "problem": "3T 级模型上 28 条赛道互扰与调度。",
+      "change": "共享 SFT 冷启动，28 专家跨集群并行，再 MOPD。",
+      "effect": "MOPD 后匹配或略超各专家上限。",
+      "refs": [
+       "MiniMax-M4 §6.2.1 (2026)"
+      ],
+      "link": "PO.7.8",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "【RL-01】M4 §6.2.1 表 1：28 个领域专家——Coding 9、Terminal&Agent 6、Computer Use 4、Design&Artifacts 2、Science 2、Cybersecurity 1、Finance 2、其他专业领域（法律咨询、电路工程）2，覆盖 7+ 大领域；领域内再按任务族、环境、agent harness、奖励设计切分。"
+     },
+     {
+      "tag": "机制",
+      "text": "动机：视界（几步 vs 几百步）、交互协议（纯文本 vs 终端 vs GUI）、奖励结构（0/1 测试 vs 打分器 vs 多维评分）差异大的轨迹混训会互相干扰；分开训各赛道可在不同加速器集群并行。"
+     },
+     {
+      "tag": "机制",
+      "text": "所有专家从同一共享 SFT checkpoint 出发——这是后续 MOPD 与权重融合可行的前提（MOPD 合并归后训练支柱 PO.7.8）。"
+     },
+     {
+      "tag": "经验",
+      "text": "DeepSeek-V4：Cold-Start → Specialist-Then-Distill；业务线 ≥3 条时先分头 RL 再 MOPD 合一，比大杂烩 Joint RL 稳（efficient-post-training/10）。"
+     },
+     {
+      "tag": "坑",
+      "text": "minimind/13 对齐税：Agentic RL 后工具能力增强但聊天退化（『共舞』样例）；工业做法是混合通用对话任务 + 强 KL 锚定 + 沙盒执行隔离。"
+     },
+     {
+      "tag": "工程",
+      "text": "课程 minimax-m4/21 第 1 步对照：领域专家分别 RL vs 一个模型三域混训。"
+     },
+     {
+      "tag": "对照",
+      "text": "联合 RL → 专家并行：消除异构梯度冲突（M4 §6.2.1）；级联领域 RL：按领域顺序 RL 再合并（Nemotron-Cascade）；Joint RL → Specialist-then-Distill（DeepSeek-V3.2；M4）；混训通用任务 + KL 锚定：压对齐税。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-01"
+      ],
+      "sec": "6.2.1",
+      "what": "28 个领域 RL 专家从共享 SFT 冷启动独立训练、跨多集群并行，再 MOPD 合成一个模型。",
+      "why": "避免异构任务互扰，并让新领域可以独立加入。",
+      "vs": "对比联合 RL：专家可并行扩展到数百条赛道。"
+     },
+     {
+      "model": "minimind/13 对齐税样例",
+      "m4": [],
+      "sec": "",
+      "what": "Agentic RL 后工具调用变强，但普通聊天出现退化。",
+      "why": "只训工具任务会偏移通用分布。",
+      "vs": "混训通用对话 + KL 锚定可缓解。"
+     }
+    ],
+    "open": [
+     "专家数量与划分粒度如何定（28 个是否最优）缺理论。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么所有专家必须从同一个 SFT checkpoint 出发？",
+      "a": "共享起点让专家之间行为与参数空间接近，后续 MOPD 蒸馏或权重融合才能有效合并。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.7.8",
+      "why": "MOPD 基础配方：把专家合成一个模型"
+     },
+     {
+      "id": "PO.7.9",
+      "why": "MOPD 专家路由与领域权重"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "灾难性遗忘与对齐税"
+     },
+     {
+      "id": "SYS.8.7",
+      "why": "多专家打分池与 Delta 专家热切换"
+     },
+     {
+      "id": "PO.8.4",
+      "why": "合并 vs MOPD 的边界"
+     }
+    ],
+    "m4": [
+     "RL-01"
+    ],
+    "courses": [
+     "minimind/13",
+     "efficient-post-training/10",
+     "minimax-m4/21"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)",
+     "MiniMax-M4 Technical Report §6.2 (2026)",
+     "Nemotron-Cascade (NVIDIA 2025)",
+     "DeepSeek-V3.2 (2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "domain RL experts",
+     "scale-out RL experts",
+     "specialist then distill",
+     "alignment tax agentic RL",
+     "multi-domain RL interference",
+     "shared SFT checkpoint",
+     "领域专家"
+    ],
+    "v1": [
+     "P3.4#1"
+    ]
+   }
+  ]
+ }
+]

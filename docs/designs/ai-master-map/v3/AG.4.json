@@ -1,0 +1,1030 @@
+[
+ {
+  "id": "AG.4",
+  "name": "上下文工程",
+  "en": "Context Engineering",
+  "summary": "决定 Agent 每一步“看见什么”：按变化频率分层吃满前缀缓存、限量常驻指令、大输出转存与索引、压缩与约束锚定、树状会话防腐烂、粘滞路由，以及 Skill / Template / Extension 三种按需上下文载体；跨会话记忆归 AG.5。",
+  "lineage": "截断窗口 → MemGPT 递归摘要 / LLMLingua token 压缩 (2023) → Prompt caching 前缀计价 (2024) → AGENTS.md 常驻指令 + Agent Skills 渐进披露 + spill 转存 (2025) → 非破坏性 compaction、会话树分支摘要、Virtual Models 粘滞路由、Context Mode FTS5 索引 (Pi 生态 2026)",
+  "tax": [
+   "memory",
+   "icl",
+   "long_ctx"
+  ],
+  "points": [
+   {
+    "id": "AG.4.1",
+    "name": "前缀缓存与上下文分层顺序",
+    "from": [
+     "AG.3.1"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "core": "服务商按前缀逐字匹配做缓存，命中部分约为未命中价的 3%（差约 30 倍），因此上下文分层本质是按变化频率排序：稳定的放前面、变化的放后面。",
+    "keypoints": [
+     "四层顺序：工具+系统提示 → 指令文件与 Skill 目录 → 只追加的历史 → 本步增量。",
+     "历史中途改动（编辑、压缩、删工具结果）会截断其后的缓存。",
+     "滑块算账：固定前缀 12K、每轮新增 1.5K，命中率 95% vs 0% 时 20 步累计输入费差距巨大。",
+     "多模型路由要粘滞：continuation 留在上次模型，否则每步缓存归零。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "每次全量重算 → 前缀 KV 缓存计价",
+      "rel": "起点",
+      "problem": "长前缀每轮重复全价计费。",
+      "change": "长前缀重复计费 → 服务端缓存前缀按约 1/10–1/30 价收费",
+      "effect": "服务端缓存前缀，按约 1/10–1/30 价收费。",
+      "refs": [
+       "Anthropic prompt caching (2024)",
+       "DeepSeek context caching (2024)"
+      ],
+      "link": "INF.5.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "随意拼接 → 变化频率分层",
+      "rel": "工程化",
+      "problem": "动态字段混进前缀打穿缓存。",
+      "change": "动态字段打穿缓存 → 稳定在前、增量在后",
+      "effect": "按变化频率分层：稳定在前、增量在后。",
+      "refs": [
+       "agent-harness 03 课",
+       "Manus context engineering blog (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "Sticky routing 保缓存",
+      "rel": "改进",
+      "problem": "多模型路由每步换模型打穿缓存。",
+      "change": "多模型路由每步换模型打穿缓存 → continuation 粘滞到上次模型",
+      "effect": "continuation 粘滞到上次模型。",
+      "refs": [
+       "Pi Virtual Models (2026)"
+      ],
+      "link": "AG.4.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "四层顺序：① 工具定义+系统提示（跨会话不变，放动态字段会让整次对话缓存全灭）② AGENTS.md/CLAUDE.md、Skill 目录 ③ 会话历史（只追加，中途改动截断其后缓存）④ 本步增量（必须在末尾，保证前 90%+ 前缀命中）。"
+     },
+     {
+      "tag": "数字",
+      "text": "例：[系统提示 4K | 工具 8K | AGENTS.md 1K | 历史 6K]，在 AGENTS.md 插秒级时间戳会使匹配在第 12K 处断掉，其后全部按未命中价重算。"
+     },
+     {
+      "tag": "数字",
+      "text": "滑块算账：固定前缀 12,000 token、每轮新增 1,500 token，命中率从 95% 掉到 0% 时 1–20 步累计输入费差距巨大；费率命中 0.014、未命中 0.44 美元/百万 token。"
+     },
+     {
+      "tag": "实验",
+      "text": "实测首步工具定义（31 个工具 schema）+ 系统提示占初始输入 80% 以上，任务描述只占一小条；dsh-handbook 实测命中率可达 97%。"
+     },
+     {
+      "tag": "机制",
+      "text": "必须告诉模型当前时间时，粒度取“天”并放消息末尾；比较配置时把命中与未命中 token 分开看。"
+     },
+     {
+      "tag": "数字",
+      "text": "缓存击穿四元凶（pi-agent 13）：动态内容插进前缀、工具列表顺序抖动、虚拟模型每步横跳、频繁手动 compaction；症状是单次任务费用暴涨 5 倍。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "压缩、工具检索等需要重写前缀的操作与缓存命中天然冲突，缺统一成本模型"
+    ],
+    "quiz": [
+     {
+      "q": "[系统提示 4K | 工具 8K | AGENTS.md 1K | 历史 6K]，在 AGENTS.md 加秒级时间戳，哪些 token 按未命中计价？",
+      "a": "从第 12K（AGENTS.md 开头）起的全部内容：AGENTS.md 与 6K 历史，每步都重算。"
+     },
+     {
+      "q": "为什么压缩与缓存天然冲突？",
+      "a": "压缩要重写前缀里的历史，摘要位置之后的缓存全部失效，下一请求按未命中价重建。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.5.3",
+      "why": "服务端前缀缓存（APC / RadixAttention）是计价的底层机制"
+     },
+     {
+      "id": "AG.4.4",
+      "why": "压缩会重建缓存，阈值要和缓存成本一起算"
+     },
+     {
+      "id": "AG.4.2",
+      "why": "指令文件位于第二层前缀"
+     },
+     {
+      "id": "AG.11.2",
+      "why": "成本账本要分开记命中与未命中 token"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/03",
+     "pi-agent/13",
+     "pi-agent/01",
+     "agent-teams/01"
+    ],
+    "papers": [],
+    "oss": [
+     "deepseek-ai/deepseek-harness"
+    ],
+    "kw": [
+     "prompt caching",
+     "prefix cache hit rate",
+     "context layering",
+     "KV cache reuse",
+     "前缀缓存",
+     "缓存命中率",
+     "context engineering"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "按变化频率排上下文：稳定的放前面吃缓存，变化的放末尾。",
+    "story": "服务商按**前缀逐字匹配**做缓存：只要开头一模一样，这段就按约 **3% 的价格**计费（与未命中差约 30 倍）。一个字不同，从那个位置起后面全部重算。所以上下文分层的本质是**按变化频率排序**。\n\n标准四层：① 工具定义 + 系统提示（跨会话不变）② AGENTS.md、Skill 目录 ③ 会话历史（只追加）④ 本步增量（必须在末尾）。实测首步工具定义加系统提示占初始输入 80% 以上，dsh 命中率可达 97%。反例是在 AGENTS.md 里插一个秒级时间戳：匹配在第 12K 处断掉，其后全按未命中价。\n\n击穿缓存的**四元凶**：动态内容进前缀、工具列表顺序抖动、每步换模型、频繁手动压缩；症状是单次任务费用暴涨 5 倍。",
+    "remember": [
+     "**命中价约 3%**：命中 0.014 vs 未命中 0.44 美元/百万 token，差约 30 倍",
+     "**时间只写到“天”**：必须告诉模型时间时放消息末尾，别放前缀",
+     "**四元凶**：动态前缀、工具顺序抖动、模型横跳、频繁压缩，费用可暴涨 5 倍",
+     "**命中与未命中分开看**：比较配置时别只看总 token"
+    ],
+    "key_formula": {
+     "tex": "C=p_{\\text{hit}}\\,T_{\\text{hit}}+p_{\\text{miss}}\\,T_{\\text{miss}},\\quad p_{\\text{hit}}\\approx p_{\\text{miss}}/30",
+     "read": "同样的 token，命中前缀只花约 3% 的钱"
+    }
+   },
+   {
+    "id": "AG.4.2",
+    "name": "常驻指令文件：AGENTS.md / CLAUDE.md 的限量与分层",
+    "from": [
+     "AG.3.2"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "core": "项目约定通过指令文件每步常驻上下文；它走缓存但挤占注意力，越短越狠越有效，只放高频、跨任务通用、不写就会错的硬规矩。",
+    "keypoints": [
+     "dsh 读 AGENTS.md、CLAUDE.md 再叠加 .local.md；maxBytes 限制每条指令链（sdk 65536）。",
+     "项目根靠 .git 判断，从根到工作目录逐层读；工作区嵌在别的仓库里会读入外层 AGENTS.md。",
+     "三层：全局个人偏好 / 项目硬规矩 / 按需 Skill。",
+     "可机检的软规则升级为 hook，避免长上下文下衰减。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "口头约定 → 指令文件常驻",
+      "rel": "起点",
+      "problem": "模型不知道项目约定。",
+      "change": "模型不知道项目约定 → 自动注入 AGENTS.md",
+      "effect": "自动注入 AGENTS.md，每步常驻。",
+      "refs": [
+       "AGENTS.md 约定 (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "单文件膨胀 → 分层 + 按需 Skill",
+      "rel": "改进",
+      "problem": "常驻文件越长越稀释注意力。",
+      "change": "常驻越长越稀释 → 全局/项目/Skill 三层",
+      "effect": "全局 / 项目 / Skill 三层，SOP 按需加载。",
+      "refs": [
+       "Claude Skills (Anthropic 2025)",
+       "pi-agent 12 课"
+      ],
+      "link": "AG.4.7",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "软规则 → 钩子",
+      "rel": "改进",
+      "problem": "长上下文下软规则衰减。",
+      "change": "长上下文下软规则衰减 → 可机检的升级为 hook（见 AG.6.3）",
+      "effect": "可机检的规则升级为钩子硬约束。",
+      "refs": [
+       "agent-harness 07 课"
+      ],
+      "link": "AG.6.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "dsh agent-instructions 插件默认读 AGENTS.md、CLAUDE.md 再叠加 .local.md；maxBytes 限制每条指令链（sdk 设 65536）；项目根靠 .git 判断，从根到工作目录逐层读——工作区嵌在别的仓库里会读入外层 AGENTS.md。"
+     },
+     {
+      "tag": "实验",
+      "text": "实验：CONTRIBUTING.md 不自动读，规则写进 AGENTS.md 才被遵守；把两条有效规则夹在 20 条无关规范中，输入 token 上涨且漏遵概率变高（稀释效应）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Pi 分层：~/.pi/agent/AGENTS.md 放个人偏好；项目 AGENTS.md 放唯一构建/测试命令、目录禁区、架构红线（≤80 行）；.pi/skills/*/SKILL.md 放按需 SOP；反模式是写成 3000 字百科全书。"
+     },
+     {
+      "tag": "机制",
+      "text": "真相优先级：代码/测试 > 仓库文档 > 外部记忆，否则记忆库变持久噪声源（agent-harness 05）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "指令文件规则互相矛盾、越积越乱的自动检测与退役"
+    ],
+    "quiz": [
+     {
+      "q": "团队把 3000 字编码规范全塞进 AGENTS.md，会出什么问题？",
+      "a": "每步多耗 token，且有效规则被稀释、漏遵概率上升；应只留硬规矩，其余拆进 Skill 或钩子。"
+     },
+     {
+      "q": "工作目录在 monorepo 子目录，Agent 却遵守了外层仓库的规则，为什么？",
+      "a": "dsh 从项目根（靠 .git 判断）到工作目录逐层读 AGENTS.md，外层文件也被读入。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.7",
+      "why": "按需 SOP 的载体是 Skill"
+     },
+     {
+      "id": "AG.6.3",
+      "why": "可机检规则升级为钩子"
+     },
+     {
+      "id": "AG.12.5",
+      "why": "写回经验时决定落到 AGENTS.md、Skill 还是钩子"
+     },
+     {
+      "id": "AG.2.1",
+      "why": "常驻指令属于提示工程的工程化部分"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/03",
+     "pi-agent/12"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "AGENTS.md",
+     "CLAUDE.md",
+     "instruction file",
+     "resident context",
+     "常驻上下文",
+     "context dilution"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "每步常驻的项目约定文件：越短越狠越有效，只放不写就会错的硬规矩。",
+    "story": "模型不知道你的项目约定：测试怎么跑、哪些目录不能碰。**AGENTS.md / CLAUDE.md** 就是每步自动注入的“员工手册”，它走缓存、成本不高，但**挤占注意力**——实验里两条有效规则夹在 20 条无关规范中，漏遵概率明显上升。\n\n所以原则是**越短越狠越有效**：只放高频、跨任务通用、不写就会错的硬规矩。Pi 的分层是：个人偏好放全局 AGENTS.md；项目 AGENTS.md 只放唯一构建/测试命令、目录禁区和架构红线，**≤80 行**；按需的 SOP 放 Skill。反模式是写成 3000 字百科全书。\n\n还有两条边界：规则与代码冲突时**代码/测试优先**；能机检的规则（如“不许改 lockfile”）应升级成钩子，因为长上下文下软规则会衰减。",
+    "remember": [
+     "**≤80 行**：项目 AGENTS.md 只放构建/测试命令、目录禁区、架构红线",
+     "**稀释效应**：有效规则夹在 20 条无关规范里，token 上涨、漏遵变多",
+     "**CONTRIBUTING.md 不会自动读**：规则写进 AGENTS.md 才被遵守",
+     "**真相优先级**：代码/测试 > 仓库文档 > 外部记忆"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.4.3",
+    "name": "大输出转存（spill）、结果裁剪与 Context Mode 前置索引",
+    "from": [
+     "AG.3.3"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "单个工具结果过大时不进上下文：正文落盘只留头尾与取回方式，或写入本地全文索引只回一句回执，让模型按关键词检索；旧的长工具结果在后续请求中被剪成头+尾。",
+    "keypoints": [
+     "spill：超 maxInlineTokens 转存，留头尾 + 路径；代价是可能多 1 步 grep。",
+     "pruner：旧结果剪成头 4096 字 + 尾 1024 字，影响裁剪位置之后的缓存。",
+     "context-mode：FTS5 倒排索引，按关键词取 Top-K 行。",
+     "哪些输出该进上下文由规则还是模型自决，自适应阈值缺研究。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "全量回填 → 截断",
+      "rel": "起点",
+      "problem": "大输出撑爆窗口。",
+      "change": "大输出撑爆窗口 → 截断头尾，但丢中间信息",
+      "effect": "截断头尾，但丢中间信息。",
+      "refs": [
+       "agent-harness 04 课"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "截断 → 落盘 + 取件单",
+      "rel": "改进",
+      "problem": "截断不可恢复。",
+      "change": "截断不可恢复 → 存文件按需再读",
+      "effect": "存文件按需再读，上下文只留取件单。",
+      "refs": [
+       "DeepSeek Harness spill-policy (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "落盘 → 本地全文索引检索",
+      "rel": "改进",
+      "problem": "模型 grep 文件仍要多轮。",
+      "change": "模型 grep 文件仍要多轮 → FTS5 索引按关键词取 Top-K",
+      "effect": "FTS5 索引按关键词取 Top-K 行。",
+      "refs": [
+       "mksglu/context-mode (2026)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "dsh spill-policy：单个工具返回超 maxInlineTokens 时转存，上下文留头尾+路径，不破坏前缀缓存（只影响新追加项），代价是模型可能多花 1 步 grep。"
+     },
+     {
+      "tag": "机制",
+      "text": "tool-result-pruner：旧工具结果在后续请求中剪成“头 4096 字 + 尾 1024 字”，会截断裁剪位置之后的缓存；被剪部分在会话日志里仍在，回放时别以为模型“看到了”全文。"
+     },
+     {
+      "tag": "实验",
+      "text": "实验：200KB 日志只有一行以 ERROR 开头，看工具结果是否被转存。"
+     },
+     {
+      "tag": "数字",
+      "text": "mksglu/context-mode（34.6k★）：kubectl logs、Playwright DOM 快照、pytest -vv 动辄 45KB–100KB，3 次查询吃掉 40% 有效注意力窗口；改为写入 SQLite FTS5 倒排索引，只回“共 600 行，已建索引”，模型用 ERROR OR 502 检索 Top-K 行。"
+     },
+     {
+      "tag": "数字",
+      "text": "前置过滤需多花 1 步检索；需要通读全局结构的短文件（约 8KB 以下）不该拦。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "哪些输出该进上下文由规则决定还是模型自决，自适应阈值缺研究"
+    ],
+    "quiz": [
+     {
+      "q": "200KB 日志里只有一行以 ERROR 开头，截断头尾和 spill 结果有何不同？",
+      "a": "截断很可能丢掉那一行；spill 把全文落盘，模型可以 grep ERROR 精确取回。"
+     },
+     {
+      "q": "为什么 spill 不破坏前缀缓存，而 pruner 会？",
+      "a": "spill 只影响新追加的结果；pruner 改写已在历史中的旧结果，裁剪位置之后的缓存失效。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.4",
+      "why": "转存与裁剪不够时才需要整段压缩"
+     },
+     {
+      "id": "AG.3.4",
+      "why": "code mode 让中间结果留在脚本内，是另一种拦截"
+     },
+     {
+      "id": "AG.4.1",
+      "why": "裁剪历史会截断缓存"
+     },
+     {
+      "id": "KR.1.1",
+      "why": "FTS5 关键词检索即 BM25 类稀疏检索"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/04",
+     "pi-agent/03"
+    ],
+    "papers": [],
+    "oss": [
+     "mksglu/context-mode"
+    ],
+    "kw": [
+     "tool output spill",
+     "result pruning",
+     "context mode",
+     "FTS5 index",
+     "大输出转存",
+     "context rot"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "工具结果太大就不进上下文：落盘留取件单，或建索引让模型按关键词检索。",
+    "story": "日志、DOM 快照、pytest -vv 动辄 **45–100KB**，三次查询就吃掉 40% 有效窗口。直接截断头尾会丢中间那行关键 ERROR，而且不可恢复。\n\n演进分三步。**截断**：只留头尾，最省事也最容易丢信息。**落盘 + 取件单**：dsh 的 spill-policy 在单个结果超过阈值时把正文存文件，上下文只留头尾和路径，模型需要时再 grep，不破坏前缀缓存。**本地全文索引**：context-mode（2026）把输出写进 SQLite FTS5，只回一句“共 600 行，已建索引”，模型用“ERROR OR 502”检索 Top-K 行。\n\n另有旧结果裁剪：后续请求里把老工具结果剪成头 4096 字 + 尾 1024 字。代价都是**多花 1 步检索**。",
+    "remember": [
+     "**3 次查询吃 40% 窗口**：45–100KB 的日志/快照必须拦在上下文外",
+     "**约 8KB 以下别拦**：要通读结构的短文件，多一步检索不划算",
+     "**被剪的模型没看到**：日志里仍有全文，回放时别误以为模型读过",
+     "**裁剪会截断缓存**：旧结果被剪后，其后的前缀缓存失效"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.4.4",
+    "name": "上下文压缩（Compaction）与约束衰减",
+    "from": [
+     "AG.3.4"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "总上下文接近阈值时把早期历史重写为摘要、只逐字保留最近窗口；能突破窗口上限，但改写历史会重建缓存，并可能把早先口头约定、正在修的文件与失败测试抹掉（压缩失忆）。",
+    "keypoints": [
+     "dsh 阈值：floor(min(W × thresholdRatio, W − O − headroomTokens))，W 窗口、O 输出预留、h 余量。",
+     "阈值与保留窗口耦合：30 步任务、前缀 12K、每步 +3.5K、窗口 128K、retain=12K 时，阈值太低更贵。",
+     "非破坏性 compaction：buildSessionContext() 从最新 compaction 节点往后组装，可回溯、可对比策略。",
+     "压缩后约束保持率缺少标准化评测（Lost in the Middle 说明长上下文中段信息本就易丢）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "截断窗口 → 递归摘要",
+      "rel": "改进",
+      "problem": "简单截断丢早期信息。",
+      "change": "简单截断丢早期信息 → LLM 摘要早期历史",
+      "effect": "LLM 递归摘要早期历史（learn-claude-code s08 四步压缩）。",
+      "refs": [
+       "MemGPT (Packer et al. 2023)",
+       "learn-claude-code s08 四步压缩"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "token 级提示压缩",
+      "rel": "扩展",
+      "problem": "LLM 摘要本身贵。",
+      "change": "摘要贵 → 小模型按信息量删 token",
+      "effect": "小模型按信息量删 token 做提示压缩。",
+      "refs": [
+       "LLMLingua (Jiang et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "破坏性摘要 → 非破坏性追加节点",
+      "rel": "改进",
+      "problem": "破坏性摘要丢原文，无法审计。",
+      "change": "原文丢失无法审计 → 会话树追加 compaction 节点",
+      "effect": "会话树追加 compaction 节点，原文保留。",
+      "refs": [
+       "earendil-works/pi (2026)"
+      ],
+      "link": "AG.4.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "通用摘要 → 锚定关键上下文",
+      "rel": "改进",
+      "problem": "通用摘要丢约束。",
+      "change": "摘要丢约束 → 压缩前钩子强制保留约束与工作状态",
+      "effect": "压缩前钩子强制保留约束与工作状态。",
+      "refs": [
+       "Pi session_before_compact (2026)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "dsh compaction-basic 阈值公式：floor(min(W × thresholdRatio, W − O − headroomTokens))；retainTokens 与 retainRatio 互斥且必须小于阈值。"
+     },
+     {
+      "tag": "数字",
+      "text": "例：前 15 轮 60K 历史重写成 2K 摘要，摘要位置起前缀全部失效，下一请求按 30 倍未命中价重建；实验把阈值调到窗口 3%（约 3 万 token）让普通题自然触发。"
+     },
+     {
+      "tag": "数字",
+      "text": "滑块：30 步长任务、固定前缀 12K、每步净增 3.5K、窗口 128K、retain=12K，阈值太低压得太勤反因缓存重建与重读文件更贵——阈值与保留窗口耦合。"
+     },
+     {
+      "tag": "机制",
+      "text": "Pi 非破坏性 compaction：不删旧行，在会话树追加 compaction 节点，buildSessionContext() 从最新 compaction 节点往后组装，可回溯原文、对比压缩策略。"
+     },
+     {
+      "tag": "机制",
+      "text": "Pi session_before_compact 事件：扩展接管摘要，强制把“不可变约束 + 正在修改的文件清单 + 最近失败测试命令”锚定到 ## Critical Context 段。"
+     },
+     {
+      "tag": "机制",
+      "text": "滑动窗口 trim_messages(strategy='last') 一刀切易把关键约束、配置变更或用户禁令裁掉（MAST FM-1.4）；关键状态应显式写入 TODO.md/状态文件。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "压缩后约束保持率缺少标准化评测；压缩与缓存成本的最优阈值依任务而变"
+    ],
+    "quiz": [
+     {
+      "q": "实验想让普通题自然触发压缩，课程怎么设阈值？",
+      "a": "把阈值调到窗口的 3%（约 3 万 token）。"
+     },
+     {
+      "q": "压缩后 Agent 又去改了用户明确禁止改的文件，可能原因与对策？",
+      "a": "禁令在摘要中丢失（压缩失忆）；用 compaction 前钩子锚定不可变约束，或把禁令写进 AGENTS.md / 钩子。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.1",
+      "why": "压缩会重建前缀缓存"
+     },
+     {
+      "id": "AG.4.5",
+      "why": "非破坏性压缩依赖会话树"
+     },
+     {
+      "id": "AG.10.8",
+      "why": "滑动窗口丢约束对应 MAST FM-1.4"
+     },
+     {
+      "id": "AG.5.1",
+      "why": "MemGPT 的分层记忆同时是长期记忆的起点"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/04",
+     "pi-agent/12",
+     "pi-agent/03",
+     "agent-teams/08"
+    ],
+    "papers": [
+     "MemGPT (Packer et al. 2023)",
+     "LLMLingua (Jiang et al. 2023)",
+     "Lost in the Middle (Liu et al. 2023)"
+    ],
+    "oss": [
+     "microsoft/LLMLingua",
+     "letta-ai/letta"
+    ],
+    "kw": [
+     "context compaction",
+     "conversation summarization",
+     "constraint decay",
+     "auto-compact threshold",
+     "上下文压缩",
+     "压缩失忆"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "上下文快满时把早期历史改写成摘要；能续命，但会重建缓存、丢约束。",
+    "story": "长任务的上下文总会满。**Compaction** 在接近阈值时把早期历史重写成摘要，只逐字保留最近窗口，让 Agent 能突破窗口上限继续干活。代价有两个。一是**缓存重建**：前 15 轮 60K 历史改写成 2K 摘要后，摘要位置起前缀全部失效，下一请求按 30 倍未命中价重建。二是**压缩失忆**：早先口头约定、正在修的文件、失败的测试可能被抹掉。\n\n演进路线：MemGPT（2023）用递归摘要管理主存/外存，LLMLingua 用小模型按信息量删 token；Pi（2026）改成**非破坏性压缩**，在会话树上追加 compaction 节点，原文可回溯；再用 session_before_compact 钩子把“不可变约束 + 在改文件 + 最近失败测试”**锚定**进 Critical Context 段。",
+    "remember": [
+     "**阈值太低反而更贵**：压得太勤，缓存重建和重读文件的成本超过省下的 token",
+     "**滑动窗口会裁掉禁令**：trim_messages 一刀切易丢关键约束（MAST FM-1.4）",
+     "**关键状态写文件**：约束、进度显式写进 TODO.md / 状态文件，不靠摘要",
+     "**retain 互斥**：retainTokens 与 retainRatio 只能设一个，且必须小于阈值"
+    ],
+    "key_formula": {
+     "tex": "\\text{threshold}=\\lfloor\\min(W\\cdot r,\\;W-O-h)\\rfloor",
+     "read": "窗口比例与“留够输出余量”取小"
+    }
+   },
+   {
+    "id": "AG.4.5",
+    "name": "会话树、分支摘要与上下文防腐烂",
+    "from": [
+     "AG.3.5"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "把“存储日志”与“模型上下文”解耦：会话存成带 parentId 的树状 JSONL，任意节点回溯分叉，废弃支线从上下文消失但仍留盘审计，并用分支摘要把教训带进新分支。",
+    "keypoints": [
+     "存储（全量树）与上下文（根到当前叶的一条路径）解耦。",
+     "branch_summary 节点浓缩废弃支线结论，防止新分支重踩。",
+     "dsh 会话日志即状态（session.v4.jsonl*），sdk 下多帧 zstd，解压需 read_across_frames=True。",
+     "分支摘要的质量与自动触发时机仍待研究。"
+    ],
+    "timeline": [
+     {
+      "year": "2026",
+      "title": "线性历史 → 树状会话",
+      "rel": "替代",
+      "problem": "线性历史中的试错垃圾无法清除。",
+      "change": "试错垃圾无法清除 → 指针回溯分叉",
+      "effect": "指针回溯分叉，支线移出上下文。",
+      "refs": [
+       "earendil-works/pi (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "分叉 → 分叉 + 分支摘要",
+      "rel": "改进",
+      "problem": "清掉支线也丢了教训。",
+      "change": "清掉支线也丢了教训 → 附带摘要防重踩",
+      "effect": "分叉时附带分支摘要防重踩。",
+      "refs": [
+       "Pi branchWithSummary (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "会话树 → 可逆执行轨迹",
+      "rel": "扩展",
+      "problem": "只有消息可回溯，文件系统改动回不去。",
+      "change": "仅消息可回溯 → 连同文件系统/沙箱一起可逆（见 AG.10.9）",
+      "effect": "连同文件系统 / 沙箱一起可逆。",
+      "refs": [
+       "Shepherd (2026)"
+      ],
+      "link": "AG.10.9",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "线性会话两难：硬聊则 6 步报错与废代码永远污染上下文（Context Rot）；/new 重开则丢掉仓库认知与“为什么那方案不行”的教训。"
+     },
+     {
+      "tag": "机制",
+      "text": "branch / /fork：把内存指针 leafId 移回早期节点，新消息 parentId 指向它即可；branchWithSummary 追加 branch_summary 节点浓缩废弃支线结论。"
+     },
+     {
+      "tag": "机制",
+      "text": "崩溃只可能损坏最后一行；巨型会话树可膨胀到数十 MB 解析变慢，不适合多进程并发写同一 .jsonl。"
+     },
+     {
+      "tag": "机制",
+      "text": "dsh 会话日志即状态（session.v4.jsonl*），sdk 下为多帧 zstd，解压需 read_across_frames=True。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "分支摘要的质量与自动触发时机"
+    ],
+    "quiz": [
+     {
+      "q": "树状会话里“废弃支线从上下文消失”是怎么实现的？",
+      "a": "上下文只组装从根到当前 leaf 的路径，支线节点不在路径上就不进上下文，但仍在盘上。"
+     },
+     {
+      "q": "为什么分叉时要加分支摘要，而不是直接丢弃支线？",
+      "a": "直接丢弃会丢失“为什么那方案不行”的教训，新分支可能重踩同一个坑。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.4",
+      "why": "非破坏性压缩同样是在树上追加节点"
+     },
+     {
+      "id": "AG.10.9",
+      "why": "可逆轨迹把文件系统也纳入回溯"
+     },
+     {
+      "id": "AG.7.2",
+      "why": "会话日志即状态，支撑续跑"
+     },
+     {
+      "id": "AG.11.1",
+      "why": "会话库是观测与复盘的原始数据"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/03",
+     "agent-harness/10"
+    ],
+    "papers": [],
+    "oss": [
+     "earendil-works/pi"
+    ],
+    "kw": [
+     "session tree",
+     "branch summary",
+     "context rot",
+     "conversation fork",
+     "会话树",
+     "上下文腐烂"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "会话存成树：可回溯分叉，废弃支线移出上下文，用分支摘要保留教训。",
+    "story": "线性会话有个两难：继续聊，前面 6 步报错和废代码会**永远污染上下文**（Context Rot）；/new 重开，又丢掉对仓库的认知和“为什么那个方案不行”的教训。\n\nPi（2026）的解法是把**存储日志和模型上下文解耦**：会话存成带 parentId 的**树状 JSONL**。分叉只需把内存指针 leafId 移回早期节点，新消息挂在它下面；废弃支线从上下文消失，但仍留盘审计。再用 **branchWithSummary** 追加一个分支摘要节点，把支线的结论浓缩带进新分支，防止重踩。\n\n下一步是连同文件系统一起可逆：Shepherd 把沙箱状态也纳入回溯（见 AG.10.9）。树状日志的代价是巨型会话可膨胀到**数十 MB**，也不适合多进程并发写。",
+    "remember": [
+     "**两难**：硬聊被废代码污染，/new 又丢掉教训——树状会话两头兼顾",
+     "**分叉 = 移指针**：leafId 移回早期节点，新消息 parentId 指向它",
+     "**崩溃只伤最后一行**：追加写的 JSONL 天然抗崩溃",
+     "**别并发写**：数十 MB 的会话树解析变慢，不适合多进程写同一文件"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.4.6",
+    "name": "上下文路由：Virtual Models、多模型分派与容灾",
+    "from": [
+     "AG.3.6"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "core": "对调用方透明地按任务难度选模型、主模型 429/503 时自动降级，同时保证工具续跑粘滞在同一模型以保缓存。",
+    "keypoints": [
+     "Virtual Model：对上层是一个模型名，对下按 thinking 等级 / 任务类型分派。",
+     "容灾：retry 自动降级到 flash，避免单点故障。",
+     "元路由：UHP 统一协议在 Pi / Codex / Claude 之间路由，避免被单一厂商绑定（HarnessRouter 2026）。",
+     "开放问题：在线学习路由策略与误判代价。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "单模型 → 难度路由",
+      "rel": "改进",
+      "problem": "全程强模型太贵。",
+      "change": "全程强模型太贵 → 按 thinking 等级/任务类型分派",
+      "effect": "按 thinking 等级 / 任务类型分派。",
+      "refs": [
+       "RouteLLM (Ong et al. 2024)",
+       "Pi Virtual Models (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "路由 → 粘滞路由 + 容灾",
+      "rel": "改进",
+      "problem": "每步换模型打穿缓存，单点故障。",
+      "change": "每步换模型打穿缓存、单点故障 → continuation 粘滞、失败降级",
+      "effect": "continuation 粘滞、失败降级。",
+      "refs": [
+       "pi-agent 12 课"
+      ],
+      "link": "AG.4.1",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单引擎 → 多 harness 元路由",
+      "rel": "扩展",
+      "problem": "被单一 coding agent 厂商绑定。",
+      "change": "被单一 coding agent 厂商绑定 → UHP 统一协议路由 Pi/Codex/Claude",
+      "effect": "UHP 统一协议路由多个 harness。",
+      "refs": [
+       "HarnessRouter (2026)"
+      ],
+      "link": "AG.9.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Pi pi.registerVirtualModel()：注册 router/auto，--thinking low 派发 deepseek-flash，--thinking high 派发 deepseek-v4-pro；工具续跑（continuation）自动粘滞，失败重试（retry）自动降级到 flash。"
+     },
+     {
+      "tag": "机制",
+      "text": "粘滞规则：VirtualModel.route() 对 continuation 必须返回 request.previous，仅在 user 轮或 retry 容灾时切换，否则缓存命中归零。"
+     },
+     {
+      "tag": "机制",
+      "text": "这是企业 AI 网关不改上层代码做灰度分流、降本路由与故障降级的标准做法。"
+     },
+     {
+      "tag": "数字",
+      "text": "工业做法：路由用小模型、复杂规划/评审用强模型；进化循环里 80% 常规变异用便宜模型、20% 跨谷创新用强模型（self-evolution 07）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "路由器判错难度的代价与在线学习路由策略"
+    ],
+    "quiz": [
+     {
+      "q": "虚拟模型在工具续跑时换了模型，会发生什么？",
+      "a": "前缀缓存命中归零，每步按未命中价重算；若跨厂商还可能因 thinking 签名不兼容报错。"
+     },
+     {
+      "q": "企业网关为什么喜欢虚拟模型这一层？",
+      "a": "上层代码不变就能做灰度分流、降本路由和故障降级。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.1.3",
+      "why": "同会话热切模型的消息格式兼容问题"
+     },
+     {
+      "id": "AG.4.1",
+      "why": "粘滞路由是为了保前缀缓存"
+     },
+     {
+      "id": "AG.13.3",
+      "why": "进化循环里的强弱模型 80/20 分工"
+     },
+     {
+      "id": "INF.9.3",
+      "why": "快慢思考路由是推理侧的同类问题"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/12",
+     "pi-agent/02"
+    ],
+    "papers": [
+     "RouteLLM (Ong et al. 2024)"
+    ],
+    "oss": [
+     "lm-sys/RouteLLM",
+     "BerriAI/litellm"
+    ],
+    "kw": [
+     "model routing",
+     "virtual model",
+     "sticky routing",
+     "fallback model",
+     "模型路由",
+     "容灾降级"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "对调用方透明地按难度选模型、故障自动降级，同时粘滞续跑保缓存。",
+    "story": "全程用最强模型太贵，全程用便宜模型又容易漏边界。**上下文路由**在调用方无感的前提下按任务难度分派：Pi 的虚拟模型把 --thinking low 派给 deepseek-flash、high 派给 deepseek-v4-pro，主模型 429/503 时自动**降级**；RouteLLM（2024）用学习到的路由器做同样的事。\n\n关键约束是**粘滞**：工具续跑（continuation）必须留在上次的模型，只在新的 user 轮或 retry 容灾时切换，否则缓存命中归零。\n\n这也是企业 AI 网关做灰度、降本与故障降级的标准做法。",
+    "remember": [
+     "**continuation 必须粘滞**：只在 user 轮或 retry 时切模型，否则缓存归零",
+     "**80/20 分工**：进化循环里 80% 常规变异用便宜模型，20% 跨谷创新用强模型",
+     "**路由小、规划强**：路由用小模型，复杂规划与评审用强模型",
+     "**判错难度有代价**：路由器误判会让难题落到弱模型上"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.4.7",
+    "name": "Skill、Prompt Template 与 Extension：按需上下文的三种载体",
+    "from": [
+     "AG.3.9"
+    ],
+    "dims": [
+     "架构",
+     "产品"
+    ],
+    "core": "领域知识与流程不必常驻：Skill 平时只占一行目录、触发时加载正文；Prompt Template 只展开输入文本；Extension 是确定性代码。判断准则：靠提醒能解决写 Skill，必须 100% 确定执行或硬拦截写 Extension。",
+    "keypoints": [
+     "Template：纯文本展开；Skill：目录常驻、正文按需、软约束；Extension：确定性代码、硬约束。",
+     "Voyager（2023）把技能存成可执行代码库，是“技能即代码”的起点。",
+     "Skill 触发率需要度量，description 可以自动优化。",
+     "写回经验时按“常驻成本 × 约束强度”选载体（AG.12.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "技能文本 → 可执行技能库",
+      "rel": "起点",
+      "problem": "文本 SOP 靠模型自觉。",
+      "change": "文本 SOP 靠自觉 → 可执行代码技能",
+      "effect": "技能存成可执行代码，可复用可组合。",
+      "refs": [
+       "Voyager (Wang et al. 2023)"
+      ],
+      "link": "AG.13.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "全量规则 → 渐进披露 Skill",
+      "rel": "改进",
+      "problem": "常驻提示膨胀。",
+      "change": "常驻提示膨胀 → 目录常驻、正文按需",
+      "effect": "目录常驻、正文按需加载。",
+      "refs": [
+       "Claude Agent Skills (Anthropic 2025)"
+      ],
+      "link": "AG.4.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Pi 三载体：Prompt Template（Markdown 模板，无执行能力）；Skill（SKILL.md + 脚本，按需加载、软约束，忙时可能忘记）；Extension（.ts 进程内模块，拦截/注册工具/改上下文/自定义 compaction，拥有宿主同等 OS 权限需信任审计）。"
+     },
+     {
+      "tag": "机制",
+      "text": "Skill 失效模式：description 写得不诱人或太泛（如“通用助手”）导致从不被加载或误触发；此时应优化 description 触发词而非加长正文（agent-harness 14）。"
+     },
+     {
+      "tag": "机制",
+      "text": "写回成本对比：AGENTS.md 每步常驻、Skill 平时一行目录、Stop 钩子平时 0 开销。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "Skill 触发率的度量与自动优化 description"
+    ],
+    "quiz": [
+     {
+      "q": "“提交前必须跑 lint”应该写成 Skill 还是 Extension/钩子？",
+      "a": "必须确定执行的规则写成 Extension 或钩子；Skill 是软提醒，模型忙时可能忘。"
+     },
+     {
+      "q": "写好的 Skill 从来没被加载，第一步排查什么？",
+      "a": "检查 description 是否太泛或缺少触发词，优化描述而不是加长正文。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.2",
+      "why": "常驻指令与按需 Skill 的分工"
+     },
+     {
+      "id": "AG.6.4",
+      "why": "Extension 的信任边界与自生长"
+     },
+     {
+      "id": "AG.12.5",
+      "why": "经验写回时选择载体"
+     },
+     {
+      "id": "AG.3.5",
+      "why": "Skill 与 Tool Search 同属渐进披露"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/05",
+     "agent-harness/14",
+     "pi-agent/12"
+    ],
+    "papers": [
+     "Voyager (Wang et al. 2023)"
+    ],
+    "oss": [
+     "anthropics/skills",
+     "earendil-works/pi"
+    ],
+    "kw": [
+     "agent skills",
+     "SKILL.md",
+     "progressive disclosure",
+     "prompt template",
+     "技能",
+     "按需加载"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "知识按需进上下文：Skill 软提醒、模板展开文本、Extension 硬执行。",
+    "story": "领域知识和工作流程不必每步常驻。Pi 区分**三种按需载体**。**Prompt Template** 是 Markdown 模板，只展开输入文本、没有执行能力。**Skill**（SKILL.md + 脚本）平时只在目录里占一行，任务相关时才加载正文——Anthropic 2025 年的 Agent Skills 就是这种**渐进披露**；但它是软约束，模型忙时可能忘记。**Extension** 是进程内 .ts 模块，能拦截、注册工具、改上下文，100% 确定执行，也拥有宿主同等 OS 权限，需要信任审计。\n\n判断准则一句话：**靠提醒能解决写 Skill，必须确定执行或硬拦截写 Extension**。Skill 从不被加载时，问题通常在 description 写得太泛，应优化触发词而不是加长正文。",
+    "remember": [
+     "**选型准则**：提醒能解决写 Skill，必须 100% 执行或硬拦截写 Extension",
+     "**Skill 不触发先改 description**：太泛（如“通用助手”）会从不加载或误触发",
+     "**常驻成本**：AGENTS.md 每步常驻，Skill 平时一行目录，Stop 钩子平时 0 开销",
+     "**Extension 要审计**：与宿主同等 OS 权限"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

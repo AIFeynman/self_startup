@@ -1,0 +1,827 @@
+[
+ {
+  "id": "ML.4",
+  "name": "经典深度强化学习",
+  "en": "Classic Deep Reinforcement Learning",
+  "summary": "非 LLM 的深度 RL 主干：离散动作的值函数方法（DQN 谱系）、连续控制与最大熵 RL（DDPG/TD3/SAC）、只用固定数据的离线 RL 与序列建模、搜索与自博弈（MCTS/AlphaZero/MuZero/CFR）。MDP、策略梯度、PPO 等基础理论归 RL.1，LLM 上的 RL 归 RL.2 起各子方向。",
+  "lineage": "Q-learning (1992) → DQN (2015) → Double/Dueling DQN、PER (2016) → DDPG (2016)/AlphaGo (2016) → C51 (2017)/AlphaGo Zero (2017) → Rainbow/TD3/SAC/AlphaZero (2018) → BCQ/Pluribus/AlphaStar (2019) → CQL/MuZero (2020) → Decision Transformer (2021) → IQL (2022) → rStar-Math 等 LLM 推理 MCTS (2025)",
+  "tax": [
+   "rl"
+  ],
+  "points": [
+   {
+    "id": "ML.4.1",
+    "name": "值函数方法：DQN 谱系",
+    "from": [
+     "RL.1.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "用神经网络拟合 Q*(s,a)，靠经验回放与目标网络稳定 off-policy 自举学习，适用于离散动作；后续修正高估偏差、拆分价值结构、优先采样与分布式回报。",
+    "keypoints": [
+     "DQN 目标 y=r+γ max_a′ Q_target(s′,a′)；目标网络每 C 步同步。",
+     "函数逼近 + 自举 + 离策略同时出现会发散（致命三角，见 RL.1.1），回放与目标网络是针对性稳定化。",
+     "Double DQN：y = r + γ Q_target(s′, argmax_a Q_online(s′,a))。",
+     "Rainbow 六项：Double、Dueling、PER、n-step、Distributional C51、Noisy Nets。"
+    ],
+    "timeline": [
+     {
+      "year": "1992",
+      "title": "Q-learning",
+      "rel": "起点",
+      "problem": "需要不依赖模型的最优控制学习。",
+      "change": "表格 Q 值用 r+γmax Q 自举更新，离策略。",
+      "effect": "表格情形收敛到 Q*。",
+      "refs": [
+       "Q-learning (Watkins 1992)"
+      ],
+      "link": "RL.1.1",
+      "case": ""
+     },
+     {
+      "year": "2015",
+      "title": "DQN",
+      "rel": "改进",
+      "problem": "神经网络 Q-learning 不稳定、易发散。",
+      "change": "经验回放 + 目标网络 + 像素输入 CNN。",
+      "effect": "49 个 Atari 游戏达到人类水平。",
+      "refs": [
+       "DQN (Mnih 2015)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "Double DQN / PER",
+      "rel": "改进",
+      "problem": "max 算子导致高估；均匀回放浪费样本。",
+      "change": "解耦选择与评估消除 max 高估；按 TD 误差优先采样。",
+      "effect": "分数与样本效率提升。",
+      "refs": [
+       "Double DQN (van Hasselt 2016)",
+       "Prioritized Experience Replay (Schaul 2016)",
+       "Dueling DQN (Wang 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "Distributional RL",
+      "rel": "扩展",
+      "problem": "只学期望丢失回报分布信息。",
+      "change": "学回报分布而非期望（C51/QR-DQN）。",
+      "effect": "表示更丰富，性能提升。",
+      "refs": [
+       "C51 (Bellemare 2017)",
+       "QR-DQN (Dabney 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "Rainbow",
+      "rel": "工程化",
+      "problem": "各项改进分散。",
+      "change": "六项改进合成。",
+      "effect": "显著超过单项。",
+      "refs": [
+       "Rainbow (Hessel 2018)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Dueling 分解",
+      "tex": "Q(s,a)=V(s)+\\Big(A(s,a)-\\frac{1}{|\\mathcal A|}\\sum_{a'}A(s,a')\\Big)",
+      "symbols": [
+       [
+        "V(s)",
+        "状态价值"
+       ],
+       [
+        "A(s,a)",
+        "优势"
+       ]
+      ],
+      "explain": "减去优势均值保证 V、A 可辨识；很多状态下动作选择无关紧要，单独学 V 更高效。优势 A=Q−V 的概念也是 LLM RL 里 GAE/GRPO 的核心（见 RL.3.1）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DQN 目标 y=r+γ max_a' Q_target(s',a')；经验回放打破样本相关，目标网络每 C 步同步；在 49 个 Atari 游戏上达到人类水平（2015）。"
+     },
+     {
+      "tag": "机制",
+      "text": "max 算子导致高估偏差：Double DQN 用在线网络选动作、目标网络评估；Dueling 把 Q 拆成 V+A；优先回放按 TD 误差采样。"
+     },
+     {
+      "tag": "数字",
+      "text": "Rainbow 组合 6 项改进（Double、Dueling、PER、n-step、Distributional C51、Noisy Nets）显著超过单项。"
+     },
+     {
+      "tag": "对照",
+      "text": "LLM 场景基本不用纯值方法（动作空间=词表 ~10^5 且需自回归），但 token 级 Q 的思想出现在 soft Q / 价值引导解码中。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DQN (DeepMind 2015)",
+      "m4": [],
+      "sec": "",
+      "what": "3 层卷积 + 2 层全连接，输入 4 帧 84×84 灰度图，同一网络与超参玩 49 个游戏。",
+      "why": "证明端到端从像素学控制可行。",
+      "vs": "相对线性函数逼近：多数游戏大幅领先；需要上千万帧样本，样本效率低。"
+     }
+    ],
+    "open": [
+     "值方法在大离散动作空间（如词表）与长视界稀疏奖励下的可扩展性。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 max 会导致 Q 值高估？",
+      "a": "估计有噪声时，max 倾向挑中被高估的动作，E[max Q̂] ≥ max E[Q̂]。"
+     },
+     {
+      "q": "目标网络解决什么问题？",
+      "a": "目标值依赖正在更新的网络会“追着自己跑”；冻结一段时间让回归目标稳定。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.1.1",
+      "why": "MDP、Bellman 方程与致命三角"
+     },
+     {
+      "id": "RL.1.3",
+      "why": "Actor-Critic 中的 TD 误差"
+     },
+     {
+      "id": "ML.4.2",
+      "why": "连续动作下的 Q 方法"
+     },
+     {
+      "id": "ML.4.3",
+      "why": "离线场景的 Q 值高估"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "DQN (Mnih 2015)",
+     "Rainbow (Hessel 2018)",
+     "Prioritized Experience Replay (Schaul 2016)",
+     "Double DQN (van Hasselt 2016)",
+     "C51 (Bellemare 2017)",
+     "Q-learning (Watkins 1992)",
+     "Dueling DQN (Wang 2016)"
+    ],
+    "oss": [
+     "DLR-RM/stable-baselines3",
+     "vwxyzjn/cleanrl"
+    ],
+    "kw": [
+     "DQN",
+     "Q-learning",
+     "experience replay",
+     "target network",
+     "Double DQN",
+     "Rainbow",
+     "值函数方法"
+    ],
+    "v1": [],
+    "essence": "用神经网络估计“在这个状态做这个动作能拿多少分”，再选分最高的动作。",
+    "story": "Q-learning（1992）在表格里记每个（状态, 动作）的长期回报，用 r + γ·max Q(s′) 自举更新。换成神经网络却容易发散：连续帧样本高度相关，目标值又随网络一起变，像追自己的影子。**DQN（2015）**用两招稳住：**经验回放**随机抽历史样本，打破相关性；**目标网络**每隔 C 步才同步，让目标暂时固定。只看像素，它在 49 个 Atari 游戏上达到人类水平。\n\n之后是一串修补：max 会**系统性高估** Q 值，Double DQN 用在线网络选动作、目标网络评估；Dueling、优先回放、分布式 C51 各补一处，**Rainbow（2018）**合六为一。\n\nLLM 几乎不用纯值方法：动作是 10^5 级词表还要自回归，max 算不动。",
+    "remember": [
+     "**两根支柱**：经验回放打破相关性，目标网络固定目标",
+     "**max 高估**：Double DQN 用在线网络选、目标网络评",
+     "**Rainbow**：6 项改进合成，远超任一单项",
+     "**LLM 不用它**：词表 10^5 级动作空间，max 算不动"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=\\big(r+\\gamma\\max_{a'}Q_{\\bar\\theta}(s',a')-Q_\\theta(s,a)\\big)^2",
+     "read": "当前 Q 值去拟合“即时奖励 + 下一步最优 Q”"
+    }
+   },
+   {
+    "id": "ML.4.2",
+    "name": "连续控制与最大熵 RL：DDPG/TD3/SAC",
+    "from": [
+     "RL.1.6"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "连续动作下用确定性或随机 Actor + Q Critic 的 off-policy 方法；TD3 修正高估与不稳定，SAC 在回报上加熵奖励 αH(π) 自动平衡探索；最大熵/KL 正则视角与 LLM RL 目标同源。",
+    "keypoints": [
+     "DDPG：确定性策略梯度 ∇_θ Q(s, μ_θ(s))，探索靠给动作加噪声。",
+     "TD3：y = r + γ min(Q₁′, Q₂′)(s′, μ′(s′)+ε)，Actor 每 2 次 Critic 更新才更新一次。",
+     "SAC：随机策略 + 重参数化，软 Q 目标含 −α log π；α 通过约束平均熵自动学习。",
+     "KL 正则目标 max E[r] − β KL(π‖π_ref) 的闭式最优解 π* ∝ π_ref exp(r/β)，DPO 由此推出。"
+    ],
+    "timeline": [
+     {
+      "year": "2014",
+      "title": "DPG 确定性策略梯度",
+      "rel": "起点",
+      "problem": "随机策略梯度在高维连续动作上方差大。",
+      "change": "证明确定性策略梯度定理。",
+      "effect": "为 DDPG 奠基。",
+      "refs": [
+       "DPG (Silver 2014)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "DDPG",
+      "rel": "扩展",
+      "problem": "DQN 无法处理连续动作。",
+      "change": "确定性 Actor + Q Critic + 回放 + 目标网络。",
+      "effect": "端到端连续控制可行，但对超参敏感。",
+      "refs": [
+       "DDPG (Lillicrap 2016)"
+      ],
+      "link": "ML.4.1",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "DDPG → TD3",
+      "rel": "改进",
+      "problem": "Q 高估与训练不稳定。",
+      "change": "双 Q 截断、延迟更新、目标策略平滑。",
+      "effect": "MuJoCo 上显著稳定与更强。",
+      "refs": [
+       "TD3 (Fujimoto 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "SAC 自动温度",
+      "rel": "替代",
+      "problem": "手调探索噪声与 α 困难。",
+      "change": "最大熵目标 + 约束平均熵自动调 α。",
+      "effect": "样本效率与稳定性优于 DDPG，成为连续控制默认。",
+      "refs": [
+       "SAC (Haarnoja 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "KL 正则 → DPO",
+      "rel": "扩展",
+      "problem": "RLHF 需要显式奖励模型与 RL。",
+      "change": "利用 π*∝π_ref·exp(r/β) 闭式解把 RL 目标改写成分类损失。",
+      "effect": "偏好优化无需 RL 循环。",
+      "refs": [
+       "DPO (Rafailov 2023)"
+      ],
+      "link": "PO.5.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "KL 正则目标的闭式最优解",
+      "tex": "\\max_\\pi\\ \\mathbb{E}_{y\\sim\\pi}[r(y)]-\\beta\\,\\mathrm{KL}(\\pi\\Vert\\pi_{\\text{ref}})\\ \\Rightarrow\\ \\pi^*(y)=\\frac{1}{Z}\\pi_{\\text{ref}}(y)\\exp\\!\\big(r(y)/\\beta\\big)",
+      "symbols": [
+       [
+        "β",
+        "KL 系数（对应 SAC 的温度 α）"
+       ],
+       [
+        "Z",
+        "配分函数"
+       ]
+      ],
+      "explain": "π_ref 取均匀分布时 KL 正则退化为熵正则，就是 SAC 的最大熵目标；这条闭式解是 DPO 推导的起点（见 PO.5.2）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "DDPG：确定性策略梯度 ∇_θ Q(s,μ_θ(s))；TD3 加双 Q 取最小、延迟策略更新、目标策略平滑三项修正高估。"
+     },
+     {
+      "tag": "数字",
+      "text": "SAC 目标 J=E[Σ r+αH(π(·|s))]，温度 α 可自动调节到目标熵（常取 −|A|）；样本效率与稳定性优于 DDPG。"
+     },
+     {
+      "tag": "对照",
+      "text": "最大熵视角与 LLM RL 中的熵正则、KL 正则同源：带 KL 到参考的 RLHF 目标的最优解是 π*∝π_ref·exp(r/β)。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "SAC on MuJoCo (2018)",
+      "m4": [],
+      "sec": "",
+      "what": "Humanoid 等高维连续控制任务，双 Q + 随机 Actor + 自动温度。",
+      "why": "最大熵让探索更充分、对随机种子和超参更不敏感。",
+      "vs": "相对 DDPG/TD3：多数任务样本效率更高、方差更小。"
+     }
+    ],
+    "open": [
+     "熵/KL 正则系数在 LLM RL 中如何自适应调节（熵坍缩与熵爆炸）仍是实践难点。"
+    ],
+    "quiz": [
+     {
+      "q": "TD3 为什么取两个 Q 的最小值？",
+      "a": "单个 Q 的估计误差会被 Actor 利用并被 max 放大，取最小提供悲观估计，抑制高估。"
+     },
+     {
+      "q": "SAC 的温度 α 太大或太小会怎样？",
+      "a": "太大则策略接近随机、回报低；太小则退化为确定性策略、探索不足。自动调节把熵维持在目标值附近。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.3.4",
+      "why": "LLM RL 中的熵坍缩与熵控制"
+     },
+     {
+      "id": "RL.3.3",
+      "why": "KL 估计器与 KL 放置"
+     },
+     {
+      "id": "PO.5.2",
+      "why": "DPO 由 KL 正则闭式解推出"
+     },
+     {
+      "id": "RL.1.3",
+      "why": "Actor-Critic 基础"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "DDPG (Lillicrap 2016)",
+     "TD3 (Fujimoto 2018)",
+     "SAC (Haarnoja 2018)",
+     "DPG (Silver 2014)",
+     "DPO (Rafailov 2023)"
+    ],
+    "oss": [
+     "DLR-RM/stable-baselines3",
+     "vwxyzjn/cleanrl"
+    ],
+    "kw": [
+     "soft actor-critic",
+     "maximum entropy RL",
+     "TD3",
+     "DDPG",
+     "continuous control",
+     "最大熵强化学习"
+    ],
+    "v1": [],
+    "essence": "连续动作用 Actor 出动作、Critic 打分；SAC 再把随机性算进奖励。",
+    "story": "机器人力矩是连续值，DQN 那种对所有动作取 max 做不了。**DDPG（2016）**让 Actor 直接输出确定性动作，Critic 估 Q 值，Actor 沿 Q 对动作的梯度改进，相当于连续版 DQN，但对超参敏感、Q 也会高估。**TD3（2018）**三项修正：**两个 Q 取最小**、Actor 延迟更新、目标动作加噪平滑。\n\n**SAC（2018）**换了目标：回报上**加一项策略熵 αH(π)**，拿高分的同时尽量保持随机，探索更充分、对超参更稳；温度 α 能自动调到目标熵（常取 −|A|）。\n\n最大熵视角和 LLM RL 同源：带 KL 惩罚的 RLHF 目标，最优解正是 **π* ∝ π_ref · exp(r/β)**。",
+    "remember": [
+     "**TD3 三招**：双 Q 取最小、延迟 Actor 更新、目标动作平滑",
+     "**SAC**：奖励加熵，α 自动调到目标熵 −|A|",
+     "**与 LLM 同源**：KL 正则的最优解 π* ∝ π_ref·exp(r/β)"
+    ],
+    "key_formula": {
+     "tex": "J(\\pi)=\\mathbb{E}\\Big[\\sum_t r_t+\\alpha\\,\\mathcal{H}(\\pi(\\cdot\\mid s_t))\\Big]",
+     "read": "既要回报高，也要策略保持一定随机性"
+    }
+   },
+   {
+    "id": "ML.4.3",
+    "name": "离线 RL 与序列建模",
+    "from": [
+     "RL.1.7"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "只用固定数据集学策略、不与环境交互；核心难点是分布外动作的价值高估，靠策略约束（BCQ）、保守价值（CQL）、样本内学习（IQL）或回报条件序列建模（Decision Transformer）解决。",
+    "keypoints": [
+     "分布外（OOD）动作 Q 值无数据纠正而被高估，策略会被吸引到 OOD 区域。",
+     "CQL 得到真实 Q 的下界，策略在保守估计上改进。",
+     "IQL：用 expectile 回归 V(s) 逼近数据内动作 Q 的上分位，再用优势加权行为克隆提取策略。",
+     "Decision Transformer：输入（目标回报, 状态, 动作）序列，GPT 式预测动作，推理时设高目标回报。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "BCQ → CQL",
+      "rel": "起点",
+      "problem": "离线数据上直接用 off-policy 算法崩溃。",
+      "change": "BCQ 显式约束动作接近行为策略；CQL 在 Q 上加保守正则得价值下界。",
+      "effect": "离线 RL 在 D4RL 上可用，CQL 成为强基线。",
+      "refs": [
+       "BCQ (Fujimoto 2019)",
+       "CQL (Kumar 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "离线 RL 综述与基准",
+      "rel": "工程化",
+      "problem": "缺统一问题定义与基准。",
+      "change": "Levine 教程系统梳理；D4RL 提供标准数据集。",
+      "effect": "领域快速发展。",
+      "refs": [
+       "Offline RL Tutorial (Levine 2020)",
+       "D4RL (Fu 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "Decision Transformer",
+      "rel": "替代",
+      "problem": "价值学习在离线场景不稳。",
+      "change": "回报条件序列建模，直接监督学习。",
+      "effect": "简单且在多个基准上有竞争力。",
+      "refs": [
+       "Decision Transformer (Chen 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "IQL",
+      "rel": "改进",
+      "problem": "CQL 等仍需查询 OOD 动作。",
+      "change": "不查询 OOD 动作的 in-sample 学习（expectile 回归）。",
+      "effect": "稳定、易调，离线到在线微调效果好。",
+      "refs": [
+       "IQL (Kostrikov 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "DPO 即离线 RL",
+      "rel": "扩展",
+      "problem": "LLM 偏好优化。",
+      "change": "在固定偏好数据上优化 KL 正则目标的闭式解。",
+      "effect": "离线偏好优化成为主流，但有分布偏移问题。",
+      "refs": [
+       "DPO (Rafailov 2023)"
+      ],
+      "link": "PO.5.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "IQL 的 expectile 回归",
+      "tex": "\\mathcal{L}_V=\\mathbb{E}_{(s,a)\\sim\\mathcal D}\\big[L_2^\\tau\\big(Q(s,a)-V(s)\\big)\\big],\\quad L_2^\\tau(u)=|\\tau-\\mathbb{1}(u<0)|\\,u^2",
+      "symbols": [
+       [
+        "τ",
+        "分位参数，τ→1 时 V 逼近数据内动作的最大 Q"
+       ],
+       [
+        "D",
+        "离线数据集"
+       ]
+      ],
+      "explain": "只用数据里出现过的 (s,a)，完全不需要对 OOD 动作求 max，从根上避免高估。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "分布外（OOD）动作 Q 值无数据纠正而被高估，策略会被吸引到 OOD 区域；BCQ 约束动作接近行为策略，CQL 在 Q 上加保守正则压低 OOD 动作值。"
+     },
+     {
+      "tag": "机制",
+      "text": "IQL 用期望分位回归（expectile）只在数据内动作上做价值学习，完全避免查询 OOD 动作。"
+     },
+     {
+      "tag": "对照",
+      "text": "Decision Transformer 把 RL 写成以目标回报为条件的序列建模，直接用监督学习；与 LLM 的 RFT/拒绝采样微调思想相近。"
+     },
+     {
+      "tag": "对照",
+      "text": "LLM 的 DPO/离线偏好优化可视为离线 RL 的特例；离线→在线的差距对应『off-policy 蒸馏 vs on-policy RL』的暴露偏差问题（详见 PO.7.5、RL.3.5）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Decision Transformer (2021)",
+      "m4": [],
+      "sec": "",
+      "what": "GPT 架构，输入交错的 return-to-go、状态、动作 token，预测动作；推理时设定期望回报。",
+      "why": "把 RL 变成序列建模，复用 Transformer 与监督学习的稳定性。",
+      "vs": "相对 CQL：无需价值函数与 bootstrapping；但难以“拼接”出比数据更好的轨迹。"
+     }
+    ],
+    "open": [
+     "离线学到的策略在线部署时的分布偏移，与离线→在线微调的最佳衔接方式。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么离线场景下 Q 值高估比在线更严重？",
+      "a": "在线时被高估的动作会被尝试并得到真实回报纠正；离线没有新数据，误差永远不被纠正，还会被 max 放大。"
+     },
+     {
+      "q": "Decision Transformer 推理时怎么让它表现好？",
+      "a": "把条件里的目标回报设成较高值，让模型生成能达到该回报的动作。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.5.2",
+      "why": "DPO 作为离线偏好优化"
+     },
+     {
+      "id": "PO.7.5",
+      "why": "on-policy 蒸馏与暴露偏差"
+     },
+     {
+      "id": "RL.3.5",
+      "why": "重要性采样与 off-policy 修正"
+     },
+     {
+      "id": "ML.4.1",
+      "why": "Q 值高估的来源"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Offline RL Tutorial (Levine 2020)",
+     "CQL (Kumar 2020)",
+     "IQL (Kostrikov 2022)",
+     "Decision Transformer (Chen 2021)",
+     "BCQ (Fujimoto 2019)",
+     "D4RL (Fu 2020)"
+    ],
+    "oss": [
+     "takuseno/d3rlpy",
+     "Farama-Foundation/D4RL"
+    ],
+    "kw": [
+     "offline reinforcement learning",
+     "conservative Q-learning",
+     "implicit Q-learning",
+     "decision transformer",
+     "distribution shift OOD action",
+     "离线强化学习"
+    ],
+    "v1": [],
+    "essence": "不和环境交互、只用一份固定数据学策略；核心难题是数据外动作的价值被高估。",
+    "story": "医疗、驾驶不能边试错边学，只能用**已有日志**。直接搬 DQN 会崩：Q 网络对数据里没出现过的动作随便给值，没有新数据纠正，max 偏偏挑中被高估的动作，策略被吸到数据外——这叫**分布外（OOD）动作高估**。\n\n解法三类：BCQ（2019）约束动作贴近数据中的行为；**CQL（2020）**压低所有动作的 Q、抬高数据内动作的 Q，得到价值下界；IQL（2022）用期望分位回归，从不查询数据外动作。另一条路是 Decision Transformer（2021），把 RL 写成“给定目标回报预测动作”的序列建模。\n\n这和 LLM 很近：**DPO 可视为离线 RL 的特例**，离线与在线的差距正对应 off-policy 蒸馏与 on-policy RL 的暴露偏差。",
+    "remember": [
+     "**病根**：数据外动作的 Q 值没人纠正，被 max 挑中而高估",
+     "**三类解法**：约束策略（BCQ）、保守价值（CQL）、只用数据内动作（IQL）",
+     "**与 LLM 相通**：DPO 是离线 RL 特例，DT 像拒绝采样微调"
+    ],
+    "key_formula": {
+     "tex": "\\min_Q\\ \\alpha\\Big(\\mathbb{E}_{s,a\\sim\\mu}[Q(s,a)]-\\mathbb{E}_{s,a\\sim\\mathcal D}[Q(s,a)]\\Big)+\\mathcal{L}_{\\text{TD}}",
+     "read": "压低任意动作的 Q，抬高数据里动作的 Q"
+    }
+   },
+   {
+    "id": "ML.4.4",
+    "name": "搜索、自博弈与博弈论 RL：MCTS/AlphaZero/MuZero",
+    "from": [
+     "RL.1.8"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "把学到的策略/价值网络与蒙特卡洛树搜索结合，通过自博弈产生越来越强的训练数据；不完全信息博弈用 CFR 系列求近似纳什均衡；这一谱系正进入 LLM 推理搜索与 agent 信用分配。",
+    "keypoints": [
+     "MCTS 四步：选择（PUCT）→ 扩展（网络给先验与价值）→ 回传 → 按访问次数出策略。",
+     "训练目标：策略头拟合搜索后的访问分布 π，价值头拟合对局结果 z。",
+     "MuZero：表示、动力学、预测三个网络，在隐空间展开搜索，不需要真实模拟器。",
+     "CFR：每个信息集上累积反事实遗憾，按正遗憾比例更新策略，平均策略收敛到纳什均衡。"
+    ],
+    "timeline": [
+     {
+      "year": "2007",
+      "title": "CFR",
+      "rel": "起点",
+      "problem": "不完全信息博弈状态空间巨大。",
+      "change": "迭代最小化反事实遗憾。",
+      "effect": "求得近似纳什均衡，奠定扑克 AI 基础。",
+      "refs": [
+       "CFR (Zinkevich 2007)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "AlphaGo",
+      "rel": "起点",
+      "problem": "围棋搜索空间过大。",
+      "change": "人类棋谱监督 + RL 自博弈 + 策略/价值网络引导 MCTS。",
+      "effect": "4:1 击败李世石。",
+      "refs": [
+       "AlphaGo (Silver 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "AlphaGo → AlphaGo Zero → AlphaZero",
+      "rel": "改进",
+      "problem": "依赖人类数据与领域知识。",
+      "change": "去掉人类数据与领域知识，统一架构纯自博弈。",
+      "effect": "AlphaGo Zero 40 天超越所有版本；AlphaZero 通吃三种棋。",
+      "refs": [
+       "AlphaGo Zero (Silver 2017)",
+       "AlphaZero (Silver 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "CFR → Deep CFR / 大规模自博弈",
+      "rel": "扩展",
+      "problem": "表格 CFR 难扩展；多人实时策略游戏。",
+      "change": "神经网络近似遗憾；联盟训练与大规模自博弈。",
+      "effect": "Pluribus 六人扑克胜职业选手；AlphaStar、OpenAI Five 达到顶尖水平。",
+      "refs": [
+       "Deep CFR (Brown 2019)",
+       "Pluribus (Brown & Sandholm 2019)",
+       "AlphaStar (Vinyals 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "MuZero",
+      "rel": "改进",
+      "problem": "需要已知规则做模拟。",
+      "change": "学习模型代替已知规则。",
+      "effect": "Atari 与棋类统一，无需规则。",
+      "refs": [
+       "MuZero (Schrittwieser 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "LLM 推理中的 MCTS",
+      "rel": "扩展",
+      "problem": "小模型数学推理弱。",
+      "change": "小模型用 MCTS+PRM 自进化数学推理。",
+      "effect": "小模型数学能力大幅提升；但 o1/R1 式长 CoT 主要靠纯采样 RL。",
+      "refs": [
+       "rStar-Math (Guan 2025)"
+      ],
+      "link": "INF.9.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "AlphaZero 损失",
+      "tex": "\\mathcal{L}=(z-v)^2-\\pi^\\top\\log p+c\\|\\theta\\|^2",
+      "symbols": [
+       [
+        "z",
+        "对局最终结果"
+       ],
+       [
+        "v",
+        "价值头输出"
+       ],
+       [
+        "π",
+        "MCTS 访问次数分布"
+       ],
+       [
+        "p",
+        "策略头输出"
+       ]
+      ],
+      "explain": "价值头回归胜负，策略头蒸馏搜索结果；网络变强 → 搜索变强 → 训练目标变强，形成自我提升循环。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "MCTS 选择阶段用 PUCT：a=argmax Q(s,a)+c·P(s,a)·√N(s)/(1+N(s,a))；搜索后的访问计数分布作为策略训练目标（策略改进算子）。"
+     },
+     {
+      "tag": "数字",
+      "text": "AlphaGo（2016）用人类棋谱+RL；AlphaGo Zero（2017）纯自博弈 40 天超越所有版本；AlphaZero（2018）同一算法通吃围棋/国际象棋/将棋。"
+     },
+     {
+      "tag": "机制",
+      "text": "MuZero 学隐式动力学模型，在不知道规则的环境中做规划（Atari+棋类）。"
+     },
+     {
+      "tag": "案例",
+      "text": "不完全信息：CFR 迭代最小化反事实遗憾；Libratus/Pluribus 在德州扑克击败职业选手；AlphaStar、OpenAI Five 用大规模自博弈+联盟训练。"
+     },
+     {
+      "tag": "对照",
+      "text": "LLM 推理的 MCTS 化（rStar-Math、AlphaZero-like 树搜索解码）与 PRM 引导搜索把这一谱系带入推理；Tree rollout 用于 agent 信用分配（见 RL.8.6）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "AlphaGo Zero (2017)",
+      "m4": [],
+      "sec": "",
+      "what": "单一残差网络双头（策略 + 价值），每步 1600 次 MCTS 模拟，从随机初始化纯自博弈。",
+      "why": "去掉人类数据，避免被人类棋谱上限限制。",
+      "vs": "相对 AlphaGo Lee：无人类数据、更少算力，100:0 胜出。"
+     }
+    ],
+    "open": [
+     "LLM 推理中搜索树的价值估计成本高，MCTS 在 o1/R1 式长 CoT 中让位于纯采样 RL，二者如何结合仍未定论。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么说 MCTS 是“策略改进算子”？",
+      "a": "以网络策略为先验搜索后，访问分布综合了前瞻计算，通常比原策略更强；用它训练网络即完成一次策略改进。"
+     },
+     {
+      "q": "MuZero 相比 AlphaZero 去掉了什么假设？",
+      "a": "不再需要已知的环境规则/模拟器，而是学习隐空间动力学模型来做搜索。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.9.2",
+      "why": "推理时 PRM 引导搜索与 MCTS"
+     },
+     {
+      "id": "RL.5.3",
+      "why": "过程奖励模型 PRM"
+     },
+     {
+      "id": "RL.8.6",
+      "why": "Tree rollout 与长视界信用分配"
+     },
+     {
+      "id": "RL.6.1",
+      "why": "o1/R1 纯采样 RL 范式"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "AlphaGo (Silver 2016)",
+     "AlphaZero (Silver 2018)",
+     "MuZero (Schrittwieser 2020)",
+     "Pluribus (Brown & Sandholm 2019)",
+     "AlphaStar (Vinyals 2019)",
+     "AlphaGo Zero (Silver 2017)",
+     "CFR (Zinkevich 2007)",
+     "Deep CFR (Brown 2019)",
+     "rStar-Math (Guan 2025)"
+    ],
+    "oss": [
+     "google-deepmind/open_spiel",
+     "google-deepmind/mctx"
+    ],
+    "kw": [
+     "Monte Carlo tree search",
+     "AlphaZero self-play",
+     "MuZero",
+     "counterfactual regret minimization",
+     "PUCT",
+     "自博弈",
+     "博弈"
+    ],
+    "v1": [],
+    "essence": "用神经网络指导树搜索、用搜索结果反过来训练网络，再靠自博弈不断产出更强的数据。",
+    "story": "下棋要“往前想几步”。**MCTS** 按 PUCT 公式在已知好走法和少试过的走法间权衡展开搜索树。AlphaGo 让两张网络帮忙：策略网络给先验、少试无谓走法，价值网络直接估胜率、不必下到终局。搜索后各走法的**访问次数分布**比原策略更强，就拿它当训练目标——搜索成了**策略改进算子**。\n\n演进是逐步去掉人类知识：AlphaGo（2016）用人类棋谱起步；**AlphaGo Zero（2017）纯自博弈，40 天超越所有版本**；AlphaZero 通吃三种棋；MuZero（2020）连规则都不给，自学模型再规划。扑克这类不完全信息博弈用 CFR 最小化遗憾，Pluribus 击败职业选手。\n\n这套思路正进入 LLM 推理：rStar-Math 用 MCTS + PRM 自进化数学能力。",
+    "remember": [
+     "**PUCT**：Q 值 + 先验 × 探索项，访问越少探索奖励越大",
+     "**搜索即策略改进**：访问次数分布作为策略网络的训练目标",
+     "**去人类化**：AlphaGo Zero 纯自博弈 40 天超越所有版本",
+     "**不完全信息用 CFR**：Libratus/Pluribus 击败职业扑克选手"
+    ],
+    "key_formula": {
+     "tex": "a=\\arg\\max_a\\Big[Q(s,a)+c\\,P(s,a)\\frac{\\sqrt{N(s)}}{1+N(s,a)}\\Big]",
+     "read": "已知价值 + 先验加权的探索奖励，试得越少奖励越大"
+    }
+   }
+  ]
+ }
+]

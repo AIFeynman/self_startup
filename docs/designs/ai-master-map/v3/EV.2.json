@@ -1,0 +1,1215 @@
+[
+ {
+  "id": "EV.2",
+  "name": "统计严谨性与评测协议",
+  "en": "Statistical Rigor & Evaluation Protocol",
+  "summary": "把一个分数变成带误差的结论：置信区间、配对比较、聚类标准误、题量规划、pass@k/pass^k、采样协议与分数-成本 Pareto。",
+  "lineage": "单次 pass@1 点估计 → 无偏 pass@k (Chen 2021) → 置信区间/配对/聚类标准误 (Miller 2024) → τ-bench pass^k (2024) → 多档 effort 分数-token Pareto (MiniMax-M4 2026)",
+  "tax": [
+   "eval_method"
+  ],
+  "points": [
+   {
+    "id": "EV.2.1",
+    "name": "准确率置信区间：Wald、Wilson、bootstrap",
+    "from": [
+     "EV.2.1"
+    ],
+    "dims": [
+     "评测",
+     "算法"
+    ],
+    "core": "n 题答对 k 题的准确率是二项估计，标准误 √(p(1−p)/n)；比较前必须给 95% 区间。小样本或极端比例用 Wilson，非二项指标用 bootstrap。",
+    "keypoints": [
+     "半宽 ∝ 1/√n：题量翻 4 倍误差才减半。",
+     "Wald 在 p≈0/1 或 n 小时覆盖率不足；Wilson 更稳。",
+     "lm_eval 每个指标附 stderr=√(p(1−p)/n)，可直接用来画误差棒。",
+     "两个独立分数比较时，差值标准误约为单项的 √2 倍。"
+    ],
+    "timeline": [
+     {
+      "year": "1927",
+      "title": "Wilson 区间",
+      "rel": "起点",
+      "problem": "Wald 区间在小样本、极端比例下覆盖率差，甚至给出负下界。",
+      "change": "反解得分检验得到不对称区间。",
+      "effect": "0/20 这类结果也能给出合理上限。",
+      "refs": [
+       "Wilson (1927)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "1979",
+      "title": "bootstrap",
+      "rel": "扩展",
+      "problem": "F1、判官分等指标没有闭式方差。",
+      "change": "对题目有放回重抽样，取统计量分位数。",
+      "effect": "任意指标都能给区间。",
+      "refs": [
+       "Efron (1979)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "评测误差棒规范",
+      "rel": "工程化",
+      "problem": "LLM 排行榜普遍只报点估计。",
+      "change": "要求报告 SEM、按簇聚合、配对差值。",
+      "effect": "成为评测报告的统计规范。",
+      "refs": [
+       "Adding Error Bars to Evals (Miller 2024)"
+      ],
+      "link": "EV.2.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "评测方差量化",
+      "rel": "反思",
+      "problem": "种子、题目抽样带来的方差被忽视。",
+      "change": "系统测量多个基准上的种子与采样方差。",
+      "effect": "说明很多排行榜差距在噪声范围内。",
+      "refs": [
+       "Quantifying Variance in Evaluation Benchmarks (Madaan et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Wilson 区间",
+      "tex": "\\frac{\\hat p+\\frac{z^2}{2n}\\pm z\\sqrt{\\frac{\\hat p(1-\\hat p)}{n}+\\frac{z^2}{4n^2}}}{1+\\frac{z^2}{n}}",
+      "symbols": [
+       [
+        "p̂",
+        "观测准确率 k/n"
+       ],
+       [
+        "z",
+        "1.96（95%）"
+       ],
+       [
+        "n",
+        "题数"
+       ]
+      ],
+      "explain": "分子里的 z²/2n 把中心往 0.5 拉，所以 p̂=0 时下界为 0、上界仍为正：n=20 时上界约 16%（推算）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "半宽与 1/√n 成正比：题量翻 4 倍误差才减半；100 题、准确率 50% 附近半宽约 ±10 个百分点，100 题上 72% 与 75% 大概率分不出高下。"
+     },
+     {
+      "tag": "坑",
+      "text": "Wald 区间在 p 接近 0/1 或 n 小时失效；Wilson 区间在 20 次 0 成功时上限仍有十几个百分点，故攻击成功率 0/20 不能写成「完全防住」。"
+     },
+     {
+      "tag": "数字",
+      "text": "lm_eval 每个指标附 stderr=√(p(1−p)/n)；1 万题的基准报到小数点后两位（71.43%）第二位无意义。"
+     },
+     {
+      "tag": "数字",
+      "text": "比较两模型时差值标准误约为单项的 √2 倍，差值需超过约 2 倍差值标准误才算能区分。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "100 题上 A 72%、B 75%，能说 B 更好吗？",
+      "a": "不能。单项半宽约 ±9 个点，差值 SE 约 6.3 个点（推算），3 个点远小于 2 倍差值 SE。"
+     },
+     {
+      "q": "20 次攻击 0 次成功，报告该怎么写？",
+      "a": "写 0/20 和 Wilson 95% 上限（约十几个点），不能写「完全防住」。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.2.2",
+      "why": "同一批题比较两模型时，配对比非配对灵敏得多"
+     },
+     {
+      "id": "EV.2.4",
+      "why": "区间宽度反推所需题量，就是 MDE"
+     },
+     {
+      "id": "AG.11.3",
+      "why": "Agent 侧的噪声线同样基于这里的区间"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/02",
+     "minimind/16",
+     "llm-eval/11"
+    ],
+    "papers": [
+     "Adding Error Bars to Evals (Miller 2024)",
+     "Quantifying Variance in Evaluation Benchmarks (Madaan et al. 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "confidence interval",
+     "Wilson interval",
+     "bootstrap",
+     "standard error",
+     "置信区间",
+     "error bars eval"
+    ],
+    "v1": [
+     "P7.1#2"
+    ],
+    "essence": "n 题答对 k 题只是一次抽样估计，必须带 95% 区间才能比较两个分数。",
+    "story": "一个模型在 100 道题上答对 72 道，它的「真实准确率」并不是 72%，而是一个范围——就像民调只问了 100 人。**区间半宽与 1/√n 成正比**：100 题、准确率 50% 附近半宽约 ±10 个点，所以 72% 和 75% 大概率分不出高下；题量翻 4 倍误差才减半。\n\n算区间有三种工具。最常见的 **Wald** 区间 p̂±1.96·SE 在 p 接近 0 或 1、n 又小时会失效；**Wilson（1927）**在这些地方更可靠，0/20 的攻击成功率上限仍有十几个点，所以不能写成「完全防住」；**bootstrap** 对任意指标重抽样，不依赖二项假设。Miller 2024 把这些整理成评测误差棒规范。",
+    "remember": [
+     "**100 题半宽约 ±10 个点**：72% vs 75% 分不出高下",
+     "**0/20 不等于完全防住**：Wilson 上限仍有十几个点",
+     "**比较两模型**：差值 SE 约为单项的 √2 倍，要超约 2 倍才算能区分",
+     "**1 万题报到小数点后两位**，第二位没有意义"
+    ],
+    "key_formula": {
+     "tex": "\\hat p\\pm 1.96\\sqrt{\\frac{\\hat p(1-\\hat p)}{n}}",
+     "read": "准确率 ± 两倍标准误"
+    }
+   },
+   {
+    "id": "EV.2.2",
+    "name": "配对比较与 McNemar 检验",
+    "from": [
+     "EV.2.2"
+    ],
+    "dims": [
+     "评测",
+     "算法"
+    ],
+    "core": "两模型在同一批题上比较时用逐题配对：差值方差扣掉 2Cov(a,b)。二值结果用 McNemar 只检验不一致题是否对称，连续分数用配对 bootstrap。",
+    "keypoints": [
+     "不配对比较把题目难度的方差算进了差值，严重低估灵敏度。",
+     "合成例：a 70 对、b 74 对且同对同错完全一致时，不配对半宽约 ±12%，McNemar 灵敏得多。",
+     "配对 bootstrap 适用于判官分、F1 等连续指标。",
+     "门禁中基线与候选必须共用样本与判官。"
+    ],
+    "timeline": [
+     {
+      "year": "1947",
+      "title": "McNemar 检验",
+      "rel": "起点",
+      "problem": "配对二值数据不能用独立样本检验。",
+      "change": "只用一对一错的两格，检验 b 与 c 是否对称。",
+      "effect": "成为分类器两两比较的标准检验。",
+      "refs": [
+       "McNemar (1947)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2004",
+      "title": "配对 bootstrap",
+      "rel": "扩展",
+      "problem": "BLEU 等连续/语料级指标无法用 McNemar。",
+      "change": "对逐题（逐句）差值重抽样估计显著性。",
+      "effect": "NLP 系统比较的通行做法。",
+      "refs": [
+       "Statistical Significance Tests for Machine Translation Evaluation (Koehn 2004)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LLM 评测配对差值",
+      "rel": "工程化",
+      "problem": "排行榜只比点估计。",
+      "change": "Miller 建议报告配对差值及其标准误。",
+      "effect": "同一批题比较的灵敏度大幅提升。",
+      "refs": [
+       "Adding Error Bars to Evals (Miller 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "门禁同批题同判官",
+      "rel": "工程化",
+      "problem": "基线与候选分开跑，判官版本漂移混进差值。",
+      "change": "门禁脚本读两份日志，用同一批样本与判官。",
+      "effect": "差值只反映改动本身。",
+      "refs": [
+       "llm-eval 第 10 课"
+      ],
+      "link": "EV.7.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "McNemar 统计量",
+      "tex": "\\chi^2=\\frac{(n_{10}-n_{01})^2}{n_{10}+n_{01}}",
+      "symbols": [
+       [
+        "n_10",
+        "A 对 B 错的题数"
+       ],
+       [
+        "n_01",
+        "A 错 B 对的题数"
+       ]
+      ],
+      "explain": "只用分歧题；样本少时用二项精确检验：在 n10+n01 道分歧题中，B 赢的次数是否偏离 1/2。例中 9:1，精确检验 p≈0.02（推算）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Var(b̄−ā)=[Var(a)+Var(b)−2Cov(a,b)]/n，逐题越相关配对方差越小。"
+     },
+     {
+      "tag": "数字",
+      "text": "例：100 题中 60 道两者全对、30 道全错、10 道分歧题 B 对 9 道 A 对 1 道（69% vs 61%），不配对区间重叠，配对检验显著。"
+     },
+     {
+      "tag": "数字",
+      "text": "合成例：a 70 对、b 74 对且同对同错完全一致时，不配对半宽约 ±12%，McNemar 只看不一致题，判定灵敏得多。"
+     },
+     {
+      "tag": "数字",
+      "text": "相邻 checkpoint 逐题相关系数接近 1，是配对检验最该用的场景。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "两个模型 100 题中 90 道同对同错，为什么配对检验更灵敏？",
+      "a": "这 90 道题对差值没有贡献，只剩 10 道分歧题决定结论，差值方差小得多。"
+     },
+     {
+      "q": "判官分（1–10）能用 McNemar 吗？",
+      "a": "不能，McNemar 只用于二值结果；连续分数用配对 bootstrap 或配对 t 检验。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.2.1",
+      "why": "单项区间是配对比较的出发点"
+     },
+     {
+      "id": "EV.2.4",
+      "why": "MDE 公式中的 ρ 就是逐题相关，配对让所需题量下降"
+     },
+     {
+      "id": "EV.7.4",
+      "why": "回归门禁用配对比较判定候选是否不劣于基线"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/02",
+     "llm-eval/10",
+     "llm-eval/11"
+    ],
+    "papers": [
+     "Adding Error Bars to Evals (Miller 2024)",
+     "Statistical Significance Tests for Machine Translation Evaluation (Koehn 2004)"
+    ],
+    "oss": [],
+    "kw": [
+     "paired comparison",
+     "McNemar test",
+     "paired bootstrap",
+     "配对检验",
+     "model comparison significance"
+    ],
+    "v1": [
+     "P7.1#2"
+    ],
+    "essence": "两个模型做同一批题时逐题配对比较，只看分歧题，能把差值方差压到很小。",
+    "story": "比较两个模型时，最常见的错误是各算一个区间、看重不重叠。可它们做的是**同一张卷子**：难题两个都错、简单题两个都对，这些题对差值毫无贡献。**配对比较**只看逐题差，相关性越高，差值方差越小。\n\n一个例子：100 题里 60 道都对、30 道都错，只有 10 道分歧，B 对 9 道、A 对 1 道（69% vs 61%）。不配对时两个区间重叠，**McNemar 检验**只看这 10 道分歧题是否对称，结论显著。相邻 checkpoint 逐题相关系数接近 1，是最该用配对的场景。\n\n连续分数或判官分可用**配对 bootstrap** 对逐题差值重抽样。门禁里基线与候选还要共用同一批题、同一个判官，免得判官漂移混进差值。",
+    "remember": [
+     "**配对只看分歧题**：同对同错的题对差值没有信息",
+     "**69% vs 61%**：不配对区间重叠，McNemar 显著",
+     "**相邻 checkpoint** 逐题相关接近 1，最该用配对",
+     "**同批题同判官**，避免判官漂移混入差值"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{Var}(\\bar b-\\bar a)=\\frac{\\mathrm{Var}(a)+\\mathrm{Var}(b)-2\\,\\mathrm{Cov}(a,b)}{n}",
+     "read": "逐题越相关，差值方差越小"
+    }
+   },
+   {
+    "id": "EV.2.3",
+    "name": "聚类标准误、epochs 与随机种子方差",
+    "from": [
+     "EV.2.3"
+    ],
+    "dims": [
+     "评测",
+     "算法"
+    ],
+    "core": "题目成簇（同文章多题、同仓库多 issue、同题多 epoch）时 naive 标准误低估误差，需按簇聚合计算聚类稳健标准误；训练种子与采样种子带来的方差也要多种子报告。",
+    "keypoints": [
+     "有效样本量 ≈ n / (1+(m−1)·ICC)，m 为簇大小（设计效应）。",
+     "簇的定义跟着数据生成过程走：文章、仓库、会话。",
+     "训练种子和采样种子都会造成方差，报均值±标准差识别种子运气。",
+     "评测缓存键漏掉采样轮次时，多次采样被当成同一结果，方差被抹成 0。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "聚类稳健标准误进入 LLM 评测",
+      "rel": "起点",
+      "problem": "阅读理解、SWE-bench 等题目成簇，naive SE 偏小。",
+      "change": "按簇计算方差（cluster-robust SE）。",
+      "effect": "许多排行榜差距落回噪声范围。",
+      "refs": [
+       "Adding Error Bars to Evals (Miller 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "多种子报告",
+      "rel": "改进",
+      "problem": "一次训练/一次评测的分数含「种子运气」。",
+      "change": "训练与评测多种子、报均值±标准差。",
+      "effect": "量化出种子方差在常见基准上不可忽略。",
+      "refs": [
+       "Quantifying Variance in Evaluation Benchmarks (Madaan et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "缓存键含采样轮次",
+      "rel": "工程化",
+      "problem": "缓存键只含题目时，多次采样命中同一缓存。",
+      "change": "缓存键加入采样轮次、温度、模型版本。",
+      "effect": "避免「100% 稳定」的假象。",
+      "refs": [
+       "llm-eval 第 0 课"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 复现卡按题聚类",
+      "rel": "案例",
+      "problem": "冒烟规模下看到的方向可能只是噪声。",
+      "change": "4 题×2 次按题聚类算 SE，正式规模 32 题×4 次。",
+      "effect": "SE 从约 20 点降到约 7 点。",
+      "refs": [
+       "minimax-m4 第 25 课"
+      ],
+      "link": "EV.6.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "设计效应与有效样本量",
+      "tex": "n_{\\text{eff}}=\\frac{n}{1+(m-1)\\rho_{\\text{ICC}}}",
+      "symbols": [
+       [
+        "n",
+        "总题数"
+       ],
+       [
+        "m",
+        "每簇题数"
+       ],
+       [
+        "ρ_ICC",
+        "簇内相关系数"
+       ]
+      ],
+      "explain": "25 篇×16 题，若 ICC=0.3，n_eff=400/(1+15×0.3)≈73（推算），误差约为 naive 的 2.3 倍。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "模拟 50 簇 × 每簇 8 题重复 400 次：簇内相关（ICC）越高，naive 标准误低估越严重；25 篇文章 × 16 题的有效样本量远小于 400。"
+     },
+     {
+      "tag": "机制",
+      "text": "多 epoch 不是多倍样本：先按题平均（inspect 的 mean reducer）再在题间算误差。"
+     },
+     {
+      "tag": "数字",
+      "text": "客服评估集 300 条来自 60 个会话 × 5 轮时，簇应按会话定义。"
+     },
+     {
+      "tag": "坑",
+      "text": "训练随机种子与采样种子都会带来方差；M4 复现卡以冒烟 4 题 × 2 次测 low→max +25 点，但按题聚类 SE 约 20 点，|Δ|<2SE 不能判方向一致；正式 32 题 × 4 次 SE 约 7 点。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 复现卡",
+      "m4": [
+       "EVAL-01"
+      ],
+      "sec": "6.5",
+      "what": "5 档 effort 分数在课程规模下复现：冒烟 4 题×2 次、正式 32 题×4 次。",
+      "why": "题数少时按题聚类 SE 很大，只能判方向。",
+      "vs": "冒烟 SE 约 20 点，正式约 7 点；|Δ|≥2SE 且与论文同号才算方向一致。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "同一题采样 4 次，能把 n 当成 4 倍吗？",
+      "a": "不能。同题多次采样高度相关，应先按题平均再在题间算误差。"
+     },
+     {
+      "q": "300 条客服样本来自 60 个会话，簇怎么定？",
+      "a": "按会话定义簇，有效样本量介于 60 与 300 之间。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.2.1",
+      "why": "聚类 SE 是普通二项标准误在相关样本上的修正"
+     },
+     {
+      "id": "EV.6.5",
+      "why": "复现总评卡用 2SE 判方向一致"
+     },
+     {
+      "id": "EV.7.2",
+      "why": "inspect 的 epochs 与 reducer 决定先按题聚合"
+     }
+    ],
+    "m4": [
+     "EVAL-01"
+    ],
+    "courses": [
+     "llm-eval/02",
+     "llm-eval/03",
+     "llm-eval/00",
+     "minimax-m4/25"
+    ],
+    "papers": [
+     "Adding Error Bars to Evals (Miller 2024)",
+     "Quantifying Variance in Evaluation Benchmarks (Madaan et al. 2024)"
+    ],
+    "oss": [
+     "UKGovernmentBEIS/inspect_ai"
+    ],
+    "kw": [
+     "clustered standard error",
+     "intra-class correlation",
+     "seed variance",
+     "epochs reducer",
+     "聚类标准误",
+     "评测方差"
+    ],
+    "v1": [
+     "P7.1#2"
+    ],
+    "essence": "题目成簇时按簇算误差，多次采样先按题平均；否则标准误被严重低估。",
+    "story": "一篇文章出 16 道阅读题，这 16 道并不是 16 个独立样本——文章没读懂，往往一串都错。**题目成簇**时，naive 标准误把它们当独立，会低估误差：模拟 50 簇×8 题，簇内相关越高低估越严重；25 篇文章×16 题的有效样本量远小于 400。\n\n同理，**多跑几个 epoch 不是多倍样本**：同一题采 4 次高度相关，要先按题平均，再在题间算误差（inspect 的 mean reducer）。客服集 300 条来自 60 个会话×5 轮，簇就按会话定。M4 复现卡是个现成例子：冒烟 4 题×2 次测出 low→max +25 点，但**按题聚类的 SE 约 20 点**，|Δ|<2SE 不能判方向；正式 32 题×4 次 SE 才降到约 7 点。",
+    "remember": [
+     "**多 epoch 不是多倍样本**：先按题平均，再在题间算误差",
+     "**M4 冒烟 4 题×2 次**：+25 点但 SE 约 20 点，不能判方向",
+     "**缓存键要含采样轮次、温度、模型版本**，否则制造 100% 稳定假象"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{SE}_{\\text{clu}}=\\frac{1}{n}\\sqrt{\\sum_{c}\\Big(\\sum_{i\\in c}(s_i-\\bar s)\\Big)^2}",
+     "read": "先把簇内偏差加总，再算方差"
+    }
+   },
+   {
+    "id": "EV.2.4",
+    "name": "最小可检测差异 MDE 与题量规划",
+    "from": [
+     "EV.2.4"
+    ],
+    "dims": [
+     "评测",
+     "算法"
+    ],
+    "core": "先定想检测的最小差异，再按功效分析（显著性 5%、功效 80%）反推题量；ρ 为两模型逐题相关，配对时 ρ>0 可显著降低所需 n。题量受限时声明分辨率，或用难度分层与 IRT 提高每题信息量。",
+    "keypoints": [
+     "z0.975+z0.8≈2.8，不配对时 ρ=0。",
+     "门禁阈值必须匹配样本量的 MDE，否则阈值内的变化全是噪声。",
+     "难度分层：去掉稳过/稳挂题提高每题信息量。",
+     "线上 A/B 用同一公式，n 换成每组流量。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "功效分析定题量",
+      "rel": "起点",
+      "problem": "LLM 评测题量拍脑袋定，差异无法检出。",
+      "change": "显著性 5%、功效 80% 下按 MDE 公式反推 n。",
+      "effect": "把「能分出多大差距」写进评测设计。",
+      "refs": [
+       "Adding Error Bars to Evals (Miller 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "tinyBenchmarks IRT 小样本",
+      "rel": "改进",
+      "problem": "全量基准太贵。",
+      "change": "用项目反应理论挑约百道高信息题估计全集分数。",
+      "effect": "少量题即可近似全集排名。",
+      "refs": [
+       "tinyBenchmarks (Polo et al. 2024)"
+      ],
+      "link": "EV.3.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "难度分层提效",
+      "rel": "工程化",
+      "problem": "稳过/稳挂题对比较两模型几乎没有信息。",
+      "change": "按多 epoch 通过率分层，保留不稳层。",
+      "effect": "同等题量下 MDE 变小。",
+      "refs": [
+       "llm-eval 第 8 课"
+      ],
+      "link": "EV.3.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MDE 与所需题量",
+      "tex": "n\\approx\\frac{(z_{0.975}+z_{0.8})^2\\cdot 2p(1-p)(1-\\rho)}{\\mathrm{MDE}^2}",
+      "symbols": [
+       [
+        "p",
+        "基线准确率"
+       ],
+       [
+        "ρ",
+        "逐题相关系数"
+       ],
+       [
+        "MDE",
+        "想检测的最小差异"
+       ]
+      ],
+      "explain": "p=0.7、ρ=0.5、MDE=1 点时 n≈7.84×0.21/0.0001≈16,500 题（推算）；MDE=10 点只需约 165 题。题量与 MDE 平方成反比。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "MDE ≈ (z0.975+z0.8)·√(2p(1−p)(1−ρ)/n) = 2.8·√(2p(1−p)(1−ρ)/n)，ρ 为两模型逐题相关系数，不配对时 ρ=0。"
+     },
+     {
+      "tag": "数字",
+      "text": "想分出 1 个百分点差距，即使配对也要上万题；100 题的随机波动近 ±9%，验证 +2% 提升无意义。"
+     },
+     {
+      "tag": "数字",
+      "text": "几十题的回归门禁 MDE 在 10 个百分点上下，只能拦大回归，小退化靠更大的离线集定期跑。"
+     },
+     {
+      "tag": "机制",
+      "text": "线上 A/B 样本量用同一公式，n 换成每组流量。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "门禁只有 50 题，阈值定「掉 2 个点就拦」合理吗？",
+      "a": "不合理。50 题 MDE 在 10 个点以上，2 个点的波动全是噪声，会随机误拦/漏拦。"
+     },
+     {
+      "q": "想把 MDE 减半，题量要变成多少？",
+      "a": "4 倍，因为 n 与 MDE² 成反比。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.2.2",
+      "why": "配对让 ρ>0，直接降低所需题量"
+     },
+     {
+      "id": "EV.7.4",
+      "why": "门禁阈值必须与样本量的 MDE 匹配"
+     },
+     {
+      "id": "EV.7.5",
+      "why": "线上 A/B 用同一公式规划流量"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/02",
+     "llm-eval/10"
+    ],
+    "papers": [
+     "tinyBenchmarks (Polo et al. 2024)",
+     "Adding Error Bars to Evals (Miller 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "minimum detectable effect",
+     "power analysis",
+     "sample size",
+     "MDE",
+     "题量规划",
+     "IRT benchmark"
+    ],
+    "v1": [
+     "P7.1#2"
+    ],
+    "essence": "先定想检测的最小差距，再按功效分析算题量；题量不够就如实声明分辨率。",
+    "story": "评测前先问一句：**我想分出多大的差距？**这就是最小可检测差异 MDE。显著性 5%、功效 80% 时，MDE ≈ 2.8·√(2p(1−p)(1−ρ)/n)，ρ 是两模型逐题相关。代进去数字很残酷：想分出 1 个点，即使配对也要**上万题**；100 题的随机波动近 ±9%，拿它验证 +2% 毫无意义。\n\n所以几十题的回归门禁 **MDE 在 10 个点上下**，只能拦大回归，小退化要靠更大的离线集定期跑。题量受限时有两种提效办法：去掉稳过/稳挂题、保留不稳层；或用 **IRT（tinyBenchmarks）**挑少量高信息题估计全集分数。线上 A/B 同一公式，把 n 换成每组流量。",
+    "remember": [
+     "**MDE ≈ 2.8·√(2p(1−p)(1−ρ)/n)**，配对让 ρ>0、所需题量下降",
+     "**分出 1 个点要上万题**；100 题波动近 ±9%",
+     "**几十题的门禁 MDE 约 10 个点**，只拦大回归"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{MDE}\\approx(z_{0.975}+z_{0.8})\\sqrt{\\frac{2p(1-p)(1-\\rho)}{n}}",
+     "read": "想看清多小的差，就要多少题"
+    }
+   },
+   {
+    "id": "EV.2.5",
+    "name": "pass@k 无偏估计与 pass^k 稳定性",
+    "from": [
+     "EV.2.5"
+    ],
+    "dims": [
+     "评测",
+     "算法"
+    ],
+    "core": "pass@k 衡量 k 次中至少一次成功（能自动挑选的场景），用 Chen 2021 的组合无偏估计；pass^k 衡量 k 次全部成功（用户只有一次机会），用 C(c,k)/C(n,k)。两者从同一份多次采样算出，差距反映稳定性。",
+    "keypoints": [
+     "无偏估计要求每题采样 n≥k。",
+     "每题要么全过要么全挂时 pass@k = pass@1 = pass^k；差距只来自 0<c<n 的题。",
+     "只修掉少数失败使 4/5→5/5，pass^5 显著跃升而 pass@5 几乎不动。",
+     "用「前 3 次并集」估 Pass@3 方差大；运行间相关时独立外推会高估。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "无偏 pass@k",
+      "rel": "起点",
+      "problem": "用前 k 次是否成功估计 pass@k 方差大，朴素公式有偏。",
+      "change": "每题采 n 个样本，用组合计数估计。",
+      "effect": "代码评测标准口径。",
+      "refs": [
+       "Evaluating Large Language Models Trained on Code (Chen et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "pass^k",
+      "rel": "扩展",
+      "problem": "pass@k 掩盖不稳定：用户只有一次机会。",
+      "change": "随机挑 k 次全成功的概率 C(c,k)/C(n,k)。",
+      "effect": "强模型 pass^1 约六成、pass^8 两成多。",
+      "refs": [
+       "τ-bench (Yao et al. 2024)"
+      ],
+      "link": "EV.5.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "inspect reducer",
+      "rel": "工程化",
+      "problem": "三个指标要分别跑。",
+      "change": "mean / pass_at_k / pass_k 三种 reducer 用同一份样本。",
+      "effect": "一次评测同时出三条曲线。",
+      "refs": [
+       "UKGovernmentBEIS/inspect_ai"
+      ],
+      "link": "EV.7.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 安全审计 Pass@1/Pass@3",
+      "rel": "案例",
+      "problem": "多次运行能找到更多漏洞，但增益不独立。",
+      "change": "Pass@1 48.2%、Pass@3 70.9%。",
+      "effect": "低于独立假设的 86.1%，说明难度不均、运行相关。",
+      "refs": [
+       "MiniMax-M4 Tech Report §6.6.3 (2026)"
+      ],
+      "link": "EV.6.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "pass^k 估计",
+      "tex": "\\mathrm{pass}^k=\\mathbb{E}\\left[\\frac{\\binom{c}{k}}{\\binom{n}{k}}\\right]",
+      "symbols": [
+       [
+        "n",
+        "每题采样数"
+       ],
+       [
+        "c",
+        "其中成功次数"
+       ],
+       [
+        "k",
+        "要求连续成功次数"
+       ]
+      ],
+      "explain": "随机抽 k 次全在 c 个成功里的概率。llm-eval 第 7 课 15 任务×4 次温度 1.0 复现：pass@k 与 pass^k 两条曲线从同一点分叉。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "无偏估计 pass@k = E[1 − C(n−c,k)/C(n,k)]，要求每题采样 n≥k；朴素 1−(1−ĉ/n)^k 因凹函数系统性有偏，k 越大、p 越小偏差越大。"
+     },
+     {
+      "tag": "数字",
+      "text": "单次成功率 80% 时 pass@5 = 1−0.2^5 = 99.97%，而 pass^5 = 0.8^5 ≈ 33%。"
+     },
+     {
+      "tag": "数字",
+      "text": "恒有 pass@k ≥ pass@1(mean) ≥ pass^k；若每题要么全过要么全挂四者相等，pass@k 高出 pass@1 的部分只来自 0<c<n 的题。"
+     },
+     {
+      "tag": "数字",
+      "text": "τ-bench 中强模型 pass^1 约六成、pass^8 掉到两成多；llm-eval 第 7 课 15 任务 × 4 次温度 1.0 复现两条曲线从同一点分叉。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 安全审计 Pass@1 48.2%、Pass@3 70.9%，独立假设给 1−0.518^3≈86.1%，实际偏低说明漏洞难度不均且各次运行相关；用「前 3 次并集」估 Pass@3 方差大。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 仓库安全审计",
+      "m4": [
+       "CASE-02"
+      ],
+      "sec": "6.6.3",
+      "what": "Pass@1 48.2%、Pass@3 70.9%。",
+      "why": "多次独立运行的并集能找到更多漏洞。",
+      "vs": "独立假设给 1−0.518³≈86.1%；实际更低，说明各次运行相关、漏洞难度不均。"
+     }
+    ],
+    "open": [
+     "运行间相关时如何修正 pass@k 的外推"
+    ],
+    "quiz": [
+     {
+      "q": "客服 Agent 该报 pass@k 还是 pass^k？",
+      "a": "pass^k，用户只有一次机会，关心的是每次都成功的稳定性。"
+     },
+     {
+      "q": "为什么朴素公式 1−(1−ĉ/n)^k 会偏高？",
+      "a": "它是 ĉ 的凹函数，由 Jensen 不等式期望值大于真值；k 越大、p 越小偏差越大。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.5.4",
+      "why": "τ-bench 提出 pass^k，测 Agent 可靠性"
+     },
+     {
+      "id": "EV.6.2",
+      "why": "M4 安全审计的 Pass@1/Pass@3 用于风险收敛"
+     },
+     {
+      "id": "INF.9.1",
+      "why": "Best-of-N 的收益上限就是 pass@k"
+     }
+    ],
+    "m4": [
+     "EVAL-01",
+     "CASE-02"
+    ],
+    "courses": [
+     "llm-eval/02",
+     "llm-eval/03",
+     "llm-eval/05",
+     "llm-eval/07",
+     "minimax-m4/25"
+    ],
+    "papers": [
+     "Evaluating Large Language Models Trained on Code (Chen et al. 2021)",
+     "τ-bench (Yao et al. 2024)"
+    ],
+    "oss": [
+     "openai/human-eval",
+     "UKGovernmentBEIS/inspect_ai"
+    ],
+    "kw": [
+     "pass@k unbiased estimator",
+     "pass^k",
+     "reliability",
+     "无偏估计",
+     "Chen 2021 pass@k",
+     "多次采样稳定性"
+    ],
+    "v1": [
+     "P7.1#2"
+    ],
+    "essence": "pass@k 问 k 次里有没有一次成功，pass^k 问 k 次是否全成功。",
+    "story": "同一个 80% 成功率的 Agent，两种问法答案天差地别。如果系统能自动挑出对的那次（代码有测试），关心的是 **pass@k：k 次里至少一次成功**，pass@5 = 1−0.2⁵ ≈ 99.97%；如果用户只有一次机会，关心的是 **pass^k：k 次全成功**，0.8⁵ 只有约 33%。\n\n估计 pass@k 有个坑：朴素地代 1−(1−ĉ/n)^k 因凹函数**系统性偏高估**。Codex 论文（2021）给出无偏式：每题采 n≥k 次，用组合数算。τ-bench（2024）提出 pass^k，强模型 pass^1 约六成、pass^8 掉到两成多。\n\nM4 安全审计 Pass@1 48.2%、Pass@3 70.9%；若各次独立应有约 86.1%，实际偏低说明**漏洞难度不均、各次运行相关**。",
+    "remember": [
+     "**80% 单次成功**：pass@5 ≈ 99.97%，pass^5 ≈ 33%",
+     "**朴素 1−(1−ĉ/n)^k 有偏**：k 越大、p 越小偏差越大",
+     "**pass@k ≥ pass@1 ≥ pass^k**，差距只来自时对时错的题",
+     "**M4 Pass@3 70.9% < 独立假设 86.1%**：各次运行相关"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{pass@}k=\\mathbb{E}\\left[1-\\frac{\\binom{n-c}{k}}{\\binom{n}{k}}\\right]",
+     "read": "n 次里随机挑 k 次，至少一次成功的概率"
+    }
+   },
+   {
+    "id": "EV.2.6",
+    "name": "采样协议、harness 差异与可复现报告",
+    "from": [
+     "EV.2.6"
+    ],
+    "dims": [
+     "评测",
+     "工程"
+    ],
+    "core": "同一模型换采样参数或 harness 可差好几个点；协议（温度、top-p、shot、CoT、抽取、判分）必须写死，差异逐基准记录，并用结构化日志保证可审计、可复现。",
+    "keypoints": [
+     "M4 §6.5：统一 temperature 1.0、top-p 0.95；分数为题×次双重平均。",
+     "M4 附录 B：显式记录每个基准的 harness、判分方式与分数来源差异。",
+     "HELM 评测卡：场景、指标、适配方式全部作为元数据。",
+     "每样本完整消息、工具调用、判分理由、token 用量入日志。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "HELM 评测卡",
+      "rel": "起点",
+      "problem": "各家报告的评测设置不透明，分数不可比。",
+      "change": "记录场景、指标、适配方式全部元数据。",
+      "effect": "评测元数据规范化。",
+      "refs": [
+       "HELM (Liang et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "结构化可审计日志",
+      "rel": "工程化",
+      "problem": "只存最终分数，无法追查差异来源。",
+      "change": "inspect 日志保存每样本消息、工具调用、判分理由、token。",
+      "effect": "可离线复判、可审计。",
+      "refs": [
+       "UKGovernmentBEIS/inspect_ai"
+      ],
+      "link": "EV.7.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 统一协议表 + 附录差异",
+      "rel": "案例",
+      "problem": "多基准各用各的设置，分数混杂。",
+      "change": "所有基准同一温度/top-p，差异进附录 B。",
+      "effect": "读者能区分自测/官方/第三方分数。",
+      "refs": [
+       "MiniMax-M4 §6.5 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "M4 §6.5 默认 temperature 1.0、top-p 0.95 统一采样评测；分数为「题 × 次」双重平均 S_b = (1/N)Σ_x(1/n)Σ_j 1[正确]。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 附录 B 显式记录每个基准的 harness、判分方式与分数来源差异（自测 vs 官方 vs 第三方）。"
+     },
+     {
+      "tag": "坑",
+      "text": "inspect 用 DeepSeek 跑 GSM8K 九成以上，lm-eval 上 0.5B 只有个位数到二三十分：模型、shot、抽取、CoT 至少三处设置不同，不能直接比。"
+     },
+     {
+      "tag": "数字",
+      "text": "评测记账：按 usage（cache hit/miss/completion token）算钱，单格超 2 元、整门超 60 元抛 OverBudget。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "EVAL-01"
+      ],
+      "sec": "6.5 / 附录 B",
+      "what": "默认 temperature 1.0、top-p 0.95 统一采样；附录 B 逐基准记录 harness、判分与分数来源。",
+      "why": "让对比表的每个数字可追溯。",
+      "vs": "前序报告常混用不同来源分数而不注明。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "两份报告 GSM8K 差 20 个点，先查什么？",
+      "a": "先对齐协议：shot 数、是否 CoT、温度、答案抽取规则、harness 版本，再谈模型差异。"
+     },
+     {
+      "q": "为什么 M4 要在附录里区分自测、官方和第三方分数？",
+      "a": "不同来源的 harness 和判分方式不同，混在一张表里会把协议差异误读为模型差异。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.1.1",
+      "why": "考法与抽取规则是协议差异的最大来源"
+     },
+     {
+      "id": "EV.7.2",
+      "why": "inspect 日志让协议与结果一一可查"
+     },
+     {
+      "id": "EV.7.3",
+      "why": "manifest 把协议与评估集版本绑定"
+     }
+    ],
+    "m4": [
+     "EVAL-01"
+    ],
+    "courses": [
+     "minimax-m4/25",
+     "llm-eval/00",
+     "llm-eval/03"
+    ],
+    "papers": [
+     "MiniMax-M4 Technical Report §6.5 (2026)",
+     "HELM (Liang et al. 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "sampling protocol",
+     "temperature top-p eval",
+     "harness differences",
+     "reproducibility",
+     "评测协议",
+     "eval logging"
+    ],
+    "v1": [
+     "P7.1#1"
+    ],
+    "essence": "换采样参数或评测框架就能差好几个点，协议必须写死，差异逐基准记录。",
+    "story": "两份报告分数差十几个点，常常不是模型变了，而是**考法变了**：温度、top-p、shot 数、是否 CoT、答案怎么抽取。inspect 用 DeepSeek 跑 GSM8K 九成以上，lm-eval 上 0.5B 只有个位数到二三十分——至少三处设置不同，根本不能直接比。\n\nM4 的做法是先**统一协议**：§6.5 所有基准默认 temperature 1.0、top-p 0.95，分数按「题×次」双重平均；再在**附录 B 逐基准记录** harness、判分方式与分数来源（自测、官方还是第三方）。HELM 更早把场景、指标、适配方式全部写成元数据。\n\n工程上靠**结构化日志**兜底：每个样本的消息、工具调用、判分理由、token 都入库，按 usage 记账、超预算抛 OverBudget。",
+    "remember": [
+     "**M4 统一协议**：temperature 1.0、top-p 0.95，题×次双重平均",
+     "**附录 B** 逐基准记 harness、判分、来源（自测/官方/第三方）",
+     "**跨框架分数不能直接比**：模型、shot、抽取、CoT 至少三处不同",
+     "**评测记账**：单格超 2 元、整门超 60 元抛 OverBudget"
+    ],
+    "key_formula": {
+     "tex": "S_b=\\frac{1}{N}\\sum_{x}\\frac{1}{n}\\sum_{j=1}^{n}\\mathbb{1}[\\text{第 }j\\text{ 次答对 }x]",
+     "read": "先每题平均多次，再对所有题平均"
+    }
+   },
+   {
+    "id": "EV.2.7",
+    "name": "推理力度 Effort 与分数-成本 Pareto",
+    "from": [
+     "EV.2.7"
+    ],
+    "dims": [
+     "评测",
+     "算法",
+     "产品"
+    ],
+    "core": "把多档推理预算各自的分数与输出 token 画成工作点，用 Pareto 前沿同时报告效果与花费；边际收益（每倍 token 换多少分）因任务差别很大，是选默认档的依据。",
+    "keypoints": [
+     "单点最好档 → 全档曲线：M4 报 5 档 + token。",
+     "Agent 评测必须同时报成本（Kapoor 2024），按每题美元或 token 画 accuracy-cost 前沿。",
+     "自适应 effort（s1 等）按题难度分配思考预算，压低平均 token。",
+     "课程复现中档位差由推理预算强制而非 RL 学到，绝对分数与论文不可比（真实性 T）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "成本归一排行榜",
+      "rel": "起点",
+      "problem": "Agent 排行榜只比准确率，忽略花费。",
+      "change": "按每题美元或 token 画 accuracy-cost 前沿。",
+      "effect": "简单基线常在前沿上胜过复杂 Agent。",
+      "refs": [
+       "AI Agents That Matter (Kapoor et al. 2024)"
+      ],
+      "link": "EV.5.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "自适应 effort / 预算强制",
+      "rel": "扩展",
+      "problem": "固定思考长度在简单题上浪费。",
+      "change": "按题难度动态分配或强制思考预算。",
+      "effect": "平均 token 下降、分数基本保持。",
+      "refs": [
+       "s1: Simple test-time scaling (Muennighoff et al. 2025)"
+      ],
+      "link": "INF.9.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 五档 effort 曲线",
+      "rel": "案例",
+      "problem": "前序只报最好档，效果与花费不可比。",
+      "change": "报 low→max 5 档分数与输出 token。",
+      "effect": "三类任务边际收益差异一目了然。",
+      "refs": [
+       "MiniMax-M4 §6.5 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "边际收益（每多 1 倍 token 换的分数）",
+      "tex": "\\frac{\\Delta S}{\\bar L_{\\max}/\\bar L_{\\text{low}}-1}",
+      "symbols": [
+       [
+        "ΔS",
+        "max 与 low 档分数差"
+       ],
+       [
+        "L̄",
+        "平均输出 token"
+       ]
+      ],
+      "explain": "Code++：18.3/(1.5−1)≈36.6 个点/倍；OSWorld：10.6/0.9≈11.8（推算）；Frontier Finance：7.4/4.7≈1.6（推算）。代码任务的力度回报远高于金融任务，选默认档要看这个比值。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "M4 5 档 effort（low→max）分数与输出 token 随力度单调增：Code++ +18.3（32.0→50.3，约 1.5× token）、OSWorld +10.6（约 1.9×）、Frontier Finance +7.4（56.7→64.1，约 5.7×）。"
+     },
+     {
+      "tag": "数字",
+      "text": "支配定义：L̄_a≤L̄_b 且 S_a≥S_b 且至少一项严格；「分数与 token 都单调增」等价于 5 点全在前沿上。"
+     },
+     {
+      "tag": "数字",
+      "text": "Code++ 每多花 1 倍 token 约换 36.6 个点，Frontier Finance 边际收益远低；把 max 档当默认，成本可能是 low 的 5.7 倍。"
+     },
+     {
+      "tag": "数字",
+      "text": "低档在 pass@1 下低，但多跑几次（pass@k）能补回一部分，是「用次数换力度」的另一种花费方式。"
+     },
+     {
+      "tag": "坑",
+      "text": "课上用第 19 课 0.5B 策略复现：档位差异由推理预算强制而非 RL 学到，绝对分数与论文不可比（真实性 T）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "EVAL-01"
+      ],
+      "sec": "6.5",
+      "what": "5 档 effort 分数与 token 单调增：Code++ 32.0→50.3、Frontier Finance 56.7→64.1、OSWorld +10.6。",
+      "why": "让用户在 token 与效果间按任务取舍。",
+      "vs": "前序模型只报最好档；M4 把花费放进主表。"
+     }
+    ],
+    "open": [
+     "effort 分配可靠性（M4 §7 局限）：模型自己选档时是否会在难题上省预算"
+    ],
+    "quiz": [
+     {
+      "q": "5 档分数与 token 都单调增，为什么说它们都在 Pareto 前沿上？",
+      "a": "任一档要支配另一档，需 token 更少且分数不低；单调增时 token 少的档分数也低，互不支配。"
+     },
+     {
+      "q": "金融任务默认用 max 档合理吗？",
+      "a": "要看预算：+7.4 个点要约 5.7× token，边际收益低，多数场景低中档更划算。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.6.4",
+      "why": "力度档位由 RL 中的力度相关惩罚系数训练出来"
+     },
+     {
+      "id": "INF.9.3",
+      "why": "思考预算与快慢思考路由决定线上用哪一档"
+     },
+     {
+      "id": "EV.5.5",
+      "why": "Agent 评测的每次成功成本与 Pareto 口径一致"
+     },
+     {
+      "id": "EV.6.5",
+      "why": "effort 分配可靠性被 M4 列为局限"
+     }
+    ],
+    "m4": [
+     "EVAL-01"
+    ],
+    "courses": [
+     "minimax-m4/25"
+    ],
+    "papers": [
+     "MiniMax-M4 Technical Report §6.5 (2026)",
+     "AI Agents That Matter (Kapoor et al. 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "reasoning effort",
+     "score-token Pareto frontier",
+     "cost-aware evaluation",
+     "test-time compute",
+     "推理力度",
+     "帕累托"
+    ],
+    "v1": [
+     "P7.1#1"
+    ],
+    "essence": "各档推理预算的分数与 token 画成点，用 Pareto 前沿同报效果和花费。",
+    "story": "推理模型能「想久一点」换分数，只报最好档等于只报收益不报成本。**M4（2026）**报 5 档 effort 各自的分数和输出 token：Code++ +18.3 个点用约 1.5× token，OSWorld +10.6 用约 1.9×，Frontier Finance +7.4 却要约 **5.7× token**。\n\n读图用 **Pareto 支配**：token 不多、分数不低且至少一项更好，就支配对方。5 档都单调增，等于 5 个点全在前沿上。但**边际收益差别很大**：Code++ 每多 1 倍 token 约换 36.6 个点，金融任务远低；把 max 当默认，成本可能是 low 的 5.7 倍。低档多跑几次（pass@k）也能补回一部分。",
+    "remember": [
+     "**M4 low→max**：Code++ +18.3 花 1.5× token，金融 +7.4 花 5.7×",
+     "**分数与 token 都单调增** ⇔ 5 档全在 Pareto 前沿",
+     "**max 当默认**：成本可能是 low 的 5.7 倍，边际收益因任务而异"
+    ],
+    "key_formula": {
+     "tex": "a\\succ b\\iff \\bar L_a\\le\\bar L_b\\ \\wedge\\ S_a\\ge S_b\\ (\\text{至少一项严格})",
+     "read": "更省且不更差，就支配对方"
+    }
+   }
+  ]
+ }
+]

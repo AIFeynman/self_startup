@@ -1,0 +1,1327 @@
+[
+ {
+  "id": "A.1",
+  "name": "Transformer 主干：块结构、归一化与 FFN",
+  "en": "Transformer Backbone: Block, Normalization & FFN",
+  "summary": "decoder-only 块的骨架：残差流、归一化放在哪与怎么参数化、注意力/输出 logit 怎么限幅、FFN 的门控激活、多流残差前沿，以及深宽形状；注意力头结构归 A.2，训练期稳定性监控归 PT.5。",
+  "lineage": "Post-LN Transformer (2017) → RMSNorm (2019) → Pre-LN (2020) + SwiGLU (2020) → DeepNorm (2022) / z-loss (PaLM 2022) → QK-Norm 普及 (ViT-22B 2023 / OLMo 2 2024 / Qwen3 2025) → Peri-LN (2025) → Zero-Centered RMSNorm + Norm WD (M4 2026) → Hyper-Connections (2024) → mHC / AttnRes (2025–2026)",
+  "tax": [
+   "arch"
+  ],
+  "points": [
+   {
+    "id": "A.1.1",
+    "name": "Decoder-only 块与残差流",
+    "from": [
+     "A.1.1"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "每层 x ← x + Attn(Norm(x))，x ← x + FFN(Norm(x))；残差流是各层读写的公共通道，注意力负责 token 间信息搬运，FFN 负责逐 token 变换与知识存储。",
+    "keypoints": [
+     "残差流保证梯度有一条恒等通路，深层网络才可训练。",
+     "decoder-only 的因果掩码让训练一次并行 T 个位置，推理逐 token 生成并复用 KV。",
+     "并行块（Attn 与 FFN 读同一 Norm 输出）省一次串行依赖，PaLM 报告训练提速约 15%。",
+     "残差流视角：各层通过读写残差流子空间“通信”，是机制可解释性的基础。",
+     "minimind-3 向 Qwen3 生态对齐，便于转 HF/GGUF/vLLM/Ollama。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "Transformer",
+      "rel": "起点",
+      "problem": "RNN 无法并行。",
+      "change": "注意力 + FFN + 残差 + LayerNorm 的 encoder-decoder。",
+      "effect": "块结构沿用至今。",
+      "refs": [
+       "Attention Is All You Need (Vaswani 2017)"
+      ],
+      "link": "A.2.1",
+      "case": ""
+     },
+     {
+      "year": "2018–2020",
+      "title": "Decoder-only 统一生成",
+      "rel": "替代",
+      "problem": "encoder-decoder 两套栈，生成与缓存复杂。",
+      "change": "只保留带因果掩码的 decoder。",
+      "effect": "GPT 系确立 LLM 主流结构，KV cache 简单。",
+      "refs": [
+       "GPT (2018)",
+       "GPT-3 (2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "并行块",
+      "rel": "改进",
+      "problem": "Attn 与 FFN 串行，增加延迟。",
+      "change": "两者并行读同一输入后相加。",
+      "effect": "训练提速约 15%，大规模下质量损失小。",
+      "refs": [
+       "GPT-J (2021)",
+       "PaLM (2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "残差流可解释性",
+      "rel": "扩展",
+      "problem": "缺少理解 Transformer 内部计算的框架。",
+      "change": "把残差流视为线性通信通道，分解为电路。",
+      "effect": "发现 induction head 等机制。",
+      "refs": [
+       "A Mathematical Framework for Transformer Circuits (Elhage 2021)"
+      ],
+      "link": "EV.8.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "现代标准块",
+      "rel": "工程化",
+      "problem": "需要稳定、易部署的默认配置。",
+      "change": "Pre-RMSNorm + GQA + RoPE + QK-Norm + SwiGLU。",
+      "effect": "Qwen3、minimind-3 采用。",
+      "refs": [
+       "Qwen3 (2025)"
+      ],
+      "link": "A.1.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "minimind-3：标准 decoder-only，Pre-RMSNorm + GQA + RoPE + QK-Norm + SwiGLU，向 Qwen3 生态对齐以便转 HF/GGUF/vLLM/Ollama（minimind/03）。"
+     },
+     {
+      "tag": "机制",
+      "text": "minimind 单块张量流：Input RMSNorm → QKV → QK-Norm+RoPE → softmax(QKᵀ/√d_h+mask)V → O 投影+残差 → Post RMSNorm → SwiGLU+残差（minimind/04）。"
+     },
+     {
+      "tag": "坑",
+      "text": "改 rope_theta 或 num_key_value_heads 后已有 checkpoint 不能直接加载（minimind/03 防坑）。"
+     },
+     {
+      "tag": "机制",
+      "text": "可视化第 1 层与最后一层某头的注意力分布，观察局部/首 token 偏好（minimind/04）。"
+     },
+     {
+      "tag": "演进",
+      "text": "Encoder-decoder → decoder-only：统一生成范式，KV cache 简单（GPT (2018)；GPT-3 (2020)）"
+     },
+     {
+      "tag": "演进",
+      "text": "并行块：Attn 与 FFN 并行读同一输入，训练提速约 15%（GPT-J (2021)；PaLM (2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "残差流可解释性视角：把残差流视为线性通信通道，分析 induction head 等电路（A Mathematical Framework for Transformer Circuits (Elhage 2021)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind-3",
+      "m4": [],
+      "sec": "",
+      "what": "Input RMSNorm → QKV → QK-Norm+RoPE → softmax(QKᵀ/√d_h+mask)V → O 投影+残差 → Post RMSNorm → SwiGLU+残差。",
+      "why": "与 Qwen3 一致，可直接转主流推理框架。",
+      "vs": "原始 Transformer 是 Post-LN + ReLU FFN + 绝对位置。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "残差流为什么让深层网络可训练？",
+      "a": "每层输出是 x+f(x)，反向时梯度有一条恒等通路直达浅层，不会因层层相乘而消失。"
+     },
+     {
+      "q": "注意力和 FFN 分工有何不同？",
+      "a": "注意力在 token 之间混合信息（唯一跨位置的操作）；FFN 对每个位置独立做非线性变换，被认为存储大量事实知识。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.1.2",
+      "why": "Norm 放在哪决定残差流的稳定性"
+     },
+     {
+      "id": "F.2.6",
+      "why": "单块张量流与 FLOPs 分布"
+     },
+     {
+      "id": "A.1.5",
+      "why": "多流残差是对单一残差流的扩展"
+     },
+     {
+      "id": "EV.8.1",
+      "why": "残差流是机制可解释性的分析对象"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/03",
+     "minimind/04"
+    ],
+    "papers": [
+     "Attention Is All You Need (Vaswani 2017)",
+     "GPT (2018)",
+     "GPT-J (2021)",
+     "A Mathematical Framework for Transformer Circuits (Elhage 2021)"
+    ],
+    "oss": [
+     "jingyaogong/minimind",
+     "karpathy/nanoGPT"
+    ],
+    "kw": [
+     "decoder-only transformer",
+     "residual stream",
+     "transformer block",
+     "残差流",
+     "parallel attention FFN block",
+     "Pre-RMSNorm"
+    ],
+    "v1": [],
+    "essence": "每层读写一条残差流：注意力跨 token 搬信息，FFN 逐 token 加工",
+    "key_formula": {
+     "tex": "x_{l+1}=x_l+f_l(\\mathrm{Norm}(x_l))",
+     "read": "每层读残差流，算增量再加回去"
+    },
+    "story": "Decoder-only 每层只做两件事：**x ← x + Attn(Norm(x))**，再 **x ← x + FFN(Norm(x))**。中间那条一路加下去的 x 叫**残差流**，像所有层共用的白板：每层读白板、写回一点增量，不擦别人的内容。\n\n分工也很清楚：注意力负责**在 token 之间搬信息**，FFN 负责**对每个 token 单独加工**、存知识。GPT（2018）起 decoder-only 统一了生成范式；GPT-J、PaLM 让两者并行读同一输入，训练快约 15%。\n\n今天的标准配方（minimind-3、Qwen3）是 **Pre-RMSNorm + GQA + RoPE + QK-Norm + SwiGLU**。",
+    "remember": [
+     "**两行公式**：x+=Attn(Norm(x))，x+=FFN(Norm(x))",
+     "**分工**：注意力跨 token 搬信息，FFN 逐 token 加工与存知识",
+     "**改 rope_theta 或 KV 头数**：已有 checkpoint 不能直接加载"
+    ]
+   },
+   {
+    "id": "A.1.2",
+    "name": "归一化位置与变体：Post/Pre-LN、RMSNorm、DeepNorm、Sandwich",
+    "from": [
+     "A.1.2",
+     "A.1.3",
+     "PT.5.5"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "归一化放在残差分支内（Pre-LN）还是残差相加后（Post-LN）决定梯度能否稳定穿过深层；RMSNorm 去掉均值中心化与偏置以省算力；把增益参数化为 1+γ（γ 初值 0）使其可安全施加 weight decay，防止 norm 增益无限漂移。",
+    "keypoints": [
+     "Post-LN：输出层附近梯度大，深层需 warmup；Pre-LN：梯度良好可去 warmup，但隐藏状态范数随深度增长。",
+     "DeepNorm：Post-LN 上残差乘 α>1、初始化乘 β<1，训练 1000 层。",
+     "Sandwich / Peri-LN / OLMo 2 reordered norm：子层输出也归一化，抑制残差流范数增长与 massive activations。",
+     "zero-centered：γ 初值 0、乘 (1+γ)；WD 的目标从 0 变成恒等缩放；Gemma、Qwen3-Next 也用。",
+     "2026 新结构（mHC、AttnRes/KDA）同样瞄准深层梯度稳定（A.1.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2016",
+      "title": "LayerNorm",
+      "rel": "起点",
+      "problem": "BatchNorm 不适合变长序列与小 batch。",
+      "change": "沿特征维归一化。",
+      "effect": "Transformer 默认归一化。",
+      "refs": [
+       "Layer Normalization (Ba 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "RMSNorm",
+      "rel": "改进",
+      "problem": "LayerNorm 的均值中心化收益小、耗算力。",
+      "change": "只除以均方根，去掉均值与偏置。",
+      "effect": "快 7%–64%，Llama 起成为标配。",
+      "refs": [
+       "RMSNorm (Zhang & Sennrich 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "Pre-LN",
+      "rel": "替代",
+      "problem": "Post-LN 深层需 warmup 否则发散。",
+      "change": "归一化移入残差分支。",
+      "effect": "无需 warmup 也稳定，成为 LLM 默认。",
+      "refs": [
+       "On Layer Normalization in the Transformer Architecture (Xiong 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021–2022",
+      "title": "Sandwich 与 DeepNorm",
+      "rel": "改进",
+      "problem": "Pre-LN 深层性能被稀释，Post-LN 不稳。",
+      "change": "Sandwich 子层两侧都 norm；DeepNorm 放大残差 + 缩小初始化。",
+      "effect": "DeepNorm 训练 1000 层 Transformer。",
+      "refs": [
+       "CogView (Ding 2021)",
+       "DeepNet (Wang 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "输出侧 norm 与 massive activations",
+      "rel": "反思",
+      "problem": "Pre-LN 残差流范数随深度增长，出现巨大激活。",
+      "change": "OLMo 2 reordered norm、Gemma 2/3 输出侧 norm、Peri-LN 输入输出都归一化。",
+      "effect": "抑制激活增长，训练更稳。",
+      "refs": [
+       "Massive Activations in Large Language Models (Sun 2024)",
+       "OLMo 2 (OLMo Team 2024)",
+       "Gemma 2 (2024)",
+       "Peri-LN (Kim 2025)"
+      ],
+      "link": "PT.5.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 zero-centered RMSNorm + Norm WD",
+      "rel": "案例",
+      "problem": "norm 增益无约束漂移，推高 max logit。",
+      "change": "增益参数化为 1+γ 并施加 WD，QK-Norm 参数同样加 WD。",
+      "effect": "增益被拉向恒等，qk_drift 小于不加 WD（minimax-m4/06）。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)",
+       "Gemma (2024) RMSNorm (1+w)",
+       "Qwen3-Next (2025)"
+      ],
+      "link": "A.1.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Post-LN vs Pre-LN",
+      "tex": "\\text{Post: }x_{l+1}=\\mathrm{LN}(x_l+f(x_l)),\\qquad \\text{Pre: }x_{l+1}=x_l+f(\\mathrm{LN}(x_l))",
+      "symbols": [
+       [
+        "f",
+        "注意力或 FFN 子层"
+       ]
+      ],
+      "explain": "Pre-LN 的残差通路是纯恒等，梯度稳；但 x_l 不再被归一化，范数随层累加增长，后层的 f 相对贡献变小。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "Post-LN 在深层需 warmup 否则发散；Pre-LN 梯度更稳但残差流范数随层数增长，深层贡献被稀释。"
+     },
+     {
+      "tag": "数字",
+      "text": "RMSNorm：x/√(mean(x²)+ε)⊙γ，比 LayerNorm 少一次均值，速度快 7%–64%（Zhang & Sennrich 2019）；minimind/03 手算 RMSNorm 前后均方根对比。"
+     },
+     {
+      "tag": "数字",
+      "text": "DeepNorm：Post-LN 上残差乘 α>1、初始化乘 β<1，训练 1000 层 Transformer。"
+     },
+     {
+      "tag": "机制",
+      "text": "Sandwich/Peri-LN：子层输入和输出都做 norm（Gemma 2/3、OLMo 2 把 norm 放到子层输出侧）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【TRAIN-01】M4 用 zero-centered RMSNorm（1+γ，γ 初值 0，可施加 weight decay），并对 QK-Norm 参数施加 weight decay，防止 norm 参数无限漂移与 max logit 爆炸（P1.5#1）。"
+     },
+     {
+      "tag": "机制",
+      "text": "直接对 γ（初值 1）加 WD 会把增益拉向 0 破坏尺度；1+γ 参数化让 WD 拉向恒等。"
+     },
+     {
+      "tag": "机制",
+      "text": "Qwen3-Next 也采用 zero-centered 且带 weight decay 的 layernorm 权重以抑制异常大的 norm 权重。"
+     },
+     {
+      "tag": "数字",
+      "text": "Xiong 2020：Post-LN 在输出层附近梯度大，需要 warmup；Pre-LN 梯度良好可去 warmup。"
+     },
+     {
+      "tag": "数字",
+      "text": "DeepNorm (Wang 2022)：Post-LN + 残差放大系数 α 与初始化缩放 β，训练到 1000 层。"
+     },
+     {
+      "tag": "数字",
+      "text": "Pre-LN 的隐藏状态范数随深度增长，产生“massive activations”；OLMo 2 reordered norm、Peri-LN (2025) 对子层输入输出都归一化以抑制。"
+     },
+     {
+      "tag": "数字",
+      "text": "EPT 第 05 课：mHC（双随机流形残差）、AttnRes/KDA 等 2026 新结构用于稳住深层梯度，微调时勿对 1D Norm/Gate 加 weight decay。"
+     },
+     {
+      "tag": "演进",
+      "text": "Post-LN → Pre-LN：无需 warmup 也稳定（On Layer Normalization in the Transformer Architecture (Xiong 2020)）"
+     },
+     {
+      "tag": "演进",
+      "text": "LayerNorm → RMSNorm：去中心化，省算力（RMSNorm (Zhang & Sennrich 2019)）"
+     },
+     {
+      "tag": "演进",
+      "text": "DeepNorm：放大残差 + 缩小初始化稳定超深 Post-LN（DeepNet (Wang 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "输出侧 norm：子层输出再 norm，抑制残差流范数增长（OLMo 2 (2024)；Gemma 2 (2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "γ → 1+γ 参数化：WD 目标从 0 变为恒等缩放（Gemma (2024) RMSNorm (1+w)；Qwen3-Next (2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "QK-Norm 参数 WD：约束 QK 增益，直接限制 max logit 上界（MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "Post-LN → Pre-LN：稳定性优先。（On Layer Normalization in the Transformer Architecture (Xiong 2020)）"
+     },
+     {
+      "tag": "演进",
+      "text": "Pre-LN → DeepNorm / Sandwich：兼顾深层性能。（DeepNet (Wang 2022)；CogView (Ding 2021)）"
+     },
+     {
+      "tag": "演进",
+      "text": "Pre-LN → Peri-LN / reordered norm：抑制激活增长。（Peri-LN (Kim 2025)；OLMo 2 (OLMo Team 2024)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "TRAIN-01"
+      ],
+      "sec": "4.2",
+      "what": "zero-centered RMSNorm（1+γ，γ 初值 0），并对 QK-Norm 参数施加 weight decay。",
+      "why": "防 norm 参数无限漂移与 max logit 爆炸，配合 Muon 训练。",
+      "vs": "标准 RMSNorm 的 γ 加 WD 会被拉向 0（关掉范数层），因此通常不加 WD。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么标准 RMSNorm 的 γ 一般不加 weight decay，而 M4 可以加？",
+      "a": "标准 γ 初值 1，WD 把它拉向 0 会削弱整层输出；M4 用 1+γ 参数化，WD 把 γ 拉向 0 即增益拉向 1（恒等），是安全的正则。"
+     },
+     {
+      "q": "Pre-LN 的代价是什么？怎么缓解？",
+      "a": "残差流范数随深度增长、深层贡献被稀释并出现 massive activations；用输出侧 norm（Peri-LN、OLMo 2 reordered norm）或 DeepNorm 类缩放缓解。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.1.3",
+      "why": "QK-Norm 是 norm 在注意力 logit 上的应用"
+     },
+     {
+      "id": "PT.5.4",
+      "why": "激活离群值与稳定性监控"
+     },
+     {
+      "id": "PT.5.3",
+      "why": "norm 参数的 weight decay 与稳定作用"
+     },
+     {
+      "id": "A.1.5",
+      "why": "多流残差是另一条稳住深层的路"
+     }
+    ],
+    "m4": [
+     "TRAIN-01"
+    ],
+    "courses": [
+     "minimind/03",
+     "minimax-m4/06",
+     "efficient-post-training/05"
+    ],
+    "papers": [
+     "Layer Normalization (Ba 2016)",
+     "RMSNorm (Zhang & Sennrich 2019)",
+     "On Layer Normalization in the Transformer Architecture (Xiong 2020)",
+     "DeepNet (Wang 2022)",
+     "MiniMax-M4 Tech Report (2026)",
+     "Massive Activations in Large Language Models (Sun 2024)",
+     "Peri-LN (Kim 2025)",
+     "CogView (Ding 2021)",
+     "OLMo 2 (OLMo Team 2024)",
+     "Gemma 2 (2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "pre-LN vs post-LN",
+     "RMSNorm",
+     "DeepNorm",
+     "Peri-LN",
+     "zero-centered RMSNorm",
+     "norm weight decay",
+     "massive activations",
+     "归一化位置"
+    ],
+    "v1": [
+     "P1.5#1"
+    ],
+    "essence": "Norm 放在哪、怎么参数化，决定深层梯度稳不稳和残差流会不会失控。",
+    "key_formula": {
+     "tex": "\\mathrm{RMSNorm}(x)=\\frac{x}{\\sqrt{\\tfrac{1}{d}\\sum_i x_i^2+\\epsilon}}\\odot(1+\\gamma)",
+     "read": "除以均方根，再乘以以 1 为中心的增益"
+    },
+    "story": "原版 **Post-LN** 在残差相加后归一化，深了不加 warmup 就发散；2020 年的 **Pre-LN** 把它放进残差分支，梯度稳了，但**残差流范数随层数增长**，深层贡献被稀释；DeepNorm、Peri-LN 等在两者间折中。\n\n**RMSNorm** 去掉均值和偏置，快 7%–64%，成了标配。参数化细节：增益 γ 初值 1，直接加 weight decay 会拉向 0、等于关掉这层。**M4 改成 1+γ（γ 初值 0）的 zero-centered RMSNorm**，WD 就把增益拉向恒等，QK-Norm 参数也加 WD，防增益漂移推爆 logit。",
+    "remember": [
+     "**Post-LN 要 warmup，Pre-LN 残差流会膨胀**：Peri-LN/输出侧 norm 来折中",
+     "**RMSNorm**：去均值去偏置，比 LayerNorm 快 7%–64%",
+     "**1+γ 参数化**：WD 拉向恒等而非 0；M4 对 QK-Norm 参数也加 WD",
+     "**微调别对 1D Norm/Gate 加 WD**（标准 γ 参数化时）"
+    ]
+   },
+   {
+    "id": "A.1.3",
+    "name": "QK-Norm、Logit Soft-capping 与注意力 logit 稳定",
+    "from": [
+     "A.1.4",
+     "PT.5.2",
+     "PT.5.3"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "对 Q、K 先做（per-head）归一化再算点积，限制注意力 logit 上界，防 softmax 饱和与 loss spike；输出侧用 z-loss 惩罚 log Z 漂移或用 tanh soft-cap 平滑截断。",
+    "keypoints": [
+     "logit 增长机制：W_Q、W_K 范数同时增长，点积二次放大；高学习率下小模型也能复现（Wortsman 2023），QK-Norm 扩大可用学习率范围。",
+     "顺序：先 norm 的分数平移不变；先 RoPE 再 norm 会破坏相对位置；只 norm 一侧没有上界。",
+     "soft-cap c·tanh(x/c) 可导，但早期与 FlashAttention 不兼容，推理需同步实现。",
+     "z-loss 让 log Z≈0，抑制输出 logit 发散；MoE 的 router z-loss 同理（ST-MoE）。",
+     "M4：per-head QK-Norm + 对 QK-Norm 参数加 WD + Muon 组合（PT.2.10）。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "QK-Norm 提出",
+      "rel": "起点",
+      "problem": "点积 logit 无界，softmax 饱和。",
+      "change": "对 q、k 做 ℓ2 归一化再点积，乘可学习尺度。",
+      "effect": "在翻译任务上更稳。",
+      "refs": [
+       "Query-Key Normalization for Transformers (Henry 2020)",
+       "Query-Key Normalization (Henry 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "PaLM z-loss",
+      "rel": "扩展",
+      "problem": "输出 logit 漂移导致不稳定。",
+      "change": "L_z=10⁻⁴·log²Z。",
+      "effect": "log Z 接近 0，OLMo 2 等沿用；ST-MoE 用于路由。",
+      "refs": [
+       "PaLM (Chowdhery 2022)",
+       "ST-MoE (Zoph 2022)"
+      ],
+      "link": "A.6.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "ViT-22B 与小模型代理",
+      "rel": "改进",
+      "problem": "22B 规模注意力 logit 发散导致 loss 发散。",
+      "change": "对 Q/K 做 LayerNorm；Wortsman 用小模型高 LR 复现并验证。",
+      "effect": "QK-Norm 成为大规模训练标配。",
+      "refs": [
+       "Scaling Vision Transformers to 22B (Dehghani 2023)",
+       "Scaling Vision Transformers to 22 Billion Parameters (Dehghani 2023)",
+       "Small-scale proxies for large-scale Transformer training instabilities (Wortsman 2023)"
+      ],
+      "link": "PT.5.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Soft-capping",
+      "rel": "替代",
+      "problem": "硬截断不可导。",
+      "change": "c·tanh(x/c)：注意力 50、最终 logits 30。",
+      "effect": "Gemma 2、Grok-1 采用；Gemma 3 改回 QK-Norm。",
+      "refs": [
+       "Gemma 2 (Gemma Team 2024)",
+       "Grok-1 (xAI 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "QK-Clip",
+      "rel": "改进",
+      "problem": "Muon 训练下 max logit 爆炸，且 MLA 不便加 QK-Norm。",
+      "change": "监测每头 max logit，超阈值时按比例缩放 W_q/W_k。",
+      "effect": "Kimi K2 万亿规模训练无 loss spike。",
+      "refs": [
+       "Kimi K2 MuonClip (2025)",
+       "Kimi K2 (2025)"
+      ],
+      "link": "PT.2.10",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 per-head QK-Norm 先于 partial RoPE",
+      "rel": "案例",
+      "problem": "128 头 × 256 维宽 query 侧，max logit 风险高。",
+      "change": "query 先做 per-head normalization 再 partial RoPE；QK-Norm 参数加 WD。",
+      "effect": "稳定 max attention logit、消除尖峰。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.5.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "z-loss 与 soft-cap",
+      "tex": "\\mathcal{L}_z=10^{-4}\\,\\log^2 Z,\\quad Z=\\sum_j e^{z_j};\\qquad \\mathrm{cap}(x)=c\\tanh(x/c)",
+      "symbols": [
+       [
+        "Z",
+        "输出 softmax 归一化项"
+       ],
+       [
+        "c",
+        "上限（Gemma 2：注意力 50、输出 30）"
+       ]
+      ],
+      "explain": "z-loss 不改变 softmax 结果，只把整体 logit 平移量钉在 0 附近，防止 bf16 下数值漂移；soft-cap 在 |x|≪c 时近似恒等，接近 c 时平滑饱和。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【MSA2-04】M4 的 query 先做 per-head QK-Norm 再做 partial RoPE，稳定 max attention logit 消除尖峰（P1.1#3）。"
+     },
+     {
+      "tag": "M4",
+      "text": "顺序很关键：先 norm 的分数平移不变，先 RoPE 再 norm 会破坏相对位置（逐通道 γ 与旋转不交换）；只 norm 一侧没有上界（minimax-m4/01）。"
+     },
+     {
+      "tag": "M4",
+      "text": "nanolm 冒烟（合成语料、lr=6e-3、200 步）：QK-Norm 开/关 max logit 11.5 / 47.4，val bpb 0.305 / 0.384（minimax-m4/01）。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimind-3 / Qwen3：Q、K 在旋转之前各做一次 RMSNorm（minimind/03）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Gemma 2 用 tanh soft-capping（注意力 50、最终 logits 30）；Gemma 3 改用 QK-Norm。"
+     },
+     {
+      "tag": "数字",
+      "text": "Dehghani 2023 (ViT-22B)：不加 QK-Norm 时 attention logit 发散导致 loss 发散；Wortsman 2023 在小模型高学习率下复现同一现象，QK-Norm 可扩大可用学习率范围。"
+     },
+     {
+      "tag": "M4",
+      "text": "【TRAIN-01】M4 §4.2：zero-centered RMSNorm，并对 QK-Norm 参数加 weight decay；标准 RMSNorm γ 加 wd 会把范数层关掉（γ 被拉向 0），zero-centered（参数化为 1+γ）后加 wd 是拉向 1。"
+     },
+     {
+      "tag": "机制",
+      "text": "本课判据：加 wd 的 QK-Norm 参数漂移（qk_drift）小于不加 wd。"
+     },
+     {
+      "tag": "机制",
+      "text": "OLMo 2 采用 QK-Norm + reordered norm（对子层输出做归一化）提升稳定性。"
+     },
+     {
+      "tag": "数字",
+      "text": "PaLM z-loss：L_z = 10⁻⁴·log²Z，使 log Z 接近 0，提高训练稳定性；OLMo 2 等沿用。"
+     },
+     {
+      "tag": "数字",
+      "text": "Wortsman 2023：输出 logit 发散（与 log Z 漂移相关）是另一类不稳定，z-loss 可缓解。"
+     },
+     {
+      "tag": "数字",
+      "text": "Gemma 2：注意力 logit soft-cap 50.0、最终输出 logit soft-cap 30.0；soft-cap 与 FlashAttention 早期不兼容，推理时需同步实现。"
+     },
+     {
+      "tag": "机制",
+      "text": "MoE 路由也常用 router z-loss（ST-MoE）稳定路由 logit。"
+     },
+     {
+      "tag": "演进",
+      "text": "QK LayerNorm：ViT-22B 规模化训练必须对 Q/K 做 LN，否则注意力 logit 发散（Scaling ViT to 22B (Dehghani 2023)；Query-Key Normalization (Henry 2020)）"
+     },
+     {
+      "tag": "演进",
+      "text": "Soft-capping：c·tanh(x/c) 平滑截断 logit（Gemma 2 (2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "QK-Clip：监测每头 max logit，超阈值时按比例缩放 W_q/W_k，配合 Muon（Kimi K2 MuonClip (2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "无约束 → QK-Norm：ViT-22B。（Scaling Vision Transformers to 22B (Dehghani 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "QK-Norm 参数无约束 → zero-centered + wd：防 γ 漂移。（MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "全局 → per-head QK-Norm：M4 与 Muon 组合使用（见 PT.2.10）。（MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "无约束 → z-loss：PaLM。（PaLM (Chowdhery 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "硬裁剪 → tanh soft-cap：可导平滑上界。（Gemma 2 (Gemma Team 2024)；Grok-1 (xAI 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "输出 z-loss → router z-loss：MoE 路由稳定。（ST-MoE (Zoph 2022)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MSA2-04",
+       "MUON-02"
+      ],
+      "sec": "2.1/2.3",
+      "what": "Query 先做 per-head normalization 再 partial RoPE；Muon 与 per-head QK-Norm 组合。",
+      "why": "Muon 更新尺度大，宽 query 侧 logit 易增长，per-head 粒度更细地约束每头上界。",
+      "vs": "Kimi K2 不加 QK-Norm 而用 QK-Clip 事后缩权重；Gemma 2 用 soft-cap。"
+     },
+     {
+      "model": "minimind-3 / Qwen3",
+      "m4": [],
+      "sec": "",
+      "what": "Q、K 在旋转之前各做一次 RMSNorm。",
+      "why": "与 M4 相同的先 norm 后 RoPE 顺序。",
+      "vs": "Llama 1–3 没有 QK-Norm。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么必须 q、k 两侧都归一化？",
+      "a": "只 norm 一侧，另一侧范数仍可无界增长，点积仍无上界。"
+     },
+     {
+      "q": "z-loss 会改变模型的输出分布吗？",
+      "a": "不会直接改变 softmax 概率（平移不变），它约束的是 logit 的整体偏移 log Z，防止数值漂移与发散。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.1.2",
+      "why": "QK-Norm 参数的 zero-centered + WD"
+     },
+     {
+      "id": "PT.2.10",
+      "why": "Muon 与注意力 logit 控制"
+     },
+     {
+      "id": "A.5.3",
+      "why": "先 norm 再 partial RoPE"
+     },
+     {
+      "id": "A.6.2",
+      "why": "router z-loss 稳定路由 logit"
+     },
+     {
+      "id": "PT.5.1",
+      "why": "logit 发散是 loss spike 的主要成因之一"
+     }
+    ],
+    "m4": [
+     "MSA2-04",
+     "TRAIN-01",
+     "MUON-02"
+    ],
+    "courses": [
+     "minimax-m4/01",
+     "minimind/03",
+     "minimax-m4/06"
+    ],
+    "papers": [
+     "Query-Key Normalization for Transformers (Henry 2020)",
+     "Scaling Vision Transformers to 22B (Dehghani 2023)",
+     "Kimi K2 (2025)",
+     "Scaling Vision Transformers to 22 Billion Parameters (Dehghani 2023)",
+     "Small-scale proxies for large-scale Transformer training instabilities (Wortsman 2023)",
+     "OLMo 2 (OLMo Team 2024)",
+     "MiniMax-M4 (2026)",
+     "PaLM (Chowdhery 2022)",
+     "Gemma 2 (Gemma Team 2024)",
+     "ST-MoE (Zoph 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "QK-norm",
+     "attention logit growth",
+     "logit soft-capping",
+     "max attention logit",
+     "QK-clip",
+     "z-loss",
+     "注意力 logit 爆炸",
+     "zero-centered RMSNorm"
+    ],
+    "v1": [
+     "P1.1#3"
+    ],
+    "essence": "给注意力和输出 logit 设上界，防 softmax 饱和与训练发散。",
+    "key_formula": {
+     "tex": "s_{ij}=\\frac{(\\gamma_q\\odot\\hat q_i)^\\top(\\gamma_k\\odot\\hat k_j)}{\\sqrt{d}},\\ \\ \\hat q=\\frac{q}{\\mathrm{rms}(q)}",
+     "read": "q、k 先归一化，logit 上界只看增益"
+    },
+    "story": "训练中权重范数变大，注意力 logit 跟着**无界增长**，softmax 熵塌缩、loss 发散——ViT-22B 就栽在这里，像没有限位的音量旋钮。\n\n三种限位：**QK-Norm** 先把 q、k 归一化再点积（2020 提出，ViT-22B 后普及）；**soft-capping** 用 c·tanh(x/c) 平滑截断；**z-loss** 把输出 log Z 钉在 0 附近。Kimi K2 用 QK-Clip 事后缩权重。\n\nM4 用 **per-head QK-Norm，且先 norm 再做 partial RoPE**，顺序反了会破坏相对位置。",
+    "remember": [
+     "**先 norm 再 RoPE**：反过来逐通道 γ 与旋转不交换，破坏相对位置",
+     "**只 norm 一侧没有上界**：q、k 必须都归一化",
+     "**nanolm 冒烟**：QK-Norm 开/关 max logit 11.5 / 47.4",
+     "**z-loss = 10⁻⁴·log²Z**；Gemma 2 soft-cap 注意力 50、输出 30"
+    ]
+   },
+   {
+    "id": "A.1.4",
+    "name": "FFN 与门控激活：GLU / SwiGLU 及激活离群值",
+    "from": [
+     "A.1.5"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "FFN 由 ReLU/GELU 两层 MLP 演进到门控 GLU 变体，SwiGLU = (SiLU(xW_g)⊙xW_u)W_d，同参数下质量更好，但门控乘积产生大幅值激活离群点，影响低精度训练与量化。",
+    "keypoints": [
+     "参数 3·d·I，FLOPs 6BTDI；I≈8d/3 时与 4d 两层 MLP 参数相同。",
+     "门控直观：minimind/03 示例 [2.0,−1.5,3.0,0.8] × 门 [0.9,0.01,0.8,0.0]，无关特征被关掉。",
+     "massive activations：门控乘积放大少数通道，常位于首 token/分隔符，充当注意力偏置。",
+     "低精度影响：per-tensor FP8/INT8 下离群值被截断或挤占动态范围（F.4.1）。",
+     "推理加速方向：ReLU² 等稀疏激活让大量神经元为零，可跳算（INF.3.4）。"
+    ],
+    "timeline": [
+     {
+      "year": "2017–2018",
+      "title": "ReLU → GELU FFN",
+      "rel": "起点",
+      "problem": "需要平滑非线性。",
+      "change": "两层 MLP，激活从 ReLU 换 GELU。",
+      "effect": "BERT、GPT-2 采用。",
+      "refs": [
+       "Attention Is All You Need (Vaswani 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "GLU 变体",
+      "rel": "改进",
+      "problem": "普通 MLP 表达力有限。",
+      "change": "加门控分支：GEGLU、SwiGLU 等。",
+      "effect": "一致降低困惑度；PaLM、Llama 起成为标配。",
+      "refs": [
+       "GLU Variants Improve Transformer (Shazeer 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "ReLU² 稀疏激活",
+      "rel": "扩展",
+      "problem": "密集激活无法跳算。",
+      "change": "Primer 搜索出平方 ReLU。",
+      "effect": "激活更稀疏，利于推理加速。",
+      "refs": [
+       "Primer (So 2021)"
+      ],
+      "link": "INF.3.4",
+      "case": ""
+     },
+     {
+      "year": "2022–2024",
+      "title": "离群值与低精度",
+      "rel": "反思",
+      "problem": "SwiGLU 门控乘积产生 100×+ 的离群激活。",
+      "change": "SmoothQuant 把离群迁移到权重；Smooth-SwiGLU 支撑万亿 token FP8 训练；Sun 2024 刻画 massive activations。",
+      "effect": "低精度训练与量化需专门处理 FFN。",
+      "refs": [
+       "SmoothQuant (Xiao 2022)",
+       "Scaling FP8 training to trillion-token LLMs (Fishman 2024)",
+       "Massive Activations in LLMs (Sun 2024)"
+      ],
+      "link": "INF.1.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "SwiGLU 三个矩阵，参数 3·d·I；为对齐两层 MLP 参数常取 I≈8d/3；minimind I=2048（≈768×π，minimind/04 写作 6BTDI FLOPs）。"
+     },
+     {
+      "tag": "数字",
+      "text": "门控直观解释：gate 动态关掉无关特征（minimind/03 示例 [2.0,−1.5,3.0,0.8] × [0.9,0.01,0.8,0.0]）。"
+     },
+     {
+      "tag": "数字",
+      "text": "SwiGLU 激活离群点成因与对低精度量化的影响：门控乘积使少数通道幅值达普通值 100× 以上，FP8/INT8 per-tensor 量化时被截断或挤占动态范围（P1.5#2）。"
+     },
+     {
+      "tag": "机制",
+      "text": "massive activations 常出现在首 token/分隔符位置，充当注意力偏置（与 sink 相关）。"
+     },
+     {
+      "tag": "演进",
+      "text": "ReLU → GELU → GLU 变体：门控线性单元一致降低困惑度（GLU Variants Improve Transformer (Shazeer 2020)）"
+     },
+     {
+      "tag": "演进",
+      "text": "离群值抑制：Smooth-SwiGLU / 通道缩放迁移离群到权重，支撑 FP8 训练（Scaling FP8 training to trillion-token LLMs (Fishman 2024)；SmoothQuant (Xiao 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "稀疏激活：ReLU² / 激活稀疏化以加速推理（Primer (So 2021)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind-3",
+      "m4": [],
+      "sec": "",
+      "what": "SwiGLU，d=768、I=2048（≈768×π）。",
+      "why": "FFN 占全层约 70% 参数。",
+      "vs": "M4 的专家 FFN 也是 SwiGLU，单专家 3·7168·5120≈110.1M。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "SwiGLU 为什么中间维常取 8d/3？",
+      "a": "SwiGLU 有三个 d×I 矩阵（3dI），两层 MLP 取 I=4d 时是 8d²；令 3dI=8d² 得 I=8d/3，参数对齐。"
+     },
+     {
+      "q": "为什么 SwiGLU 让低精度量化更难？",
+      "a": "门控相乘使少数通道幅值达普通值 100× 以上，per-tensor scale 被它决定，正常值只剩很少格点。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.4.1",
+      "why": "离群值决定量化 scale"
+     },
+     {
+      "id": "INF.1.5",
+      "why": "SmoothQuant 把离群迁移到权重"
+     },
+     {
+      "id": "A.3.2",
+      "why": "massive activations 与 attention sink 相关"
+     },
+     {
+      "id": "A.6.5",
+      "why": "MoE 专家同样是 SwiGLU"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/03",
+     "minimind/04",
+     "efficient-post-training/05"
+    ],
+    "papers": [
+     "GLU Variants Improve Transformer (Shazeer 2020)",
+     "Massive Activations in LLMs (Sun 2024)",
+     "Primer (So 2021)",
+     "SmoothQuant (Xiao 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "SwiGLU",
+     "gated linear unit FFN",
+     "activation outliers",
+     "massive activations",
+     "门控 FFN",
+     "FP8 outlier"
+    ],
+    "v1": [
+     "P1.5#2"
+    ],
+    "essence": "FFN 加一个门控分支（SwiGLU），同参数质量更好，但会产生巨大激活离群值。",
+    "key_formula": {
+     "tex": "\\mathrm{SwiGLU}(x)=\\big(\\mathrm{SiLU}(xW_g)\\odot xW_u\\big)W_d",
+     "read": "一路算内容，一路算开关，相乘后投回"
+    },
+    "story": "FFN 占模型大半参数。2020 年 Shazeer 发现加一个**门控分支**效果更好：SwiGLU = (SiLU(xW_g) ⊙ xW_u)W_d，门控那一路**按内容关掉无关特征**，像调音台每路推子。三个矩阵，所以中间维常取 **8d/3** 对齐参数。\n\n门控的乘法也带来副作用：少数通道的幅值会达到普通值的 **100 倍以上**，常在首 token 或分隔符，与 attention sink 相关。这对低精度是灾难：**per-tensor 的 FP8/INT8 量化**会被它挤占全部动态范围。\n\n应对有 Smooth-SwiGLU、SmoothQuant 迁移离群值、FP8 细粒度缩放。",
+    "remember": [
+     "**SwiGLU 参数 3·d·I**：I≈8d/3 对齐两层 MLP；minimind I=2048",
+     "**离群值可达 100× 以上**：常在首 token / 分隔符位置",
+     "**per-tensor 量化最怕它**：FP8/INT8 动态范围被挤占"
+    ]
+   },
+   {
+    "id": "A.1.5",
+    "name": "残差连接前沿：Hyper-Connections、mHC 与 AttnRes",
+    "from": [
+     "A.1.6"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "把单一残差流扩展为多条可学习混合的残差流，或用注意力加权替代固定等权残差累加，并用流形约束（双随机矩阵）保证训练稳定。",
+    "keypoints": [
+     "等权累加 x_l = x_{l−1}+f(x_{l−1}) 让深层只能读到前层之和。",
+     "Hyper-Connections：n 条流 + 可学习混合（深度方向连接强度可学）。",
+     "不稳定来源：多层混合矩阵连乘的谱半径可能 >1。",
+     "mHC：Sinkhorn-Knopp 迭代把矩阵投到双随机流形，乘积封闭、保持恒等映射性质。",
+     "AttnRes / DenseFormer：按内容对历史层输出加权读取；Kimi 与 KDA 混合线性注意力一起提出（A.4.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "DenseFormer",
+      "rel": "起点",
+      "problem": "深层无法直接访问早期层表示。",
+      "change": "每层后对所有前层输出做可学习加权平均。",
+      "effect": "同参数下困惑度改善。",
+      "refs": [
+       "DenseFormer (Pagliardini 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Hyper-Connections",
+      "rel": "扩展",
+      "problem": "单流残差的连接强度固定。",
+      "change": "残差流扩为 n 条，层间可学习混合。",
+      "effect": "收敛更快，但规模化时不稳定。",
+      "refs": [
+       "Hyper-Connections (Zhu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "mHC 流形约束",
+      "rel": "改进",
+      "problem": "无约束混合矩阵乘积放大信号。",
+      "change": "Sinkhorn 双随机约束。",
+      "effect": "恢复稳定性，可在大模型上使用。",
+      "refs": [
+       "mHC: Manifold-Constrained Hyper-Connections (DeepSeek 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "Attention Residuals",
+      "rel": "替代",
+      "problem": "固定或线性混合无法按内容选层。",
+      "change": "每层对之前各层输出做注意力加权聚合。",
+      "effect": "Kimi 提出，与 KDA 混合架构并用。",
+      "refs": [
+       "Kimi Attention Residuals (2026)"
+      ],
+      "link": "A.4.5",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "mHC 的双随机约束",
+      "tex": "H\\in\\mathcal{B}_n=\\{H\\ge0,\\ H\\mathbf{1}=\\mathbf{1},\\ \\mathbf{1}^\\top H=\\mathbf{1}^\\top\\},\\quad H_1H_2\\in\\mathcal{B}_n",
+      "symbols": [
+       [
+        "H",
+        "n 条残差流间的混合矩阵"
+       ],
+       [
+        "B_n",
+        "双随机矩阵集合（Birkhoff 多胞形）"
+       ]
+      ],
+      "explain": "双随机矩阵谱半径为 1 且乘法封闭，多层连乘不会放大信号；用 Sinkhorn-Knopp 交替行列归一化把任意正矩阵投影进去。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "2026 残差流前沿：DeepSeek mHC（Sinkhorn 双随机流形约束残差连接）、Kimi AttnRes / KDA（混合线性注意力）（P1.5#3）。"
+     },
+     {
+      "tag": "机制",
+      "text": "Hyper-Connections：残差流扩为 n 条（常取 4），层间用可学习矩阵混合；无约束时混合矩阵乘积可能放大信号导致不稳定。"
+     },
+     {
+      "tag": "机制",
+      "text": "mHC：把残差混合矩阵投影到双随机矩阵流形（Sinkhorn-Knopp 迭代），乘积仍双随机，保持恒等映射性质与信号范数。"
+     },
+     {
+      "tag": "机制",
+      "text": "AttnRes：每层对之前各层输出做注意力加权聚合，替代 x_l = x_{l-1}+f(x_{l-1}) 的等权累加。"
+     },
+     {
+      "tag": "演进",
+      "text": "单流 → 多流残差：可学习的深度方向连接强度（Hyper-Connections (Zhu 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "流形约束：Sinkhorn 双随机约束恢复稳定性（mHC: Manifold-Constrained Hyper-Connections (DeepSeek 2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "等权累加 → 注意力聚合：按内容选择性读取历史层（Kimi Attention Residuals (2026)；DenseFormer (Pagliardini 2024)）"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "多流残差带来的显存与通信开销（n 倍残差激活）在大规模 EP/PP 下的系统代价"
+    ],
+    "quiz": [
+     {
+      "q": "Hyper-Connections 为什么需要 mHC 的约束？",
+      "a": "多层可学习混合矩阵连乘，谱半径大于 1 时信号指数放大；双随机矩阵乘积仍双随机，范数受控。"
+     },
+     {
+      "q": "AttnRes 与标准残差的根本区别？",
+      "a": "标准残差等权累加所有前层输出；AttnRes 用注意力按内容为每个前层输出分配权重。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.1.1",
+      "why": "单一残差流是被扩展的对象"
+     },
+     {
+      "id": "A.1.2",
+      "why": "同样瞄准深层稳定"
+     },
+     {
+      "id": "A.4.5",
+      "why": "Kimi 的 KDA 混合线性注意力"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/06"
+    ],
+    "papers": [
+     "Hyper-Connections (Zhu 2024)",
+     "DenseFormer (Pagliardini 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "hyper-connections",
+     "manifold-constrained hyper-connections mHC",
+     "Sinkhorn doubly stochastic residual",
+     "attention residuals",
+     "残差流",
+     "DenseFormer"
+    ],
+    "v1": [
+     "P1.5#3"
+    ],
+    "essence": "把一条残差流扩成多条可学习混合的流，或用注意力挑选历史层输出。",
+    "key_formula": null,
+    "story": "标准残差是**等权累加**：每层的输出都原样加到同一条流上，深层只能“听见”所有前层的总和。2024–2026 年的前沿想让这条通道更聪明。\n\n**Hyper-Connections**（2024）把残差流扩成 n 条（常取 4），层与层之间用可学习矩阵混合；问题是无约束时这些矩阵连乘会放大信号，训练不稳。DeepSeek mHC 把混合矩阵投影到**双随机矩阵流形**（Sinkhorn-Knopp 迭代），乘积仍是双随机，保住恒等映射和信号范数——像给多条水管装了总量守恒的分流阀。另一条路是 **Kimi AttnRes**：每层对之前各层输出做**注意力加权聚合**，按内容选择读哪些层，DenseFormer 是类似思路。\n\n这些结构还在早期，系统代价是 **n 倍残差激活**的显存与通信。",
+    "remember": [
+     "**Hyper-Connections**：残差扩 n 条（常 4），无约束混合会放大信号",
+     "**mHC**：Sinkhorn 投影到双随机流形，乘积仍双随机、范数守恒",
+     "**AttnRes**：对历史层输出做注意力加权，替代等权累加",
+     "**系统代价**：n 倍残差激活的显存与 EP/PP 通信"
+    ]
+   },
+   {
+    "id": "A.1.6",
+    "name": "深宽形状与层配比设计",
+    "from": [
+     "A.1.7"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "同参数量下深度、宽度、头数与 FFN 比例的选择；小模型偏深而窄，大模型宽度到一定程度后加深更划算；MoE 常让前几层保持 dense。",
+    "keypoints": [
+     "小模型深度优先 + 嵌入共享 + GQA + 块级权重共享（MobileLLM）。",
+     "宽度下限：d_model<512 时嵌入与每头维度过窄，加层补不回来。",
+     "宽度够后（d>1536）加层比加宽更划算。",
+     "速度维度：层数决定串行深度，同参数下深窄模型训练/推理延迟更高。",
+     "注意力宽度可与残差流解耦：M4 Hq·d_h=32,768 ≫ hidden 7,168。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "Kaplan：形状不敏感",
+      "rel": "起点",
+      "problem": "深宽比对损失的影响。",
+      "change": "在大范围深宽比下测量损失。",
+      "effect": "大模型对形状不敏感，主要看参数量。",
+      "refs": [
+       "Scaling Laws for Neural Language Models (Kaplan 2020)"
+      ],
+      "link": "F.3.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MobileLLM 深而窄",
+      "rel": "反思",
+      "problem": "小模型规模下形状影响显著。",
+      "change": "125M/350M 上系统比较深宽，加嵌入共享、GQA、块级权重共享。",
+      "effect": "30–42 层优于 12 层，小模型深度优先。",
+      "refs": [
+       "MobileLLM (Liu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MoE 前几层 dense",
+      "rel": "工程化",
+      "problem": "低层表示不稳定，路由早期难学。",
+      "change": "首几层保持 dense FFN。",
+      "effect": "DeepSeek-V3 前 3 层 dense。",
+      "refs": [
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "A.6.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 形状",
+      "rel": "案例",
+      "problem": "万亿 MoE + 宽注意力的层配比。",
+      "change": "68 层：前 4 层 dense、64 层 MoE；hidden 7,168；注意力 query 宽 32,768。",
+      "effect": "注意力宽于残差流 4.6 倍。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "F.2.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "MobileLLM：125M 时 30–42 层优于 12 层；d_model<512 时嵌入与每头维度过窄，加层补不回来；d_model>1536 后加层往往比加宽更划算（minimind/03）。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimind 选 768 宽、8 层：更浅训练更快；「宽 512·24 层」与「宽 768·8 层」参数接近，前者每步更慢（串行层数多、矩阵小）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 前 4 层 dense、其余 64 层 MoE；Hq·d_h=32,768 是 hidden 7,168 的 4.6 倍（注意力宽于残差流）。"
+     },
+     {
+      "tag": "演进",
+      "text": "深而窄：小模型深度优先 + 嵌入共享 + GQA + 块级权重共享（MobileLLM (Liu 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "前几层 dense：MoE 模型首几层保持 dense 稳定低层表示（DeepSeek-V3 (2024)；MiniMax-M4 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind",
+      "m4": [],
+      "sec": "",
+      "what": "768 宽、8 层。",
+      "why": "更浅训练更快，适合教学。",
+      "vs": "512 宽·24 层参数接近，但每步更慢（串行层数多、矩阵小）。"
+     }
+    ],
+    "open": [
+     "深宽比与 MoE 粒度、注意力宽度的联合最优缺少系统规律。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么同参数下深而窄的模型每步更慢？",
+      "a": "层与层必须串行计算，层数多则串行步骤多；且矩阵变小，GPU 利用率更低。"
+     },
+     {
+      "q": "M4 的注意力为什么能比残差流宽？",
+      "a": "注意力内部 query 宽度由 H_q·d_h 决定，不必等于 hidden；M4 用宽 query 侧弥补单一 KV 向量的容量。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.1",
+      "why": "形状决定参数账"
+     },
+     {
+      "id": "A.2.4",
+      "why": "宽 query 侧的来由"
+     },
+     {
+      "id": "A.6.5",
+      "why": "MoE 前几层 dense 的配置"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/03",
+     "minimax-m4/00"
+    ],
+    "papers": [
+     "MobileLLM (Liu 2024)",
+     "Scaling Laws for Neural Language Models (Kaplan 2020)"
+    ],
+    "oss": [],
+    "kw": [
+     "depth vs width",
+     "model shape",
+     "deep and thin",
+     "layer count design",
+     "深宽比",
+     "dense first layers"
+    ],
+    "v1": [],
+    "essence": "同样参数怎么分给深度和宽度：小模型宜深而窄，大模型宽到一定再加深。",
+    "key_formula": null,
+    "story": "同样的参数量，可以堆成“高瘦”也可以堆成“矮胖”。MobileLLM（2024）发现：125M 规模下 **30–42 层明显好于 12 层**，小模型深度优先；但宽度太窄（d<512）时嵌入和每头维度不够，加层也补不回来；d 超过约 1536 后，加层往往比加宽更划算。\n\n深也有代价：层是串行的，深而窄的模型每步更慢。minimind 选 768 宽、8 层，与“512 宽、24 层”参数接近，前者训练快得多——**教学优先速度**。\n\n大模型的形状更讲究分工：MoE 模型常让**前几层保持 dense** 稳住低层表示（DeepSeek-V3 前 3 层，M4 前 4 层 dense、其余 64 层 MoE）；M4 还让注意力比残差流宽得多，**query 总宽是 hidden 的 4.6 倍**。",
+    "remember": [
+     "**MobileLLM**：125M 时 30–42 层优于 12 层；d<512 加层补不回来",
+     "**深 = 慢**：层串行，同参数下深而窄每步更慢",
+     "**MoE 前几层 dense**：M4 前 4 层 dense + 64 层 MoE"
+    ]
+   }
+  ]
+ }
+]

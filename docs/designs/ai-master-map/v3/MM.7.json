@@ -1,0 +1,293 @@
+[
+ {
+  "id": "MM.7",
+  "name": "视觉任务能力：OCR、定位与带图思考",
+  "en": "Visual Task Capabilities: OCR, Grounding & Thinking with Images",
+  "summary": "VLM 在具体视觉任务上的能力与工程：OCR/图表/定位的坐标约定与分工，先定位再放大与带图思考；多模态 Agent 归 AG.8.5，多模态 RAG 归 KR.4。",
+  "lineage": "DocVQA/ChartQA 基准 (2021–2022) → Donut/Pix2Struct OCR-free (2022–2023) → V* 引导视觉搜索 (2023) → Qwen-VL 原生 grounding (2024–2025) → o3/DeepEyes 带图思考 (2025)",
+  "tax": [
+   "vlm"
+  ],
+  "points": [
+   {
+    "id": "MM.7.1",
+    "name": "OCR、图表问答与视觉定位",
+    "from": [
+     "MM.5.7"
+    ],
+    "dims": [
+     "产品",
+     "评测"
+    ],
+    "essence": "VLM 主力场景是 OCR 抽取、图表读数与框坐标定位；关键在坐标约定与分工。",
+    "story": "工业 VLM 最常干的活是**读字、读图表、指位置**：发票抽成 JSON、图表读数、在截图里框出按钮。早年靠 Donut、Pix2Struct 这类专用文档模型，如今通用 VLM 原生就能输出框坐标。\n\n最容易踩的坑是**坐标约定**：Qwen2.5-VL 输出 resize 后的绝对像素，**Qwen3-VL 改用 0–1000 归一化**，InternVL、GroundingDINO 又各不相同，换模型不换后处理，框就全错。另一个坑是让小 VLM 心算或估读坐标轴；稳妥分工是**“VLM 读、代码算”**。\n\n成本上**按难度路由**：简单 OCR 用 2B–7B，复杂多栏表格、密集图表交给 32B/72B 或云端。",
+    "remember": [
+     "**坐标约定不统一**：Qwen2.5-VL 绝对像素，Qwen3-VL 0–1000 归一化",
+     "**VLM 读、代码算**：抽 JSON 后由代码计算和校验",
+     "**按难度路由**：简单 OCR 用 2B–7B，复杂表格上 32B/72B",
+     "**Qwen3-VL-2B bf16 约 4.3GB**"
+    ],
+    "key_formula": null,
+    "core": "OCR 与结构化抽取、图表问答和视觉定位（grounding，输出框坐标）是工业 VLM 的主力场景。工程关键是统一坐标约定、让 VLM 负责读取而由代码负责计算校验，并按难度把请求路由到不同规模模型。",
+    "keypoints": [
+     "Qwen3-VL-2B bf16 约 4.3GB；Qwen2.5-VL 用 resize 后绝对像素坐标，Qwen3-VL 用 0–1000 归一化坐标，InternVL/GroundingDINO 各有约定（multimodal/06 坑 1）。",
+     "小 VLM 心算/估读坐标轴易错：VLM 抽 JSON + 代码校验计算（multimodal/06 坑 2）。",
+     "按难度路由：简单 OCR 用 2B–7B，复杂多栏表格/密集图表路由到 32B/72B 或云端。",
+     "评测：DocVQA（文档问答）、ChartQA（图表问答）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021–2022",
+      "title": "DocVQA / ChartQA 基准",
+      "rel": "起点",
+      "problem": "文档与图表理解缺统一评测。",
+      "change": "构建文档问答与图表问答基准。",
+      "effect": "成为 VLM 文档能力的标准考题。",
+      "refs": [
+       "DocVQA (Mathew 2021)",
+       "ChartQA (Masry 2022)"
+      ],
+      "link": "EV.1.8",
+      "case": ""
+     },
+     {
+      "year": "2022–2023",
+      "title": "OCR-free 文档模型",
+      "rel": "改进",
+      "problem": "OCR + 文本模型流水线误差累积。",
+      "change": "Donut、Pix2Struct 直接从像素生成结构化输出。",
+      "effect": "端到端文档理解可行。",
+      "refs": [
+       "Donut (Kim 2022)",
+       "Pix2Struct (Lee 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "通用 VLM 原生 grounding",
+      "rel": "替代",
+      "problem": "专用模型覆盖窄。",
+      "change": "Qwen-VL 系直接输出框坐标与结构化 JSON。",
+      "effect": "一个模型覆盖 OCR、图表、定位；坐标约定各家不同。",
+      "refs": [
+       "Qwen2.5-VL (2025)"
+      ],
+      "link": "ML.1.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "Qwen3-VL-2B bf16 约 4.3GB；Qwen2.5-VL 用 resize 后绝对像素坐标，Qwen3-VL 用 0–1000 归一化坐标，InternVL/GroundingDINO 各有约定（multimodal/06 坑 1）。"
+     },
+     {
+      "tag": "坑",
+      "text": "小 VLM 心算/估读坐标轴易错：VLM 抽 JSON + 代码校验计算（multimodal/06 坑 2）。"
+     },
+     {
+      "tag": "经验",
+      "text": "按难度路由：简单 OCR 用 2B–7B，复杂多栏表格/密集图表路由到 32B/72B 或云端。"
+     },
+     {
+      "tag": "对照",
+      "text": "专用 OCR-free 文档模型：Donut / Pix2Struct；通用 VLM 原生 grounding：Qwen-VL 系框坐标输出。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "Qwen3-VL 输出框 (500,250,750,500)，原图 1920×1080，像素坐标是多少？",
+      "a": "0–1000 归一化：x 乘 1.92、y 乘 1.08 → (960,270,1440,540)。"
+     },
+     {
+      "q": "让 VLM 直接回答“图表中 2023 年比 2021 年增长多少”有什么风险？更稳的做法？",
+      "a": "小模型估读与心算易错；让 VLM 抽出各年份数值的 JSON，由代码计算差值。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.4.2",
+      "why": "OCR/VLM 转写后做文本检索"
+     },
+     {
+      "id": "ML.1.6",
+      "why": "开放词汇检测与 grounding"
+     },
+     {
+      "id": "ML.1.7",
+      "why": "经典 OCR 任务"
+     },
+     {
+      "id": "AG.8.4",
+      "why": "GUI Agent 依赖截图定位"
+     },
+     {
+      "id": "MM.6.1",
+      "why": "OCR 精度受像素预算断崖影响"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/06"
+    ],
+    "papers": [
+     "DocVQA (Mathew 2021)",
+     "ChartQA (Masry 2022)",
+     "Donut (Kim 2022)",
+     "Pix2Struct (Lee 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "OCR VLM",
+     "chart QA",
+     "visual grounding bounding box",
+     "coordinate convention 0-1000",
+     "图表问答",
+     "视觉定位"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.7.2",
+    "name": "先定位再放大与「带图思考」",
+    "from": [
+     "MM.5.8"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "先低分辨率找区域、再裁原图细看；推广为推理中主动裁剪缩放。",
+    "story": "一张 2400×1800 的大图，只有右下角有订单号。整图高分辨率送进去 token 爆炸，低分辨率又看不清。人会**先扫一眼找位置，再凑近看**。两阶段方案照做：首轮低分辨率定位，次轮**裁原图高分辨率区域**细读，大图小字场景视觉 token 降 **50%–80%**；代价是多一次调用，框错要回退。\n\n课里的坑很具体：**裁剪不外扩 pad，框偏 5 像素就切掉关键数字**。\n\n这一思路被推广成**带图思考**：V*（2023）由 LLM 引导迭代搜索小目标；OpenAI o3（2025）在推理链中主动裁剪、缩放；DeepEyes（2025）用 RL 训练何时放大哪里。图像从一次性输入变成可反复查看的工作区。",
+    "remember": [
+     "**两阶段裁剪**：大图小字场景视觉 token 降 50%–80%",
+     "**裁剪要外扩 pad**：框偏 5 像素就可能切掉关键数字",
+     "**代价**：多一次调用，首轮框错需回退",
+     "**带图思考**：o3、DeepEyes 在推理中主动裁剪缩放，RL 训练"
+    ],
+    "key_formula": null,
+    "core": "先定位再放大：首轮用低分辨率定位目标区域，次轮裁剪原图高分辨率区域细读，以较少总 token 获得局部高分辨率。“带图思考”把它推广为推理过程中模型主动调用裁剪/缩放等图像操作，并用强化学习训练何时、何处放大。",
+    "keypoints": [
+     "两阶段裁剪大图小字场景总视觉 token 降 50%–80%，但多一次调用、首阶段框错需回退（multimodal/07）。",
+     "课内 2400×1800 大图只有右下角有订单号，对比整图高分辨率 vs 定位后裁剪。",
+     "裁剪不加 pad 外扩，框偏 5 像素就切掉关键数字（multimodal/07 坑 1）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "V* 引导视觉搜索",
+      "rel": "起点",
+      "problem": "高分辨率图中的小目标难以一次看清。",
+      "change": "LLM 引导迭代搜索小目标区域。",
+      "effect": "小目标问答显著提升。",
+      "refs": [
+       "V* (Wu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "两阶段定位裁剪（工程）",
+      "rel": "工程化",
+      "problem": "整图高预算太贵、低预算看不清。",
+      "change": "低分辨率定位 → 裁原图 + pad → 高分辨率细读。",
+      "effect": "token 降 50%–80%。",
+      "refs": [],
+      "link": "MM.6.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "thinking with images",
+      "rel": "扩展",
+      "problem": "固定流程不会自主决定看哪里。",
+      "change": "推理链中调用裁剪/缩放工具；DeepEyes 用 RL 训练。",
+      "effect": "图像成为推理中的可操作对象。",
+      "refs": [
+       "OpenAI o3 (2025)",
+       "DeepEyes (2025)"
+      ],
+      "link": "MM.4.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "两阶段裁剪大图小字场景总视觉 token 降 50%–80%，但多一次调用、首阶段框错需回退（multimodal/07）。"
+     },
+     {
+      "tag": "验证",
+      "text": "课内 2400×1800 大图只有右下角有订单号，对比整图高分辨率 vs 定位后裁剪。"
+     },
+     {
+      "tag": "坑",
+      "text": "裁剪不加 pad 外扩，框偏 5 像素就切掉关键数字（multimodal/07 坑 1）。"
+     },
+     {
+      "tag": "对照",
+      "text": "V* 引导视觉搜索：LLM 引导迭代搜索小目标（Wu 2023）；thinking with images：推理中调用裁剪/缩放工具，RL 训练（OpenAI o3 2025、DeepEyes 2025）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "首轮定位框偏了 5 像素导致数字被切掉，怎么防？",
+      "a": "裁剪时按框尺寸外扩一定比例的 pad，并在读不到目标时回退到更大区域。"
+     },
+     {
+      "q": "什么场景下两阶段方案反而不划算？",
+      "a": "目标分布在全图各处或图本身不大时，多一次调用的延迟与成本超过节省的 token。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.6.1",
+      "why": "像素预算与精度断崖"
+     },
+     {
+      "id": "MM.7.1",
+      "why": "裁剪后的 OCR 与坐标约定"
+     },
+     {
+      "id": "MM.4.6",
+      "why": "用 RL 训练视觉推理"
+     },
+     {
+      "id": "AG.3.4",
+      "why": "把图像操作当作工具调用"
+     },
+     {
+      "id": "AG.8.5",
+      "why": "多模态 Agent 中的主动视觉操作"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/07"
+    ],
+    "papers": [
+     "V* (Wu 2023)",
+     "OpenAI o3 (2025)",
+     "DeepEyes (2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "zoom-in crop",
+     "visual search",
+     "thinking with images",
+     "先定位再裁剪"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

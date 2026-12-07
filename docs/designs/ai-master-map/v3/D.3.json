@@ -1,0 +1,930 @@
+[
+ {
+  "id": "D.3",
+  "name": "去重与去污染",
+  "en": "Deduplication & Decontamination",
+  "summary": "精确（哈希/后缀数组）、近似（MinHash-LSH）、语义（嵌入聚类）三级去重及其副作用与重复边界，以及训练数据与评测集之间的去污染（n-gram 覆盖率、题面+答案双索引、语义泄漏）。",
+  "lineage": "URL/哈希精确去重 → CCNet 行级哈希 (2019) → MinHash-LSH 近重复 (Broder 1997；GPT-3/Gopher/FineWeb 沿用) → 后缀数组子串去重 (Lee 2022) → SemDeDup / D4 语义去重 (2023) → 数据受限 Scaling 定重复边界 (Muennighoff 2023) → 13-gram 去污染 (GPT-3 2020) → 改写污染 + 动态评测 (2023–2024) → 覆盖率口径 + 题面/答案双索引 (M4 课程实践 2026)",
+  "tax": [
+   "pt_data",
+   "eval_method"
+  ],
+  "points": [
+   {
+    "id": "D.3.1",
+    "name": "精确去重：文档哈希、行级与子串级",
+    "from": [
+     "D.3.1"
+    ],
+    "dims": [
+     "数据",
+     "工程"
+    ],
+    "core": "对完全相同的文档、行或长子串做哈希去重，成本低、零误报；粒度从文档 → 行 → 后缀数组精确子串逐级变细，去重后模型逐字背诵训练数据的频率显著下降。",
+    "keypoints": [
+     "文档级哈希只抓整篇拷贝，抓不到跨页面共享的模板行和长段落。",
+     "CCNet 对段落（行）做哈希去重，去掉跨页面重复的导航、版权行。",
+     "Lee 2022 用后缀数组找重复 ≥50 token 的子串：C4 中一段 61 词的句子重复 6 万多次；去重后逐字输出训练数据的频率降到约 1/10。",
+     "精确去重零误报但漏报多：仅差时间戳、路径的近重复抓不到，需 MinHash 补位（D.3.2）。",
+     "M4 轨迹管线第②步同时做精确与模糊去重。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "CCNet 行级哈希",
+      "rel": "起点",
+      "problem": "文档哈希抓不到跨页重复的模板行（导航、版权声明）。",
+      "change": "对每个段落（行）归一化后哈希，跨快照去掉重复行。",
+      "effect": "大幅清掉样板；行级删除可能让文档不连贯。",
+      "refs": [
+       "CCNet (Wenzek 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "后缀数组精确子串去重",
+      "rel": "改进",
+      "problem": "跨文档共享的长段落（转载、模板段）行级抓不到。",
+      "change": "构建全语料后缀数组，找出重复 ≥50 token 的子串并删除（ExactSubstr），文档级配合 MinHash（NearDup）。",
+      "effect": "C4 中 61 词句子重复 6 万+ 次被清掉；逐字记忆输出降约 10 倍，训练步数更少即可达到同等效果。",
+      "refs": [
+       "Deduplicating Training Data Makes Language Models Better (Lee 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：轨迹精确 + 模糊去重",
+      "rel": "案例",
+      "problem": "agent 轨迹存在完全重复与仅差时间戳/路径的近重复。",
+      "change": "§5.1：apply exact and fuzzy deduplication。",
+      "effect": "精确去重只是第一层，近重复要靠 MinHash-LSH。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "D.3.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "CCNet 对段落（行）做哈希去重，去掉跨页面重复的导航/版权行。"
+     },
+     {
+      "tag": "数字",
+      "text": "Lee et al. 2022：用后缀数组找出重复 ≥50 token 的子串；C4 中一段 61 词的句子重复出现 6 万多次；去重后模型逐字输出训练数据的频率降到约 1/10。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 轨迹管线第②步同时做精确去重与模糊去重；只做精确去重会漏掉大量仅差时间戳、路径的近重复轨迹（MID-01）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-01"
+      ],
+      "sec": "5.1",
+      "what": "§5.1：exact and fuzzy deduplication to remove identical and near-duplicate trajectories。",
+      "why": "同一任务的多次采样、重放会产生完全相同或仅差时间戳的轨迹。",
+      "vs": "网页去重以文档为单位；轨迹去重只对 agent 自己的文本建特征（D.3.2）。"
+     }
+    ],
+    "open": [
+     "子串级删除会把文档切出“洞”，被删段落前后语义断裂，对下游的影响缺少系统评估。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么去重能减少逐字记忆？",
+      "a": "高度重复的片段被模型反复看到，最容易被逐字背下；去掉重复后每段只见一次，记忆倾向显著下降（Lee 2022 约降 10 倍）。"
+     },
+     {
+      "q": "只做精确去重，轨迹数据会漏掉什么？",
+      "a": "仅差时间戳、临时路径、随机 ID 的近重复轨迹，哈希完全不同但内容几乎一样。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.3.2",
+      "why": "近重复靠 MinHash-LSH 补精确去重的漏报"
+     },
+     {
+      "id": "SAF.4.2",
+      "why": "去重降低训练数据被逐字提取的风险"
+     },
+     {
+      "id": "D.2.1",
+      "why": "重复行规则与行级去重目标相近"
+     },
+     {
+      "id": "D.7.1",
+      "why": "轨迹五段管线的第②步"
+     }
+    ],
+    "m4": [
+     "MID-01"
+    ],
+    "courses": [
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "Deduplicating Training Data Makes Language Models Better (Lee 2022)",
+     "CCNet (Wenzek 2019)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [
+     "google-research/deduplicate-text-datasets"
+    ],
+    "kw": [
+     "exact deduplication",
+     "suffix array dedup",
+     "ExactSubstr",
+     "line-level dedup",
+     "精确去重",
+     "memorization reduction"
+    ],
+    "v1": [
+     "P2.1#3",
+     "P2.4#1"
+    ],
+    "essence": "用哈希删掉完全相同的文档、行或长子串，零误报，还能减少逐字记忆。",
+    "story": "网页大量转载：同一段版权声明出现在几百万个页面，同一篇新闻被几十个站搬运。模型看到一段话越多次，越容易**逐字背下来**，既浪费算力又有隐私风险。\n\n最便宜的办法是哈希：一模一样就删。粒度一路变细——整篇文档哈希抓不到共享的模板行，2019 年 CCNet 改成**行级哈希**；2022 年 Lee 等人用**后缀数组**找重复 ≥50 token 的长子串，发现 C4 里一句 61 词的话重复了 6 万多次，去重后模型逐字输出训练数据的频率降到约 **1/10**。\n\n精确去重零误报，但只差一个时间戳就漏掉。M4 的轨迹管线因此**精确 + 模糊两层一起做**：先哈希，再用 MinHash 抓近重复。",
+    "remember": [
+     "**粒度**：文档哈希 → CCNet 行级 → 后缀数组 ≥50 token 子串",
+     "**C4 里一句话重复 6 万+ 次**：去重后逐字记忆降到约 1/10",
+     "**零误报但漏报多**：仅差时间戳的近重复要 MinHash 补",
+     "**M4 两层**：轨迹先精确去重再模糊去重"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.3.2",
+    "name": "MinHash-LSH 模糊去重",
+    "from": [
+     "D.3.2"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "core": "用 MinHash 签名估计 n-gram shingle 集合的 Jaccard 相似度，再用 LSH 分段分桶找候选对，在近似 O(n) 下完成近重复检测；关键是 (b, r) 必须与阈值配套，且 shingle 只取该比的那部分文本。",
+    "keypoints": [
+     "MinHash 性质：随机哈希下两集合最小值相等的概率恰好等于 Jaccard；K 个哈希的估计标准差 √(J(1−J)/K)。",
+     "LSH 切 b 段每段 r 行，候选概率 1−(1−s^r)^b 是 S 形曲线，拐点约 (1/b)^(1/r)，要落在阈值下方。",
+     "FineWeb：5-gram、112 个哈希 = 14 段 × 8 行，目标 Jaccard≈0.75；逐快照独立去重比全局去重下游更好。",
+     "轨迹去重只对 agent 自己的文本建 shingle：算上 system 提示和题面会把同题不同解法成片误删。",
+     "工业规模：签名分片、LSH 桶分布式聚合，再用 union-find 连通分量合并重复簇。"
+    ],
+    "timeline": [
+     {
+      "year": "1997",
+      "title": "MinHash：Jaccard 的无偏估计",
+      "rel": "起点",
+      "problem": "网页近重复检测需要两两比较，O(n²) 不可行。",
+      "change": "Broder 提出 MinHash：随机排列下最小元素相等概率等于 Jaccard；配合 LSH 分桶只比较候选。",
+      "effect": "AltaVista 搜索引擎近重复检测的基础，后来成为语料去重标配。",
+      "refs": [
+       "On the resemblance and containment of documents (Broder 1997)",
+       "Broder (1997)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2014",
+      "title": "按阈值反推 (b, r)",
+      "rel": "工程化",
+      "problem": "固定 b, r 时 S 曲线拐点不一定在目标阈值附近，漏报或误报失控。",
+      "change": "按目标阈值选 b, r，让拐点 (1/b)^(1/r) 落在阈值下方，再用签名估计精筛。",
+      "effect": "成为教科书做法（MMDS 第 3 章）。",
+      "refs": [
+       "Mining of Massive Datasets (Leskovec 2014)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "大模型语料标配",
+      "rel": "工程化",
+      "problem": "GPT-3 等需要在 CC 上去近重复。",
+      "change": "GPT-3、Gopher 用 MinHash-LSH 做文档级模糊去重。",
+      "effect": "近重复去重成为预训练管线固定一步。",
+      "refs": [
+       "GPT-3 (Brown 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "全局去重 → 逐快照去重",
+      "rel": "反思",
+      "problem": "直觉上跨 96 个快照全局去重最干净。",
+      "change": "FineWeb 对比发现全局去重后旧快照只剩低质样本，改为每个快照独立去重。",
+      "effect": "下游更好；被多处转载的页面往往是高质量页，留下一些重复反而有益（D.3.4）。",
+      "refs": [
+       "FineWeb (Penedo 2024)"
+      ],
+      "link": "D.3.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 轨迹模糊去重",
+      "rel": "案例",
+      "problem": "轨迹共享长 system 提示和题面，整条算 Jaccard 会误判。",
+      "change": "课程实现：只对 agent 文本建词 5-gram shingle，K=128、b=32×r=4、θ=0.6。",
+      "effect": "b=16×r=8 召回崩；带题面的反例删除条数暴涨。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "D.7.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MinHash 与 Jaccard",
+      "tex": "J(A,B)=\\frac{|A\\cap B|}{|A\\cup B|},\\qquad \\Pr\\big[\\min_{x\\in A}h(x)=\\min_{x\\in B}h(x)\\big]=J(A,B)",
+      "symbols": [
+       [
+        "A,B",
+        "两文档的 n-gram shingle 集合"
+       ],
+       [
+        "h",
+        "随机哈希（近似随机排列）"
+       ]
+      ],
+      "explain": "K 个独立哈希得 K 维签名，逐维相等比例即 J 的无偏估计，标准差 √(J(1−J)/K)：K=128、J=0.6 时约 0.04，阈值附近的对会被随机判进判出。"
+     },
+     {
+      "title": "LSH 候选概率（S 曲线）",
+      "tex": "P_{\\mathrm{cand}}(s)=1-\\big(1-s^{\\,r}\\big)^{b},\\qquad s^{*}\\approx(1/b)^{1/r}",
+      "symbols": [
+       [
+        "b",
+        "段数"
+       ],
+       [
+        "r",
+        "每段行数，br=K"
+       ],
+       [
+        "s*",
+        "拐点"
+       ]
+      ],
+      "explain": "b=16,r=8：拐点约 0.71，J=0.6 的对成为候选概率仅约 0.24；b=32,r=4：拐点约 0.42，J=0.6 的概率约 0.99。r=2 时 J=0.3 的对几乎全成候选，等于退回两两比较。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Pr[min h(A)=min h(B)] = J(A,B)；K 个哈希得签名，估计标准差 √(J(1−J)/K)；LSH 切 b 段每段 r 行，候选概率 1−(1−s^r)^b，拐点≈(1/b)^(1/r)。"
+     },
+     {
+      "tag": "数字",
+      "text": "FineWeb：5-gram shingle、112 个哈希分 14 段×8 行，近似目标 Jaccard≈0.75；本课轨迹去重 K=128、b=32×r=4（拐点约 0.42）、阈值 θ=0.6。"
+     },
+     {
+      "tag": "数字",
+      "text": "参数必须与阈值配套：b=16,r=8 时拐点约 0.71，J=0.6 的对成为候选概率仅约 0.24；b=32,r=4 时升到约 0.99。"
+     },
+     {
+      "tag": "坑",
+      "text": "轨迹去重只对 agent 自己的文本建 shingle：把 system 提示和题面也算进去，会把同一题的不同解法成片误删。"
+     },
+     {
+      "tag": "工程",
+      "text": "工业规模需签名分片、LSH 桶分布式聚合，并用连通分量（union-find）合并重复簇。"
+     },
+     {
+      "tag": "经验",
+      "text": "FineWeb：跨 96 快照全局去重反而让旧快照只剩低质样本，逐快照独立去重下游更好。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "FineWeb (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "5-gram、112 哈希 = 14×8，逐快照独立去重。",
+      "why": "全局去重会删掉被多处转载的高质量页，留下的旧快照数据更差。",
+      "vs": "相对 RefinedWeb 的全局去重，逐快照下游更好。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-01"
+      ],
+      "sec": "5.1",
+      "what": "轨迹 MinHash-LSH：agent 文本 5-gram、K=128、b=32×r=4、θ=0.6（课程取值，报告未给）。",
+      "why": "同题多次尝试共享几千词题面和 system 提示，必须排除。",
+      "vs": "网页去重用全文；轨迹去重只用 agent 自己写的部分。"
+     }
+    ],
+    "open": [
+     "跨语言翻译副本、改写副本 MinHash 抓不到，需要语义去重补位。"
+    ],
+    "quiz": [
+     {
+      "q": "b=16, r=8 时 J=0.6 的真重复对为何大多漏掉？",
+      "a": "拐点 (1/16)^(1/8)≈0.71 高于阈值 0.6，候选概率 1−(1−0.6^8)^16≈0.24，四分之三连候选都进不去。"
+     },
+     {
+      "q": "K=128 时 J=0.6 的签名估计标准差是多少？意味着什么？",
+      "a": "√(0.6×0.4/128)≈0.04；阈值附近 ±0.04 的对会被随机判进或判出，需要接受这个噪声或增大 K。"
+     },
+     {
+      "q": "为什么轨迹去重不能把题面算进 shingle？",
+      "a": "同题的多次尝试共享几千词题面和 system 提示，Jaccard 被抬高，不同解法被误判为重复删掉，损失解题多样性。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.3.1",
+      "why": "精确去重是第一层，MinHash 补近重复"
+     },
+     {
+      "id": "D.3.3",
+      "why": "改写、翻译副本要靠语义去重"
+     },
+     {
+      "id": "D.3.4",
+      "why": "去重过狠会删掉高质量重复"
+     },
+     {
+      "id": "D.8.4",
+      "why": "分布式 MinHash 依赖 datatrove/NeMo-Curator 等工具"
+     }
+    ],
+    "m4": [
+     "MID-01"
+    ],
+    "courses": [
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "Broder (1997)",
+     "FineWeb (Penedo 2024)",
+     "GPT-3 (Brown 2020)",
+     "On the resemblance and containment of documents (Broder 1997)",
+     "Mining of Massive Datasets (Leskovec 2014)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [
+     "ekzhu/datasketch",
+     "huggingface/datatrove",
+     "ChenghaoMou/text-dedup"
+    ],
+    "kw": [
+     "MinHash LSH",
+     "near-duplicate detection",
+     "Jaccard similarity",
+     "fuzzy deduplication",
+     "模糊去重",
+     "bands rows LSH threshold"
+    ],
+    "v1": [
+     "P2.1#3",
+     "P2.4#1"
+    ],
+    "essence": "MinHash 签名估 Jaccard，LSH 分桶找候选，近线性时间找近重复。",
+    "story": "近重复文档只差几个字，哈希完全不同；几十亿篇两两比又不可能。**MinHash** 的妙处是：对两个 n-gram 集合，随机哈希下“最小值相等”的概率恰好等于它们的 Jaccard 相似度，于是每篇压成 128 个数的签名就能估相似度。**LSH** 再把签名切成 b 段、每段 r 行，只要有一段完全相同才比——像按多个特征分组找双胞胎，只在同组里细看。\n\n候选概率是一条 S 曲线，拐点约 (1/b)^(1/r)，**必须落在阈值下方**：同是 128 维，b=16×r=8 拐点 0.71，J=0.6 的真重复只有约 24% 进候选；b=32×r=4 升到约 99%。\n\nFineWeb 的教训是**逐快照去重**比全局好；M4 课程的教训是轨迹**只对 agent 自己的文本**建 shingle，带上题面会把同题不同解法成片删掉。",
+    "remember": [
+     "**拐点要低于阈值**：(1/b)^(1/r)；128 维时 b=32×r=4 远好于 16×8",
+     "**估计误差**：K=128、J=0.6 时标准差约 0.04",
+     "**FineWeb**：5-gram、14×8、逐快照去重优于全局去重",
+     "**轨迹只取 agent 文本**：带题面会误删同题的不同解法"
+    ],
+    "key_formula": {
+     "tex": "P_{\\mathrm{cand}}(s)=1-(1-s^{r})^{b}",
+     "read": "相似度 s 的一对，有一段签名全同就进候选"
+    }
+   },
+   {
+    "id": "D.3.3",
+    "name": "语义去重与多样性选择",
+    "from": [
+     "D.3.3"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "core": "在嵌入空间中聚类，删除语义上近似但字面不同的样本（SemDeDup），或主动选出覆盖更多簇、离原型更远的样本（D4）；能抓改写和模板化内容，但阈值过低会删掉同主题的不同观点。",
+    "keypoints": [
+     "SemDeDup：嵌入 → k-means 聚类 → 簇内按余弦阈值删重；LAION 上删约 50% 数据，性能损失极小、训练时间减半。",
+     "D4：先 SemDeDup，再按到簇原型的距离做多样性选择；OPT 规模上带来约 20% 训练效率提升。",
+     "语义去重抓得住改写、模板化内容，MinHash 抓不到。",
+     "阈值过低会删掉同主题的不同观点，需下游消融选阈值。",
+     "NeMo-Curator 等工具把嵌入 + 聚类放到 GPU 上，使其能用于大规模语料。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "SemDeDup：嵌入空间去重",
+      "rel": "起点",
+      "problem": "改写、翻译、模板化副本字面不同，MinHash 抓不到。",
+      "change": "预训练嵌入模型编码 → k-means → 簇内两两余弦超过阈值即删。",
+      "effect": "LAION 上删约 50% 几乎不掉点、训练提速约 2 倍；C4 上也有效率收益。",
+      "refs": [
+       "SemDeDup (Abbas 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "D4：去重 + 原型多样性选择",
+      "rel": "改进",
+      "problem": "只删重复不保证覆盖，簇中心附近的“原型样本”冗余。",
+      "change": "SemDeDup 后再聚类，优先保留离簇原型远的样本（SSL Prototypes 思路）。",
+      "effect": "OPT 规模约 20% 训练效率提升，并改善下游平均。",
+      "refs": [
+       "D4 (Tirumala 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "GPU 化工具链",
+      "rel": "工程化",
+      "problem": "十亿级嵌入聚类 CPU 跑不动。",
+      "change": "NeMo-Curator 提供 GPU 加速的语义去重。",
+      "effect": "语义去重进入生产管线（D.8.4）。",
+      "refs": [
+       "NeMo-Curator"
+      ],
+      "link": "D.8.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "SemDeDup (Abbas 2023)：嵌入 k-means 聚类后在簇内按余弦阈值删重；在 LAION 上删去约 50% 数据，性能损失极小、训练时间减半。"
+     },
+     {
+      "tag": "数字",
+      "text": "D4 (Tirumala 2023) 先 SemDeDup 再用原型多样性选择，在 OPT 规模上带来约 20% 训练效率提升。"
+     },
+     {
+      "tag": "坑",
+      "text": "语义去重的阈值过低会删掉同主题的不同观点，需配合下游消融选阈值。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "SemDeDup on LAION (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "CLIP 嵌入聚类后删约 50% 图文对。",
+      "why": "LAION 中大量图文对是同一商品图、同一模板的语义重复。",
+      "vs": "相对 pHash/MinHash 只能抓字面/像素近重复，嵌入能抓语义重复。"
+     }
+    ],
+    "open": [
+     "嵌入模型本身决定了“什么算语义相同”，换嵌入模型结果差异大，缺乏统一标准。"
+    ],
+    "quiz": [
+     {
+      "q": "SemDeDup 为什么先 k-means 再在簇内比较？",
+      "a": "全量两两余弦是 O(n²)；先聚类后只在簇内比较，复杂度降到可接受，且语义重复大多落在同簇。"
+     },
+     {
+      "q": "D4 为什么优先保留离原型远的样本？",
+      "a": "靠近簇中心的样本彼此相似、信息冗余；远离中心的样本覆盖簇的边缘，能提升整体多样性。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.3.2",
+      "why": "MinHash 只抓字面近重复，语义去重补位"
+     },
+     {
+      "id": "D.2.4",
+      "why": "多样性选择是数据选择的一种目标"
+     },
+     {
+      "id": "MM.2.6",
+      "why": "图文数据的语义去重在多模态侧"
+     },
+     {
+      "id": "D.6.6",
+      "why": "监控嵌入覆盖度也是防坍缩的多样性指标"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "SemDeDup (Abbas 2023)",
+     "D4 (Tirumala 2023)"
+    ],
+    "oss": [
+     "facebookresearch/SemDeDup",
+     "NVIDIA/NeMo-Curator"
+    ],
+    "kw": [
+     "semantic deduplication",
+     "SemDeDup",
+     "embedding clustering dedup",
+     "data diversity selection",
+     "语义去重"
+    ],
+    "v1": [],
+    "essence": "在嵌入空间删掉“意思一样、字面不同”的样本，并主动挑覆盖面更广的数据。",
+    "story": "有些重复字面完全不同：改写的新闻、翻译的副本、同一模板批量生成的商品描述。MinHash 只看词，抓不住；要在**嵌入空间**里看“意思”是否一样。像整理相册，连拍的几十张角度略不同的照片，只留一两张。\n\n2023 年 **SemDeDup** 先把样本嵌入、k-means 聚类，再在簇内按余弦阈值删重：在 LAION 上删掉约 **50%** 数据几乎不掉点，训练时间减半。同年 **D4** 更进一步，不只删重，还优先保留**离簇中心远**的样本来提升多样性，OPT 规模约 20% 训练效率提升。\n\n风险在阈值：设得太低，同主题下的**不同观点**也会被当成重复删掉，必须用下游消融来定。",
+    "remember": [
+     "**SemDeDup**：LAION 删约 50% 几乎不掉点，训练时间减半",
+     "**先聚类再簇内比**：把 O(n²) 降到可行",
+     "**D4**：去重后留离原型远的样本，约 20% 效率提升",
+     "**阈值过低删观点**：同主题不同观点会被误当重复"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.3.4",
+    "name": "去重的副作用与数据重复的边界",
+    "from": [
+     "D.3.4"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "core": "去重不是越狠越好：过度去重可能删掉高质量的重复内容，而适度重复高质量数据并不显著伤害训练——同一数据重复约 4 个 epoch 几乎等于新数据，约 16 个 epoch 后追加计算价值趋近于零。",
+    "keypoints": [
+     "Muennighoff 2023：重复至多约 4 个 epoch 与全新数据几乎相同；超过约 16 个 epoch，追加计算价值趋近于零。",
+     "FineWeb：被多处转载的页面往往是高质量页，全局去重后剩下的旧快照数据质量反而更低。",
+     "实践配方：先去重，再对高质量子集主动上采样多个 epoch。",
+     "轨迹去重把题面算进 shingle 会删掉同题的多种解法，损失解题多样性。",
+     "与 F.3.5 的数据受限 scaling 是同一问题的数据侧视角。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "去重提升效果",
+      "rel": "起点",
+      "problem": "重复数据浪费算力、助长记忆。",
+      "change": "Lee 2022 等系统去重。",
+      "effect": "确立“去重有益”的共识（D.3.1）。",
+      "refs": [
+       "Deduplicating Training Data Makes Language Models Better (Lee 2022)"
+      ],
+      "link": "D.3.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "数据受限 Scaling：重复的边界",
+      "rel": "反思",
+      "problem": "高质量数据快用完了，重复会不会很伤？",
+      "change": "400 多次训练拟合“重复数据的有效 token”衰减规律。",
+      "effect": "约 4 epoch 内重复≈新数据，约 16 epoch 后近乎无价值；可指导“去重后回采样”。",
+      "refs": [
+       "Scaling Data-Constrained Language Models (Muennighoff 2023)"
+      ],
+      "link": "F.3.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "全局去重 → 局部去重",
+      "rel": "反思",
+      "problem": "全局去重会把跨源重复（往往是高质量信号）删掉。",
+      "change": "FineWeb 逐快照独立去重；按源去重保留跨源重复。",
+      "effect": "下游优于全局去重。",
+      "refs": [
+       "FineWeb (Penedo 2024)"
+      ],
+      "link": "D.3.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "重复数据的有效 token",
+      "tex": "D'=U_D+U_D R^{*}_D\\big(1-e^{-R_D/R^{*}_D}\\big)",
+      "symbols": [
+       [
+        "U_D",
+        "唯一 token 数"
+       ],
+       [
+        "R_D",
+        "重复次数（epoch−1）"
+       ],
+       [
+        "R*_D",
+        "衰减常数，论文拟合约 15"
+       ]
+      ],
+      "explain": "重复越多，每次重复的价值指数衰减；R_D 远小于 R*_D 时 D′≈U_D(1+R_D)，即几个 epoch 内几乎等价新数据。R*_D 的拟合值来自 Muennighoff 2023（约 15.4，未核原文小数）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Muennighoff 2023 数据受限 Scaling：同一数据重复至多约 4 个 epoch，效果与全新数据几乎相同；超过约 16 个 epoch，追加计算的价值趋近于零。"
+     },
+     {
+      "tag": "经验",
+      "text": "FineWeb：重复次数多的文档往往是高质量页面（被多处转载），全局去重后剩下的旧快照数据质量反而更低。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 轨迹去重警示：把题面算进 shingle 会删掉同一题的多种解法，损失解题多样性（minimax-m4/11）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "FineWeb (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "对比全局去重与逐快照去重，后者下游更好。",
+      "why": "高质量页被大量转载，全局去重把它们当重复删到只剩一份，旧快照剩下的多是没人转的低质页。",
+      "vs": "相对“去得越狠越干净”的直觉，局部去重保留了“被转载 = 有价值”的信号。"
+     }
+    ],
+    "open": [
+     "“适度重复”的最优次数与数据质量、模型规模的关系仍缺少统一规律，高质量小数据集（如数学）常被重复远超 4 个 epoch。"
+    ],
+    "quiz": [
+     {
+      "q": "高质量数据只有 200B token，要训 1T token，怎么办？",
+      "a": "重复约 4–5 个 epoch 基本无损（Muennighoff 2023）；更多可混入低一档数据或改写合成扩增。"
+     },
+     {
+      "q": "为什么全局去重反而让数据变差？",
+      "a": "被多处转载的页面往往质量高，全局去重把它们只留一份；旧快照里剩下的多是没人转载的低质页，整体质量下降。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.3.5",
+      "why": "数据受限 Scaling 与多 epoch 的规律"
+     },
+     {
+      "id": "D.3.2",
+      "why": "逐快照去重是 MinHash 实践的关键配置"
+     },
+     {
+      "id": "D.2.3",
+      "why": "高分子集不足时需要重复或回收"
+     },
+     {
+      "id": "D.4.4",
+      "why": "退火阶段对高质量数据上采样"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "Scaling Data-Constrained Language Models (Muennighoff 2023)",
+     "FineWeb (Penedo 2024)",
+     "Deduplicating Training Data Makes Language Models Better (Lee 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "data repetition epochs",
+     "data-constrained scaling",
+     "over-deduplication",
+     "数据重复",
+     "multi-epoch pretraining"
+    ],
+    "v1": [],
+    "essence": "去重不是越狠越好：好数据重复约 4 轮几乎无损，被多处转载本身是质量信号。",
+    "story": "去重有益是共识，但推到极端就会出问题。一篇好文章被几十个站转载，说明它值得读；全局去重只留一份，等于把“被转载”这个质量信号也删了。像图书馆清理复本，把经典名著也只留一本，借的人反而没得读。\n\n2023 年 Muennighoff 做了 400 多次训练，给出**重复的边界**：同一数据重复**约 4 个 epoch** 几乎等于新数据，超过**约 16 个 epoch** 再加计算就没什么用了。2024 年 FineWeb 发现跨快照**全局去重**后，旧快照只剩低质页，逐快照去重反而更好。\n\n于是主流配方变成：**先去重，再对高质量子集主动上采样**几个 epoch。M4 课程还提醒：轨迹去重带上题面，会把同题的多种解法当重复删掉。",
+    "remember": [
+     "**4 和 16**：重复约 4 epoch ≈ 新数据，约 16 epoch 后近乎无价值",
+     "**被转载 = 质量信号**：全局去重让 FineWeb 旧快照质量变差",
+     "**先去重再上采样**：对高质量子集主动重复几个 epoch",
+     "**别误删多样解法**：轨迹去重不要把题面算进相似度"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.3.5",
+    "name": "评测集去污染",
+    "from": [
+     "D.3.5"
+    ],
+    "dims": [
+     "数据",
+     "评测"
+    ],
+    "core": "检测并移除训练数据中与评测集重叠的内容，避免分数虚高；要覆盖题面与答案两侧，口径要抗样板误报（覆盖率而非单个 n-gram 命中），并用嵌入+LLM 判别补 n-gram 抓不到的改写泄漏，评测侧再用 canary 与时间切分兜底。",
+    "keypoints": [
+     "GPT-3 原口径：任意 1 个 13-gram 命中即算污染；放在 agent 轨迹上会被报错栈、import 路径等样板大面积误报。",
+     "课程口径：单题覆盖率 ≥0.2 才判污染；题面与答案（patch、代码、最终数值）双索引，只查题面会漏答案泄漏。",
+     "n-gram 索引需 64 位哈希：32 位在几十万 benchmark gram × 几百万查询 gram 下会碰撞出上百个假命中。",
+     "改写/翻译后的语义泄漏 n-gram 抓不到：Yang 2023 显示改写测试样本可让 13B 模型在 MMLU 等上虚高到接近 GPT-4。",
+     "评测侧补救：canary string（如 BIG-bench GUID）、训练截止后发布的动态评测（LiveCodeBench）。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "GPT-3 13-gram 去污染",
+      "rel": "起点",
+      "problem": "网页语料可能含 benchmark 原题，分数虚高。",
+      "change": "评测题的任意 13-gram 出现在训练样本即算污染并剔除，同时报告干净子集分数。",
+      "effect": "奠定 n-gram 去污染口径；GPT-3 自己承认因 bug 未能完全去除。",
+      "refs": [
+       "GPT-3 (Brown 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "改写污染：n-gram 失效",
+      "rel": "反思",
+      "problem": "测试题被改写或翻译后 n-gram 完全不重叠。",
+      "change": "Yang 2023 用嵌入召回相似样本 + LLM 判断是否同题（llm-decontaminator）。",
+      "effect": "揭示改写样本可让 13B 模型虚高到接近 GPT-4；n-gram 去污染不够。",
+      "refs": [
+       "Rethinking Benchmark and Contamination for Language Models with Rephrased Samples (Yang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "静态评测 → 时间切分动态评测",
+      "rel": "替代",
+      "problem": "训练侧污染无法完全清除，闭源模型更无从检查。",
+      "change": "LiveCodeBench 持续收集训练截止后发布的新题，按发布时间切分评测。",
+      "effect": "从“清训练集”转向“用模型没见过的题评测”（EV.3.6）。",
+      "refs": [
+       "LiveCodeBench (Jain 2024)"
+      ],
+      "link": "EV.3.6",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "覆盖率口径 + 题面/答案双索引",
+      "rel": "改进",
+      "problem": "单个 13-gram 命中在轨迹上全是样板误报；只查题面漏答案。",
+      "change": "单题覆盖率 ≥0.2 判污染；题面与答案都建 13-gram 索引；64 位哈希。",
+      "effect": "课程实测：注入的题面泄漏与答案泄漏覆盖率都是 1.0，双索引才都抓到；原口径命中的全是 importlib、Traceback 样板。",
+      "refs": [
+       "GPT-3 (Brown 2020)",
+       "MiniMax-M4 课程实践 (2026)",
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "D.7.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "单题覆盖率口径",
+      "tex": "\\mathrm{cov}(x,q)=\\frac{|G_{13}(x)\\cap G_{13}(q)|}{|G_{13}(q)|},\\qquad \\text{污染}\\iff \\max_{q}\\max\\big(\\mathrm{cov}(x,q_{\\text{题面}}),\\mathrm{cov}(x,q_{\\text{答案}})\\big)\\ge 0.2",
+      "symbols": [
+       [
+        "G_13(·)",
+        "小写词 13-gram 集合"
+       ],
+       [
+        "q",
+        "benchmark 中的一道题"
+       ],
+       [
+        "x",
+        "训练样本"
+       ]
+      ],
+      "explain": "以题为分母：要覆盖一道题相当比例的 13-gram 才算污染，偶然撞上几行样板不算。题面与答案分别算，取大者。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "GPT-3 原口径：评测题的任意 1 个 13-gram 出现在训练样本里就算污染；放在 agent 轨迹上会被报错栈、import 路径等样板行大面积误报。"
+     },
+     {
+      "tag": "M4",
+      "text": "本课改用覆盖率口径：轨迹覆盖某道题 ≥20% 的 13-gram 才判污染；同时对题面和答案（patch、代码、最终数值）建索引，只查题面会漏检答案泄漏（MID-01）。"
+     },
+     {
+      "tag": "坑",
+      "text": "n-gram 索引需用 64 位哈希：32 位哈希在几十万 benchmark gram × 几百万查询 gram 下会碰撞出上百个假命中。"
+     },
+     {
+      "tag": "数字",
+      "text": "改写/翻译后的“语义泄漏”n-gram 抓不到：Yang 2023 显示改写后的测试样本可让 13B 模型在 MMLU 等上虚高到接近 GPT-4，需要 LLM 判别式去污染。"
+     },
+     {
+      "tag": "机制",
+      "text": "评测侧补救：canary string（如 BIG-bench GUID）、构造时间晚于训练截止的动态评测集（LiveCodeBench 等）。"
+     },
+     {
+      "tag": "案例",
+      "text": "课程用 SWE-bench Lite 测试集作去污染对象：题面是 GitHub issue，答案是官方修复 patch；真实轨迹对其没有覆盖性重叠，两条注入泄漏都被双索引抓到（minimax-m4/11）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-01"
+      ],
+      "sec": "5.1",
+      "what": "§5.1：decontaminate the data against evaluation benchmarks to prevent test-set leakage。",
+      "why": "agent 轨迹含大量通用样板，必须用抗误报口径；答案（patch）泄漏比题面更隐蔽。",
+      "vs": "报告没说口径；课程说明了 GPT-3 原口径在轨迹上的误报。"
+     }
+    ],
+    "open": [
+     "闭源模型训练数据不可见，只能用成员推断等间接方法估计污染程度，可靠性有限。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么只索引题面不够？",
+      "a": "答案泄漏（标准 patch、最终数值、参考代码）可能单独出现在训练数据里，题面覆盖率为 0 却直接泄露答案，对评测伤害更大。"
+     },
+     {
+      "q": "GPT-3 口径在轨迹上误报的根源是什么？",
+      "a": "报错栈、import 路径、Traceback 这类样板行在不同项目间一模一样，任意 1 个 13-gram 撞上就判污染，几乎所有轨迹都会命中。"
+     },
+     {
+      "q": "为什么要 64 位哈希？",
+      "a": "几十万 benchmark gram × 几百万查询 gram，32 位空间（约 43 亿）下生日碰撞会出现上百个假命中。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.3.4",
+      "why": "白盒 n-gram 污染检测的评测侧视角"
+     },
+     {
+      "id": "EV.3.5",
+      "why": "黑盒污染检测：Min-K% Prob 与扰动"
+     },
+     {
+      "id": "EV.3.6",
+      "why": "动态评测与基准退休"
+     },
+     {
+      "id": "D.1.5",
+      "why": "URL 层屏蔽题库站是第一道防线"
+     }
+    ],
+    "m4": [
+     "MID-01"
+    ],
+    "courses": [
+     "minimax-m4/11",
+     "llm-eval/08"
+    ],
+    "papers": [
+     "GPT-3 (Brown 2020)",
+     "Rethinking Benchmark and Contamination for Language Models with Rephrased Samples (Yang 2023)",
+     "LiveCodeBench (Jain 2024)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [
+     "lm-sys/llm-decontaminator"
+    ],
+    "kw": [
+     "benchmark decontamination",
+     "13-gram overlap",
+     "data contamination",
+     "rephrased contamination",
+     "answer leakage",
+     "去污染"
+    ],
+    "v1": [
+     "P2.1#3",
+     "P2.4#1"
+    ],
+    "essence": "把训练数据里与评测题重叠的内容删掉，题面答案都要查，防止分数虚高。",
+    "story": "训练时见过考题，考分就不可信，像考前泄题；去污染就是把评测题从训练数据里找出来删掉。\n\n2020 年 GPT-3 定下口径：评测题**任意一个 13-gram** 出现在训练样本里就算污染。这在网页上还行，放到 agent 轨迹上就崩了：Traceback、import 这类样板行到处都是，几乎全被误报。M4 课程改成**单题覆盖率 ≥0.2** 才算，并且**题面和答案都建索引**——只查题面，贴着标准 patch 的“答案泄漏”就混过去了；索引还要用 64 位哈希防碰撞。\n\nn-gram 的盲区是**改写**：2023 年 Yang 发现改写过的测试题能让 13B 模型虚高到接近 GPT-4，要用嵌入召回 + LLM 判别补位。评测侧兜底靠 canary 串和 **LiveCodeBench** 式动态评测。",
+    "remember": [
+     "**口径用覆盖率**：单题 13-gram 覆盖 ≥0.2 才算，抗样板误报",
+     "**题面+答案双索引**：只查题面会漏掉 patch/数值答案泄漏",
+     "**64 位哈希**：32 位会碰撞出上百个假命中",
+     "**改写泄漏抓不到**：要嵌入召回 + LLM 判别，或用动态评测"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{cov}(x,q)=|G_{13}(x)\\cap G_{13}(q)|\\,/\\,|G_{13}(q)|",
+     "read": "这道题的 13-gram 被训练样本覆盖了多大比例"
+    }
+   }
+  ]
+ }
+]

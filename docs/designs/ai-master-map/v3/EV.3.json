@@ -1,0 +1,778 @@
+[
+ {
+  "id": "EV.3",
+  "name": "评测数据构建与污染检测",
+  "en": "Eval Data Construction & Contamination Detection",
+  "summary": "评估集从哪来（线上日志分层、难度分层、合成）、是否被训练数据污染（白盒 n-gram、黑盒 Min-K%），以及基准饱和后如何更替。",
+  "lineage": "静态公开集 → n-gram 去污染 (GPT-3 2020) → 模型书写评测 (2022) → Min-K% 等黑盒检测 (2023) → 时间切分/私有留出集/动态基准 (2024-) → 排行榜审计 (2025)",
+  "tax": [
+   "eval_method"
+  ],
+  "points": [
+   {
+    "id": "EV.3.1",
+    "name": "从线上日志分层采样",
+    "from": [
+     "EV.3.1"
+    ],
+    "dims": [
+     "数据",
+     "评测"
+    ],
+    "core": "真实流量长尾，随机抽样会漏掉高风险少数类；按意图分层抽样保证每层被测到并按层报告，汇总时按线上流量加权回去。",
+    "keypoints": [
+     "分层抽样用于「发现问题」，加权汇总用于「估计整体」，两件事要分开。",
+     "每层最少样本数保证长尾类可见；余量按流量分配。",
+     "聚类后每簇抽代表可覆盖语义多样性。",
+     "上线后持续抽样线上日志回流评估集（见 EV.7.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "聚类去重抽样",
+      "rel": "起点",
+      "problem": "日志中大量语义重复，随机抽样信息量低。",
+      "change": "对 embedding 聚类，每簇抽代表。",
+      "effect": "用更少样本覆盖更多语义模式。",
+      "refs": [
+       "SemDeDup (Abbas et al. 2023)"
+      ],
+      "link": "D.3.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "按意图分层 + 流量加权",
+      "rel": "工程化",
+      "problem": "长尾高风险类在随机样本中缺席。",
+      "change": "每意图至少 2 条、余量按流量分配，汇总按流量加权。",
+      "effect": "既能发现长尾问题，又不扭曲整体估计。",
+      "refs": [
+       "llm-eval 第 8 课"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "模拟 2000 条客服日志：退货/退款/物流占一半，投诉+超出范围不到 1%；随机抽 60 条大概率一条投诉都没有。"
+     },
+     {
+      "tag": "数字",
+      "text": "分层抽：每意图至少 2 条，余量按流量分配，用于发现问题；汇总时按线上流量加权回去，否则高估长尾类权重。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "分层抽样后直接平均各条样本分数作为总分，有什么问题？",
+      "a": "长尾类被过采样，总分会被它们的表现过度影响；要按线上流量占比加权。"
+     },
+     {
+      "q": "为什么评估集不能只随机抽样？",
+      "a": "流量长尾，投诉等高风险少数类不到 1%，随机抽几十条大概率抽不到。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.3.3",
+      "why": "线上没出现的情况靠合成题补齐"
+     },
+     {
+      "id": "EV.7.5",
+      "why": "上线后抽样线上日志回流评估集"
+     },
+     {
+      "id": "D.3.3",
+      "why": "语义去重与多样性选择的同类方法"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/08"
+    ],
+    "papers": [
+     "SemDeDup (Abbas et al. 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "stratified sampling",
+     "production logs",
+     "long-tail intents",
+     "eval set construction",
+     "分层采样"
+    ],
+    "v1": [],
+    "essence": "真实流量长尾，按意图分层抽样保证高风险少数类被测到，汇总时再按流量加权。",
+    "story": "做业务评估集，最自然的想法是从线上日志随机抽几十条。问题是**真实流量是长尾的**：模拟 2,000 条客服日志里，退货、退款、物流占一半，投诉加超出范围不到 1%——随机抽 60 条，大概率一条投诉都没有，而投诉恰恰最容易出事。\n\n解法是**分层抽样**：先按意图分层，每层至少抽 2 条，余量按流量分配，保证每类都被测到并**按层报告**。但汇总成一个总分时要**按线上流量加权回去**，否则长尾类被高估。想覆盖语义多样性，还可以先对日志做 embedding 聚类，每簇抽代表（SemDeDup 的思路）。",
+    "remember": [
+     "**随机抽 60 条**，不到 1% 的投诉类大概率一条都抽不到",
+     "**每层至少 2 条**，余量按流量分配",
+     "**汇总按流量加权回去**，否则高估长尾类权重"
+    ],
+    "key_formula": {
+     "tex": "\\hat S=\\sum_{h} w_h\\,\\hat S_h,\\quad w_h=\\frac{N_h}{N}",
+     "read": "各层分数按线上流量占比加权"
+    }
+   },
+   {
+    "id": "EV.3.2",
+    "name": "难度分层与饱和题处理",
+    "from": [
+     "EV.3.2"
+    ],
+    "dims": [
+     "数据",
+     "评测"
+    ],
+    "core": "按多次运行通过率把题分为稳过/不稳/稳挂，不稳层最能暴露模型差异；饱和题移出核心集或通过改变设定（关 CoT）恢复区分度；IRT 估计每题难度与区分度用于筛题。",
+    "keypoints": [
+     "通过率 0<p<1 的题贡献比较信息，p=0 或 1 的题贡献为零。",
+     "饱和基准可通过加难设定（关推理、加干扰）恢复区分度。",
+     "IRT 两参数模型：难度 b 与区分度 a；a 高的题信息量大。",
+     "分层结果随模型更新会变，需定期重分。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "IRT 筛题",
+      "rel": "起点",
+      "problem": "全量基准贵，且很多题信息量低。",
+      "change": "用项目反应理论估计每题难度/区分度，选高信息题。",
+      "effect": "约百题即可近似全集分数。",
+      "refs": [
+       "tinyBenchmarks (Polo et al. 2024)"
+      ],
+      "link": "EV.2.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "按通过率三层分层",
+      "rel": "工程化",
+      "problem": "回归集混着大量稳过题，门禁灵敏度低。",
+      "change": "多 epoch 跑分，按通过率分稳过/不稳/稳挂。",
+      "effect": "同等题量下 MDE 变小。",
+      "refs": [
+       "llm-eval 第 8 课"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "题目信息量（2PL）",
+      "tex": "I_i(\\theta)=a_i^2\\,P_i(\\theta)\\big(1-P_i(\\theta)\\big)",
+      "symbols": [
+       [
+        "a_i",
+        "区分度"
+       ],
+       [
+        "P_i",
+        "能力 θ 下答对概率"
+       ]
+      ],
+      "explain": "P=0.5 时信息量最大，P→0 或 1 时趋于 0：这就是稳过/稳挂题没用、不稳题最有用的数学原因。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "40 道 GSM8K 在「不写推理直接答」下分层：CoT 下已九成以上的模型对 GSM8K 接近饱和。"
+     },
+     {
+      "tag": "机制",
+      "text": "回归集核心应保留不稳与稳挂层；稳过题对两个强模型几乎无区分度。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么稳过题对比较两个强模型没用？",
+      "a": "两个模型都总是答对，逐题差恒为 0，不贡献任何差值信息。"
+     },
+     {
+      "q": "GSM8K 饱和了还能怎么用？",
+      "a": "改变设定（如不写推理直接答），让题回到不稳层，或换更难基准。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.2.4",
+      "why": "难度分层是降低 MDE 的提效手段"
+     },
+     {
+      "id": "EV.1.4",
+      "why": "GSM8K 饱和与关 CoT 恢复区分度"
+     },
+     {
+      "id": "RL.6.2",
+      "why": "RL 中同样按通过率挑「不稳」题避免零梯度"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/08"
+    ],
+    "papers": [
+     "tinyBenchmarks (Polo et al. 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "difficulty stratification",
+     "benchmark saturation",
+     "item discrimination",
+     "难度分层",
+     "IRT"
+    ],
+    "v1": [],
+    "essence": "按多次运行通过率把题分为稳过、不稳、稳挂，不稳层最能暴露模型差异。",
+    "story": "一道题如果所有模型每次都答对，它对比较模型**毫无信息**；稳挂的题同理。真正有用的是**时对时错的题**。做法是对每题跑多个 epoch，按通过率分三层：稳过、不稳、稳挂。\n\n课上 40 道 GSM8K 在「不写推理直接答」下分层：开 CoT 时强模型九成以上，GSM8K 已接近**饱和**，关掉推理才把题重新推进不稳层。回归集的核心应保留**不稳与稳挂层**，稳过题只留少量作冒烟。\n\n更系统的做法是**项目反应理论（IRT）**：为每题估计难度和区分度，tinyBenchmarks 据此挑少量高信息题估计全集分数。",
+    "remember": [
+     "**稳过题对两个强模型几乎没有区分度**",
+     "**分层靠多 epoch 通过率**，单次结果分不出不稳题",
+     "**回归集核心是不稳 + 稳挂层**，稳过题只作冒烟"
+    ],
+    "key_formula": {
+     "tex": "P(\\text{答对}\\mid\\theta,b_i,a_i)=\\sigma\\big(a_i(\\theta-b_i)\\big)",
+     "read": "能力高于题目难度越多，越可能答对"
+    }
+   },
+   {
+    "id": "EV.3.3",
+    "name": "合成评测题与自动审核",
+    "from": [
+     "EV.3.3"
+    ],
+    "dims": [
+     "数据",
+     "评测"
+    ],
+    "core": "线上未出现但必然会遇到的情况靠合成：LLM 生成 → 自动审核（可回答性、一致性、去重）→ 人工抽检；合成题分布与真实流量不同，需按来源分层报告。",
+    "keypoints": [
+     "生成粒度跟着规则走：每条规则至少 2 道题。",
+     "审核器本身是判官，需要按 EV.4.2 验证。",
+     "合成题文本风格不同，会让基于文本统计的检测器失真。",
+     "模型书写评测（Perez 2022）可批量发现行为倾向。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "模型书写评测",
+      "rel": "起点",
+      "problem": "人工写评测慢、覆盖面窄。",
+      "change": "用 LM 自动生成评测集并过滤。",
+      "effect": "批量发现模型行为倾向（如迎合、权力追求）。",
+      "refs": [
+       "Discovering Language Model Behaviors with Model-Written Evaluations (Perez et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "生成-审核-抽检流水线",
+      "rel": "工程化",
+      "problem": "合成题质量参差，直接用会引入噪声。",
+      "change": "LLM 生成后过可回答性/一致性/去重三道审核，再人工抽检。",
+      "effect": "合成题可进入回归集并按来源分层。",
+      "refs": [
+       "llm-eval 第 8 课"
+      ],
+      "link": "EV.7.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "让 DeepSeek 针对知识库每条规则各写 2 道题，再过三道自动审核（可回答性、答案与规则一致、去重）后人工抽检。"
+     },
+     {
+      "tag": "数字",
+      "text": "合成题措辞更规整，Min-K% 检测中会因「文本来源」而非「见没见过」主导结果（AUC<0.5 现象）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "合成题为什么要单独报告？",
+      "a": "分布、措辞与真实用户不同，混在一起会让总分既不代表真实流量，也会干扰污染检测等统计。"
+     },
+     {
+      "q": "三道自动审核分别防什么？",
+      "a": "可回答性防无解题，答案一致防错标，去重防重复题虚增权重。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.6.3",
+      "why": "Self-Instruct 类指令合成是同类生成方法"
+     },
+     {
+      "id": "EV.3.5",
+      "why": "合成题文本来源会主导 Min-K% 分数"
+     },
+     {
+      "id": "EV.4.2",
+      "why": "自动审核器作为判官也需对齐金标准"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/08",
+     "llm-eval/10"
+    ],
+    "papers": [
+     "Discovering Language Model Behaviors with Model-Written Evaluations (Perez et al. 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "synthetic eval data",
+     "model-written evaluations",
+     "auto review",
+     "合成评测题"
+    ],
+    "v1": [],
+    "essence": "线上没出现但必然会遇到的情况靠合成：LLM 生成、自动审核、人工抽检三步走。",
+    "story": "线上日志只能告诉你**已经发生过**的事；新政策、罕见边界、攻击手法要靠合成补。课上的流水线是：让 DeepSeek 针对知识库每条规则各写 2 道题，再过**三道自动审核**——能不能从资料回答、答案与规则是否一致、是否重复——最后**人工抽检**。Perez 2022 更早用模型自动写评测来发现模型行为。\n\n合成题有个隐蔽副作用：措辞比真实用户**更规整**。在 Min-K% 污染检测里，主导分数的就变成了「文本来源」而不是「见没见过」，出现 AUC<0.5 的反常现象。所以合成题要**按来源分层报告**，不要和真实日志题混成一个分数。",
+    "remember": [
+     "**三道自动审核**：可回答性、答案与规则一致、去重",
+     "**合成题措辞更规整**，会干扰 Min-K% 等基于文本的检测",
+     "**按来源分层报告**，合成题与真实日志题别混成一个分"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.3.4",
+    "name": "污染检测（白盒）：n-gram 重叠",
+    "from": [
+     "EV.3.4"
+    ],
+    "dims": [
+     "数据",
+     "评测"
+    ],
+    "core": "有训练语料时以评测题与语料的 n-gram 重合判定可能污染（GPT-3 13-gram）；n-gram 抓不到改写泄露，需 embedding + LLM 的语义级去污染；技术报告应给污染比例与 clean 子集分数。",
+    "keypoints": [
+     "n 小误报多、n 大漏报多。",
+     "改写泄露：模型记住题意与答案，但字面不重合。",
+     "clean 子集分数与全集分数的差距是污染影响的直接证据。",
+     "去污染在训练前做（过滤文档），检测在评测时做（标记题目）。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "GPT-3 13-gram 去污染",
+      "rel": "起点",
+      "problem": "海量网页语料可能包含评测题。",
+      "change": "训练前过滤与评测题有 13-gram 重合的文档，并报告污染分析。",
+      "effect": "n-gram 重叠成为标准去污染手段。",
+      "refs": [
+       "Language Models are Few-Shot Learners (Brown et al. 2020)"
+      ],
+      "link": "D.3.5",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Llama 2 污染报告",
+      "rel": "工程化",
+      "problem": "读者无法判断高分是否来自污染。",
+      "change": "技术报告给出各基准污染比例与 clean 子集分数。",
+      "effect": "污染分析成为技术报告常规章节。",
+      "refs": [
+       "Llama 2 (Touvron et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "语义级去污染",
+      "rel": "改进",
+      "problem": "改写后的题目 n-gram 抓不到，模型仍能答对。",
+      "change": "用 embedding 召回相似样本，再让 LLM 判断是否改写泄露。",
+      "effect": "揭示大量 n-gram 漏检的污染。",
+      "refs": [
+       "Rethinking Benchmark and Contamination for Language Models with Rephrased Samples (Yang et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "GPT-3 用 13-gram：任一 13-gram 与训练语料重合即标记可能污染。"
+     },
+     {
+      "tag": "坑",
+      "text": "原文泄露易抓，改写过的泄露 n-gram 几乎抓不到但模型仍可能记住题意与答案；n 小误报多（'How many'、'in total'），n 大漏报多。"
+     },
+     {
+      "tag": "坑",
+      "text": "minimind-3 在与 ceval/cmmlu 有交集的数据上微调可跑到约 97%，无参考意义；minimind-3-exam 只做格式对齐 LoRA（与 7 个评测集无样本交集），平均提升约 2.9 个点。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 n 取太小会误报多？",
+      "a": "短 n-gram 如「How many」「in total」在任何语料里都常见，不代表题目泄露。"
+     },
+     {
+      "q": "minimind-3-exam 只涨 2.9 个点为什么更可信？",
+      "a": "它只做格式对齐、与 7 个评测集无样本交集，提升来自格式而非背题。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.3.5",
+      "why": "训练侧的评测集去污染流程"
+     },
+     {
+      "id": "EV.3.5",
+      "why": "没有训练语料时改用黑盒检测"
+     },
+     {
+      "id": "EV.1.4",
+      "why": "GSM1k 重写新题是另一种污染证据"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/08",
+     "minimind/16"
+    ],
+    "papers": [
+     "Language Models are Few-Shot Learners (Brown et al. 2020)",
+     "Rethinking Benchmark and Contamination for Language Models with Rephrased Samples (Yang et al. 2023)",
+     "Llama 2 (Touvron et al. 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "data contamination",
+     "n-gram overlap",
+     "13-gram",
+     "test set leakage",
+     "数据污染",
+     "decontamination"
+    ],
+    "v1": [
+     "P7.1#2"
+    ],
+    "essence": "有训练语料时，用评测题与语料的 n-gram 重合判断是否泄题。",
+    "story": "评测题如果混进了训练数据，高分只说明「背过答案」。手里有训练语料时，最直接的检查是 **n-gram 重叠**：GPT-3（2020）用 13-gram，评测题里任一 13-gram 与语料重合就标记为可能污染，并在训练前过滤这些文档。\n\nn 的选择是个权衡：n 小误报多（「How many」「in total」处处都有），n 大漏报多；更麻烦的是**改写过的泄露**，n-gram 几乎抓不到，模型却仍可能记住题意和答案，于是有了 embedding + LLM 的**语义级去污染**。\n\n反面教材很直观：minimind-3 在与 ceval/cmmlu 有交集的数据上微调可到约 97%，毫无参考意义；只做格式对齐、与 7 个评测集无交集的 LoRA 平均只提升约 **2.9 个点**。",
+    "remember": [
+     "**GPT-3 用 13-gram**：任一重合即标记可能污染",
+     "**改写泄露 n-gram 抓不到**，要语义级去污染",
+     "**有交集的微调可到约 97%**，无交集格式对齐只涨约 2.9 个点"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.3.5",
+    "name": "污染检测（黑盒）：Min-K% Prob 与扰动",
+    "from": [
+     "EV.3.5"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "core": "拿不到训练数据时，用模型对文本中低概率 token 的 log p 均值（Min-K%）判断是否见过，属于成员推断思路；需同源对照，且常被文本风格等混杂因素主导；扰动测试与可交换性检验是补充证据。",
+    "keypoints": [
+     "Min-K%++ 按词表分布归一 log p，提升检测。",
+     "可交换性检验：打乱题目顺序比较对数似然，给出统计证明。",
+     "对照组必须同源同风格，否则检测的是风格而非记忆。",
+     "无 logprob 的黑盒 API 上污染检测仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Min-K% Prob",
+      "rel": "起点",
+      "problem": "闭源或语料不公开的模型无法做 n-gram 检测。",
+      "change": "取最低 k% token 的 log p 均值作为成员信号。",
+      "effect": "黑盒预训练数据检测的基线方法。",
+      "refs": [
+       "Detecting Pretraining Data from Large Language Models (Shi et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "可交换性检验",
+      "rel": "扩展",
+      "problem": "启发式分数难以给出统计结论。",
+      "change": "比较原顺序与打乱顺序的对数似然。",
+      "effect": "可证明性污染检测。",
+      "refs": [
+       "Proving Test Set Contamination in Black Box Language Models (Oren et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Min-K%++",
+      "rel": "改进",
+      "problem": "原始 log p 受词频影响。",
+      "change": "按词表分布归一 log p。",
+      "effect": "检测效果提升。",
+      "refs": [
+       "Min-K%++ (Zhang et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "课程实测 AUC<0.5",
+      "rel": "反思",
+      "problem": "默认假设检测分数反映「见没见过」。",
+      "change": "原文 vs DeepSeek 改写文本对照。",
+      "effect": "文本来源主导分数，提示必须同源对照。",
+      "refs": [
+       "llm-eval 第 8 课"
+      ],
+      "link": "EV.3.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Min-K% Prob：取 token log p 最低的 k% 求平均，见过的文本罕见词也被赋高概率。"
+     },
+     {
+      "tag": "坑",
+      "text": "课上 Qwen2.5 实验中原文分数反而更低（AUC<0.5），主导因素是文本来源（DeepSeek 改写更规整），提示检测器需对照同源文本。"
+     },
+     {
+      "tag": "机制",
+      "text": "难度扰动：改数字/换实体后若掉分显著，提示记忆而非能力。"
+     },
+     {
+      "tag": "数字",
+      "text": "该方法与隐私中的成员推断同源（见 SAF.4.1），LLM 上的 MIA 效果常接近随机。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "黑盒 API 无 logprob 时的污染检测"
+    ],
+    "quiz": [
+     {
+      "q": "Min-K% 检测得 AUC=0.4，说明什么？",
+      "a": "比随机还差，往往是混杂因素（如对照文本更规整）主导分数，检测器没测到记忆。"
+     },
+     {
+      "q": "为什么说它和成员推断同源？",
+      "a": "都是根据模型对样本的似然判断该样本是否在训练集中；LLM 上 MIA 效果常接近随机。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.4.1",
+      "why": "成员推断攻击是同一思路，在隐私侧使用"
+     },
+     {
+      "id": "EV.3.4",
+      "why": "有语料时优先用白盒 n-gram 检测"
+     },
+     {
+      "id": "EV.3.3",
+      "why": "合成题风格会干扰 Min-K% 结果"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/08"
+    ],
+    "papers": [
+     "Detecting Pretraining Data from Large Language Models (Shi et al. 2023)",
+     "Proving Test Set Contamination in Black Box Language Models (Oren et al. 2023)",
+     "Min-K%++ (Zhang et al. 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "Min-K% Prob",
+     "contamination detection",
+     "perturbation test",
+     "pretraining data detection",
+     "黑盒污染检测"
+    ],
+    "v1": [
+     "P7.1#2"
+    ],
+    "essence": "拿不到训练数据时，看模型对文本中最难 token 的概率，判断它是否见过。",
+    "story": "拿不到训练语料时，只能从模型的反应推断它见没见过。**Min-K% Prob（2023）**的直觉是：没见过的文本里总有几个「意外」的罕见词，概率很低；见过的文本连罕见词也被赋高概率。于是取 log p **最低的 k% token 求平均**当成员信号。Min-K%++ 再按词表分布归一；Oren 2023 打乱题目顺序比较似然，给出统计意义上的污染证明。\n\n但这类方法**很容易被混杂因素骗**：课上用 Qwen2.5 测，原文分数反而更低（AUC<0.5），主导因素是文本来源——DeepSeek 改写的对照文本更规整。所以检测器必须对照**同源文本**。另一个实用手段是**难度扰动**：改数字、换实体后显著掉分，提示是记忆而非能力。它与隐私中的成员推断同源，LLM 上效果常接近随机。",
+    "remember": [
+     "**Min-K%**：取 log p 最低 k% token 的均值作成员信号",
+     "**AUC<0.5 的反常**：文本来源比「见没见过」更主导分数",
+     "**扰动测试**：改数字换实体后显著掉分，提示记忆"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{MinK}(x)=\\frac{1}{|\\mathcal{K}|}\\sum_{t\\in\\mathcal{K}}\\log p(x_t\\mid x_{<t})",
+     "read": "最难的 k% token 平均概率越高，越像见过"
+    }
+   },
+   {
+    "id": "EV.3.6",
+    "name": "基准生命周期：饱和、刷榜与退休",
+    "from": [
+     "EV.3.6"
+    ],
+    "dims": [
+     "评测",
+     "数据"
+    ],
+    "core": "公开基准会饱和与被刷榜；用私有留出集、时间切分/动态更新、人工复核与整体换题延长寿命，并对排行榜机制本身做偏差审计。",
+    "keypoints": [
+     "只看排行榜选模型的三重风险：污染、刷榜、与任务分布不同。",
+     "LiveBench 每月更新题目、客观判分。",
+     "人工复核能剔除天花板处由错题造成的伪差异。",
+     "排行榜审计：私测多版本择优提交、采样不均。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "LiveBench 动态基准",
+      "rel": "起点",
+      "problem": "静态基准发布后很快被污染。",
+      "change": "每月更新题目、只用客观判分。",
+      "effect": "持续可用的低污染排名。",
+      "refs": [
+       "LiveBench (White et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Open LLM Leaderboard v2",
+      "rel": "替代",
+      "problem": "v1 题目饱和且受污染。",
+      "change": "MMLU→MMLU-Pro，加入 GPQA/IFEval/MATH Lvl5 等。",
+      "effect": "重新拉开开源模型差距。",
+      "refs": [
+       "MMLU-Pro (Wang et al. 2024)"
+      ],
+      "link": "EV.1.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "私有留出集",
+      "rel": "扩展",
+      "problem": "公开题会被针对性优化。",
+      "change": "Scale SEAL 等私有评测不公开题目。",
+      "effect": "避免刷榜，代价是外部不可复核。",
+      "refs": [
+       "Scale SEAL Leaderboards (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "排行榜偏差审计",
+      "rel": "反思",
+      "problem": "默认排行榜名次公平。",
+      "change": "分析私测多版本择优提交与采样不均。",
+      "effect": "揭示 Arena 等排行榜的系统性失真。",
+      "refs": [
+       "The Leaderboard Illusion (Singh et al. 2025)"
+      ],
+      "link": "EV.4.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "应对手段：私有留出集（从不公开、定期轮换）、持续更新（LiveCodeBench 按发布日期只用训练截止后新题）、人工复核饱和题（MMLU 有相当比例题本身有错）。"
+     },
+     {
+      "tag": "机制",
+      "text": "只看排行榜选模型的风险：公开 benchmark 被训练数据污染、被刷榜且与任务分布不同。"
+     },
+     {
+      "tag": "数字",
+      "text": "Open LLM Leaderboard v1→v2 因饱和与污染整体换题（MMLU→MMLU-Pro、加入 GPQA/IFEval/MATH Lvl5 等）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "业务选型时只看公开榜单前三，可能踩什么坑？",
+      "a": "分数可能来自污染或刷榜，且基准分布与业务不同；应在私有留出集上复测。"
+     },
+     {
+      "q": "LiveCodeBench 与私有留出集防污染的思路有何不同？",
+      "a": "前者靠时间切分（只用训练截止后的新题），后者靠题目不公开。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.1.5",
+      "why": "LiveCodeBench 时间切分是动态基准的代表"
+     },
+     {
+      "id": "EV.4.6",
+      "why": "Arena 排行榜的失真来自私测与采样偏差"
+     },
+     {
+      "id": "EV.3.4",
+      "why": "污染是基准失效的首要原因"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/08",
+     "llm-eval/00"
+    ],
+    "papers": [
+     "LiveBench (White et al. 2024)",
+     "The Leaderboard Illusion (Singh et al. 2025)",
+     "Scale SEAL Leaderboards (2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "benchmark saturation",
+     "leaderboard gaming",
+     "held-out private set",
+     "dynamic benchmark",
+     "刷榜",
+     "基准退休"
+    ],
+    "v1": [],
+    "essence": "公开基准会饱和和被刷榜，用私有留出集、时间切分、复核和动态更新延长寿命。",
+    "story": "一个公开基准从发布那天起就在**慢慢失效**：题目进入训练数据、厂商针对性优化、前沿模型刷到天花板。只看排行榜选模型，风险是分数被污染、被刷榜，且和你的任务分布不同。\n\n延寿手段有四类：**私有留出集**（从不公开、定期轮换，如 Scale SEAL）；**按时间滚动更新**（LiveCodeBench 只用训练截止后的新题，LiveBench 每月换题）；**人工复核**饱和题（MMLU 有相当比例题本身有错）；整体换题——Open LLM Leaderboard 从 v1 到 v2，MMLU 换成 MMLU-Pro，加入 GPQA、IFEval、MATH Lvl5。\n\n排行榜本身也会失真：**The Leaderboard Illusion（2025）**揭示了私测多个变体只公开最好的一个等做法，会系统性抬高部分厂商名次。",
+    "remember": [
+     "**私有留出集**从不公开、定期轮换，是防刷榜最强手段",
+     "**Open LLM Leaderboard v1→v2** 因饱和与污染整体换题",
+     "**私测多变体只报最好一个**，排行榜名次被抬高"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

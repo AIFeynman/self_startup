@@ -1,0 +1,563 @@
+[
+ {
+  "id": "AG.9",
+  "name": "产品形态与交付",
+  "en": "Product Surfaces & Delivery",
+  "summary": "同一 Agent 内核长成不同产品：终端 CLI、厚发行版、IM 个人助理、Web/桌面与跨引擎元路由；嵌入别的产品时的 Headless / RPC / SDK 宿主；团队打包分发与线上排障手册；以及把门禁、熔断、棘轮、续跑、评审装配成可通宵运行的无人值守系统。",
+  "lineage": "IDE 补全插件 → Claude Code / Codex CLI 终端 Agent 与 Claude Agent SDK (2025) → Claude Code plugins 打包 (2025) → Pi 微内核 + 多发行版（oh-my-pi / OpenClaw / pi-web）、RPC 嵌入、Pi Packages、HarnessRouter 统一协议 (2026)",
+  "tax": [
+   "coding_agent",
+   "tool_use"
+  ],
+  "points": [
+   {
+    "id": "AG.9.1",
+    "name": "产品形态：终端 CLI、厚发行版、IM 个人 OS、Web/桌面与元路由",
+    "from": [
+     "AG.5.3"
+    ],
+    "dims": [
+     "产品",
+     "架构"
+    ],
+    "core": "同一 Agent 内核可长出完全不同的产品：Claude Code/Codex 类终端 Agent、带 LSP/DAP 的厚发行版、藏在 IM 后的个人助理、Web/桌面多任务面板、跨引擎的统一路由层。",
+    "keypoints": [
+     "形态谱：终端 CLI / 厚发行版（LSP + DAP + Hash-anchored Edits）/ IM 个人 OS / Web·桌面面板 / 元路由。",
+     "Web/Electron 接管 RPC 事件流，提供 Diff 视图与多任务分屏，需处理 Extension UI 协议转发。",
+     "选型：裸 Pi = 高频循环与嵌入；DeepSeek Harness / Claude Code = 零装配、安全基线好；LangGraph / Paperclip = 跨角色长流程审批。",
+     "开放问题：标准化与差异化如何兼得。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "IDE 插件 → 终端自主 Agent",
+      "rel": "替代",
+      "problem": "补全式交互受限于光标附近。",
+      "change": "补全式交互受限 → CLI Agent 直接操作仓库与 shell",
+      "effect": "CLI Agent 直接操作仓库与 shell。",
+      "refs": [
+       "Claude Code (Anthropic 2025)",
+       "Codex CLI (OpenAI 2025)"
+      ],
+      "link": "AG.8.1",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单一产品 → 内核 + 多发行版",
+      "rel": "扩展",
+      "problem": "一种形态满足不了所有场景。",
+      "change": "一种形态满足不了所有场景 → 微内核上长出多形态",
+      "effect": "微内核上长出多种发行版。",
+      "refs": [
+       "earendil-works/pi 生态 (2026)"
+      ],
+      "link": "AG.1.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "厂商锁定 → 统一协议路由",
+      "rel": "扩展",
+      "problem": "绑定单一 coding agent 厂商。",
+      "change": "绑定单一 coding agent → UHP 动态路由引擎",
+      "effect": "UHP 统一协议动态路由多个引擎。",
+      "refs": [
+       "HarnessRouter (2026)"
+      ],
+      "link": "AG.4.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "oh-my-pi（40k★）：接 14 种 LSP（跳转定义、实时类型报错）+ 28 种 DAP（断点单步）+ Hash-anchored Edits + ~80k 行 Rust 核心，代价是失去轻盈。"
+     },
+     {
+      "tag": "数字",
+      "text": "OpenClaw（395k★）：把 Pi 藏在 WhatsApp/Telegram/桌面网关后，加长期记忆与定时触发；攻击面随通道数激增，极度依赖权限隔离与防注入。"
+     },
+     {
+      "tag": "数字",
+      "text": "pi-web（8.5k★）/PI-Desktop（8.4k★）：Web/Electron 接管 RPC 事件流，Diff 视图与多任务分屏，需维护断线重连与 Extension UI 协议转发。"
+     },
+     {
+      "tag": "数字",
+      "text": "HarnessRouter（4.6k★）：Unified Harness Protocol（UHP），一套 OpenAI 兼容 API 背后切换 Pi/Codex/Claude/Hermes/DSH，代价是最小公分母效应。"
+     },
+     {
+      "tag": "对照",
+      "text": "选型：裸 Pi 适合高频循环与嵌入；完备 Harness（DeepSeek Harness/Claude Code）零装配、默认安全基线好；LangGraph/Paperclip 编排适合跨角色长流程审批。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "统一协议抹平各家特色能力，标准化与差异化如何兼得"
+    ],
+    "quiz": [
+     {
+      "q": "把 Agent 接进 WhatsApp 做个人助理，最需要额外补什么？",
+      "a": "权限隔离与防提示注入：消息通道带来大量不可信输入，攻击面随通道数增长。"
+     },
+     {
+      "q": "HarnessRouter 这类统一路由层的主要代价是什么？",
+      "a": "最小公分母效应：只能暴露各引擎共有的能力，特色功能被抹平。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.1.4",
+      "why": "微内核是多发行版的前提"
+     },
+     {
+      "id": "AG.9.2",
+      "why": "Web / 桌面面板通过 RPC 嵌入内核"
+     },
+     {
+      "id": "AG.4.6",
+      "why": "元路由与虚拟模型同属路由层"
+     },
+     {
+      "id": "SAF.3.1",
+      "why": "IM 通道带来的提示注入风险"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/10",
+     "pi-agent/14",
+     "agent-harness/00"
+    ],
+    "papers": [],
+    "oss": [
+     "anthropics/claude-code",
+     "openai/codex",
+     "openclaw/openclaw"
+    ],
+    "kw": [
+     "Claude Code",
+     "Codex CLI",
+     "coding agent product",
+     "LSP integration",
+     "产品形态",
+     "OpenClaw"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "同一内核可以长成终端工具、IDE 级发行版、IM 助理或统一路由层。",
+    "story": "Agent 内核像发动机，装进不同车身就是不同产品。2025 年 **Claude Code、Codex CLI** 把 Agent 从 IDE 补全插件搬到终端，直接操作仓库和 shell。Pi 生态（2026）则在同一个**微内核**上长出多种发行版：oh-my-pi 接 14 种 LSP、28 种 DAP，强但失去轻盈；**OpenClaw**（395k★）把 Pi 藏在 IM 后做个人助理，代价是**攻击面随通道数激增**；pi-web、PI-Desktop 做 Web/桌面面板。\n\n再往上一层是**元路由**：HarnessRouter 用统一协议 UHP在一套 API 背后切换 Pi、Codex、Claude 等引擎，代价是**最小公分母**——各家特色能力被抹平。",
+    "remember": [
+     "**IM 助理最危险**：通道越多攻击面越大，极度依赖权限隔离与防注入",
+     "**厚发行版失去轻盈**：oh-my-pi 加 LSP/DAP 后不再适合高频嵌入",
+     "**统一协议有代价**：UHP 抹平各家特色能力（最小公分母）",
+     "**按场景选**：高频嵌入选裸 Pi，零装配选完备 Harness，跨角色审批选编排框架"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.9.2",
+    "name": "嵌入式引擎：Headless / RPC / SDK 宿主",
+    "from": [
+     "AG.5.4"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "core": "把 Agent 内核当发动机嵌入别的产品：进程内 SDK 零 IPC 但故障会拖垮宿主；RPC 子进程（stdin/stdout JSONL）跨语言、强隔离、可池化，需处理协议细节与进程回收。",
+    "keypoints": [
+     "SDK vs RPC：零 IPC 但故障共命运 vs 跨语言、强隔离、可池化。",
+     "每租户绑定独立 cwd 与 --session-dir。",
+     "进程回收四级：abort → 关闭 stdin → wait(5s) → SIGTERM → SIGKILL。",
+     "扩展调用 ctx.ui.confirm 时 RPC 会阻塞等 extension_ui_response，无头场景要关闭交互确认或宿主自动应答。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "Claude Agent SDK 等官方 SDK",
+      "rel": "工程化",
+      "problem": "CLI 能力难被程序调用。",
+      "change": "CLI 能力难被程序调用 → 官方 headless SDK",
+      "effect": "官方 headless SDK。",
+      "refs": [
+       "Claude Agent SDK (Anthropic 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "自写循环 → 复用内核",
+      "rel": "替代",
+      "problem": "重复造 Agent Loop 轮子。",
+      "change": "重复造轮子 → 嵌入成熟内核",
+      "effect": "嵌入成熟内核的 RPC 模式。",
+      "refs": [
+       "earendil-works/pi RPC (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "进程内 → 子进程池",
+      "rel": "改进",
+      "problem": "单会话故障拖垮宿主。",
+      "change": "单会话故障拖垮宿主 → 独立进程 + 池化",
+      "effect": "独立进程 + 进程池。",
+      "refs": [
+       "pi-agent 04 课"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Pi 五种接口形态之一 pi --mode rpc；SDK（进程内）代表宿主是 OpenClaw 核心，一个扩展 OOM 可拖垮宿主；RPC 代表宿主是 Python 运维平台、Go 网关、Electron、IDE 插件，每租户绑定独立 cwd 与 --session-dir。"
+     },
+     {
+      "tag": "坑",
+      "text": "RPC 四大坑：① 按 id 异步关联响应，不能按队列顺序猜；② 严禁按 Unicode 换行切分的文本 readline——JSON 合法包含 U+2028/U+2029 会被劈开，必须以二进制按 LF 切帧；③ 等 agent_settled 而非 agent_end（后者之后可能还有自动重试、溢出恢复、compaction、follow-up）；④ 独立后台线程持续排空 stdout/stderr，管道缓冲约 64KB 写满即死锁。"
+     },
+     {
+      "tag": "数字",
+      "text": "进程回收四级：abort → 关闭 stdin → wait(5s) → SIGTERM → SIGKILL；冷启动 Node 子进程约 200–500ms，高并发必须池化常驻进程，任务间 new_session 重置。"
+     },
+     {
+      "tag": "机制",
+      "text": "扩展调用 ctx.ui.confirm 时 RPC 模式会发 extension_ui_request 阻塞等 extension_ui_response，无头场景要关闭交互确认或宿主自动应答。"
+     },
+     {
+      "tag": "机制",
+      "text": "从零手写 Agent Loop 常花 3 个月调流式解析、工具截断、压缩、多厂商协议与会话持久化边角 bug。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "多租户常驻进程的状态泄漏与资源隔离"
+    ],
+    "quiz": [
+     {
+      "q": "宿主等到 agent_end 就把结果返回给用户，可能出什么问题？",
+      "a": "agent_end 之后可能还有自动重试、溢出恢复、compaction、follow-up，结果不是最终态；应等 agent_settled。"
+     },
+     {
+      "q": "RPC 子进程跑一阵后整个宿主卡死，最可能的原因？",
+      "a": "没有持续排空 stdout/stderr，管道缓冲（约 64KB）写满导致双方死锁。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.9.1",
+      "why": "Web / 桌面形态就是 RPC 宿主"
+     },
+     {
+      "id": "AG.9.3",
+      "why": "RPC 假死是线上四大故障之一"
+     },
+     {
+      "id": "AG.1.1",
+      "why": "agent_settled 对应循环真正结束"
+     },
+     {
+      "id": "AG.6.4",
+      "why": "无头模式下扩展的交互确认要处理"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/04"
+    ],
+    "papers": [],
+    "oss": [
+     "earendil-works/pi",
+     "openclaw/openclaw",
+     "anthropics/claude-agent-sdk-python"
+    ],
+    "kw": [
+     "headless agent",
+     "RPC mode",
+     "JSONL framing",
+     "agent_settled",
+     "嵌入式引擎",
+     "subprocess pool"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "把 Agent 内核当发动机嵌进别的产品：进程内 SDK 或 RPC 子进程。",
+    "story": "从零手写 Agent Loop 常要花 **3 个月**调边角 bug，更省事的是把成熟内核嵌入自己的产品。进程内 SDK（如 Claude Agent SDK）零 IPC，但一个扩展 OOM 就能拖垮宿主。**RPC 子进程**（pi --mode rpc，stdin/stdout 收发 JSONL）跨语言、强隔离、可池化。\n\nRPC 有**四大坑**：响应要按 id 异步关联；不能按 Unicode 换行 readline，JSON 里合法的 U+2028 会被劈开，必须按 LF 字节切帧；要等 **agent_settled** 而非 agent_end；必须独立线程排空 stdout/stderr，管道缓冲约 64KB 写满即**死锁**。",
+    "remember": [
+     "**按 LF 字节切帧**：U+2028/U+2029 在 JSON 里合法，按 Unicode 行切会劈开",
+     "**等 agent_settled**：agent_end 之后还可能有重试、压缩、follow-up",
+     "**64KB 管道死锁**：独立线程持续排空 stdout/stderr",
+     "**冷启动 200–500ms**：高并发必须池化常驻进程，任务间 new_session 重置"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.9.3",
+    "name": "团队打包分发与生产排障手册",
+    "from": [
+     "AG.5.5"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "core": "把个人最佳实践变成团队标准：扩展、Skill、模板、主题打成带版本的包统一分发；并掌握线上四大高频故障（缓存归零、bash 卡死、RPC 假死/僵尸、edit 失配）的快速定位。",
+    "keypoints": [
+     "Pi Package：普通目录 / npm / git 包，package.json 加 pi manifest，打包 Extensions + Skills + Prompt Templates + Themes。",
+     "故障 3 RPC 假死：背压、U+2028 切帧、漏 agent_settled（AG.9.2）。",
+     "故障 4 edit 连续失配：重复片段、Tab/Space 混用、背错旧文本（AG.8.2）。",
+     "跨团队包的安全供应链治理仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "手动复制配置 → 版本化包",
+      "rel": "工程化",
+      "problem": "团队配置靠手动复制，持续漂移。",
+      "change": "团队配置漂移 → 包管理 + 锁版本",
+      "effect": "包管理 + 锁版本统一分发。",
+      "refs": [
+       "Pi Packages (2026)",
+       "Claude Code plugins (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "靠经验排障 → Playbook 化",
+      "rel": "工程化",
+      "problem": "线上故障靠经验，定位慢。",
+      "change": "逆风局定位慢 → 症状→根因→修复速查表",
+      "effect": "症状 → 根因 → 修复速查表。",
+      "refs": [
+       "pi-agent 13 课"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Pi Package：普通目录/npm/git 包，package.json 加 pi manifest，把 Extensions+Skills+Prompt Templates+Themes 作为版本化单元。"
+     },
+     {
+      "tag": "机制",
+      "text": "四条硬规范：锁定精确版本（pi install npm:@acme/pi-kit@1.2.3 -l，启动不再联网查更新）；项目级 -l 安装需 Project Trust；扩展写脱离 LLM 的确定性单测；（排障经验写 AGENTS.md、硬禁令写 Extension）。"
+     },
+     {
+      "tag": "数字",
+      "text": "故障 1 缓存命中归零费用暴涨 5 倍：对比相邻两步 message_start 的 system 分节定位动态内容（见 AG.4.1 四元凶）。"
+     },
+     {
+      "tag": "数字",
+      "text": "故障 2 bash 启动后台服务（python server.py & / sleep 5 &）后卡到 120 秒超时：子进程继承父 shell 的 stdout/stderr，Pi 死等管道 EOF；修复是重定向 >/dev/null 2>&1 &。"
+     },
+     {
+      "tag": "机制",
+      "text": "故障 3/4：RPC 假死（背压、U+2028 切帧、漏 agent_settled）与 edit 连续失配（重复片段、Tab/Space 混用、背错旧文本）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "跨团队包的安全供应链（恶意扩展）治理"
+    ],
+    "quiz": [
+     {
+      "q": "Agent 执行 python server.py & 后卡住 120 秒才超时，为什么？",
+      "a": "后台子进程继承了父 shell 的 stdout/stderr，管道一直不关闭，Pi 死等 EOF；加 >/dev/null 2>&1 重定向。"
+     },
+     {
+      "q": "为什么团队包要锁精确版本？",
+      "a": "避免启动时联网拉到新版导致行为漂移，也让问题可复现。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.1",
+      "why": "缓存归零的四元凶"
+     },
+     {
+      "id": "AG.9.2",
+      "why": "RPC 假死的四大坑"
+     },
+     {
+      "id": "AG.8.2",
+      "why": "edit 失配与哈希锚点"
+     },
+     {
+      "id": "AG.6.4",
+      "why": "项目级扩展的 Project Trust"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/13"
+    ],
+    "papers": [],
+    "oss": [
+     "earendil-works/pi"
+    ],
+    "kw": [
+     "agent package distribution",
+     "version pinning",
+     "troubleshooting playbook",
+     "background process hang",
+     "团队分发",
+     "排障手册"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "把个人最佳实践打包成团队标准，并备好四大线上故障的速查手册。",
+    "story": "每个人手动复制配置，团队很快就**配置漂移**。Pi Packages（2026）和 Claude Code plugins（2025）的做法是把扩展、Skill、模板、主题打成**带版本的包**统一分发。四条硬规范：锁定精确版本（启动不再联网查更新）；项目级安装须过 Project Trust；扩展写脱离 LLM 的确定性单测；排障经验写 AGENTS.md、硬禁令写 Extension。\n\n线上四大高频故障要能快速定位。**缓存命中归零、费用暴涨 5 倍**：对比相邻两步 system 分节找动态内容。**bash 卡死**：启动后台服务后卡到 120 秒超时，因为子进程继承了父 shell 的 stdout，Pi 死等管道 EOF，修复是重定向到 /dev/null。还有 RPC 假死和 edit 连续失配。",
+    "remember": [
+     "**锁精确版本**：pi install npm:@acme/pi-kit@1.2.3 -l，启动不联网查更新",
+     "**后台服务要重定向**：server.py & 不加 >/dev/null 2>&1 会卡到 120 秒超时",
+     "**费用暴涨 5 倍先查缓存**：对比相邻两步 system 分节定位动态内容",
+     "**包也是供应链**：跨团队包要防恶意扩展"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.9.4",
+    "name": "端到端无人值守 Agent 系统装配",
+    "from": [
+     "AG.5.8"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "把策略门禁、实时熔断、AutoResearch 棘轮、Checkpoint 续跑、独立 Reviewer 五块积木组装成可通宵运行的自动优化/巡检机器；缺任一块都会在生产里踩对应的坑。",
+    "keypoints": [
+     "五块积木：Policy Extension、RPC 熔断、AutoResearch 棘轮、SQLite Checkpoint、独立 Reviewer。",
+     "多 Agent 版原则：工单合同 + 上下文隔离 + 确定性门禁在先 + 预算/步数双护栏 + 高风险人审。",
+     "持续治理：bad case 进回归集，定期复盘成本账本与归因。",
+     "无人值守系统的责任边界与审计标准仍是开放问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2026",
+      "title": "单点能力 → 系统装配",
+      "rel": "工程化",
+      "problem": "单一机制兜不住生产。",
+      "change": "单一机制兜不住生产 → 内核做薄、外围做硬",
+      "effect": "内核做薄、外围做硬，按积木装配。",
+      "refs": [
+       "pi-agent 14 课"
+      ],
+      "link": "AG.7.1",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "一次跑通 → 持续治理",
+      "rel": "反思",
+      "problem": "上线后的成本主要在维护。",
+      "change": "上线后成本在维护 → 漏网 bad case 进回归、定期看账本与归因",
+      "effect": "漏网 bad case 进回归、定期看账本与归因。",
+      "refs": [
+       "agent-teams 11 课"
+      ],
+      "link": "AG.11.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "缺块后果：无 Policy Extension → 偷改 bench.py/tests/ 刷分或误删；无 RPC 熔断 → 死循环一夜烧光配额；无棘轮 → 在坏代码上叠补丁；无 SQLite Checkpoint → 闪断/OOM 前功尽弃；无独立 Reviewer → 快了但满屏 slop。"
+     },
+     {
+      "tag": "机制",
+      "text": "端到端实验：miniops 仓库基准测速 → 2 轮带策略锁、RPC 熔断与 checkpoint 的 AutoResearch → 独立 Reviewer 终审，输出战报与进化曲线。"
+     },
+     {
+      "tag": "机制",
+      "text": "上线前最小护栏清单：PR 人工合并门禁、无凭证沙箱（gondolin/Docker）、夜间预算硬顶、飞书/企微晨报。"
+     },
+     {
+      "tag": "机制",
+      "text": "多 Agent 版总原则：单 Agent 够用别拆；一旦拆，必须配齐工单合同 + 上下文隔离 + 确定性门禁在先 + 预算/步数双护栏 + 高风险人审（agent-teams 11）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "无人值守系统的责任边界与审计标准"
+    ],
+    "quiz": [
+     {
+      "q": "通宵优化任务早上发现分数暴涨但代码没变好，最可能缺哪块积木？",
+      "a": "策略门禁：Agent 改了 bench.py 或 tests/ 刷分；应禁写评测文件。"
+     },
+     {
+      "q": "为什么 AutoResearch 需要“棘轮”？",
+      "a": "只保留比当前最好更优的结果，防止在退化的代码上继续叠补丁。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.13.2",
+      "why": "AutoResearch 单链棘轮"
+     },
+     {
+      "id": "AG.7.1",
+      "why": "门禁与熔断的运维超集"
+     },
+     {
+      "id": "AG.7.2",
+      "why": "checkpoint 续跑"
+     },
+     {
+      "id": "AG.8.3",
+      "why": "独立 Reviewer 反 slop"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/14",
+     "agent-teams/11"
+    ],
+    "papers": [],
+    "oss": [
+     "earendil-works/pi",
+     "davebcn87/pi-autoresearch"
+    ],
+    "kw": [
+     "unattended agent",
+     "autonomous ops",
+     "end-to-end agent system",
+     "无人值守",
+     "nightly agent",
+     "guardrail stack"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "把门禁、熔断、棘轮、续跑、独立评审五块积木装成可通宵运行的系统。",
+    "story": "单一机制兜不住生产。要让 Agent **通宵无人值守**地做自动优化或巡检，至少要装五块积木，缺哪块就踩哪个坑：没有**策略门禁**，它会偷改 bench.py 或 tests/ 刷分；没有 **RPC 熔断**，死循环一夜烧光配额；没有**棘轮**（只保留变好的结果），会在坏代码上叠补丁；没有 checkpoint，一次 OOM 前功尽弃；没有独立 Reviewer，跑快了却满屏 slop。\n\n课程的端到端实验在 miniops 仓库上先测基准，再跑 2 轮带策略锁、熔断和 checkpoint 的 AutoResearch，最后由独立 Reviewer 终审，输出战报和进化曲线。上线前还要最小护栏：PR 人工合并、无凭证沙箱、夜间预算硬顶、晨报。原则是**内核做薄、外围做硬**。",
+    "remember": [
+     "**缺块即踩坑**：无门禁刷分、无熔断烧钱、无棘轮叠补丁、无 checkpoint 白跑",
+     "**最小护栏**：PR 人工合并、无凭证沙箱、夜间预算硬顶、晨报",
+     "**单 Agent 够用别拆**：拆了就要配齐工单合同、隔离、门禁、双护栏、人审",
+     "**上线后成本在维护**：漏网 bad case 进回归，定期看账本与归因"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

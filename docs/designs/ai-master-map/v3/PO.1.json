@@ -1,0 +1,701 @@
+[
+ {
+  "id": "PO.1",
+  "name": "后训练流程与方法选型",
+  "en": "Post-Training Pipeline & Method Selection",
+  "summary": "先判断一个问题该不该训、用哪种手段训（提示 / RAG / SFT / 偏好优化 / RL / 蒸馏 / 合并），算清成本与回本周期，再把多阶段流水线和多业务交付管成可回溯的版本链；训后遗忘的机理与防治归 PT.7，RL 算法细节归 RL 支柱。",
+  "lineage": "InstructGPT 三段式 SFT→RM→PPO (2022) → Llama 2/3 拒绝采样 + PPO/DPO 多轮迭代 (2023–2024) → Tulu 3 SFT→DPO→RLVR 全开源配方 (2024) → DeepSeek-R1 冷启动 SFT→RL→蒸馏 (2025) → M4 共享 SFT→28 领域专家 RL→MOPD 合一 (2026)",
+  "tax": [
+   "sft",
+   "pref_opt",
+   "alignment",
+   "distill"
+  ],
+  "points": [
+   {
+    "id": "PO.1.1",
+    "name": "线上 Badcase 归因路由矩阵",
+    "from": [
+     "PO.1.1"
+    ],
+    "dims": [
+     "算法",
+     "产品",
+     "评测"
+    ],
+    "essence": "先把“模型不好用”拆成病种，再按病种选最便宜的治法。",
+    "story": "“模型不好用”是症状不是病。像看病先分科：**知识缺失**走 RAG 或继续预训练，**格式不听话**走 SFT，多步推理出错走 RFT/RLVR，语气风格不对走 SimPO/KTO 这类偏好优化，乱拒答就修对齐数据。很多问题甚至不用训——few-shot、JSON mode、约束解码就能解决。\n\n最常见的错是手段错配：拿 50 条 QA 做 SFT 灌公司新制度，模型只学会**自信地编**，幻觉反而更重；拿静态 SFT 硬灌多步 SQL，它背答案不泛化。判断顺序是**从便宜到贵**：先查检索 / 工具 / 提示，再查格式与分布，再查偏好，最后才是需要 RL 的可验证能力上限。大模型能力要下放到小模型，优先 **on-policy 蒸馏**而不是堆 SFT。",
+    "remember": [
+     "**SFT 不灌新知识**：小样本 SFT 注入事实只会让模型自信地编",
+     "**排查顺序**：提示/RAG → SFT → 偏好优化 → RL，从便宜到贵",
+     "**GRPO 治不了知识缺失**：奖励验证不了新知识，只会放大幻觉",
+     "**能力下放**：大模型→小模型优先 OPD，不堆静态 SFT"
+    ],
+    "key_formula": null,
+    "core": "把一句“模型不好用”拆成可归因的病种，再按病种路由到最小成本手段：知识缺失走 RAG/CPT、格式遵循走 SFT、多步逻辑走 RFT/RLVR、风格偏好走 SimPO/KTO、过度拒答走对齐数据修正；提示工程能解的不进训练。",
+    "keypoints": [
+     "v1 路由矩阵五类：知识缺失(RAG/CPT)、格式遵循(SFT)、逻辑探索(RLVR)、风格偏好(SimPO/KTO)、过度拒答；课程 00 扩成 8 类线上病种。",
+     "每条 Badcase 记五列：场景、根因、2026 最优解法、高频误区、成本量级——表格本身就是选型决策记录。",
+     "“知识”与“能力”分开：知识易过时，放检索与上下文；能力（格式、推理、偏好）才进权重。",
+     "一个 Badcase 常多病并发（知识缺失 + 格式），先治零训练能解的部分，再看剩余病种。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "RAG：检索增强生成",
+      "rel": "起点",
+      "problem": "参数里的知识难更新、易幻觉。",
+      "change": "生成前检索外部文档拼进上下文，与生成器联合训练。",
+      "effect": "知识类问题有了零重训的解法，确立“知识放检索、能力放权重”的分工。",
+      "refs": [
+       "RAG (Lewis 2020)"
+      ],
+      "link": "KR.3.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "LIMA：表层对齐假说",
+      "rel": "反思",
+      "problem": "SFT 到底教会模型什么，需要多少数据？",
+      "change": "只用 1000 条精选样本微调 LLaMA-65B。",
+      "effect": "对齐主要是格式与风格，少量高质量样本即可；SFT 不负责新知识。",
+      "refs": [
+       "LIMA (Zhou 2023)"
+      ],
+      "link": "PO.2.4",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "可验证能力交给 RL",
+      "rel": "扩展",
+      "problem": "多步推理、代码、Agent 靠静态模仿学不会泛化。",
+      "change": "用规则 / 单测作为可验证奖励在线探索（RLVR）。",
+      "effect": "数学、代码能力上限被 RL 推高，成为“最后一公里”手段。",
+      "refs": [
+       "Tulu 3 (Lambert 2024)",
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "RL.6.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "蒸馏负责下放",
+      "rel": "扩展",
+      "problem": "业务需要小模型，但小模型直接 RL 贵且不稳。",
+      "change": "学生自己采样，教师逐 token 打分（on-policy distillation）。",
+      "effect": "约 1/10 RL 算力取得接近 RL 的效果，成为“大→小”默认手段。",
+      "refs": [
+       "On-Policy Distillation (Thinking Machines 2025)"
+      ],
+      "link": "PO.7.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "经验",
+      "text": "v1 路由矩阵五类：知识缺失(RAG/CPT)、格式遵循(SFT)、逻辑探索(RLVR)、风格偏好(SimPO/KTO)、过度拒答；课程 00 扩展为 8 类线上病种，每条 Badcase 记录场景、根因、2026 最优解法、高频误区、成本量级五列。"
+     },
+     {
+      "tag": "坑",
+      "text": "反例一：拿 50 条 QA 硬做 SFT 注入公司最新制度，结果幻觉更重——知识缺失应优先 RAG 或 CPT，小样本 SFT 只教会“自信地编”。"
+     },
+     {
+      "tag": "坑",
+      "text": "反例二：拿静态 SFT 硬灌多步推理题（如多步 SQL 漏去重），模型背答案不泛化；该类病优先 RFT/RLVR。若拿制度问答类病去跑 GRPO，奖励无法验证新知识，只会放大幻觉。"
+     },
+     {
+      "tag": "经验",
+      "text": "大模型能力下放到小模型优先 OPD（在线蒸馏）而不是堆静态 SFT；提示工程/系统提示能解的格式问题（few-shot、JSON mode、约束解码）不进训练。"
+     },
+     {
+      "tag": "经验",
+      "text": "判断顺序经验：先查是否是检索/工具/提示问题（零训练），再查是否格式与分布问题（SFT），再查是否偏好与风格（偏好优化），最后才是可验证的能力上限问题（RL）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进脉络：提示/RAG 优先（RAG, Lewis 2020）→ SFT 只教格式与分布（LIMA）→ RL 负责可验证能力（DeepSeek-R1、Tulu 3）→ 蒸馏负责下放（On-Policy Distillation, Thinking Machines 2025）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 00",
+      "m4": [],
+      "sec": "",
+      "what": "8 类线上病种 × 五列（场景、根因、最优解法、误区、成本）的路由矩阵。",
+      "why": "把选型从“凭感觉”变成可复查的表，误区列直接记录踩过的坑。",
+      "vs": "与 InstructGPT 式“一律 SFT+RLHF”相比，先排除零训练方案，再按病种挑最小手段。"
+     }
+    ],
+    "open": [
+     "病种自动归因（用 LLM judge 给 Badcase 打根因标签）的一致性仍低，需要人工复核",
+     "一个 Badcase 往往多病并发（知识缺失+格式），路由组合的先后顺序缺系统研究"
+    ],
+    "quiz": [
+     {
+      "q": "客服模型答不出上周新发布的退货政策，该用 SFT 还是 RAG？为什么？",
+      "a": "RAG（或必要时 CPT）。这是知识缺失，小样本 SFT 写入事实会让模型学会自信地编，且政策还会再变。"
+     },
+     {
+      "q": "模型写多步 SQL 总漏去重，拿 2000 条正确 SQL 做 SFT 后训练集全对、线上照错，原因与对策？",
+      "a": "静态模仿背答案不泛化；改用 RFT/RLVR，让模型自己采样、用执行结果验证，在自身分布上学。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.3.1",
+      "why": "知识缺失类病种的首选治法是检索增强"
+     },
+     {
+      "id": "PO.1.2",
+      "why": "选型之后要算成本账与回本周期"
+     },
+     {
+      "id": "PO.7.5",
+      "why": "大→小能力下放的默认手段"
+     },
+     {
+      "id": "RL.6.1",
+      "why": "可验证能力上限交给 RL"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/00"
+    ],
+    "papers": [
+     "LIMA (Zhou 2023)",
+     "Tulu 3 (Lambert 2024)",
+     "InstructGPT (Ouyang 2022)",
+     "RAG (Lewis 2020)",
+     "DeepSeek-R1 (2025)",
+     "Tulu 3 (2024)",
+     "On-Policy Distillation (Thinking Machines 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "badcase routing",
+     "后训练选型",
+     "SFT vs RL vs RAG",
+     "根因归类",
+     "post-training method selection",
+     "知识缺失 幻觉"
+    ],
+    "v1": [
+     "P3.1#1"
+    ]
+   },
+   {
+    "id": "PO.1.2",
+    "name": "后训练成本账与手段能力边界",
+    "from": [
+     "PO.1.2"
+    ],
+    "dims": [
+     "产品",
+     "工程"
+    ],
+    "essence": "训不训看能否回本：推理省下的钱 × 调用量要覆盖训练投入。",
+    "story": "后训练是笔投资账：把 32B 大模型的能力下放到 4B 小模型，训练要花钱，但每次调用都便宜一截，**调用量越大回本越快**。手段的成本大致是一条阶梯：提示 / RAG 零训练 < LoRA SFT 单卡小时级 < 全参 SFT < 偏好优化（要成对数据和参考模型）< OPD（要教师前向）< 在线 RL（**rollout 占大头**）。\n\n每级手段的能力边界也不同：SFT 上限取决于数据质量和覆盖；DPO 这类离线方法在分布漂移后**无法自我纠偏**；在线 RL 能突破数据，但需要可验证奖励或可靠的 RM。所以便宜手段先上，确实撞到上限再往上走：小团队可用 Best-of-N + 验证器 + 迭代 SimPO/RFT 的“穷人版 RL”拿大部分收益，多业务合一先试**零算力权重合并**。",
+    "remember": [
+     "**回本公式**：单次推理节省 × 日调用量 × 周期 ≥ 训练投入",
+     "**成本阶梯**：提示/RAG < LoRA < 全参 SFT < 偏好 < OPD < 在线 RL",
+     "**离线偏好不纠偏**：DPO 数据一旦过时，只能重新采样",
+     "**省钱替代**：穷人版 RL 代替在线 RL，权重合并代替再训练"
+    ],
+    "key_formula": {
+     "tex": "T_{\\text{payback}}=\\frac{C_{\\text{train}}}{Q\\cdot(c_{\\text{big}}-c_{\\text{small}})}",
+     "read": "训练花费 ÷ 每天省下的推理钱"
+    },
+    "core": "上不上后训练取决于「单次推理成本 × 准确率增益 × 调用量」能否在可接受周期内打平训练投入；各手段的数据、算力、能力上限不同，按成本阶梯从低往高试。",
+    "keypoints": [
+     "课程 00 用滑块模拟不同日调用量（QPS）下 32B→4B（OPD/RLVR）的回本周期：调用量越大回本越快。",
+     "成本阶梯：提示/RAG（零训练）< LoRA SFT（单卡小时级）< 全参 SFT < 偏好优化（成对数据 + 参考模型前向）< OPD（教师前向）< 在线 RL（rollout 占大头）。",
+     "能力边界：SFT 受数据质量与覆盖限制；离线 DPO 无法在分布漂移后自我纠偏；在线 RL 能突破数据但要可验证奖励或可靠 RM。",
+     "课程全线 18 课按五阶段组织：选错手段 / Tokenizer 静默掉点 → SFT 与 PEFT → 蒸馏与偏好 → RL 稳定性 → 系统与部署。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "穷人版 RL：拒绝采样微调",
+      "rel": "替代",
+      "problem": "在线 RL 需要 rollout 集群，小团队用不起。",
+      "change": "采样 → 奖励/验证器过滤 → 只在好样本上 SFT，迭代数轮（RAFT、ReST-EM）。",
+      "effect": "免去在线 RL 基础设施，拿到大部分可验证任务收益。",
+      "refs": [
+       "ReST-EM (Singh 2023)",
+       "RAFT (Dong 2023)"
+      ],
+      "link": "PO.5.7",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "零算力合并替代再训练",
+      "rel": "替代",
+      "problem": "每个业务各训一个模型，交付与维护成本线性增长。",
+      "change": "同底座分叉的专家做 TIES 等权重融合。",
+      "effect": "几分钟出多业务合一模型，无需再训练。",
+      "refs": [
+       "TIES-Merging (Yadav 2023)"
+      ],
+      "link": "PO.8.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "小模型下放替代大模型 API",
+      "rel": "替代",
+      "problem": "大模型 API 单次成本高，调用量大时账单失控。",
+      "change": "用 OPD/RLVR 把业务能力压到 4B 级小模型。",
+      "effect": "单次推理成本下降一个数量级，调用量越大越划算。",
+      "refs": [
+       "On-Policy Distillation (Thinking Machines 2025)"
+      ],
+      "link": "PO.7.5",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "回本周期（推算框架）",
+      "tex": "T_{\\text{payback}}=\\frac{C_{\\text{train}}}{Q\\cdot(c_{\\text{big}}-c_{\\text{small}})}\\quad\\text{(要求小模型质量达标)}",
+      "symbols": [
+       [
+        "C_train",
+        "训练总成本（含数据、算力、评测）"
+       ],
+       [
+        "Q",
+        "日调用量"
+       ],
+       [
+        "c_big, c_small",
+        "大 / 小模型单次推理成本"
+       ]
+      ],
+      "explain": "课程 00 的滑块模拟就是这条式子：分母随调用量线性增大，所以高 QPS 业务最值得做下放；前提是小模型在业务集和护栏集上达标，否则节省为零。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "课程 00 用滑块模拟不同日调用量（QPS）下把 32B 大模型通过 OPD/RLVR 下放到 4B 小模型的回本周期：调用量越大，小模型节省的推理成本越快覆盖训练成本。"
+     },
+     {
+      "tag": "对照",
+      "text": "成本梯度大致为：提示/RAG（零训练）< LoRA SFT（单卡小时级）< 全参 SFT < 偏好优化（需成对数据，多一个参考模型前向）< OPD（需教师前向）< 在线 RL（rollout 占大头）。"
+     },
+     {
+      "tag": "机制",
+      "text": "能力边界：SFT 上限受数据质量与覆盖；DPO 类离线方法无法在分布漂移后自我纠偏；在线 RL 能突破数据，但需要可验证奖励或可靠 RM。"
+     },
+     {
+      "tag": "经验",
+      "text": "全课 18 课工程路线分五阶段：0 选错手段/Tokenizer 静默掉点 → 1 SFT 数据与损失、PEFT、精度与 MoE → 2 OPD/MOPD/SDPO 与偏好对齐 → 3 RL 稳定性与长思维链 → 4–5 MFU、量化、推理部署。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 00",
+      "m4": [],
+      "sec": "",
+      "what": "32B→4B 下放的回本周期滑块模拟。",
+      "why": "把“要不要训”变成可计算的投资决策。",
+      "vs": "与只看 benchmark 涨点相比，同时考虑调用量与推理单价。"
+     }
+    ],
+    "open": [
+     "训练收益难以事前估计，缺少可靠的“训前预测增益”方法"
+    ],
+    "quiz": [
+     {
+      "q": "日调用 10 万次与 1000 万次的业务，哪个更值得把大模型下放成小模型？",
+      "a": "1000 万次：回本周期与调用量成反比，节省的推理钱乘以调用量才是收益。"
+     },
+     {
+      "q": "为什么说 DPO 比在线 RL 便宜但上限更低？",
+      "a": "DPO 只在离线成对数据上优化，不需要 rollout；但数据是旧策略产生的，策略变了之后无法自我纠偏，在线 RL 每步用新策略采样。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.1.1",
+      "why": "先选对手段，再算这一手段的成本"
+     },
+     {
+      "id": "PO.5.7",
+      "why": "穷人版 RL 是在线 RL 的低成本替代"
+     },
+     {
+      "id": "PO.8.3",
+      "why": "多业务合一的零算力方案"
+     },
+     {
+      "id": "INF.4.5",
+      "why": "推理侧单价来自 Serving SLA 与成本账本"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/00"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "post-training cost",
+     "ROI 回本周期",
+     "模型下放",
+     "small model distillation cost",
+     "后训练成本"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.1.3",
+    "name": "后训练流水线范式演进",
+    "from": [
+     "PO.1.3"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "后训练从 SFT→RM→PPO 三段式，演进为多专家 RL + 蒸馏合一。",
+    "story": "2022 年 InstructGPT 定下后训练的原型：先 **SFT** 教会对话格式，再训**奖励模型**学人类偏好，最后用 PPO 优化并混入预训练梯度减少能力损失。问题是离线数据很快过时，奖励模型也会被钻空子。\n\n于是流程一路改：Llama 2/3 改成**多轮迭代**，每轮用最新模型拒绝采样造新数据；Tulu 3 把数学 / 代码的奖励换成规则验证（RLVR），开源整套 SFT→DPO→RLVR；DeepSeek-R1 用冷启动 SFT 接大规模 RL，再把推理蒸馏给小模型。M4 更进一步：任务太异构，混在一个策略里会互相干扰，于是从同一 SFT 出发**并行训 28 个领域专家**（Scale-Out），再用 **MOPD** 把它们蒸馏回一个学生（Scale-In）；整个后训练 RL 只用了预训练算力的约 21%。",
+    "remember": [
+     "**InstructGPT 三段**：SFT 约 13k、RM 约 33k、PPO 约 31k 个 prompt",
+     "**迭代优于一次性**：每轮用新模型重采样，缓解离线数据过时",
+     "**RM → 规则验证**：数学/代码用可验证奖励，少被奖励欺骗",
+     "**M4 两段式**：28 专家并行 RL → MOPD 合一，RL 算力约为预训练的 21%"
+    ],
+    "key_formula": null,
+    "core": "后训练从单一 SFT+RLHF 三段式，演进为“多阶段迭代、可验证奖励、多专家并行 RL + 蒸馏合一”的流水线；驱动力依次是离线数据过时、奖励模型被欺骗、异构任务互相干扰。",
+    "keypoints": [
+     "InstructGPT：SFT（约 13k prompt）→ RM（约 33k prompt 的排序对）→ PPO（约 31k prompt），PPO-ptx 混入预训练梯度降低对齐税。",
+     "Llama 2/3：每轮用最新模型拒绝采样构造 SFT 数据，再做 PPO（Llama 2）或 DPO（Llama 3），多轮迭代。",
+     "Tulu 3：SFT → DPO（on-policy 偏好数据）→ RLVR，三段全开源配方。",
+     "M4：共享 SFT 冷启动 → 28 个领域专家独立 RL（Scale-Out）→ MOPD 合回一个学生（Scale-In）；所有专家同源是合并的前提。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "InstructGPT 三段式",
+      "rel": "起点",
+      "problem": "预训练模型不听指令、会输出有害内容。",
+      "change": "SFT → 奖励模型 → PPO，PPO-ptx 混预训练梯度。",
+      "effect": "1.3B InstructGPT 在人评中胜过 175B GPT-3，确立后训练原型。",
+      "refs": [
+       "InstructGPT (Ouyang 2022)"
+      ],
+      "link": "PO.5.1",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "三段式 → 迭代式",
+      "rel": "改进",
+      "problem": "一次性离线数据随策略更新而过时。",
+      "change": "每轮用新模型重新采样（拒绝采样 SFT + PPO/DPO），多轮迭代。",
+      "effect": "持续纠偏，成为闭源大厂标准做法。",
+      "refs": [
+       "Llama 2 (Touvron 2023)",
+       "Llama 3 (2024)"
+      ],
+      "link": "PO.5.7",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "RM → 可验证奖励",
+      "rel": "改进",
+      "problem": "学习得到的 RM 易被 reward hacking。",
+      "change": "数学 / 代码用规则或单测判分（RLVR）；R1 冷启动 SFT + 大规模 RL + 蒸馏。",
+      "effect": "推理能力靠 RL 显著提升，开源配方可复现。",
+      "refs": [
+       "Tulu 3 (Lambert 2024)",
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "RL.5.1",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单模型 RL → 专家并行 + 蒸馏合一",
+      "rel": "替代",
+      "problem": "视界、交互协议、奖励结构差异巨大的任务混训互相干扰。",
+      "change": "从共享 SFT 并行训 28 个领域专家，再用 MOPD on-policy 蒸馏合一。",
+      "effect": "合一模型接近甚至在部分领域超过单个专家；后训练 RL 仅用预训练算力约 21%。",
+      "refs": [
+       "MiniMax-M4 §6 (2026)"
+      ],
+      "link": "PO.7.8",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "InstructGPT：SFT（约 13k prompt）→ RM（约 33k prompt 的排序对）→ PPO（约 31k prompt），并混入预训练梯度（PPO-ptx）以降低 alignment tax。"
+     },
+     {
+      "tag": "机制",
+      "text": "Llama 2/3：多轮迭代，每轮用最新模型拒绝采样构造 SFT 数据，再做 DPO（Llama 3）或 PPO（Llama 2）。"
+     },
+     {
+      "tag": "机制",
+      "text": "Tulu 3：SFT → DPO（on-policy 偏好数据）→ RLVR，三段全开源配方。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4（2026）：共享 SFT 冷启动 → 28 个领域专家独立 RL（Scale-Out）→ MOPD 把专家合回一个学生（Scale-In），详见 RL.8.7 与 PO.7.8。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4 §6 总述：28 条专家赛道加 MOPD 合一，后训练 RL 总共只消耗预训练算力的 21%，核心 agentic 基准仍在上升、未见饱和。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "6",
+      "what": "共享 SFT → 28 领域专家 RL（Coding 9、Terminal&Agent 6 等）→ MOPD 合一。",
+      "why": "异构任务分开训避免干扰，专家只做前向打分便于中途替换升级。",
+      "vs": "相比 Tulu 3 单模型 SFT→DPO→RLVR，多了专家并行与蒸馏合一两层。"
+     },
+     {
+      "model": "Tulu 3 (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "SFT → on-policy DPO → RLVR 全流程、数据与代码开源。",
+      "why": "给社区一份可复现的现代后训练基线。",
+      "vs": "相比 InstructGPT：RM 换成可验证奖励，偏好数据改为 on-policy 生成。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "InstructGPT 为什么在 PPO 里混入预训练梯度（PPO-ptx）？",
+      "a": "RLHF 会把模型推离预训练分布，在公开 NLP 任务上掉点（对齐税）；混入预训练 loss 把通用能力拉住。"
+     },
+     {
+      "q": "M4 为什么不在一个策略上混训所有 RL 任务？",
+      "a": "不同领域的视界（几步 vs 几百步）、交互协议（文本 / 终端 / GUI）、奖励结构差异太大，混训互相干扰；分开训还能在不同集群并行。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.8.7",
+      "why": "Scale-Out 阶段：28 个领域专家的划分与并行 RL"
+     },
+     {
+      "id": "PO.7.8",
+      "why": "Scale-In 阶段：MOPD 把专家合回一个学生"
+     },
+     {
+      "id": "PO.5.1",
+      "why": "三段式中 RM 与 KL 约束目标的细节"
+     },
+     {
+      "id": "RL.5.1",
+      "why": "可验证奖励替代学习得到的 RM"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/00",
+     "minimax-m4/21"
+    ],
+    "papers": [
+     "InstructGPT (Ouyang 2022)",
+     "Llama 2 (Touvron 2023)",
+     "Tulu 3 (Lambert 2024)",
+     "DeepSeek-R1 (2025)",
+     "Llama 3 (2024)",
+     "MiniMax-M4 §6 (2026)"
+    ],
+    "oss": [
+     "allenai/open-instruct",
+     "huggingface/trl"
+    ],
+    "kw": [
+     "post-training pipeline",
+     "SFT DPO RLVR",
+     "后训练流水线",
+     "rejection sampling iteration",
+     "Scale-Out Scale-In"
+    ],
+    "v1": []
+   },
+   {
+    "id": "PO.1.4",
+    "name": "多业务交付与版本管理",
+    "from": [
+     "PO.1.6"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "essence": "一个底座服务多条业务线：选交付形态，并把每次迭代管成可回溯版本。",
+    "story": "一个底座要服务十条业务线，交付形态有四种：每个业务一个 **LoRA**，推理时多 adapter 同批服务、底座只存一份；共用一个训练中途的 checkpoint，各业务分叉退火；同源小漂移的模型直接**权重融合**；差异很大的专家用 MOPD 蒸馏合一。混训之前先算一下各业务的**梯度余弦**，负值说明会互相拖后腿，要隔离或拆专家。\n\n版本管理像代码仓库：底座版本、数据快照哈希、训练配置、合并配方、评测报告一一对应，上线要过**业务集 + 通用护栏集 + 安全集**三道门禁。一个隐蔽坑：业务模型扩了新 special token，词表就和底座对不上，融合或复用 adapter 前必须先对齐 **embed_tokens / lm_head**。",
+    "remember": [
+     "**四种交付**：多 LoRA 热插拔 / 共享 checkpoint 分叉 / 权重融合 / MOPD",
+     "**混训前测梯度余弦**：负余弦预示负迁移，要隔离或拆专家",
+     "**三道门禁**：业务集 + 通用护栏集 + 安全集都过才上线",
+     "**扩词表先对齐**：新 special token 要先对齐 embed/lm_head 再融合"
+    ],
+    "key_formula": null,
+    "core": "一个底座服务多条业务线：在“多 LoRA 热插拔 / 共享 checkpoint 分叉 / 权重融合 / MOPD 合一”之间选交付形态，并用可回溯的版本链（底座、数据哈希、配置、配方、评测）和回归门禁管理迭代。",
+    "keypoints": [
+     "多 LoRA：推理侧多 adapter 同批服务（S-LoRA/Punica/vLLM multi-LoRA），底座只存一份。",
+     "共享 checkpoint 分叉：多业务共用 Stage 1，各自 Cooldown，再按需融合（同源小漂移）或 MOPD（强异构）。",
+     "混训前跑梯度余弦相似度矩阵；强冲突任务用模式标签隔离或拆专家。",
+     "版本链：底座版本、数据快照哈希、训练配置、adapter/合并配方（mergekit YAML）、评测报告一一对应。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "多 LoRA 批量服务",
+      "rel": "工程化",
+      "problem": "每个业务一份全量模型，显存与运维成本爆炸。",
+      "change": "统一分页管理 adapter 权重，自定义 kernel 让同批请求用不同 LoRA。",
+      "effect": "单卡可服务上千 adapter，底座只存一份。",
+      "refs": [
+       "S-LoRA (Sheng 2023)",
+       "Punica (Chen 2023)"
+      ],
+      "link": "INF.4.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "合并即交付",
+      "rel": "工程化",
+      "problem": "多业务专家要合成一个模型上线。",
+      "change": "mergekit 用 YAML 配方化描述 TIES/DARE/SLERP 融合。",
+      "effect": "零训练几分钟出合一模型，配方可版本化。",
+      "refs": [
+       "arcee-ai/mergekit"
+      ],
+      "link": "PO.8.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MOPD 合一",
+      "rel": "扩展",
+      "problem": "强异构专家权重融合会互相抵消。",
+      "change": "学生 on-policy 采样、专家只做前向打分的多教师蒸馏。",
+      "effect": "专家可中途热替换升级，不必从头重来。",
+      "refs": [
+       "MiniMax-M4 §6.3.5 (2026)"
+      ],
+      "link": "PO.7.11",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "交付形态一：每业务一个 LoRA，推理侧多 adapter 同批服务（S-LoRA/Punica/vLLM multi-LoRA），底座只存一份。"
+     },
+     {
+      "tag": "机制",
+      "text": "交付形态二：共用 Stage 1 checkpoint 分叉各业务 Cooldown，再按需权重融合（同源小漂移）或 MOPD（强异构专家）合回单模型。"
+     },
+     {
+      "tag": "经验",
+      "text": "多业务混训前先跑梯度余弦相似度矩阵检测“打架”；强冲突任务用模式标签隔离或拆专家后 MOPD 合并。"
+     },
+     {
+      "tag": "经验",
+      "text": "版本管理要素：底座版本、数据快照哈希、训练配置、adapter/合并配方（mergekit YAML）、评测报告一一对应；上线需通过业务集+通用护栏集+安全集三道回归门禁。"
+     },
+     {
+      "tag": "坑",
+      "text": "扩了新 special token 的业务模型与原底座词表不一致，融合与 adapter 复用前必须先对齐 embed_tokens / lm_head。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 02 / 06 / 14",
+      "m4": [],
+      "sec": "",
+      "what": "梯度冲突检测、二阶段退火分叉、mergekit 融合的完整多业务链路。",
+      "why": "把“多业务”拆成数据、训练、合并三段可复查的步骤。",
+      "vs": "与“十个业务一锅烩”相比，冲突先测出来再决定隔离或拆专家。"
+     }
+    ],
+    "open": [
+     "多 adapter 之间的交互（同时激活两个业务 LoRA）缺稳定的组合规则"
+    ],
+    "quiz": [
+     {
+      "q": "五个业务都从同一 Stage 1 checkpoint 分叉做了 Cooldown，彼此差异小，合一最省的办法？",
+      "a": "直接权重融合（TIES / DARE-TIES，mergekit 配方），零训练；只有强异构专家才需要 MOPD。"
+     },
+     {
+      "q": "新业务 LoRA 训练时加了 3 个 special token，挂到线上底座后这些 token 永远生成不出来，可能原因？",
+      "a": "训练时没把 embed_tokens / lm_head 放进 modules_to_save，或线上底座词表未扩展对齐，新 token 嵌入不在服务模型里。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.4.4",
+      "why": "多 LoRA 的推理侧服务实现"
+     },
+     {
+      "id": "PO.8.3",
+      "why": "同源专家的零算力融合"
+     },
+     {
+      "id": "PO.2.6",
+      "why": "混训前的梯度冲突检测与配比"
+     },
+     {
+      "id": "EV.7.4",
+      "why": "上线前的回归门禁"
+     },
+     {
+      "id": "F.1.5",
+      "why": "special token 与词表对齐"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/02",
+     "efficient-post-training/06",
+     "efficient-post-training/14"
+    ],
+    "papers": [
+     "S-LoRA (Sheng 2023)",
+     "Punica (Chen 2023)"
+    ],
+    "oss": [
+     "vllm-project/vllm",
+     "arcee-ai/mergekit",
+     "S-LoRA/S-LoRA"
+    ],
+    "kw": [
+     "multi-LoRA serving",
+     "多业务交付",
+     "model versioning",
+     "adapter registry",
+     "回归门禁",
+     "模型版本管理"
+    ],
+    "v1": [
+     "P3.1#2"
+    ]
+   }
+  ]
+ }
+]

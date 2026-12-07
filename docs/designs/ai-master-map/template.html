@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 技术总纲地图 v3 · 算法 / 架构 / 工程 / 数据 / 评测</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+:root{--bg:#f7f8fa;--fg:#17181c;--mut:#667085;--line:#e4e7ec;--card:#fff;--chip:#f2f4f7;--acc:#2563eb;--hl:#fde68a;--m4:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1015;--fg:#e6e8ec;--mut:#98a2b3;--line:#262a33;--card:#161920;--chip:#1e222b;--acc:#60a5fa;--hl:#713f12;--m4:#fda29b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"PingFang SC","Helvetica Neue",sans-serif}
+a{color:var(--acc)}
+header{padding:20px 24px 12px;border-bottom:1px solid var(--line);background:var(--card)}
+h1{margin:0;font-size:22px;letter-spacing:-.01em}
+.sub{color:var(--mut);font-size:13px;margin:4px 0 0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.chip{background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:4px 10px;font-size:12.5px;white-space:nowrap}
+.chip b{font-size:15px;margin-right:3px;font-variant-numeric:tabular-nums}
+.chip.ok{border-color:#16a34a55}.chip.bad{border-color:#dc262688;color:#dc2626}
+.bar{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:8px 24px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tabs{display:flex;gap:2px;background:var(--chip);border-radius:8px;padding:2px}
+.tab{border:0;background:none;color:var(--fg);padding:5px 12px;border-radius:6px;cursor:pointer;font-size:13px}
+.tab.on{background:var(--card);box-shadow:0 1px 3px #0002;font-weight:600}
+input.q{flex:1;min-width:200px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);font-size:13.5px}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--fg);padding:4px 9px;border-radius:7px;font-size:12.5px;cursor:pointer}
+.btn.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.hits{font-size:12px;color:var(--mut)}
+main{padding:16px 24px 80px}
+.view{display:none}.view.on{display:block}
+/* tree */
+.treewrap{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+svg text{font-size:12.5px;fill:var(--fg);dominant-baseline:middle}
+.tn{cursor:pointer}
+.tn rect{fill:var(--card);stroke:var(--line)}
+.tn.l1 text{font-weight:700;font-size:13.5px}
+.tn.l2 text{font-weight:600}
+.tn.l3 text{font-size:12px}
+.tn.hit rect{fill:var(--hl)}
+.tn.dim{opacity:.25}
+.tn:hover rect{stroke:var(--acc)}
+.edge{fill:none;stroke:var(--line);stroke-width:1.3}
+.cnt{font-size:10.5px!important;fill:var(--mut)!important}
+.legend{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.lg{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);cursor:pointer;background:var(--card)}
+.lg i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;vertical-align:0}
+/* detail */
+.pil{margin:0 0 26px}
+.pil-h{display:flex;gap:10px;align-items:baseline;border-bottom:2px solid var(--pc);padding-bottom:6px;margin-bottom:8px;flex-wrap:wrap}
+.pid{background:var(--pc);color:#fff;border-radius:6px;padding:2px 8px;font:700 12.5px ui-monospace,monospace}
+.pil-h h2{margin:0;font-size:18px}
+.en{color:var(--mut);font-size:12.5px}
+.psum{color:var(--mut);font-size:13px;margin:0 0 10px}
+details.sd{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--pc);border-radius:10px;margin:0 0 10px}
+details.sd>summary{cursor:pointer;padding:10px 14px;list-style:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+details.sd>summary::-webkit-details-marker{display:none}
+.sid{font:700 12px ui-monospace,monospace;color:var(--pc);background:var(--chip);border-radius:5px;padding:2px 6px}
+.sname{font-weight:700;font-size:15px}
+.meta{margin-left:auto;font-size:11.5px;color:var(--mut)}
+.sdb{padding:2px 14px 14px;border-top:1px solid var(--line)}
+.lineage{background:var(--chip);border-radius:7px;padding:6px 10px;font-size:12.5px;margin:10px 0}
+.taxs{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:10px;margin-top:8px}
+.pt{border:1px solid var(--line);border-radius:9px;padding:9px 11px;background:var(--bg);cursor:pointer}
+.pt:hover{border-color:var(--pc)}
+.pt.hit{outline:2px solid #f59e0b}
+.pt .h{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
+.pt .ptid{font:600 11.5px ui-monospace,monospace;color:var(--mut)}
+.pt .nm{font-weight:650}
+.pt .core{font-size:12.8px;margin:4px 0 4px}
+.badges{display:flex;flex-wrap:wrap;gap:4px}
+.b{font-size:11px;border-radius:99px;padding:0 7px;border:1px solid var(--line);color:var(--mut)}
+.b.m4{color:var(--m4);border-color:color-mix(in srgb,var(--m4) 40%,var(--line))}
+.b.dim{color:var(--fg)}
+.tag{font-size:11.5px;background:var(--chip);border:1px solid var(--line);border-radius:5px;padding:0 6px}
+/* drawer */
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);background:var(--card);border-left:1px solid var(--line);box-shadow:-8px 0 30px #0002;z-index:50;transform:translateX(105%);transition:transform .18s;overflow:auto;padding:18px 20px 40px}
+.drawer.on{transform:none}
+.drawer .x{position:sticky;top:0;float:right;font-size:18px}
+.crumb{font-size:12px;color:var(--mut)}
+.drawer h3{margin:4px 0 2px;font-size:18px}
+.drawer h4{margin:16px 0 6px;font-size:12px;letter-spacing:.04em;color:var(--mut);text-transform:uppercase}
+.drawer ul{margin:0;padding-left:18px}
+.drawer li{margin:4px 0;font-size:13.3px}
+.imp{border-left:3px solid var(--pc);background:var(--chip);border-radius:0 8px 8px 0;padding:6px 10px;margin:6px 0;font-size:13px}
+.imp b{display:block}
+.imp .r{color:var(--mut);font-size:12px}
+.m4row{font-size:12.5px;margin:3px 0}
+.m4row code{color:var(--m4)}
+.drawer{width:min(780px,100vw)}
+.lead{font-size:14.5px;margin:10px 0 4px}
+.kp{background:color-mix(in srgb,#f59e0b 13%,var(--card));border:1px solid color-mix(in srgb,#f59e0b 40%,var(--line));border-radius:10px;padding:10px 14px 10px 30px;margin:12px 0}
+.kp li{margin:3px 0;font-size:13.6px}
+.kp b.t{display:block;margin:0 0 4px -16px;font-size:12px;color:#b45309;letter-spacing:.04em}
+.tl{position:relative;margin:6px 0 0 0;padding-left:66px}
+.tl:before{content:"";position:absolute;left:52px;top:6px;bottom:6px;width:2px;background:var(--line)}
+.tle{position:relative;margin:0 0 12px}
+.tle .yr{position:absolute;left:-66px;width:46px;text-align:right;font:700 12.5px ui-monospace,monospace;color:var(--mut);top:1px}
+.tle:before{content:"";position:absolute;left:-18px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--card);border:2px solid var(--pc)}
+.tle.case:before{background:var(--m4);border-color:var(--m4)}
+.tle .tt{font-weight:650}
+.rel{font-size:11px;border-radius:99px;padding:0 7px;margin-left:6px;border:1px solid var(--line);color:var(--mut);font-weight:500}
+.rel.r-起点{color:#475569}.rel.r-改进{color:#2563eb}.rel.r-替代{color:#7c3aed}.rel.r-扩展{color:#059669}.rel.r-工程化{color:#d97706}.rel.r-反思{color:#db2777}.rel.r-案例{color:var(--m4)}
+.pce{font-size:12.8px;margin:2px 0 0;display:grid;grid-template-columns:auto 1fr;gap:1px 8px}
+.pce span{color:var(--mut)}
+.tle .r{color:var(--mut);font-size:11.8px}
+.chipl{cursor:pointer;font:600 11.5px ui-monospace,monospace;color:var(--acc);border:1px solid var(--line);border-radius:5px;padding:0 5px;margin-left:4px}
+.fm{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;background:var(--card)}
+.fm .ft{font-weight:650;font-size:13px}
+.fm .tex{overflow-x:auto;padding:6px 0;font-size:15px}
+.fm table{margin:4px 0;border:0;font-size:12.5px}
+.fm td{border:0;padding:1px 8px 1px 0}
+.fm .ex{font-size:13px;color:var(--fg);background:var(--chip);border-radius:7px;padding:6px 9px}
+.case{border:1px solid color-mix(in srgb,var(--m4) 35%,var(--line));border-radius:10px;padding:9px 12px;margin:8px 0}
+.case .cm{font-weight:700;color:var(--m4)}
+.case dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:6px 0 0;font-size:13px}
+.case dt{color:var(--mut)}.case dd{margin:0}
+.dtag{font-size:10.5px;border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-right:5px;color:var(--mut)}
+details.qz{border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13px}
+details.qz summary{cursor:pointer;font-weight:600}
+.pending{font-size:11px;background:var(--chip);border:1px dashed var(--mut);color:var(--mut);border-radius:99px;padding:0 7px}
+.b.deep{color:#16a34a;border-color:#16a34a66}
+.rules li{margin:3px 0}
+.ess{font-size:16px;font-weight:600;line-height:1.65;margin:12px 0 8px}
+.ana{background:color-mix(in srgb,#f59e0b 12%,var(--card));border-left:4px solid #f59e0b;border-radius:0 9px 9px 0;padding:6px 12px;font-size:14px;margin:8px 0}
+.ana b{font-size:12px;color:#b45309;margin-right:8px}
+.bg{font-size:14px;margin:0}
+ol.how{margin:0;padding-left:20px}ol.how li{margin:5px 0;font-size:14px}
+.path{display:flex;flex-direction:column;gap:2px;border-left:2px solid var(--pc);margin-left:6px;padding-left:12px}
+.pe{display:flex;gap:10px;font-size:13.5px;padding:3px 0}
+.py{font:700 12px ui-monospace,monospace;color:var(--mut);min-width:74px;padding-top:2px}
+.pe .pw{color:var(--mut);margin-left:8px}
+.m4p{font-size:14px}
+
+ul.ins{list-style:none;margin:0;padding:0}ul.ins li{margin:5px 0;font-size:13.8px;display:flex;gap:8px;align-items:baseline}
+.it{flex:none;font-size:11px;border-radius:4px;padding:0 6px;border:1px solid var(--line);color:var(--mut)}
+.it-坑{color:#dc2626;border-color:#dc262655}.it-关键数字{color:#2563eb;border-color:#2563eb55}.it-经验{color:#059669;border-color:#05966955}.it-工程{color:#d97706;border-color:#d9770655}
+.story p{font-size:14.5px;line-height:1.85;margin:0 0 10px}
+.story b{color:var(--fg);background:linear-gradient(transparent 62%,color-mix(in srgb,#f59e0b 30%,transparent) 0)}
+.rem{border:1px solid color-mix(in srgb,#f59e0b 45%,var(--line));background:color-mix(in srgb,#f59e0b 9%,var(--card));border-radius:10px;padding:8px 14px;margin:12px 0}
+.rem b.t{font-size:12px;color:#b45309}
+.rem ul{margin:4px 0 0;padding-left:18px}.rem li{margin:4px 0;font-size:13.8px}
+.fm-s{padding:4px 12px}
+.rel-line{margin:12px 0 0;font-size:12.5px;color:var(--mut)}
+.rel-line .chipl{margin-left:6px}
+details.deep{margin:14px 0 4px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--bg)}
+details.deep>summary{cursor:pointer;font-weight:600;color:var(--acc)}
+
+/* index */
+table{border-collapse:collapse;width:100%;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:6px 0 22px;font-size:12.8px}
+th,td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--chip);font-weight:600}
+.lnk{cursor:pointer;color:var(--acc);font-family:ui-monospace,monospace;font-size:12px;margin-right:6px;white-space:nowrap}
+h2.sec{font-size:17px;margin:6px 0 4px}
+.note{color:var(--mut);font-size:12.8px;margin:0 0 8px}
+textarea{width:100%;min-height:130px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--fg);padding:10px;font:13px/1.5 inherit}
+.res{margin-top:12px}
+.ri{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 11px;margin:6px 0;cursor:pointer}
+.ri .sc{float:right;color:var(--mut);font-size:12px}
+.proto{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin-top:18px}
+.proto li{margin:4px 0}
+@media (max-width:760px){
+ header,main{padding-left:12px;padding-right:12px}.bar{padding:8px 12px}
+ .grid{grid-template-columns:1fr}
+ .drawer{top:auto;height:82vh;width:100vw;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0;transform:translateY(105%)}
+ h1{font-size:19px}
+}
+</style>
+</head>
+<body>
+<header>
+ <h1>AI 技术总纲地图 v3</h1>
+ <p class="sub">支柱 → 子方向 → 知识点（稳定 ID）→ 改进点。融合 MiniMax-M4 技术报告逐点拆解、10 门实践课、基座 / 后训练课程，并与论文库 55 个分类码对齐；新论文 / 开源项目按「知识点 ID + 改进点」落位。</p>
+ <div class="chips" id="stats"></div>
+</header>
+<div class="bar">
+ <div class="tabs" id="tabs">
+  <button class="tab on" data-v="tree">总图</button>
+  <button class="tab" data-v="detail">细节</button>
+  <button class="tab" data-v="index">映射索引</button>
+  <button class="tab" data-v="place">论文落位</button>
+ </div>
+ <input class="q" id="q" placeholder="搜索知识点、论文、项目、关键词、M4 点位（如 GRPO / MSA2-05 / vLLM / 去重）">
+ <span id="dims"></span>
+ <button class="btn" id="m4only">只看 M4</button>
+ <span class="hits" id="hits"></span>
+</div>
+<main>
+ <section class="view on" id="v-tree">
+  <div class="legend" id="legend"></div>
+  <div class="note">点支柱 / 子方向展开或收起，点知识点看细节与改进点。<button class="btn" id="expAll">全部展开</button> <button class="btn" id="colAll">收到子方向</button></div>
+  <div class="treewrap"><svg id="svg"></svg></div>
+ </section>
+ <section class="view" id="v-detail"></section>
+ <section class="view" id="v-index"></section>
+ <section class="view" id="v-place">
+  <h2 class="sec">把一篇论文 / 一个开源项目落到地图上</h2>
+  <p class="note">粘贴标题 + 摘要（或 README 开头），按知识点关键词、锚点论文 / 项目名、名称重合度打分，给出候选落位。命令行同款：<code>python scripts/build_ai_master_map.py match "…"</code></p>
+  <textarea id="ptext" placeholder="例：GSPO: Group Sequence Policy Optimization. We introduce a sequence-level importance ratio for stable RL training of MoE models…"></textarea>
+  <div class="res" id="pres"></div>
+  <div class="proto">
+   <b>落位协议</b>
+   <ol>
+    <li><b>主落位</b>：选 1 个知识点 ID（如 <code>RL.2.4</code>）。论文提出的新方法若是对该知识点的改进，追加到它的 improvements；若开辟了新分支，在同一子方向下新增知识点，ID 顺延，不改旧 ID。</li>
+    <li><b>副落位</b>：0–2 个其他知识点 ID（例如一个 RL 算法同时改了训练系统 → 加 <code>SYS.x.y</code>）。</li>
+    <li><b>类型</b>：沿用论文库的 kind（method / model / survey / benchmark / dataset / empirical / theory / system / position / application）。</li>
+    <li><b>技术报告</b>（如 MiniMax-M4）：先拆成点位清单，每个点位单独落位，点位 ID 写进知识点的 m4 字段（其他报告用自己的前缀）。</li>
+    <li><b>开源项目</b>：落到它实现的知识点；框架类项目（vLLM、verl…）落到其核心机制所在知识点，并记录进 oss 字段。</li>
+   </ol>
+  </div>
+ </section>
+</main>
+<aside class="drawer" id="drawer"></aside>
+<script>
+const D=/*__DATA__*/null;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const P=D.pillars;const PT={},SUB={},PIL={};
+P.forEach(p=>{PIL[p.id]=p;p.subs.forEach(s=>{SUB[s.id]=s;s._p=p;s.points.forEach(t=>{PT[t.id]=t;t._s=s;t._p=p;t._txt=[t.id,t.name,t.core,...(t.keypoints||[]),...(t.details||[]).map(d=>d.text||d),...(t.timeline||[]).flatMap(e=>[e.title,e.problem,e.change,e.effect,...(e.refs||[])]),...(t.formulas||[]).flatMap(f=>[f.title,f.explain]),...(t.cases||[]).flatMap(c=>[c.model,c.what,c.why,c.vs]),...(t.papers||[]),...(t.oss||[]),...(t.kw||[]),...(t.m4||[]),...(t.courses||[]),s.name,p.name].join(' ').toLowerCase()})})});
+const DIMS=['算法','架构','工程','数据','评测','产品'];
+let st={q:'',dim:null,m4:false,match:null};
+
+// header stats
+(function(){const s=D.stats,c=D.coverage;const lab={v2:'旧知识点',m4:'M4 点位',courses:'实践课',tax:'论文分类码',v1:'v1 细节'};
+ $('#stats').innerHTML=[['支柱',s.pillars],['子方向',s.subs],['知识点',s.points],['已深化',s.deep],['时间线节点',s.timeline],['公式',s.formulas],['细节',s.details],['锚点论文',s.papers]].map(([k,v])=>`<span class="chip"><b>${v}</b>${k}</span>`).join('')+
+ Object.entries(c).map(([k,[a,b]])=>`<span class="chip ${a===b?'ok':'bad'}">覆盖 ${lab[k]} <b>${a}/${b}</b></span>`).join('');
+ $('#dims').innerHTML=DIMS.map(d=>`<button class="btn" data-d="${d}">${d}</button>`).join(' ');})();
+
+function matches(t){
+ if(st.dim&&!(t.dims||[]).includes(st.dim))return false;
+ if(st.m4&&!(t.m4||[]).length)return false;
+ if(st.q){return st.q.split(/\s+/).filter(Boolean).every(w=>t._txt.includes(w))}
+ return true}
+function filtering(){return !!(st.q||st.dim||st.m4)}
+function computeMatch(){st.match=filtering()?new Set(Object.values(PT).filter(matches).map(t=>t.id)):null;
+ $('#hits').textContent=st.match?`命中 ${st.match.size} 个知识点`:''}
+
+// ---------- tree ----------
+const open=new Set(P.map(p=>p.id));
+const X=[0,150,330,640],RH=24;
+function measure(t,l){let w=0;for(const ch of t)w+=/[\u0000-ÿ]/.test(ch)?7.2:12.6;return Math.min(w,l)}
+function trunc(t,n){return t.length>n?t.slice(0,n-1)+'…':t}
+function drawTree(){
+ const svg=$('#svg');let rows=[],y=0;const nodes=[],edges=[];
+ const root={label:'AI 技术总纲',x:X[0],lvl:0};
+ function place(n,kids){n.y=kids.length?(kids[0].y+kids[kids.length-1].y)/2:(y++*RH+RH);return n}
+ const pkids=P.map(p=>{
+  const subs=open.has(p.id)?p.subs.map(s=>{
+   let pts=[];const showPts=open.has(s.id)||(st.match&&s.points.some(t=>st.match.has(t.id)));
+   if(showPts)pts=s.points.filter(t=>!st.match||st.match.has(t.id)).map(t=>place({id:t.id,label:t.id+' '+t.name,x:X[3],lvl:3,c:p.color,t},[]));
+   const n=place({id:s.id,label:s.id+' '+s.name,x:X[2],lvl:2,c:p.color,cnt:s.points.length,hasHit:st.match?s.points.filter(t=>st.match.has(t.id)).length:null},pts);
+   pts.forEach(k=>edges.push([n,k]));nodes.push(...pts);return n}):[];
+  const n=place({id:p.id,label:p.name,x:X[1],lvl:1,c:p.color,cnt:p.subs.length},subs);
+  subs.forEach(k=>edges.push([n,k]));nodes.push(...subs);return n});
+ place(root,pkids);pkids.forEach(k=>edges.push([root,k]));nodes.push(...pkids,root);
+ const W=X[3]+560,H=y*RH+RH*2;svg.setAttribute('width',W);svg.setAttribute('height',H);svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+ const maxw=[150,140,290,540];
+ nodes.forEach(n=>{n.text=trunc(n.label,n.lvl===3?44:n.lvl===2?22:12);n.w=measure(n.text,maxw[n.lvl])+(n.cnt?28:0)+16});
+ let h='';
+ edges.forEach(([a,b])=>{const x1=a.x+a.w,x2=b.x,mx=(x1+x2)/2;h+=`<path class="edge" d="M${x1},${a.y}C${mx},${a.y} ${mx},${b.y} ${x2},${b.y}"/>`});
+ nodes.forEach(n=>{
+  let cls='tn l'+n.lvl;if(st.match){if(n.lvl===3)cls+=' hit';else if(n.lvl===2&&!n.hasHit)cls+=' dim'}
+  const col=n.c||'var(--acc)';
+  h+=`<g class="${cls}" data-id="${n.id||''}" data-l="${n.lvl}"><title>${esc(n.label)}</title><rect x="${n.x}" y="${n.y-10}" width="${n.w}" height="20" rx="${n.lvl===3?4:6}" style="${n.lvl===1?`fill:${col};stroke:${col}`:`stroke:${col}`}"/>`+
+   `<text x="${n.x+8}" y="${n.y+1}" style="${n.lvl===1?'fill:#fff':''}">${esc(n.text)}</text>`+
+   (n.cnt?`<text class="cnt" x="${n.x+n.w-8}" y="${n.y+1}" text-anchor="end" style="${n.lvl===1?'fill:#fffc!important':''}">${n.hasHit!=null?n.hasHit+'/':''}${n.cnt}</text>`:'')+`</g>`});
+ svg.innerHTML=h}
+$('#svg').addEventListener('click',e=>{const g=e.target.closest('.tn');if(!g)return;const id=g.dataset.id,l=+g.dataset.l;
+ if(l===3)return showPoint(id);if(!id)return;open.has(id)?open.delete(id):open.add(id);drawTree()});
+$('#expAll').onclick=()=>{P.forEach(p=>{open.add(p.id);p.subs.forEach(s=>open.add(s.id))});drawTree()};
+$('#colAll').onclick=()=>{open.clear();P.forEach(p=>open.add(p.id));drawTree()};
+$('#legend').innerHTML=P.map(p=>`<span class="lg" data-p="${p.id}"><i style="background:${p.color}"></i>${p.id} ${esc(p.name)}</span>`).join('');
+$('#legend').onclick=e=>{const l=e.target.closest('.lg');if(!l)return;const p=PIL[l.dataset.p];const all=p.subs.every(s=>open.has(s.id));p.subs.forEach(s=>all?open.delete(s.id):open.add(s.id));open.add(p.id);drawTree()};
+
+// ---------- detail ----------
+function ptCard(t){const p=t._p;return `<div class="pt${st.match&&st.match.has(t.id)?' hit':''}" data-id="${t.id}"><div class="h"><span class="ptid">${t.id}</span><span class="nm">${esc(t.name)}</span></div>
+ <div class="core">${esc(t.essence||t.core)}</div><div class="badges">${(t.dims||[]).map(d=>`<span class="b dim">${d}</span>`).join('')}
+ ${t.deep?'<span class="b deep">已深化</span>':'<span class="b">待深化</span>'}<span class="b">时间线 ${(t.timeline||[]).length}</span>${(t.formulas||[]).length?`<span class="b">公式 ${t.formulas.length}</span>`:''}${(t.m4||[]).length?`<span class="b m4">M4 ×${t.m4.length}</span>`:''}${(t.courses||[]).length?`<span class="b">课 ×${t.courses.length}</span>`:''}</div></div>`}
+function drawDetail(){
+ $('#v-detail').innerHTML=P.map(p=>{
+  const subs=p.subs.map(s=>{const pts=s.points.filter(t=>!st.match||st.match.has(t.id));if(st.match&&!pts.length)return '';
+   return `<details class="sd" style="--pc:${p.color}" ${st.match?'open':''}><summary><span class="sid">${s.id}</span><span class="sname">${esc(s.name)}</span><span class="en">${esc(s.en||'')}</span><span class="meta">${st.match?pts.length+'/':''}${s.points.length} 知识点</span></summary>
+   <div class="sdb"><p class="psum" style="margin:8px 0 0">${esc(s.summary||'')}</p>${s.lineage?`<div class="lineage"><b>演进：</b>${esc(s.lineage)}</div>`:''}
+   <div class="taxs">${(s.tax||[]).map(c=>`<span class="tag">论文分类 ${c} · ${esc(D.tax[c]?.name||'')}</span>`).join('')}</div>
+   <div class="grid">${pts.map(ptCard).join('')}</div></div></details>`}).join('');
+  if(st.match&&!subs.trim())return '';
+  return `<section class="pil" style="--pc:${p.color}"><div class="pil-h"><span class="pid">${p.id}</span><h2>${esc(p.name)}</h2><span class="en">${esc(p.en||'')}</span></div><p class="psum">${esc(p.summary||'')}</p>${subs}</section>`}).join('')||'<p class="note">没有命中。</p>'}
+$('#v-detail').addEventListener('click',e=>{const c=e.target.closest('.pt');if(c)showPoint(c.dataset.id)});
+
+// ---------- drawer ----------
+function tex(s){try{return window.katex?katex.renderToString(s,{displayMode:true,throwOnError:false}):`<code>${esc(s)}</code>`}catch(e){return `<code>${esc(s)}</code>`}}
+function itex(s){const m=String(s).match(/^\$?(.+?)\$?$/)[1].replace(/([_^])([A-Za-z0-9]{2,})/g,'$1{$2}');try{return window.katex?katex.renderToString(m,{throwOnError:false}):esc(s)}catch(e){return esc(s)}}
+function plink(id){return id&&PT[id]?`<span class="chipl" data-go="${id}" title="${esc(PT[id].name)}">${id}</span>`:''}
+function md(x){return esc(x).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>')}
+function storyTop(t){const L=k=>(t[k]||[]);
+ return `<p class="ess">${esc(t.essence)}</p>
+ <div class="story">${t.story.split(/\n\n+/).map(x=>`<p>${md(x)}</p>`).join('')}</div>
+ ${L('remember').length?`<div class="rem"><b class="t">记住</b><ul>${L('remember').map(x=>`<li>${md(x)}</li>`).join('')}</ul></div>`:''}
+ ${t.key_formula?`<div class="fm fm-s"><div class="tex">${tex(t.key_formula.tex)}</div><div class="ex">${esc(t.key_formula.read)}</div></div>`:''}
+ ${L('related').length?`<div class="rel-line">关联 ${L('related').map(r=>plink(r.id)).join('')}</div>`:''}`}
+function plainTop(t){if(t.story)return storyTop(t);if(!t.essence)return '';const L=k=>(t[k]||[]);
+ return `<p class="ess">${esc(t.essence)}</p>
+ ${t.analogy?`<div class="ana"><b>类比</b>${esc(t.analogy)}</div>`:''}
+ ${t.background?`<h4>痛点</h4><p class="bg">${esc(t.background)}</p>`:''}
+ ${L('howto').length?`<h4>做法</h4><ol class="how">${L('howto').map(h=>`<li><b>${esc(h.name)}</b>：${esc(h.plain)}</li>`).join('')}</ol>`:''}
+ ${L('path').length?`<h4>演进</h4><div class="path">${L('path').map(e=>`<div class="pe"><span class="py">${esc(e.year)}</span><div><b>${esc(e.title)}</b><span class="pw">${esc(e.why)}</span></div></div>`).join('')}</div>`:''}
+ ${L('insights').length?`<h4>要点与经验</h4><ul class="ins">${L('insights').map(x=>`<li><span class="it it-${esc(x.tag)}">${esc(x.tag)}</span>${esc(x.text)}</li>`).join('')}</ul>`:''}
+ ${t.key_formula?`<h4>公式</h4><div class="fm"><div class="tex">${tex(t.key_formula.tex)}</div><div class="ex">${esc(t.key_formula.read)}</div></div>`:''}
+ ${t.m4_plain?`<h4>M4</h4><div class="case m4p">${esc(t.m4_plain)}</div>`:''}
+ ${L('related').length?`<div class="rel-line">关联 ${L('related').map(r=>plink(r.id)).join('')}</div>`:''}`}
+function showPoint(id){const t=PT[id],s=t._s,p=t._p;
+ const L=k=>(t[k]||[]);
+ const groups={};L('details').forEach(d=>{const tag=(d&&d.tag)||'';(groups[tag]=groups[tag]||[]).push(d.text||d)});
+ const dr=$('#drawer');dr.style.setProperty('--pc',p.color);
+ dr.innerHTML=`<button class="btn x" onclick="document.getElementById('drawer').classList.remove('on')">✕</button>
+ <div class="crumb">${p.id} ${esc(p.name)} › ${s.id} ${esc(s.name)}</div><h3>${t.id} ${esc(t.name)}</h3>
+ <div class="badges">${L('dims').map(d=>`<span class="b dim">${d}</span>`).join('')}${L('m4').length?`<span class="b m4">M4 ×${t.m4.length}</span>`:''}${t.deep?'':'<span class="pending">待深化：内容仍为 v2 合并稿</span>'}</div>
+ ${plainTop(t)}${t.essence?'<details class="deep"><summary>展开：完整推导、数字、自测、出处</summary>':''}
+ <p class="lead">${esc(t.core)}</p>
+ ${L('keypoints').length?`<ul class="kp"><b class="t">划重点</b>${L('keypoints').map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}
+ ${L('timeline').length?`<h4>来龙去脉</h4><div class="tl">${L('timeline').map(e=>`<div class="tle${e.case?' case':''}"><span class="yr">${esc(e.year)}</span>
+   <div class="tt">${esc(e.title)}<span class="rel r-${esc(e.rel)}">${esc(e.rel)}</span>${e.case?`<span class="rel r-案例">${esc(e.case)}</span>`:''}${plink(e.link)}</div>
+   <div class="pce">${e.problem?`<span>问题</span><div>${esc(e.problem)}</div>`:''}${e.change?`<span>改动</span><div>${esc(e.change)}</div>`:''}${e.effect?`<span>效果</span><div>${esc(e.effect)}</div>`:''}</div>
+   ${(e.refs||[]).length?`<div class="r">${e.refs.map(esc).join(' · ')}</div>`:''}</div>`).join('')}</div>`:''}
+ ${L('formulas').length?`<h4>关键公式与解读</h4>${L('formulas').map(f=>`<div class="fm"><div class="ft">${esc(f.title)}</div><div class="tex">${tex(f.tex)}</div>
+   ${(f.symbols||[]).length?`<table>${f.symbols.map(([a,b])=>`<tr><td>${itex(a)}</td><td>${esc(b)}</td></tr>`).join('')}</table>`:''}
+   ${f.explain?`<div class="ex">${esc(f.explain)}</div>`:''}</div>`).join('')}`:''}
+ ${L('cases').length?`<h4>案例：模型怎么做</h4>${L('cases').map(c=>`<div class="case"><span class="cm">${esc(c.model)}</span> ${c.sec?`<span class="b">§${esc(c.sec)}</span>`:''} ${(c.m4||[]).map(k=>`<span class="b m4" title="${esc(D.m4[k]?.title||'')}">${k}</span>`).join(' ')}
+   <dl>${c.what?`<dt>做法</dt><dd>${esc(c.what)}</dd>`:''}${c.why?`<dt>为什么</dt><dd>${esc(c.why)}</dd>`:''}${c.vs?`<dt>对比</dt><dd>${esc(c.vs)}</dd>`:''}</dl></div>`).join('')}`:''}
+ ${L('details').length?`<h4>细节</h4><ul>${Object.entries(groups).map(([g,xs])=>xs.map(x=>`<li>${g?`<span class="dtag">${esc(g)}</span>`:''}${esc(x)}</li>`).join('')).join('')}</ul>`:''}
+ ${L('open').length?`<h4>待解问题 / 改进方向</h4><ul>${L('open').map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}
+ ${L('quiz').length?`<h4>自测</h4>${L('quiz').map(q=>`<details class="qz"><summary>${esc(q.q)}</summary><div style="margin-top:4px">${esc(q.a)}</div></details>`).join('')}`:''}
+ ${L('related').length?`<h4>关联知识点</h4><ul>${L('related').map(r=>`<li>${plink(r.id)} ${esc(PT[r.id]?.name||'')} — ${esc(r.why)}</li>`).join('')}</ul>`:''}
+ ${L('m4').length?`<h4>M4 点位原文</h4>${L('m4').map(k=>`<div class="m4row"><code>${k}</code> §${esc(D.m4[k]?.sec)} ${esc(D.m4[k]?.title)}</div>`).join('')}`:''}
+ ${L('courses').length?`<h4>实践课</h4><ul>${L('courses').map(k=>`<li><code>${k}</code> ${esc(D.lessons[k]?.title||'')}</li>`).join('')}</ul>`:''}
+ ${L('papers').length?`<h4>锚点论文</h4><div class="taxs">${L('papers').map(x=>`<span class="tag">${esc(x)}</span>`).join('')}</div>`:''}
+ ${L('oss').length?`<h4>开源项目</h4><div class="taxs">${L('oss').map(x=>`<span class="tag">${esc(x)}</span>`).join('')}</div>`:''}
+ ${L('kw').length?`<h4>落位关键词</h4><div class="taxs">${L('kw').map(x=>`<span class="tag">${esc(x)}</span>`).join('')}</div>`:''}
+ ${(s.tax||[]).length?`<h4>论文库分类码（子方向）</h4><div class="taxs">${s.tax.map(c=>`<span class="tag">${c} · ${esc(D.tax[c]?.name||'')}</span>`).join('')}</div>`:''}
+ <h4>来源</h4><div class="taxs">${L('from').map(x=>`<span class="tag">v2 ${x}</span>`).join('')}${L('v1').map(x=>`<span class="tag">v1 ${x}</span>`).join('')}</div>${t.essence?'</details>':''}`;
+ dr.classList.add('on');dr.scrollTop=0}
+$('#drawer').addEventListener('click',e=>{const g=e.target.closest('[data-go]');if(g)showPoint(g.dataset.go)});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#drawer').classList.remove('on')});
+
+// ---------- index ----------
+function lk(id){return `<span class="lnk" data-id="${id}">${id}</span>`}
+function drawIndex(){
+ const bySub={},byCourse={},byM4={};
+ P.forEach(p=>p.subs.forEach(s=>{(s.tax||[]).forEach(c=>(bySub[c]=bySub[c]||[]).push(s));s.points.forEach(t=>{(t.courses||[]).forEach(c=>(byCourse[c]=byCourse[c]||[]).push(t.id));(t.m4||[]).forEach(m=>(byM4[m]=byM4[m]||[]).push(t.id))})}));
+ const taxRows=Object.entries(D.tax).map(([c,v])=>`<tr><td><code>${c}</code></td><td>${esc(v.domain)} › ${esc(v.name)}</td><td>${(bySub[c]||[]).map(s=>`<span class="tag" style="margin:1px">${s.id} ${esc(s.name)}</span>`).join(' ')||'—'}</td></tr>`).join('');
+ const courses={};Object.keys(D.lessons).forEach(k=>{const c=k.split('/')[0];(courses[c]=courses[c]||[]).push(k)});
+ const cRows=Object.entries(courses).map(([c,ks])=>ks.map((k,i)=>`<tr>${i===0?`<td rowspan="${ks.length}"><b>${c}</b></td>`:''}<td><code>${k.split('/')[1]}</code> ${esc(D.lessons[k].title)}</td><td>${(byCourse[k]||[]).map(lk).join('')||'—'}</td></tr>`).join('')).join('');
+ const mRows=Object.entries(D.m4).map(([k,v])=>`<tr><td><code>${k}</code></td><td>§${esc(v.sec)}</td><td>${esc(v.title)}</td><td>${(byM4[k]||[]).map(lk).join('')||'—'}</td></tr>`).join('');
+ $('#v-index').innerHTML=`<h2 class="sec">分类规则</h2><ol class="rules note">${(D.rules||[]).map(r=>`<li>${esc(r)}</li>`).join('')}</ol><h2 class="sec">论文库分类码 → 子方向</h2><p class="note">论文库（app/modules/paper_taxonomy.json）已有的二级分类，在地图上对应到哪些子方向。</p><table><tr><th>code</th><th>论文库分类</th><th>地图子方向</th></tr>${taxRows}</table>
+ <h2 class="sec">实践课 → 知识点</h2><table><tr><th>课程</th><th>课</th><th>知识点</th></tr>${cRows}</table>
+ <h2 class="sec">MiniMax-M4 点位 → 知识点</h2><table><tr><th>点位</th><th>节</th><th>内容</th><th>知识点</th></tr>${mRows}</table>`}
+$('#v-index').addEventListener('click',e=>{const l=e.target.closest('.lnk');if(l)showPoint(l.dataset.id)});
+
+// ---------- place ----------
+function score(text){const low=text.toLowerCase();const toks=new Set((low.match(/[a-z0-9][a-z0-9\-\.\+]*/g)||[]));
+ return Object.values(PT).map(t=>{let s=0,why=[];
+  (t.kw||[]).forEach(k=>{if(low.includes(k.toLowerCase())){s+=3+k.length/10;why.push(k)}});
+  [...(t.papers||[]),...(t.oss||[])].forEach(r=>{const h=r.trim().split(/[\s(（]/)[0].toLowerCase();if(h.length>2&&low.includes(h)){s+=2;why.push(r)}});
+  (t.name.toLowerCase().match(/[a-z0-9][a-z0-9\-\.\+]*/g)||[]).forEach(w=>{if(w.length>2&&toks.has(w))s+=.5});
+  return {t,s,why}}).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,10)}
+$('#ptext').addEventListener('input',e=>{const v=e.target.value.trim();if(!v){$('#pres').innerHTML='';return}
+ const r=score(v);$('#pres').innerHTML=r.length?r.map(({t,s,why})=>`<div class="ri" data-id="${t.id}"><span class="sc">${s.toFixed(1)}</span><b>${t.id}</b> ${esc(t._p.name)} › ${esc(t._s.name)} › <b>${esc(t.name)}</b><div class="note" style="margin:2px 0 0">命中：${esc([...new Set(why)].slice(0,6).join('、'))}</div></div>`).join(''):'<p class="note">没有匹配到关键词，可能是新方向：按协议在最接近的子方向下新增知识点。</p>'});
+$('#pres').addEventListener('click',e=>{const r=e.target.closest('.ri');if(r)showPoint(r.dataset.id)});
+
+// ---------- wiring ----------
+function render(){computeMatch();drawTree();drawDetail()}
+let tm;$('#q').addEventListener('input',e=>{clearTimeout(tm);tm=setTimeout(()=>{st.q=e.target.value.trim().toLowerCase();render()},150)});
+$('#dims').addEventListener('click',e=>{const b=e.target.closest('[data-d]');if(!b)return;st.dim=st.dim===b.dataset.d?null:b.dataset.d;document.querySelectorAll('#dims .btn').forEach(x=>x.classList.toggle('on',x.dataset.d===st.dim));render()});
+$('#m4only').onclick=()=>{st.m4=!st.m4;$('#m4only').classList.toggle('on',st.m4);render()};
+$('#tabs').onclick=e=>{const b=e.target.closest('.tab');if(!b)return;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+b.dataset.v))};
+render();drawIndex();
+function openHash(){const id=decodeURIComponent(location.hash.slice(1));if(PT[id])(window.katex?showPoint(id):addEventListener('load',()=>showPoint(id),{once:true}))}
+openHash();addEventListener('hashchange',openHash);
+</script>
+</body>
+</html>

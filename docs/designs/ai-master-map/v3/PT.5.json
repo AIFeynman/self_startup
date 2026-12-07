@@ -1,0 +1,859 @@
+[
+ {
+  "id": "PT.5",
+  "name": "训练稳定性",
+  "en": "Training Stability",
+  "summary": "大规模训练为什么会发散、怎么预防和处置：loss spike 的成因与回滚跳批、初始化尺度、梯度裁剪与权重衰减、激活离群值与在线数值探针；注意力/输出 logit 控制归 A.1.3，系统侧容错与遥测归 SYS.7。",
+  "lineage": "梯度裁剪 (Pascanu 2013) / warmup → GPT-2 残差缩放初始化 (2019) → OPT logbook / PaLM 回滚+跳 batch (2022) → 小规模代理复现不稳定 (Wortsman 2023) → Massive activations (2024) → Smooth-SwiGLU (2024) → OLMo 2 在线探针 (2024) → MuonClip 自动干预 (2025) → M4 zero-centered RMSNorm + QK-Norm wd (2026)",
+  "tax": [
+   "optim"
+  ],
+  "points": [
+   {
+    "id": "PT.5.1",
+    "name": "Loss spike 现象、成因与处置",
+    "from": [
+     "PT.5.1"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "训练中 loss 突然跳升甚至发散；成因包括 logit 增长、Adam 更新与梯度相关性失衡、坏数据批次、恢复时优化器状态缺失。",
+    "keypoints": [
+     "PaLM：spike 时从约 100 步前 checkpoint 重启并跳过约 200–500 个 batch，说明是特定数据与特定参数状态的交互。",
+     "Molybog 2023：Adam 训练不稳定源于梯度时间相关性变化导致的更新幅度突增，与 ε、β₂ 设置相关。",
+     "续训必须连同优化器动量状态和学习率步数一起恢复，否则大学习率下立刻 spike。",
+     "OPT-175B logbook 记录了数十次因发散而降 lr、回滚重启的过程。",
+     "预防：QK-Norm、z-loss、MuonClip；小规模高 lr 代理提前复现。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "OPT-175B logbook",
+      "rel": "起点",
+      "problem": "百亿级以上训练频繁发散，缺少公开经验。",
+      "change": "公开完整训练日志：降 lr、回滚、换配置。",
+      "effect": "让社区看到大模型训练不稳定的真实频率。",
+      "refs": [
+       "OPT (Zhang 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "手动回滚 → 回滚 + 跳过 batch",
+      "rel": "改进",
+      "problem": "单纯回滚重跑，spike 往往在同一位置重现。",
+      "change": "从约 100 步前 checkpoint 重启并跳过约 200–500 个 batch。",
+      "effect": "spike 消失，说明是数据与参数状态的交互。",
+      "refs": [
+       "PaLM (Chowdhery 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Adam 不稳定的理论",
+      "rel": "反思",
+      "problem": "spike 发生时梯度并不异常，为何更新会突增？",
+      "change": "分析梯度时间相关性变化对 Adam 更新幅度的影响。",
+      "effect": "把 spike 与 ε、β₂ 设置联系起来。",
+      "refs": [
+       "A Theory on Adam Instability in Large-Scale Machine Learning (Molybog 2023)"
+      ],
+      "link": "PT.2.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "大规模才暴露 → 小规模高 lr 代理复现",
+      "rel": "改进",
+      "problem": "不稳定只在大模型上出现，排查成本极高。",
+      "change": "用小模型 + 高学习率复现 logit 增长、输出发散等不稳定。",
+      "effect": "可在小规模上验证 QK-Norm、z-loss 等对策。",
+      "refs": [
+       "Small-scale proxies for large-scale Transformer training instabilities (Wortsman 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "事后处置 → 结构/优化器预防",
+      "rel": "替代",
+      "problem": "回滚与跳批代价高。",
+      "change": "QK-Norm、z-loss、MuonClip 从结构与优化器层面封顶 logit。",
+      "effect": "Kimi K2 15.5T token 预训练零 loss spike。",
+      "refs": [
+       "Kimi K2 (Moonshot 2025)"
+      ],
+      "link": "PT.2.10",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "案例",
+      "text": "PaLM：出现 spike 时从约 100 步前的 checkpoint 重启，并跳过约 200–500 个数据 batch，spike 即消失——说明是特定数据与特定参数状态的交互。"
+     },
+     {
+      "tag": "机制",
+      "text": "Molybog 2023 把 Adam 训练不稳定归因于梯度在时间上相关性变化导致的更新幅度突增，与 ε、β₂ 设置相关。"
+     },
+     {
+      "tag": "坑",
+      "text": "minimind 防坑：续训必须连同优化器动量状态和学习率步数一起恢复；只加载权重用大学习率从头续训会立刻出现尖锐 loss spike。"
+     },
+     {
+      "tag": "案例",
+      "text": "OPT-175B logbook 记录了数十次因发散而降 lr、回滚重启的过程。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：手动回滚 → 回滚+跳过 batch（PaLM）；事后处置 → 结构/优化器预防（QK-Norm、z-loss、MuonClip，见 A.1.3、PT.2.10）；大规模才暴露 → 小规模高 lr 代理复现（Wortsman 2023）。"
+     },
+     {
+      "tag": "边界",
+      "text": "系统侧故障（NCCL 超时、ECC、静默数据损坏导致的 NaN）的检测与恢复见 SYS.7；M4 §3.2.4 把单次故障损失拆成检测、诊断、重启、重载四段。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "PaLM",
+      "m4": [],
+      "sec": "",
+      "what": "540B 训练中约 20 次 spike，均用回滚 + 跳 batch 处理（次数未核原文）。",
+      "why": "数据与参数状态的特定组合触发不稳定。",
+      "vs": "相对只降学习率：恢复更快，不改变后续训练配方。"
+     },
+     {
+      "model": "minimind",
+      "m4": [],
+      "sec": "",
+      "what": "续训时同时恢复优化器状态与学习率步数。",
+      "why": "只加载权重会让新建的 Adam 状态 + 大学习率产生 spike。",
+      "vs": "相对只存权重：checkpoint 稍大，但续训平滑。"
+     }
+    ],
+    "open": [
+     "spike 的事前预测（哪些 batch、哪些层会触发）仍不可靠，多数团队靠监控指标 + 回滚兜底。"
+    ],
+    "quiz": [
+     {
+      "q": "PaLM 回滚后跳过一段数据就不再 spike，说明了什么？",
+      "a": "不稳定不是单纯由数据或参数导致，而是特定数据批次遇上特定参数状态时才触发；换一段数据就绕开了。"
+     },
+     {
+      "q": "从 checkpoint 续训后第一步就 loss 暴涨，最可能的原因？",
+      "a": "只加载了权重，没恢复优化器动量/二阶矩和学习率步数，导致新 Adam 状态 + 峰值学习率的大更新。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.1.3",
+      "why": "QK-Norm、z-loss、soft-capping 控制 logit 增长"
+     },
+     {
+      "id": "PT.2.10",
+      "why": "Muon 下的 logit 控制：QK-Norm 与 MuonClip"
+     },
+     {
+      "id": "PT.5.4",
+      "why": "用数值探针提前预警 spike"
+     },
+     {
+      "id": "SYS.7.1",
+      "why": "系统侧故障损失分解与快速恢复"
+     },
+     {
+      "id": "PT.3.1",
+      "why": "续训/阶段切换时的 warmup"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/05",
+     "minimax-m4/13",
+     "efficient-post-training/05"
+    ],
+    "papers": [
+     "PaLM (Chowdhery 2022)",
+     "OPT (Zhang 2022)",
+     "A Theory on Adam Instability in Large-Scale Machine Learning (Molybog 2023)",
+     "Small-scale proxies for large-scale Transformer training instabilities (Wortsman 2023)",
+     "Kimi K2 (Moonshot 2025)"
+    ],
+    "oss": [
+     "facebookresearch/metaseq"
+    ],
+    "kw": [
+     "loss spike",
+     "training divergence",
+     "skip data batches",
+     "resume optimizer state",
+     "训练发散",
+     "Adam instability"
+    ],
+    "v1": [],
+    "essence": "loss 突然跳升甚至发散；成因多是 logit 增长、坏数据批次与状态缺失。",
+    "key_formula": null,
+    "story": "大模型训练最惊心的曲线是 **loss 突然一跳**，轻则几百步回落，重则一路发散；OPT-175B 的日志记录了数十次回滚重启。\n\n成因常是几类叠加：注意力或输出 **logit 持续增长**到 softmax 饱和；Adam 更新因梯度时间相关性变化而突增（Molybog 2023）；某批坏数据撞上当时的参数状态。PaLM 的经验印证了最后一点：回滚约 100 步并**跳过 200–500 个 batch**，spike 就消失。还有人为的：续训没恢复**优化器状态和学习率步数**，一上来就 spike。\n\n处置思路正从事后转向事前：用 QK-Norm、z-loss、MuonClip **从结构上封顶 logit**，用小模型高学习率提前复现不稳定（Wortsman 2023）。",
+    "remember": [
+     "**PaLM 处置**：回滚约 100 步、跳过 200–500 个 batch，spike 即消失",
+     "**续训三件套**：权重 + 优化器动量 + 学习率步数，缺一个就 spike",
+     "**事前预防**：QK-Norm / z-loss / MuonClip 从结构上封顶 logit",
+     "**小模型代理**：高学习率小模型可复现大模型的不稳定"
+    ]
+   },
+   {
+    "id": "PT.5.2",
+    "name": "初始化策略",
+    "from": [
+     "PT.5.4"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "参数初始化尺度决定前向激活与反向梯度在深度方向是否稳定；残差分支缩放、µP 初始化与新增 token 初始化都是常见要点。",
+    "keypoints": [
+     "GPT-2/Megatron：权重 N(0, 0.02)，残差输出投影再除以 √(2L)，防止深层残差累积方差爆炸。",
+     "Small Init / T-Fixup / DeepNet 与 µP 初始化按宽度/深度缩放方差，使训练稳定、超参可迁移。",
+     "新增 special token 随机初始化会在前 50 步触发梯度爆炸，用词表 embedding 均值初始化可避免。",
+     "OLMo 2 去掉 embedding 的 weight decay 并调整初始化，避免 embedding 范数过小导致不稳定。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "Xavier/He → 残差缩放初始化",
+      "rel": "起点",
+      "problem": "深层残差网络累加后方差随层数增长。",
+      "change": "权重 N(0, 0.02)，残差输出投影除以 √(2L)。",
+      "effect": "深层 Transformer 稳定训练的标准做法。",
+      "refs": [
+       "GPT-2 (Radford 2019)",
+       "Megatron-LM (Shoeybi 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "随机新 token → 均值初始化",
+      "rel": "改进",
+      "problem": "扩词表时新 embedding 随机初始化导致早期梯度爆炸、输出分布被扰乱。",
+      "change": "用已有词表 embedding 均值（可加小噪声）初始化。",
+      "effect": "扩词表训练稳定。",
+      "refs": [
+       "Initializing New Word Embeddings for Pretrained Language Models (Hewitt 2021)"
+      ],
+      "link": "F.1.4",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "固定方差 → µP 宽度相关初始化",
+      "rel": "扩展",
+      "problem": "换宽度后最优学习率漂移，大模型无法直接复用小模型超参。",
+      "change": "按宽度缩放初始化方差与各层学习率（µP）。",
+      "effect": "超参可跨宽度迁移。",
+      "refs": [
+       "Tensor Programs V (Yang 2022)"
+      ],
+      "link": "F.3.3",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "DeepNet：千层 Transformer",
+      "rel": "扩展",
+      "problem": "Post-LN 深层网络更新幅度失控。",
+      "change": "DeepNorm：放大残差 + 缩小子层初始化。",
+      "effect": "训练 1000 层 Transformer。",
+      "refs": [
+       "DeepNet (Wang 2022)"
+      ],
+      "link": "A.1.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "OLMo 2 embedding 稳定",
+      "rel": "改进",
+      "problem": "embedding 范数过小引发训练不稳定。",
+      "change": "去掉 embedding 的 weight decay、调整初始化。",
+      "effect": "稳定性提升。",
+      "refs": [
+       "OLMo 2 (OLMo Team 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "残差流方差累积",
+      "tex": "x_L=x_0+\\sum_{l=1}^{2L}f_l(x_{l-1}),\\qquad \\mathrm{Var}(x_L)\\approx\\mathrm{Var}(x_0)+2L\\,\\sigma_f^2\\;\\Rightarrow\\;\\sigma_{\\text{out}}^2\\propto\\frac{1}{2L}",
+      "symbols": [
+       [
+        "2L",
+        "L 层，每层注意力 + FFN 两个残差分支"
+       ],
+       [
+        "σ_f²",
+        "每个分支输出的方差"
+       ]
+      ],
+      "explain": "各分支输出近似独立，方差相加；把输出投影的初始化方差除以 2L，累加后总方差与深度无关。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "GPT-2/Megatron：权重 N(0, 0.02)，残差输出投影再除以 √(2L)（L 为层数），防止深层残差累积方差爆炸。"
+     },
+     {
+      "tag": "对照",
+      "text": "小初始化（Small Init / T-Fixup / DeepNet）与 µP 初始化按宽度缩放方差，使超参可迁移。"
+     },
+     {
+      "tag": "坑",
+      "text": "新增 special token 随机初始化会在前 50 步触发梯度爆炸，用已有词表 embedding 均值初始化（Mean Init）可避免（Hewitt 2021）。"
+     },
+     {
+      "tag": "经验",
+      "text": "OLMo 2 去掉了对 embedding 的 weight decay 并调整初始化，以避免 embedding 范数过小导致不稳定。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：Xavier/He → 残差缩放初始化（深层稳定，GPT-2 / Megatron-LM）；固定方差 → µP 宽度相关初始化（超参迁移，Tensor Programs V）；随机新 token → 均值初始化（扩词表稳定）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GPT-2 / Megatron-LM",
+      "m4": [],
+      "sec": "",
+      "what": "N(0, 0.02) + 残差输出投影 1/√(2L) 缩放。",
+      "why": "让残差流方差与深度无关。",
+      "vs": "相对 Xavier/He：深层网络不再需要靠极长 warmup 才能稳住。"
+     }
+    ],
+    "open": [
+     "Muon 等正交化优化器下，初始化尺度对训练动态的影响是否仍和 Adam 下一样关键，缺少系统研究。"
+    ],
+    "quiz": [
+     {
+      "q": "48 层模型，残差输出投影的初始化标准差应是多少（基准 0.02）？",
+      "a": "0.02/√(2×48)=0.02/√96≈0.002。"
+     },
+     {
+      "q": "扩词表后训练前几十步 loss 暴涨，最可能的原因？",
+      "a": "新 token embedding 随机初始化，尺度与已有 embedding 不匹配，输出分布被扰乱、梯度爆炸；改用均值初始化。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.3.3",
+      "why": "µP 与超参迁移"
+     },
+     {
+      "id": "A.1.2",
+      "why": "DeepNorm 等归一化与残差结构对稳定性的影响"
+     },
+     {
+      "id": "F.1.4",
+      "why": "扩词表与新 token 初始化"
+     },
+     {
+      "id": "PT.7.5",
+      "why": "语言扩展时新 token embedding 的初始化"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Megatron-LM (Shoeybi 2019)",
+     "DeepNet (Wang 2022)",
+     "Tensor Programs V (Yang 2022)",
+     "OLMo 2 (OLMo Team 2024)",
+     "GPT-2 (Radford 2019)",
+     "Initializing New Word Embeddings for Pretrained Language Models (Hewitt 2021)"
+    ],
+    "oss": [],
+    "kw": [
+     "weight initialization",
+     "residual scaling init",
+     "small init transformer",
+     "new token embedding mean init",
+     "muP initialization",
+     "初始化"
+    ],
+    "v1": [],
+    "essence": "初始化尺度决定激活与梯度沿深度是否稳定；残差缩放与均值初始化是要点。",
+    "key_formula": {
+     "tex": "W\\sim\\mathcal{N}(0,0.02^2),\\quad W_{\\text{out}}\\sim\\mathcal{N}\\Big(0,\\frac{0.02^2}{2L}\\Big)",
+     "read": "残差分支输出层按 2L 缩小方差"
+    },
+    "story": "残差流是**一路累加**的：每层往里加一点，L 层后方差放大约 L 倍，初始化稍大，激活和梯度就沿深度爆炸。GPT-2/Megatron 的标准做法是权重取 N(0, 0.02)，再把残差分支的**输出投影除以 √(2L)**，让累加后的方差与深度无关。\n\n之后两条线：DeepNet 等按深度缩放初始化，撑起千层网络；**µP 按宽度缩放方差**，小模型调好的超参能直接搬到大模型。\n\n两个常被忽视的点：新增 special token 若随机初始化，前 50 步就可能梯度爆炸，用已有 embedding 的**均值初始化**即可避免（Hewitt 2021）；OLMo 2 去掉 embedding 的 wd 并调整初始化，防止 embedding 范数过小。",
+    "remember": [
+     "**残差输出除 √(2L)**：GPT-2/Megatron 权重 N(0, 0.02)，防深层方差累积",
+     "**µP 按宽度缩放方差**：小模型调好的超参可迁移到大模型",
+     "**新 token 用均值初始化**：随机初始化前 50 步可能梯度爆炸",
+     "**embedding 范数别太小**：OLMo 2 去掉 embedding 的 wd 并调初始化"
+    ]
+   },
+   {
+    "id": "PT.5.3",
+    "name": "梯度裁剪、权重衰减与范数参数的稳定作用",
+    "from": [
+     "PT.5.6"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "全局梯度范数裁剪截断异常梯度；权重衰减控制参数范数增长，但施加对象需要区分。",
+    "keypoints": [
+     "梯度裁剪阈值：预训练与 SFT/DPO/RL 常用 1.0，RL 极长 CoT 可压到 0.5。",
+     "权重衰减作用于 2D 矩阵（M4 wd=0.1），1D Norm/bias/embedding 设 0。",
+     "zero-centered 参数化后可对 Norm 参数安全加 wd（M4 对 QK-Norm 参数加 wd）。",
+     "Muon 在大规模下也需加 wd，否则权重 RMS 持续增长。",
+     "裁剪触发率持续升高往往预示即将发散。"
+    ],
+    "timeline": [
+     {
+      "year": "2013",
+      "title": "无裁剪 → 全局范数裁剪",
+      "rel": "起点",
+      "problem": "RNN 训练中梯度爆炸导致参数被打飞。",
+      "change": "梯度范数超过阈值时按比例缩放。",
+      "effect": "防梯度爆炸，沿用到 Transformer 训练。",
+      "refs": [
+       "On the difficulty of training recurrent neural networks (Pascanu 2013)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "固定阈值 → 自适应裁剪 AGC",
+      "rel": "改进",
+      "problem": "固定阈值对不同尺度的层不公平。",
+      "change": "按“梯度范数 / 参数范数”的比例逐单元裁剪。",
+      "effect": "无归一化网络也能大 batch 稳定训练。",
+      "refs": [
+       "High-Performance Large-Scale Image Recognition Without Normalization (Brock 2021)",
+       "Adaptive Gradient Clipping / NFNets (Brock 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Muon 也需 weight decay",
+      "rel": "改进",
+      "problem": "大规模 Muon 训练中权重 RMS 持续增长、后期变差。",
+      "change": "在 Muon 更新中加入解耦 weight decay。",
+      "effect": "规模化训练稳定。",
+      "refs": [
+       "Moonlight (Liu 2025)"
+      ],
+      "link": "PT.2.7",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：zero-centered RMSNorm + QK-Norm wd",
+      "rel": "案例",
+      "problem": "对 Norm 增益加 wd 会把增益拉向 0。",
+      "change": "zero-centered 参数化（增益 = 1+γ），对 QK-Norm 参数加 wd；WSD 峰值 2×10⁻⁵、wd 0.1。",
+      "effect": "QK-Norm 增益也被约束，logit 控制更彻底。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.1.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "全局范数裁剪与解耦衰减",
+      "tex": "g\\leftarrow g\\cdot\\min\\!\\Big(1,\\frac{c}{\\|g\\|_2}\\Big),\\qquad w\\leftarrow w-\\eta\\,(\\mathrm{update}+\\lambda w)\\;\\;(\\text{仅 2D 矩阵})",
+      "symbols": [
+       [
+        "c",
+        "裁剪阈值，常取 1.0"
+       ],
+       [
+        "‖g‖₂",
+        "所有参数梯度拼接后的 L2 范数"
+       ],
+       [
+        "λ",
+        "weight decay，M4 取 0.1"
+       ]
+      ],
+      "explain": "裁剪保方向、只缩幅度；衰减把参数往 0 拉，对 Norm 增益这类“应该在 1 附近”的参数有害，除非参数化成 1+γ。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "梯度裁剪阈值：预训练与 SFT/DPO/RL 常用 1.0，RL 极长 CoT 可压到 0.5；裁剪防止单批脏数据把权重打飞。"
+     },
+     {
+      "tag": "机制",
+      "text": "权重衰减作用于 2D 矩阵（M4 wd=0.1），1D Norm/bias/embedding 设 0；zero-centered 参数化后可对 Norm 参数安全加 wd（见 A.1.2）。"
+     },
+     {
+      "tag": "经验",
+      "text": "Muon 在大规模下也需加 wd，否则权重 RMS 持续增长（Moonlight）。"
+     },
+     {
+      "tag": "经验",
+      "text": "梯度裁剪频率可作为稳定性监控信号：裁剪触发率持续升高往往预示即将发散。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：无裁剪 → 全局范数裁剪（防梯度爆炸，Pascanu 2013）；固定阈值 → 自适应裁剪（AGC 按参数范数比例裁剪，Brock 2021）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "TRAIN-01",
+       "TRAIN-02"
+      ],
+      "sec": "4.2",
+      "what": "wd 0.1（WSD 峰值 2×10⁻⁵）；zero-centered RMSNorm，并对 QK-Norm 参数加 wd。",
+      "why": "同时约束矩阵权重与 QK-Norm 增益的增长。",
+      "vs": "相对“1D 参数一律不衰减”：通过重参数化把 Norm 参数也纳入 wd。"
+     }
+    ],
+    "open": [
+     "裁剪阈值与 batch、学习率、优化器（AdamW vs Muon）的联动缺少可迁移规律；RL 中 0.5 还是 1.0 多凭经验。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 zero-centered RMSNorm 能安全加 weight decay？",
+      "a": "增益被参数化为 1+γ，衰减把 γ 拉向 0 时增益回到 1（恒等缩放），而不是把增益拉向 0 破坏激活尺度。"
+     },
+     {
+      "q": "训练中梯度裁剪触发率从 1% 涨到 30%，意味着什么？",
+      "a": "梯度范数系统性变大，往往是 logit 增长或学习率过大的前兆，应检查 max logit、update RMS 并考虑降 lr 或回滚。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.1.2",
+      "why": "zero-centered RMSNorm 与 Norm 参数 weight decay"
+     },
+     {
+      "id": "PT.2.2",
+      "why": "AdamW 的解耦衰减与配置红线"
+     },
+     {
+      "id": "PT.2.7",
+      "why": "Muon 也需要 weight decay"
+     },
+     {
+      "id": "PT.5.4",
+      "why": "裁剪率等作为稳定性监控指标"
+     }
+    ],
+    "m4": [
+     "TRAIN-02",
+     "TRAIN-01"
+    ],
+    "courses": [
+     "efficient-post-training/05",
+     "minimind/05",
+     "minimax-m4/06"
+    ],
+    "papers": [
+     "On the difficulty of training recurrent neural networks (Pascanu 2013)",
+     "Adaptive Gradient Clipping / NFNets (Brock 2021)",
+     "High-Performance Large-Scale Image Recognition Without Normalization (Brock 2021)"
+    ],
+    "oss": [],
+    "kw": [
+     "gradient clipping",
+     "global norm clipping",
+     "weight decay selection",
+     "adaptive gradient clipping",
+     "zero-centered RMSNorm",
+     "梯度裁剪"
+    ],
+    "v1": [
+     "P2.2#6"
+    ],
+    "essence": "全局范数裁剪截断异常梯度；权重衰减限制参数范数增长，但要分清施加对象。",
+    "key_formula": {
+     "tex": "g\\leftarrow g\\cdot\\min\\!\\Big(1,\\frac{c}{\\|g\\|_2}\\Big)",
+     "read": "梯度范数超过 c 就按比例缩回 c"
+    },
+    "story": "两道最朴素的保险丝。**梯度裁剪**把全局梯度范数超阈值的那一步按比例缩回，防一批脏数据把权重打飞；预训练与 SFT/DPO/RL 常用 1.0，RL 极长 CoT 可压到 0.5。**裁剪触发率持续升高**往往预示即将发散。\n\n**权重衰减**限制参数范数增长，但只给 2D 矩阵（M4 取 0.1）；Norm 增益、bias、embedding 设 0，否则增益被拉向 0、激活尺度被破坏。M4 改用 **zero-centered RMSNorm**（增益 = 1+γ），衰减把增益拉回 1，于是能安全地对 QK-Norm 参数加 wd。Muon 在大规模下同样必须加 wd，否则权重 RMS 持续增长。",
+    "remember": [
+     "**裁剪阈值 1.0**：预训练与 SFT/DPO/RL 通用，RL 极长 CoT 可压到 0.5",
+     "**裁剪率是预警**：触发率持续升高往往预示即将发散",
+     "**wd 只给 2D 矩阵**：M4 取 0.1；1D Norm、bias、embedding 设 0",
+     "**zero-centered 例外**：参数化为 1+γ 后，Norm 参数可以安全加 wd"
+    ]
+   },
+   {
+    "id": "PT.5.4",
+    "name": "激活离群值与稳定性监控指标",
+    "from": [
+     "PT.5.7",
+     "A.1.8"
+    ],
+    "dims": [
+     "算法",
+     "工程",
+     "评测"
+    ],
+    "core": "训练中持续记录每层最大注意力 logit、update RMS、梯度范数、熵、层间更新/参数范数比、激活峰值与裁剪率，作为 loss spike 与熵坍塌的早期预警；激活离群值同时影响低精度训练与量化。",
+    "keypoints": [
+     "核心探针：Max Attention Logit、层间更新/参数范数比、激活尖峰（P1.5#4），外加梯度范数、熵、裁剪率。",
+     "Kimi K2/K3：attention logit 破百是 loss spike、softmax 饱和与熵坍塌的最早先兆。",
+     "Massive activations：少数维度激活比中位数大 4–5 个数量级，充当注意力偏置。",
+     "SwiGLU 易产生激活离群点，FP8 长训练中放大导致发散；量化阶段用 SpinQuant 旋转打散。",
+     "M4 第 06 课以逐层 update RMS（0.2±0.02）与 max logit 为核心监控量；第 13 课讲系统侧三层遥测。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "探针触发干预：跳过 batch",
+      "rel": "起点",
+      "problem": "spike 发生后才处理代价高。",
+      "change": "PaLM 发现 spike 后回滚并跳过数据 batch。",
+      "effect": "为“监控 → 自动干预”提供原型。",
+      "refs": [
+       "PaLM (2022) skip batches"
+      ],
+      "link": "PT.5.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "只看 loss → 多指标遥测",
+      "rel": "改进",
+      "problem": "loss 反映问题太晚。",
+      "change": "用小模型代理复现，监控 attention logit、输出 logit 等内部指标。",
+      "effect": "logit、RMS、范数可提前预警。",
+      "refs": [
+       "Small-scale proxies (Wortsman 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Massive activations",
+      "rel": "扩展",
+      "problem": "激活中存在极端值，作用不明。",
+      "change": "系统分析大模型中少数维度的巨大激活。",
+      "effect": "发现其比中位数大 4–5 个数量级，充当注意力偏置。",
+      "refs": [
+       "Massive Activations in Large Language Models (Sun 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "离群值放任 → 结构/旋转抑制",
+      "rel": "改进",
+      "problem": "SwiGLU 离群值在 FP8 训练与量化中造成发散与精度损失。",
+      "change": "Smooth-SwiGLU 平滑激活；SpinQuant 学习旋转打散离群值。",
+      "effect": "FP8 长训练稳定，低比特量化精度提升。",
+      "refs": [
+       "Scaling FP8 training to trillion-token LLMs (Fishman 2024)",
+       "SpinQuant (Liu 2024)"
+      ],
+      "link": "PT.4.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "事后排查 → 在线探针",
+      "rel": "工程化",
+      "problem": "离线排查滞后。",
+      "change": "训练 dashboard 实时 per-layer 统计。",
+      "effect": "异常可在发生当步被发现。",
+      "refs": [
+       "OLMo 2 (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "探针触发自动 QK-Clip",
+      "rel": "工程化",
+      "problem": "人工干预跟不上。",
+      "change": "超阈值自动缩放对应 head 的 W_q、W_k。",
+      "effect": "把监控变成控制闭环。",
+      "refs": [
+       "Kimi K2 (2025)"
+      ],
+      "link": "PT.2.10",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "两个最常用的探针",
+      "tex": "\\text{MaxLogit}_l=\\max_{h,i,j}\\frac{|q_i^{h\\top}k_j^h|}{\\sqrt d},\\qquad r_l=\\frac{\\|\\Delta W_l\\|_F}{\\|W_l\\|_F}",
+      "symbols": [
+       [
+        "MaxLogit_l",
+        "第 l 层全部 head 的最大注意力 logit"
+       ],
+       [
+        "r_l",
+        "第 l 层的更新/参数范数比"
+       ]
+      ],
+      "explain": "MaxLogit 破百时 softmax 基本 one-hot，梯度近乎消失；r_l 突增说明该层这一步改动异常大，常先于 loss spike 出现。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "SwiGLU 易产生激活离群点，在 FP8 长训练中放大导致发散（Fishman 2024）；量化阶段配合 SpinQuant 旋转打散。"
+     },
+     {
+      "tag": "数字",
+      "text": "Massive activations (Sun 2024)：少数维度激活比中位数大 4–5 个数量级，充当注意力的偏置项。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 第 06 课判据以逐层 update RMS（目标 0.2±0.02）与 max logit 为核心监控量；第 13 课讲三层遥测与根因定位（系统侧，见 SYS.7.2）。"
+     },
+     {
+      "tag": "机制",
+      "text": "微观探针监控：Max Attention Logit、层间更新范数比、激活尖峰（P1.5#4）。"
+     },
+     {
+      "tag": "案例",
+      "text": "efficient-post-training/01 在 Qwen2.5-0.5B 全 24 层挂 hook 扫描 Max |QKᵀ/√d|，对比正常输入与复读退化输入；建议每 10 步记录 Max Attention Logit + Grad Norm + Entropy。"
+     },
+     {
+      "tag": "经验",
+      "text": "Kimi K2/K3 报告：attention logit 破百是大规模后训练/RL 出现 loss spike、softmax 饱和与熵坍塌的最早先兆。"
+     },
+     {
+      "tag": "纠错",
+      "text": "旧条目称“M4 报告全程无 loss spike，依赖 QK-Norm（A.1.3）与 norm WD（A.1.2）”；M4 技术报告正文未找到“无 loss spike”的表述（未核原文），可确认的只是 M4 使用 zero-centered RMSNorm、对 QK-Norm 参数加 wd、Muon + per-head QK-Norm。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：只看 loss → 多指标遥测（Wortsman 2023）；离群值放任 → 结构/旋转抑制（Smooth-SwiGLU、SpinQuant）；事后排查 → 在线探针（OLMo 2 训练 dashboard 实时 per-layer 统计）；探针触发干预（超阈值自动 QK-Clip 或跳过 batch：Kimi K2、PaLM）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT 第 01 课",
+      "m4": [],
+      "sec": "",
+      "what": "Qwen2.5-0.5B 全 24 层挂 hook 扫描 Max |QKᵀ/√d|。",
+      "why": "对比正常输入与复读退化输入下的 logit 分布。",
+      "vs": "退化输入下 logit 异常，验证 max logit 作为探针的敏感性。"
+     },
+     {
+      "model": "MiniMax-M4 第 06 课",
+      "m4": [],
+      "sec": "",
+      "what": "逐层 update RMS（0.2±0.02）+ max logit 作为 Muon 配置的判据。",
+      "why": "Muon 改造后要确认每层更新尺度对齐、logit 受控。",
+      "vs": "相对只看 loss：能定位到具体层（如首尾层 RMS 偏低，见 PT.2.9）。"
+     }
+    ],
+    "open": [
+     "各探针的报警阈值（logit 100、RMS 偏差、裁剪率）多为经验值，跨模型、跨优化器的可迁移性未知。"
+    ],
+    "quiz": [
+     {
+      "q": "训练中某层 update/param 比突然升高 10 倍，loss 还没变，该怎么办？",
+      "a": "这是 spike 前兆：检查该层 max logit 与梯度范数，必要时降学习率、回滚或跳过当前 batch。"
+     },
+     {
+      "q": "为什么激活离群值对 FP8 训练特别危险？",
+      "a": "离群值决定缩放因子，其他值被压到很少几个格里、精度骤降；SwiGLU 离群值还会随训练放大，最终溢出发散。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.1.3",
+      "why": "QK-Norm 与 logit soft-capping"
+     },
+     {
+      "id": "PT.4.3",
+      "why": "FP8 训练与 Smooth-SwiGLU"
+     },
+     {
+      "id": "SYS.7.2",
+      "why": "三层遥测：硬件层、中间件层、应用层"
+     },
+     {
+      "id": "INF.1.3",
+      "why": "离群值问题与 LLM.int8() 混合精度"
+     },
+     {
+      "id": "RL.3.8",
+      "why": "RL 训练诊断与监控指标"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/13",
+     "minimax-m4/06",
+     "efficient-post-training/05",
+     "efficient-post-training/01",
+     "minimax-m4/01"
+    ],
+    "papers": [
+     "Massive Activations in Large Language Models (Sun 2024)",
+     "Scaling FP8 training to trillion-token LLMs (Fishman 2024)",
+     "SpinQuant (Liu 2024)",
+     "Small-scale proxies (Wortsman 2023)",
+     "OLMo 2 (2024)",
+     "Kimi K2 (2025)",
+     "PaLM (2022) skip batches"
+    ],
+    "oss": [],
+    "kw": [
+     "activation outliers",
+     "training stability monitoring",
+     "max attention logit probe",
+     "update-to-weight ratio",
+     "loss spike early warning",
+     "SwiGLU outliers",
+     "激活离群值",
+     "数值探针"
+    ],
+    "v1": [
+     "P1.5#4"
+    ],
+    "essence": "持续记录 max logit、update RMS、梯度范数等探针，赶在 loss 变坏前预警。",
+    "key_formula": {
+     "tex": "r_l=\\frac{\\|\\Delta W_l\\|_F}{\\|W_l\\|_F}",
+     "read": "每层这一步改了参数的多大比例"
+    },
+    "story": "只盯 loss 就像开车只看车速表，等它变红已经晚了。更早的信号在**模型内部的微观数值**里：每层最大注意力 logit、梯度范数、熵、更新/参数范数比、激活峰值。Kimi K2 的经验是 **attention logit 破百**是 loss spike、softmax 饱和与熵坍塌的最早先兆。\n\n激活离群值是另一条暗线：少数维度比中位数大 **4–5 个数量级**（Sun 2024）；SwiGLU 易产生这类离群点，在 FP8 长训练中被放大导致发散。\n\n落到实践：EPT 第 01 课建议**每 10 步**记录 Max Attention Logit、Grad Norm、Entropy；M4 第 06 课以逐层 update RMS（**0.2±0.02**）和 max logit 为判据。探针还能直接触发自动 QK-Clip 或跳过 batch。",
+    "remember": [
+     "**logit 破百是先兆**：loss spike、softmax 饱和、熵坍塌之前最早出现",
+     "**每 10 步记三样**：Max Attention Logit、Grad Norm、Entropy",
+     "**Muon 看 update RMS**：逐层目标 0.2±0.02",
+     "**离群值 4–5 个数量级**：SwiGLU 易产生，FP8 长训练会被放大"
+    ]
+   }
+  ]
+ }
+]

@@ -1,0 +1,627 @@
+[
+ {
+  "id": "MM.10",
+  "name": "视频、3D 生成与世界模型",
+  "en": "Video & 3D Generation and World Models",
+  "summary": "生成从图像走向时间与空间：视频扩散、NeRF 与 3D Gaussian Splatting、文生 3D，以及动作条件的可交互世界模型；机器人策略归 MM.11。",
+  "lineage": "NeRF (2020) → DreamFusion SDS (2022) → VideoLDM/AnimateDiff (2023) → 3DGS (2023) → LRM 前馈 3D (2023) → Sora 时空 patch DiT (2024) → Genie/GameNGen 可交互世界模型 (2024) → V-JEPA 2/Cosmos (2025)",
+  "tax": [
+   "video_gen",
+   "img_gen"
+  ],
+  "points": [
+   {
+    "id": "MM.10.1",
+    "name": "视频扩散生成：时空 VAE + DiT",
+    "from": [
+     "MM.8.1"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "essence": "视频压成时空 latent 再切 patch，用 DiT 全时空注意力去噪。",
+    "story": "视频生成比图像多一个难点：**帧与帧要连贯**。早期在图像 U-Net 里插入时间注意力层（VideoLDM、AnimateDiff，2023），复用文生图能力，但时长短、动作僵。\n\n**Sora（2024）**的技术报告给出新范式：时空 VAE 先压缩视频，再切成 spacetime patches，用 DiT 做**全时空注意力**去噪；按原生分辨率与时长训练，并重写 caption 提升文本遵循。开源随后跟进：CogVideoX、HunyuanVideo（13B，3D causal VAE 4×8×8）、Wan2.1（14B）。\n\n长视频是下一关：Diffusion Forcing（2024）给每帧独立噪声水平，让模型能**自回归续写**。物理一致性与长时长仍是**公认短板**。",
+    "remember": [
+     "**两代架构**：2D U-Net + 时间层 → 全时空 DiT",
+     "**HunyuanVideo**：13B，3D causal VAE 4×8×8 压缩",
+     "**Sora 配方**：spacetime patches、原生分辨率/时长、重写 caption",
+     "**短板**：物理一致性与长时长"
+    ],
+    "key_formula": {
+     "tex": "N_{\\text{tok}}=\\frac{T}{c_t}\\cdot\\frac{H}{c_s p}\\cdot\\frac{W}{c_s p}",
+     "read": "时间和空间各压缩后再切 patch"
+    },
+    "core": "视频扩散生成先用时空 VAE（如 3D causal VAE，时间 4×、空间 8×）把视频压到 latent，再切成时空 patch，用 DiT 做全时空注意力去噪，以文本为条件；早期则在 2D U-Net 中插入时间层。长视频通过自回归扩散与帧级噪声（Diffusion Forcing）扩展。",
+    "keypoints": [
+     "Sora 技术报告：spacetime patches、原生分辨率/时长训练、重写 caption。",
+     "HunyuanVideo 13B、3D causal VAE 4×8×8 压缩；Wan2.1 14B 开源。",
+     "早期做法在 2D U-Net 上插时间注意力层（AnimateDiff、VideoLDM）。",
+     "全时空注意力 token 数随时长线性、注意力成本随 token 平方增长。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "2D U-Net + 时间层",
+      "rel": "起点",
+      "problem": "需要复用文生图能力做视频。",
+      "change": "在图像 U-Net 中插入时间注意力/卷积层（VideoLDM、AnimateDiff）。",
+      "effect": "短视频可用；时长与动作受限。",
+      "refs": [
+       "Align your Latents (Blattmann 2023)",
+       "AnimateDiff (Guo 2023)"
+      ],
+      "link": "MM.8.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Sora：时空 patch DiT",
+      "rel": "替代",
+      "problem": "2D+时间层难以扩展到长时长与高分辨率。",
+      "change": "时空 VAE + spacetime patches + DiT，原生分辨率/时长训练，重写 caption。",
+      "effect": "分钟级高质量视频，确立 DiT 路线。",
+      "refs": [
+       "Sora technical report (OpenAI 2024)"
+      ],
+      "link": "MM.8.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "开源全时空 DiT",
+      "rel": "工程化",
+      "problem": "Sora 不开源。",
+      "change": "CogVideoX、HunyuanVideo（13B，3D causal VAE 4×8×8）、Wan2.1（14B）。",
+      "effect": "开源视频生成接近闭源水平。",
+      "refs": [
+       "CogVideoX (Yang 2024)",
+       "HunyuanVideo (Tencent 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Diffusion Forcing",
+      "rel": "扩展",
+      "problem": "长视频一次生成成本高、一致性差。",
+      "change": "每帧独立噪声水平，支持自回归续写。",
+      "effect": "可变长、可续写的视频生成。",
+      "refs": [
+       "Diffusion Forcing (Chen 2024)"
+      ],
+      "link": "MM.10.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Sora 技术报告：spacetime patches、原生分辨率/时长训练、重写 caption。"
+     },
+     {
+      "tag": "数字",
+      "text": "HunyuanVideo 13B、3D causal VAE 4×8×8 压缩；Wan2.1 14B 开源。"
+     },
+     {
+      "tag": "对照",
+      "text": "早期做法在 2D U-Net 上插时间注意力层（AnimateDiff、VideoLDM）。"
+     },
+     {
+      "tag": "对照",
+      "text": "2D+时间层 VideoLDM / AnimateDiff；全时空 DiT Sora / CogVideoX / HunyuanVideo；长视频与一致性：自回归扩散、帧级噪声（Diffusion Forcing）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "物理一致性与长时长生成仍差。"
+    ],
+    "quiz": [
+     {
+      "q": "5 秒 24fps 720×1280 视频，经 4×8×8 VAE 再 2×2 patch，大约多少 token？",
+      "a": "120 帧/4=30；720/16=45，1280/16=80；30×45×80=108000（推算）。"
+     },
+     {
+      "q": "“causal” VAE 的 causal 有什么用？",
+      "a": "时间维因果卷积让第一帧可独立编码，图像与视频共用一个 VAE，并支持流式/续写。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.8.4",
+      "why": "DiT 主干"
+     },
+     {
+      "id": "MM.8.3",
+      "why": "潜空间扩散与 VAE 压缩"
+     },
+     {
+      "id": "MM.5.2",
+      "why": "理解侧的时空压缩与之对称"
+     },
+     {
+      "id": "MM.10.4",
+      "why": "视频生成走向可交互世界模型"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Sora technical report (OpenAI 2024)",
+     "CogVideoX (Yang 2024)",
+     "HunyuanVideo (Tencent 2024)",
+     "Align your Latents (Blattmann 2023)",
+     "AnimateDiff (Guo 2023)",
+     "Diffusion Forcing (Chen 2024)"
+    ],
+    "oss": [
+     "Tencent/HunyuanVideo",
+     "Wan-Video/Wan2.1",
+     "THUDM/CogVideo"
+    ],
+    "kw": [
+     "text-to-video",
+     "video diffusion transformer",
+     "3D causal VAE",
+     "spacetime patches",
+     "视频生成"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.10.2",
+    "name": "NeRF 神经辐射场",
+    "from": [
+     "MM.8.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "用 MLP 表示场景的密度与颜色，体渲染出像素，多视图优化做新视角合成。",
+    "story": "拍了几十张照片，想从没拍过的角度看场景？**NeRF（2020）**用一个小 MLP 记住整个场景：输入位置 (x,y,z) 和视角，输出那里的**密度和颜色**。渲染像素时沿视线采样很多点，按体渲染公式加权累加，再与真实照片比对、反向优化，像用无数光线“扫描”出场景。\n\n关键细节是**位置编码**：坐标先映射成高频 Fourier 特征，否则只能学出模糊场景。原始 NeRF 单场景要训 1–2 天；**Instant-NGP（2022）**用多分辨率哈希网格压到秒到分钟级；Mip-NeRF 360 解决锯齿与无界场景。\n\n后来 3DGS 以显式表示接棒实时渲染，但**体渲染**思想延续至今。",
+    "remember": [
+     "**输入输出**：(x,y,z,θ,φ) → 密度 σ 与颜色 c",
+     "**位置编码必不可少**：高频 Fourier 特征，否则只出模糊场景",
+     "**速度**：原始 NeRF 1–2 天，Instant-NGP 哈希网格秒到分钟",
+     "**体渲染**：沿光线按透射率加权累加颜色"
+    ],
+    "key_formula": {
+     "tex": "C(\\mathbf{r})=\\sum_i T_i\\big(1-e^{-\\sigma_i\\delta_i}\\big)c_i,\\quad T_i=e^{-\\sum_{j<i}\\sigma_j\\delta_j}",
+     "read": "沿光线逐点累加颜色，被前面挡住的就少算"
+    },
+    "core": "NeRF 用 MLP 将三维位置与视角映射为体密度和颜色，沿相机光线采样并以可微体渲染积分得到像素颜色，通过多视图光度误差优化，实现新视角合成；位置编码是关键，哈希网格（Instant-NGP）大幅加速训练。",
+    "keypoints": [
+     "位置编码高频 Fourier 特征必不可少；原始 NeRF 单场景训练需 1–2 天。",
+     "Instant-NGP 多分辨率哈希网格把训练降到秒到分钟级。",
+     "Mip-NeRF 360 用锥体积分抗锯齿，处理无界场景。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "NeRF",
+      "rel": "起点",
+      "problem": "从多视图照片合成新视角。",
+      "change": "MLP 隐式表示 + 体渲染 + 位置编码。",
+      "effect": "新视角合成质量飞跃；单场景训练 1–2 天。",
+      "refs": [
+       "NeRF (Mildenhall 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Instant-NGP",
+      "rel": "改进",
+      "problem": "训练与渲染太慢。",
+      "change": "多分辨率哈希编码 + 小 MLP + CUDA 实现。",
+      "effect": "训练降到秒到分钟级。",
+      "refs": [
+       "Instant-NGP (Müller 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Mip-NeRF 360",
+      "rel": "改进",
+      "problem": "锯齿与无界场景。",
+      "change": "锥体积分 + 场景参数化。",
+      "effect": "抗锯齿、支持 360° 无界场景。",
+      "refs": [
+       "Mip-NeRF 360 (Barron 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "3D Gaussian Splatting",
+      "rel": "替代",
+      "problem": "隐式表示渲染慢，难以实时。",
+      "change": "显式各向异性高斯 + 可微光栅化。",
+      "effect": "实时渲染，逐步取代 NeRF。",
+      "refs": [
+       "3D Gaussian Splatting (Kerbl 2023)"
+      ],
+      "link": "MM.10.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "位置编码高频 Fourier 特征必不可少；原始 NeRF 单场景训练需 1–2 天。"
+     },
+     {
+      "tag": "数字",
+      "text": "Instant-NGP 多分辨率哈希网格把训练降到秒到分钟级。"
+     },
+     {
+      "tag": "对照",
+      "text": "Instant-NGP 哈希编码加速（Müller 2022）；Mip-NeRF 抗锯齿锥体积分（Barron 2022）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "不加位置编码，NeRF 会怎样？",
+      "a": "MLP 有频谱偏置，只能拟合低频，渲染结果模糊、缺少细节。"
+     },
+     {
+      "q": "体渲染中 T_i 的物理含义？",
+      "a": "光线到达第 i 个采样点前未被遮挡的概率（透射率）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.10.3",
+      "why": "3DGS 以显式表示接棒实时渲染"
+     },
+     {
+      "id": "MM.11.4",
+      "why": "神经重建用于具身仿真场景构建"
+     },
+     {
+      "id": "MM.1.2",
+      "why": "高频位置编码思想与 RoPE 的频率设计相通"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "NeRF (Mildenhall 2020)",
+     "Instant-NGP (Müller 2022)",
+     "Mip-NeRF 360 (Barron 2022)"
+    ],
+    "oss": [
+     "NVlabs/instant-ngp",
+     "nerfstudio-project/nerfstudio"
+    ],
+    "kw": [
+     "NeRF",
+     "neural radiance field",
+     "volume rendering",
+     "novel view synthesis",
+     "神经辐射场"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.10.3",
+    "name": "3D Gaussian Splatting 与 3D 生成",
+    "from": [
+     "MM.8.3"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "essence": "3DGS 用显式高斯点云实时渲染；文生 3D 靠 2D 扩散蒸馏或前馈重建。",
+    "story": "NeRF 每个像素要查几百次 MLP，做不到实时。**3D Gaussian Splatting（2023）**改用显式表示：几百万个带颜色、透明度和形状的高斯“小团子”，可微光栅化直接“泼”到屏幕上，1080p **实时 ≥30fps**。\n\n生成 3D 缺数据，于是借 2D 扩散的力。DreamFusion（2022）提出 **SDS**：随机视角渲染 3D 模型，让 2D 扩散给出“往哪改”的梯度；但慢，还常出现多面 Janus（每个视角都长正脸）。多视角扩散（Zero-1-to-3、MVDream）先生成一致视图；前馈大重建模型 LRM 单图约 5 秒出 3D，TRELLIS 再提质量。\n\n趋势是**从逐个优化走向前馈生成**。",
+    "remember": [
+     "**3DGS**：显式高斯 + 可微光栅化，1080p 实时 ≥30fps",
+     "**SDS**：用 2D 扩散梯度优化 3D，慢且有多面 Janus 问题",
+     "**前馈重建**：LRM 单图约 5 秒出 3D",
+     "**趋势**：从逐场景优化走向前馈生成"
+    ],
+    "key_formula": {
+     "tex": "\\nabla_\\theta\\mathcal{L}_{\\text{SDS}}=\\mathbb{E}_{t,\\epsilon}\\Big[w(t)\\big(\\epsilon_\\phi(x_t;y,t)-\\epsilon\\big)\\frac{\\partial x}{\\partial\\theta}\\Big]",
+     "read": "渲染图加噪后，让 2D 扩散告诉 3D 往哪改"
+    },
+    "core": "3D Gaussian Splatting 以显式各向异性高斯集合表示场景，通过可微光栅化实现实时高质量渲染。文生 3D 由于缺 3D 数据，借助 2D 扩散先验：SDS 优化（DreamFusion）、多视角扩散（Zero-1-to-3、MVDream）与前馈大重建模型（LRM、TRELLIS）。",
+    "keypoints": [
+     "3DGS 1080p 实时 ≥30fps，质量达 Mip-NeRF360 水平。",
+     "DreamFusion SDS 用 2D 扩散梯度优化 NeRF，慢且多面 Janus 问题。",
+     "LRM 前馈 Transformer 单图 5 秒出 3D；多视角扩散（Zero123、MVDream）提供一致视图。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "DreamFusion：SDS",
+      "rel": "起点",
+      "problem": "缺少大规模 3D 训练数据。",
+      "change": "用预训练 2D 扩散模型的分数蒸馏优化 NeRF。",
+      "effect": "零 3D 数据文生 3D；慢、多面 Janus。",
+      "refs": [
+       "DreamFusion (Poole 2022)"
+      ],
+      "link": "MM.8.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "3D Gaussian Splatting",
+      "rel": "替代",
+      "problem": "NeRF 渲染慢。",
+      "change": "显式高斯 + 可微光栅化。",
+      "effect": "实时渲染，成为 3D 表示新主流。",
+      "refs": [
+       "3D Gaussian Splatting (Kerbl 2023)"
+      ],
+      "link": "MM.10.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "多视角扩散",
+      "rel": "改进",
+      "problem": "SDS 各视角不一致。",
+      "change": "Zero-1-to-3 条件视角生成；MVDream 联合生成多视图。",
+      "effect": "多视图一致性提升，缓解 Janus。",
+      "refs": [
+       "Zero-1-to-3 (Liu 2023)",
+       "MVDream (2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "前馈大重建模型",
+      "rel": "替代",
+      "problem": "逐个优化太慢。",
+      "change": "LRM 前馈 Transformer 从单图预测 3D；TRELLIS 结构化 latent。",
+      "effect": "秒级生成 3D 资产。",
+      "refs": [
+       "LRM (Hong 2023)",
+       "TRELLIS (2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "3DGS 1080p 实时 ≥30fps，质量达 Mip-NeRF360 水平。"
+     },
+     {
+      "tag": "坑",
+      "text": "DreamFusion SDS 用 2D 扩散梯度优化 NeRF，慢且多面 Janus 问题。"
+     },
+     {
+      "tag": "数字",
+      "text": "LRM 前馈 Transformer 单图 5 秒出 3D；多视角扩散（Zero123、MVDream）提供一致视图。"
+     },
+     {
+      "tag": "对照",
+      "text": "SDS 蒸馏 DreamFusion；多视角扩散 Zero-1-to-3 / MVDream；前馈重建 LRM / TRELLIS。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "多面 Janus 问题是怎么产生的？",
+      "a": "SDS 对每个随机视角独立用 2D 先验，而 2D 模型偏爱“正脸”视图，导致各视角都长出正脸。"
+     },
+     {
+      "q": "3DGS 为什么比 NeRF 快得多？",
+      "a": "显式高斯可直接光栅化投影到屏幕，无需沿光线大量查询 MLP。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.10.2",
+      "why": "被 3DGS 接棒的 NeRF"
+     },
+     {
+      "id": "MM.8.2",
+      "why": "SDS 借用 2D 扩散先验"
+     },
+     {
+      "id": "MM.11.4",
+      "why": "3D 重建用于仿真与具身数据"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "3D Gaussian Splatting (Kerbl 2023)",
+     "DreamFusion (Poole 2022)",
+     "Zero-1-to-3 (Liu 2023)",
+     "LRM (Hong 2023)",
+     "TRELLIS (2024)",
+     "MVDream (2023)"
+    ],
+    "oss": [
+     "graphdeco-inria/gaussian-splatting"
+    ],
+    "kw": [
+     "3D Gaussian Splatting",
+     "text-to-3D",
+     "score distillation sampling",
+     "large reconstruction model",
+     "3D 生成"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.10.4",
+    "name": "可交互世界模型",
+    "from": [
+     "MM.8.4"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "essence": "从视频学动作条件的环境模拟器：给当前画面和动作，预测下一帧。",
+    "story": "视频生成只能“看”，世界模型要能“玩”：**给当前画面和动作，预测下一帧**，Agent 就能在模型里先演练。\n\n三条路线：**潜空间**，Dreamer 系用 RSSM 学世界模型、在想象中训策略，DreamerV3（2023）一套超参通吃；**像素生成**，Genie（2024）从无标注游戏视频学出 8 个隐动作（11B），GameNGen 用扩散实时模拟 DOOM 约 20fps；**表征预测**，V-JEPA 2（2025）不预测像素而在表征空间预测，用于机器人规划。NVIDIA Cosmos 提供物理 AI 世界基础模型。\n\n难点是**长时一致、物理可控**，以及策略能否跨过 sim-to-real。",
+    "remember": [
+     "**定义**：给当前帧 + 动作，预测下一帧",
+     "**Genie**：无标注游戏视频学 8 个隐动作，11B",
+     "**GameNGen**：扩散实时模拟 DOOM，约 20fps",
+     "**三路线**：潜空间（Dreamer）、像素生成（Genie）、表征预测（V-JEPA）"
+    ],
+    "key_formula": {
+     "tex": "\\hat s_{t+1}\\sim p_\\theta(s_{t+1}\\mid s_{\\le t},\\,a_t)",
+     "read": "根据历史和动作，猜下一刻的世界"
+    },
+    "core": "可交互世界模型学习动作条件的环境转移：在潜空间（Dreamer 的 RSSM）、像素空间（Genie 隐动作视频模型、GameNGen 扩散游戏引擎）或表征空间（V-JEPA）预测下一状态，用于 Agent 想象训练、规划与游戏生成。",
+    "keypoints": [
+     "Genie 从无标注 2D 游戏视频学隐动作（8 个离散隐动作），11B；Genie 2/3 扩展到 3D 与实时。",
+     "GameNGen 用扩散模型实时模拟 DOOM，约 20fps。",
+     "Dreamer 系在潜空间学 RSSM 世界模型并在想象中训练策略；V-JEPA 在表征空间预测。",
+     "Cosmos 提供物理 AI 世界基础模型与 tokenizer。"
+    ],
+    "timeline": [
+     {
+      "year": "2019–2023",
+      "title": "Dreamer 系",
+      "rel": "起点",
+      "problem": "真实环境交互昂贵。",
+      "change": "潜空间 RSSM 世界模型，在想象中训练策略；DreamerV3 统一超参。",
+      "effect": "样本效率大幅提升。",
+      "refs": [
+       "DreamerV3 (Hafner 2023)"
+      ],
+      "link": "ML.4.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Genie：隐动作",
+      "rel": "扩展",
+      "problem": "大量视频没有动作标注。",
+      "change": "从无标注游戏视频学 8 个离散隐动作，11B。",
+      "effect": "可交互的生成式环境。",
+      "refs": [
+       "Genie (Bruce 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "GameNGen / Oasis",
+      "rel": "扩展",
+      "problem": "生成模型能否实时充当游戏引擎？",
+      "change": "扩散模型以动作为条件逐帧生成。",
+      "effect": "实时模拟 DOOM 约 20fps。",
+      "refs": [
+       "GameNGen (Valevski 2024)"
+      ],
+      "link": "MM.10.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "V-JEPA 2 / Cosmos",
+      "rel": "改进",
+      "problem": "像素预测浪费容量在无关细节上；物理 AI 缺基础模型。",
+      "change": "V-JEPA 2 在表征空间预测并用于规划；Cosmos 世界基础模型。",
+      "effect": "世界模型走向机器人规划与数据合成。",
+      "refs": [
+       "V-JEPA 2 (Meta 2025)",
+       "Cosmos (NVIDIA 2025)"
+      ],
+      "link": "MM.11.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Genie 从无标注 2D 游戏视频学隐动作（8 个离散隐动作），11B；Genie 2/3 扩展到 3D 与实时。"
+     },
+     {
+      "tag": "数字",
+      "text": "GameNGen 用扩散模型实时模拟 DOOM，约 20fps。"
+     },
+     {
+      "tag": "机制",
+      "text": "Dreamer 系在潜空间学 RSSM 世界模型并在想象中训练策略；V-JEPA 在表征空间预测。"
+     },
+     {
+      "tag": "对照",
+      "text": "Cosmos 提供物理 AI 世界基础模型与 tokenizer。"
+     },
+     {
+      "tag": "对照",
+      "text": "潜空间世界模型 Dreamer / DreamerV3；隐动作视频世界模型 Genie；扩散游戏引擎 GameNGen / Oasis；表征预测 V-JEPA 2 用于规划。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "长时一致性与可控物理仍差。",
+     "世界模型用于策略训练的 sim-to-real 差距。"
+    ],
+    "quiz": [
+     {
+      "q": "Genie 的“隐动作”是怎么得到的？",
+      "a": "从相邻帧的变化中无监督地学出少量离散动作码（8 个），推理时用户选择码即可控制。"
+     },
+     {
+      "q": "为什么 V-JEPA 不预测像素？",
+      "a": "像素里大量细节与决策无关，在表征空间预测更省容量，更利于规划。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.10.1",
+      "why": "视频生成是像素世界模型的基础"
+     },
+     {
+      "id": "ML.4.4",
+      "why": "MuZero 等学习模型的经典 RL"
+     },
+     {
+      "id": "MM.11.4",
+      "why": "世界模型合成具身数据"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Genie (Bruce 2024)",
+     "DreamerV3 (Hafner 2023)",
+     "GameNGen (Valevski 2024)",
+     "V-JEPA 2 (Meta 2025)",
+     "Cosmos (NVIDIA 2025)"
+    ],
+    "oss": [
+     "danijar/dreamerv3",
+     "NVIDIA/Cosmos"
+    ],
+    "kw": [
+     "world model",
+     "action-conditioned video prediction",
+     "Genie",
+     "Dreamer",
+     "世界模型",
+     "latent action"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

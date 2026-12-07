@@ -1,0 +1,1056 @@
+[
+ {
+  "id": "EV.8",
+  "name": "机制可解释性",
+  "en": "Mechanistic Interpretability",
+  "summary": "从内部表征与计算理解模型：探针、logit/tuned lens、注意力与归纳头、因果追踪与激活修补、叠加与 SAE、电路与归因图、表征工程与 steering。",
+  "lineage": "探针 (2016) → logit lens (2020) → 归纳头/叠加 (2022) → 因果追踪/激活修补/IOI 电路 (2022) → SAE 单义特征 (2023-24) → 拒答方向/steering (2023-24) → 归因图电路追踪 (2025)",
+  "tax": [
+   "interp"
+  ],
+  "points": [
+   {
+    "id": "EV.8.1",
+    "name": "线性探针",
+    "from": [
+     "EV.8.1"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "core": "在冻结表征上训练小分类器读出某属性，判断该信息是否线性可解码；需配合控制任务（随机标签）衡量选择性，可解码不等于模型使用了该信息。",
+    "keypoints": [
+     "探针越复杂越可能「自己学会」任务，线性探针是常用折中。",
+     "控制任务：随机标签下的探针准确率作为基线。",
+     "CCS：利用逻辑一致性无监督找真值方向。",
+     "探针结论需因果干预验证（见 EV.8.4）。"
+    ],
+    "timeline": [
+     {
+      "year": "2016",
+      "title": "线性分类器探针",
+      "rel": "起点",
+      "problem": "不清楚中间层编码了什么。",
+      "change": "在各层冻结表征上训练线性分类器。",
+      "effect": "逐层观察信息形成。",
+      "refs": [
+       "Understanding Intermediate Layers Using Linear Classifier Probes (Alain & Bengio 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "控制任务",
+      "rel": "反思",
+      "problem": "探针高准确率可能来自探针自身能力。",
+      "change": "用随机标签任务作对照，报告选择性。",
+      "effect": "探针结论更可信。",
+      "refs": [
+       "Designing and Interpreting Probes with Control Tasks (Hewitt & Liang 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "CCS 无监督探针",
+      "rel": "扩展",
+      "problem": "真值标签难获得，且模型输出可能与内部知识不一致。",
+      "change": "利用命题与否定的逻辑一致性找真值方向。",
+      "effect": "可读出模型「内部知道」但未说出的真假判断。",
+      "refs": [
+       "Discovering Latent Knowledge (Burns et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "世界模型探针",
+      "rel": "扩展",
+      "problem": "LLM 是否有世界模型存疑。",
+      "change": "线性回归读出地点经纬度与事件时间。",
+      "effect": "时空坐标可线性读出。",
+      "refs": [
+       "Language Models Represent Space and Time (Gurnee & Tegmark 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "探针可解码不等于模型使用了该信息，需配合控制任务（随机标签）衡量选择性。"
+     },
+     {
+      "tag": "数字",
+      "text": "LLM 隐状态可线性读出真假判断、空间/时间坐标等（如 Llama-2 中城市经纬度可线性回归）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "探针准确率 95%，就能说模型用这个信息做决策吗？",
+      "a": "不能。可解码不等于被使用，需要控制任务与因果干预（如消去该方向看行为是否改变）。"
+     },
+     {
+      "q": "控制任务怎么做？",
+      "a": "保持探针结构不变，把标签换成随机映射，比较两者准确率；差值越大，选择性越高。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.8.4",
+      "why": "因果干预验证探针发现的信息是否被使用"
+     },
+     {
+      "id": "EV.8.7",
+      "why": "探针找到的方向可用于 steering"
+     },
+     {
+      "id": "KR.7.4",
+      "why": "知识边界研究常用探针读「知道自己不知道」"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Understanding Intermediate Layers Using Linear Classifier Probes (Alain & Bengio 2016)",
+     "Designing and Interpreting Probes with Control Tasks (Hewitt & Liang 2019)",
+     "Discovering Latent Knowledge (Burns et al. 2022)",
+     "Language Models Represent Space and Time (Gurnee & Tegmark 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "linear probe",
+     "probing classifier",
+     "control task",
+     "latent knowledge",
+     "线性探针"
+    ],
+    "v1": [],
+    "essence": "在冻结的隐状态上训练小分类器，看某种信息能否被线性读出来。",
+    "story": "想知道模型内部「知不知道」某件事，最简单的办法是**探针**：冻住模型，取某层隐状态，训一个线性分类器去预测某个属性。Alain & Bengio（2016）最早这样逐层看信息如何形成。后来发现 LLM 隐状态里能线性读出很多东西：句子真假、城市的**经纬度**（Llama-2 上可线性回归）、事件的时间。\n\n但要小心一个陷阱：**能读出来不等于模型在用它**。探针自己足够强时，随机标签也能学会。Hewitt & Liang（2019）提出**控制任务**：用随机标签训同样的探针，两者准确率之差（选择性）才说明信息真在表征里。CCS（2022）则不用标签，利用「命题与其否定概率之和为 1」的逻辑一致性，无监督地找出真值方向。",
+    "remember": [
+     "**可解码 ≠ 被使用**：要配合控制任务或因果干预",
+     "**选择性** = 真实任务准确率 − 随机标签任务准确率",
+     "**Llama-2 中城市经纬度可线性回归**，说明存在时空表征"
+    ],
+    "key_formula": {
+     "tex": "\\hat y=\\sigma\\big(w^\\top h^{(\\ell)}+b\\big)",
+     "read": "对第 ℓ 层隐状态做逻辑回归"
+    }
+   },
+   {
+    "id": "EV.8.2",
+    "name": "Logit lens 与 tuned lens",
+    "from": [
+     "EV.8.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "把中间层残差流直接（logit lens）或经每层学习的仿射变换（tuned lens）投到词表，观察预测如何逐层形成；Patchscopes 让模型自己解释隐状态。",
+    "keypoints": [
+     "logit lens：A_ℓ=I、b_ℓ=0 的特例。",
+     "tuned lens 用 KL 对齐最终层分布来训练仿射探针。",
+     "可观察多语模型中间层以英语「思考」等现象。",
+     "Patchscopes 把隐状态补丁进解释性提示。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "logit lens",
+      "rel": "起点",
+      "problem": "中间层表示难以直观理解。",
+      "change": "中间层残差流直接乘 unembedding。",
+      "effect": "看到预测逐层成形。",
+      "refs": [
+       "interpreting GPT: the logit lens (nostalgebraist 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "tuned lens",
+      "rel": "改进",
+      "problem": "logit lens 在早层失真。",
+      "change": "每层学一个仿射翻译器。",
+      "effect": "预测更可靠，可用于异常检测。",
+      "refs": [
+       "Eliciting Latent Predictions with the Tuned Lens (Belrose et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Do Llamas Work in English?",
+      "rel": "案例",
+      "problem": "多语模型内部用什么「语言」不清楚。",
+      "change": "用 logit lens 解码多语任务的中间层。",
+      "effect": "中间层常对应英语词。",
+      "refs": [
+       "Do Llamas Work in English? (Wendler et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Patchscopes",
+      "rel": "扩展",
+      "problem": "lens 只能解码成单个词。",
+      "change": "把隐状态补丁进另一提示让模型自己用自然语言解释。",
+      "effect": "统一多种检查方法。",
+      "refs": [
+       "Patchscopes (Ghandeharioun et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "logit lens 直接乘 unembedding，早层常失真；tuned lens 为每层学仿射探针，预测更可靠。"
+     },
+     {
+      "tag": "机制",
+      "text": "可用于观察多语模型中间层以英语「思考」等现象。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 logit lens 在早层效果差？",
+      "a": "早层表示还没变换到最终词表空间，直接乘 unembedding 会失真；tuned lens 用每层仿射变换校正。"
+     },
+     {
+      "q": "logit lens 和线性探针有什么不同？",
+      "a": "logit lens 不训练（复用 unembedding），解码成词表分布；探针要训练、可读任意属性。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.8.1",
+      "why": "探针是另一种读取中间表征的方法"
+     },
+     {
+      "id": "EV.8.4",
+      "why": "读出来之后用激活修补验证因果作用"
+     },
+     {
+      "id": "A.1.1",
+      "why": "残差流结构是 lens 方法成立的前提"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "interpreting GPT: the logit lens (nostalgebraist 2020)",
+     "Tuned Lens (Belrose et al. 2023)",
+     "Do Llamas Work in English? (Wendler et al. 2024)",
+     "Patchscopes (Ghandeharioun et al. 2024)"
+    ],
+    "oss": [
+     "AlignmentResearch/tuned-lens"
+    ],
+    "kw": [
+     "logit lens",
+     "tuned lens",
+     "residual stream decoding",
+     "intermediate predictions",
+     "逐层预测"
+    ],
+    "v1": [],
+    "essence": "把中间层残差流直接投到词表，看模型的预测是怎样一层层成形的。",
+    "story": "Transformer 每层都往同一条**残差流**里加东西，最后一层乘 unembedding 得到下一个词。那如果把**中间层**的残差流也直接乘 unembedding 呢？这就是 **logit lens**（nostalgebraist 2020）：能看到预测在第几层开始成形。\n\n问题是早层的表示和最终词表空间并不对齐，直接投影常常失真。**tuned lens（2023）**为每层学一个仿射翻译器，再投到词表，预测可靠得多。Patchscopes（2024）换了思路：把隐状态补丁进另一个提示，让模型**自己解释**这个隐状态。\n\n一个有名的发现：多语模型处理中文、法语时，中间层解码出来常是**英语**词，像是在用英语「思考」（Wendler 2024）。",
+    "remember": [
+     "**logit lens 早层常失真**：表示还没对齐词表空间",
+     "**tuned lens** 每层学一个仿射翻译器，预测更可靠",
+     "**多语模型中间层常解码出英语**（Do Llamas Work in English?）"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{logits}^{(\\ell)}=W_U\\,\\mathrm{LN}\\big(A_\\ell h^{(\\ell)}+b_\\ell\\big)",
+     "read": "中间层经仿射校正后投到词表"
+    }
+   },
+   {
+    "id": "EV.8.3",
+    "name": "注意力分析与归纳头",
+    "from": [
+     "EV.8.3"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "分析注意力模式与特定头的功能（如归纳头解释上下文学习）；注意力权重本身不等于解释，需因果验证；attention sink 指首 token 汇聚大量注意力。",
+    "keypoints": [
+     "归纳头电路：前一 token 头把位置信息写入，归纳头据此查找并复制。",
+     "注意力权重可被对抗替换而输出不变。",
+     "attention sink 源于 softmax 必须归一，模型把多余概率倒给首 token。",
+     "TransformerLens 是常用分析工具。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "Attention is not Explanation",
+      "rel": "反思",
+      "problem": "普遍把注意力权重当作解释。",
+      "change": "构造不同注意力分布但输出相同的对抗例。",
+      "effect": "注意力只是相关线索，需因果验证。",
+      "refs": [
+       "Attention is not Explanation (Jain & Wallace 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "Transformer 电路数学框架",
+      "rel": "起点",
+      "problem": "缺少分析注意力头组合的形式工具。",
+      "change": "把注意力头分解为 QK/OV 电路，分析头间组合。",
+      "effect": "电路分析的理论基础。",
+      "refs": [
+       "A Mathematical Framework for Transformer Circuits (Elhage et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "归纳头",
+      "rel": "扩展",
+      "problem": "上下文学习的机制不明。",
+      "change": "识别前一 token 头 + 归纳头的复制电路。",
+      "effect": "其形成与 ICL 能力相变同时出现。",
+      "refs": [
+       "In-context Learning and Induction Heads (Olsson et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "attention sink",
+      "rel": "扩展",
+      "problem": "首 token 获得异常高注意力的原因与用途不清楚。",
+      "change": "分析成因并在流式推理中保留首 token。",
+      "effect": "StreamingLLM 实现长流式推理。",
+      "refs": [
+       "StreamingLLM (Xiao et al. 2023)"
+      ],
+      "link": "A.3.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "归纳头（previous-token head + induction head 组合）实现 [A][B]…[A]→[B] 复制，其形成与上下文学习能力的相变同时出现。"
+     },
+     {
+      "tag": "机制",
+      "text": "注意力权重可被替换而不改变输出，故「attention is not explanation」；attention sink 现象指首 token 吸收大量注意力。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "注意力权重最高的词就是模型做决策的依据吗？",
+      "a": "不一定。注意力可被替换而输出不变；需要激活修补等因果方法确认。"
+     },
+     {
+      "q": "归纳头为什么被认为解释了上下文学习？",
+      "a": "它实现「见过 A 后接 B，再见 A 就预测 B」的复制，且其形成与 ICL 能力突增同时发生。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.2",
+      "why": "attention sink 与必选首块在稀疏注意力中的处理"
+     },
+     {
+      "id": "EV.8.4",
+      "why": "注意力分析的结论需要因果追踪验证"
+     },
+     {
+      "id": "EV.8.6",
+      "why": "归纳头是最早被完整描述的电路之一"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "A Mathematical Framework for Transformer Circuits (Elhage et al. 2021)",
+     "In-context Learning and Induction Heads (Olsson et al. 2022)",
+     "Attention is not Explanation (Jain & Wallace 2019)",
+     "StreamingLLM (Xiao et al. 2023)"
+    ],
+    "oss": [
+     "TransformerLensOrg/TransformerLens"
+    ],
+    "kw": [
+     "induction heads",
+     "attention pattern analysis",
+     "attention sink",
+     "注意力分析"
+    ],
+    "v1": [],
+    "essence": "分析注意力模式和特定头的功能；但注意力权重本身不等于解释，要因果验证。",
+    "story": "注意力权重看起来像天然的解释——「模型在看哪个词」。最成功的例子是**归纳头（2022）**：一个「前一 token 头」配一个「归纳头」，实现 [A][B]…[A]→[B] 的复制；它在训练中形成的时刻，恰好和**上下文学习能力的相变**同时出现。Elhage 2021 的数学框架为这类电路分析打了基础。\n\n但要警惕：Jain & Wallace（2019）发现可以把注意力分布换成完全不同的样子而**输出不变**——「attention is not explanation」，权重只是相关线索，结论要靠因果干预验证。另一个常见现象是 **attention sink**：首 token 吸收大量注意力，StreamingLLM 利用它保留首 token 实现无限长流式推理。",
+    "remember": [
+     "**归纳头** = 前一 token 头 + 归纳头，实现 [A][B]…[A]→[B]",
+     "**归纳头形成与上下文学习相变同时出现**",
+     "**注意力 ≠ 解释**：换掉注意力分布输出可能不变"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.8.4",
+    "name": "因果追踪与激活修补",
+    "from": [
+     "EV.8.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "在干净/损坏两次运行间替换某层某位置激活，测其对输出的因果效应，定位关键组件；路径修补区分直接与间接效应；归因修补用梯度近似大规模扫描；修补方式与指标需报告。",
+    "keypoints": [
+     "因果追踪：对主语 token 加噪后逐层恢复隐状态。",
+     "激活修补计算量随组件数线性增长。",
+     "归因修补：IE ≈ (a_clean − a_corrupt)·∂m/∂a。",
+     "对称替换（换成同类词）比高斯噪声更贴近分布。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "ROME 因果追踪",
+      "rel": "起点",
+      "problem": "不知道事实知识存在哪里。",
+      "change": "加噪-恢复，逐层逐位置测量恢复效应。",
+      "effect": "定位到中层 MLP 主语末 token，并据此编辑事实。",
+      "refs": [
+       "Locating and Editing Factual Associations in GPT (Meng et al. 2022)"
+      ],
+      "link": "KR.5.2",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "路径修补",
+      "rel": "改进",
+      "problem": "整体修补分不清直接与间接效应。",
+      "change": "只修补特定路径。",
+      "effect": "还原出 IOI 电路。",
+      "refs": [
+       "Interpretability in the Wild (Wang et al. 2022)"
+      ],
+      "link": "EV.8.6",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "归因修补",
+      "rel": "工程化",
+      "problem": "逐组件修补在大模型上太慢。",
+      "change": "用一阶梯度近似修补效应。",
+      "effect": "一次反传扫全部组件。",
+      "refs": [
+       "Attribution Patching (Nanda 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "激活修补最佳实践",
+      "rel": "反思",
+      "problem": "不同损坏方式与指标给出矛盾结论。",
+      "change": "系统比较损坏方式与指标。",
+      "effect": "要求报告基线选择。",
+      "refs": [
+       "Towards Best Practices of Activation Patching (Zhang & Nanda 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "归因修补近似",
+      "tex": "\\mathrm{IE}(c)\\approx\\big(a_c^{\\text{clean}}-a_c^{\\text{corrupt}}\\big)^\\top\\frac{\\partial m}{\\partial a_c}\\Big|_{\\text{corrupt}}",
+      "symbols": [
+       [
+        "a_c",
+        "组件 c 的激活"
+       ],
+       [
+        "m",
+        "输出指标（如正确答案 logit 差）"
+       ]
+      ],
+      "explain": "把修补看作激活的一个小扰动，用一阶泰勒展开近似；一次前向 + 一次反传就得到所有组件的估计，再对高分组件做精确修补确认。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "ROME 因果追踪：对主语 token 加噪后逐层恢复隐状态，发现事实回忆集中在中层 MLP 的主语末 token（与 KR.5 知识编辑衔接）。"
+     },
+     {
+      "tag": "机制",
+      "text": "激活修补计算量随组件数线性增长；attribution patching 用一阶梯度近似一次反传得到全部组件效应。"
+     },
+     {
+      "tag": "机制",
+      "text": "修补方式（噪声 vs 对称替换）会改变结论，需报告基线选择。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么用高斯噪声和用「换成另一个人名」做损坏，结论可能不同？",
+      "a": "高斯噪声把激活推到分布外，可能夸大某些组件的作用；对称替换更贴近真实分布。"
+     },
+     {
+      "q": "attribution patching 的代价是什么？",
+      "a": "一阶近似在非线性强的地方不准，需要对高分组件做精确修补确认。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.5.1",
+      "why": "因果追踪得出 MLP 作为键值记忆的定位"
+     },
+     {
+      "id": "KR.5.2",
+      "why": "ROME/MEMIT 依据因果追踪结果编辑事实"
+     },
+     {
+      "id": "EV.8.6",
+      "why": "路径修补是电路发现的基本工具"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Locating and Editing Factual Associations in GPT (Meng et al. 2022)",
+     "Interpretability in the Wild (Wang et al. 2022)",
+     "Attribution Patching (Nanda 2023)",
+     "Towards Best Practices of Activation Patching (Zhang & Nanda 2023)"
+    ],
+    "oss": [
+     "TransformerLensOrg/TransformerLens",
+     "ndif-team/nnsight"
+    ],
+    "kw": [
+     "causal tracing",
+     "activation patching",
+     "path patching",
+     "attribution patching",
+     "因果追踪",
+     "激活修补"
+    ],
+    "v1": [],
+    "essence": "把一次运行的某处激活换进另一次运行，看输出变多少，从而定位关键组件。",
+    "story": "探针和注意力只能说「相关」，要说「因果」就得动手干预。**激活修补**的做法是跑两次：一次干净输入，一次损坏输入（加噪或换个词），然后把干净运行里**某层某位置的激活补回**损坏运行，看输出恢复多少——恢复得多，那个组件就关键。\n\nROME（2022）用这个方法的**因果追踪**版本发现，事实回忆集中在**中层 MLP 的主语末 token**，这直接催生了知识编辑。IOI 电路研究用路径修补区分直接与间接效应。问题是组件多时要一个个修补，成本线性增长；**attribution patching** 用一阶梯度近似，一次反传就得到全部组件的效应。还要注意：加噪还是对称替换、用什么指标，都会**改变结论**，必须报告基线选择。",
+    "remember": [
+     "**ROME**：事实回忆集中在中层 MLP 的主语末 token",
+     "**attribution patching** 用梯度近似，一次反传扫全部组件",
+     "**损坏方式和指标会改变结论**，要报告基线选择"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{IE}(c)=m\\big(\\text{corrupt}\\mid c\\leftarrow c_{\\text{clean}}\\big)-m(\\text{corrupt})",
+     "read": "补回某组件后输出恢复了多少"
+    }
+   },
+   {
+    "id": "EV.8.5",
+    "name": "叠加与稀疏自编码器（SAE）特征",
+    "from": [
+     "EV.8.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "神经元多义源于叠加（特征数多于维度）；用过完备稀疏自编码器把激活分解为大量可解释的单义特征；变体有 TopK、JumpReLU、transcoder/crosscoder；评估重建、下游 loss、稀疏度、死特征与可解释性。",
+    "keypoints": [
+     "L1 SAE：ReLU + L1 惩罚，存在收缩（激活偏小）问题。",
+     "TopK SAE：直接保留 k 个激活，缓解收缩与死特征，给出缩放律。",
+     "JumpReLU / Gemma Scope：阈值激活 + 开放全层 SAE。",
+     "transcoder 替代 MLP 计算；crosscoder 跨层/跨模型对齐特征。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "叠加玩具模型",
+      "rel": "起点",
+      "problem": "神经元多义的原因不明。",
+      "change": "在玩具模型中展示稀疏特征以叠加方式存储。",
+      "effect": "叠加假说成为 SAE 研究的理论动机。",
+      "refs": [
+       "Toy Models of Superposition (Elhage et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Towards Monosemanticity",
+      "rel": "扩展",
+      "problem": "神经元层面无法得到单义单元。",
+      "change": "在单层模型上训练 L1 SAE 字典学习。",
+      "effect": "得到大量可解释的单义特征。",
+      "refs": [
+       "Towards Monosemanticity (Bricken et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Scaling Monosemanticity",
+      "rel": "扩展",
+      "problem": "小模型结论能否推广到生产模型不清楚。",
+      "change": "在 Claude 3 Sonnet 上训练最多约 3,400 万特征的 SAE。",
+      "effect": "找到可用于操控的抽象特征（如金门大桥）。",
+      "refs": [
+       "Scaling Monosemanticity (Templeton et al. 2024)"
+      ],
+      "link": "EV.8.7",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "TopK SAE",
+      "rel": "改进",
+      "problem": "L1 惩罚导致收缩与大量死特征。",
+      "change": "只保留 k 个最大激活，并研究缩放律。",
+      "effect": "训练更稳，可扩到千万级特征。",
+      "refs": [
+       "Scaling and Evaluating Sparse Autoencoders (Gao et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "JumpReLU / Gemma Scope",
+      "rel": "工程化",
+      "problem": "社区缺少开放的大模型 SAE。",
+      "change": "阈值激活 + 为 Gemma 2 全层开放 SAE。",
+      "effect": "研究门槛大幅降低。",
+      "refs": [
+       "Gemma Scope (Lieberum et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "transcoder / crosscoder",
+      "rel": "扩展",
+      "problem": "SAE 只分解激活，不解释计算。",
+      "change": "transcoder 替代 MLP 计算；crosscoder 跨层/跨模型对齐特征。",
+      "effect": "为特征级电路追踪铺路。",
+      "refs": [
+       "Transcoders Find Interpretable LLM Feature Circuits (Dunefsky et al. 2024)"
+      ],
+      "link": "EV.8.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "叠加假说：特征数多于维度，稀疏特征以近正交方向压缩存储。"
+     },
+     {
+      "tag": "数字",
+      "text": "Anthropic 在 Claude 3 Sonnet 上训练最多约 3,400 万特征的 SAE，找到如「金门大桥」等可用于操控的特征。"
+     },
+     {
+      "tag": "数字",
+      "text": "评估指标：重建 MSE、下游 loss 增量（CE loss recovered）、L0 稀疏度、死特征比例、自动可解释性打分。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "SAE 特征是否对应模型真实使用的变量；SAE 在下游任务上常不如线性探针"
+    ],
+    "quiz": [
+     {
+      "q": "SAE 重建 MSE 很低，就说明它好吗？",
+      "a": "不够。还要看把重建激活放回模型后的下游 loss（CE loss recovered）、稀疏度 L0 和死特征比例。"
+     },
+     {
+      "q": "为什么字典要远大于隐状态维度？",
+      "a": "叠加假说下特征数多于维度，过完备字典才能把压在一起的特征拆开。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.8.6",
+      "why": "SAE/transcoder 特征是归因图的节点"
+     },
+     {
+      "id": "EV.8.7",
+      "why": "SAE 特征可直接用于 steering"
+     },
+     {
+      "id": "EV.8.1",
+      "why": "下游任务上线性探针常优于 SAE 特征"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Toy Models of Superposition (Elhage et al. 2022)",
+     "Towards Monosemanticity (Bricken et al. 2023)",
+     "Scaling Monosemanticity (Templeton et al. 2024)",
+     "Scaling and Evaluating Sparse Autoencoders (Gao et al. 2024)",
+     "Gemma Scope (Lieberum et al. 2024)"
+    ],
+    "oss": [
+     "jbloomAus/SAELens",
+     "openai/sparse_autoencoder"
+    ],
+    "kw": [
+     "sparse autoencoder",
+     "superposition",
+     "monosemantic features",
+     "dictionary learning",
+     "SAE",
+     "稀疏自编码器"
+    ],
+    "v1": [],
+    "essence": "神经元多义源于叠加；用过完备稀疏自编码器把激活拆成大量单义特征。",
+    "story": "打开一个神经元，常发现它同时对「猫」「汽车」「法语」都响应——**多义**。叠加假说（2022）的解释是：模型要表示的**特征比维度多**，于是把稀疏特征压成近正交的方向存起来。\n\n要把它们拆回来，就用**稀疏自编码器 SAE**：把激活映射到一个远大于维度的字典上，并强制大部分为 0，每个字典方向就是一个候选的单义特征。Anthropic 2023 在小模型上验证，2024 在 Claude 3 Sonnet 上训练了最多约 **3,400 万特征**，找到「金门大桥」这样能直接用于操控的特征。TopK SAE、Gemma Scope 等让它更稳、更开放。\n\n评估看重建误差、CE loss recovered、稀疏度和死特征比例。但仍有疑问：SAE 特征是否就是模型真用的变量？下游任务上它常**不如线性探针**。",
+    "remember": [
+     "**叠加**：特征数多于维度，稀疏特征以近正交方向存储",
+     "**Claude 3 Sonnet 上最多约 3,400 万特征**，如「金门大桥」",
+     "**评估五项**：重建 MSE、CE loss recovered、L0、死特征、可解释性",
+     "**下游任务上 SAE 常不如线性探针**"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=\\|x-W_d f(x)\\|_2^2+\\lambda\\|f(x)\\|_1,\\quad f(x)=\\mathrm{ReLU}(W_e x+b_e)",
+     "read": "重建激活，同时让特征尽量稀疏"
+    }
+   },
+   {
+    "id": "EV.8.6",
+    "name": "电路发现与归因图",
+    "from": [
+     "EV.8.6"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "找出实现某行为的最小组件子图（电路）：手工路径修补（IOI）、自动剪边（ACDC），以及在跨层 transcoder 替代模型上的特征级归因图追踪。",
+    "keypoints": [
+     "电路的忠实度：只保留电路时行为应基本保持。",
+     "ACDC 迭代剪掉修补效应低于阈值的边。",
+     "归因图节点是特征而非神经元，可读性更好。",
+     "替代模型与原模型存在误差，结论需在原模型上验证。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "IOI 电路",
+      "rel": "起点",
+      "problem": "大模型的具体行为如何实现不清楚。",
+      "change": "用路径修补手工还原 IOI 电路。",
+      "effect": "约 26 个头、多类功能头组成的完整电路。",
+      "refs": [
+       "Interpretability in the Wild (Wang et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "ACDC 自动电路发现",
+      "rel": "工程化",
+      "problem": "手工分析成本高、难扩展。",
+      "change": "按修补效应迭代剪枝计算图。",
+      "effect": "自动复现已知电路。",
+      "refs": [
+       "Towards Automated Circuit Discovery (Conmy et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "归因图",
+      "rel": "改进",
+      "problem": "组件级电路仍受多义性困扰。",
+      "change": "跨层 transcoder 替代模型 + 特征级归因追踪，开源工具。",
+      "effect": "追踪多跳推理、诗歌押韵规划等。",
+      "refs": [
+       "Circuit Tracing / On the Biology of a LLM (Anthropic 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "IOI 电路在 GPT-2 small 中由约 26 个头分为名称移动头、S 抑制头等类别。"
+     },
+     {
+      "tag": "数字",
+      "text": "ACDC 自动按修补效应剪边找电路；Anthropic 2025 用跨层 transcoder 构建 attribution graph，追踪多跳推理、诗歌押韵规划等。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "电路找到后怎么验证它确实「实现」了该行为？",
+      "a": "只保留电路、消融其余组件，看行为是否基本保持（忠实度）；反之消融电路行为应消失。"
+     },
+     {
+      "q": "归因图为什么要在替代模型上做？",
+      "a": "原模型神经元多义；用 transcoder 替代后节点是可解释特征，但需注意替代误差。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.8.4",
+      "why": "路径修补是电路发现的基本手段"
+     },
+     {
+      "id": "EV.8.5",
+      "why": "transcoder/SAE 特征构成归因图节点"
+     },
+     {
+      "id": "EV.8.3",
+      "why": "归纳头是最早的电路案例"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Interpretability in the Wild (Wang et al. 2022)",
+     "Towards Automated Circuit Discovery (Conmy et al. 2023)",
+     "Circuit Tracing / On the Biology of a LLM (Anthropic 2025)"
+    ],
+    "oss": [
+     "safety-research/circuit-tracer"
+    ],
+    "kw": [
+     "circuit discovery",
+     "attribution graph",
+     "IOI circuit",
+     "ACDC",
+     "电路分析"
+    ],
+    "v1": [],
+    "essence": "找出实现某个行为的最小组件子图，并在替代模型上追踪特征之间的归因。",
+    "story": "**电路**是模型里实现某个具体行为的最小组件子图。经典例子是 IOI（间接宾语识别，2022）：「Mary 和 John 去商店，John 把饮料给了 →」应补 Mary。在 GPT-2 small 里，这个行为由约 **26 个注意力头**实现，分成名称移动头、S 抑制头等几类，靠路径修补一块块拼出来。\n\n手工分析太慢，于是有了 **ACDC（2023）**：按修补效应自动剪掉不重要的边，剩下的就是电路。再往前一步，Anthropic 2025 用跨层 transcoder 构建**替代模型**，在 SAE 式特征层面画出**归因图**，追踪了多跳推理、写诗时提前规划押韵等过程，并开源了 circuit-tracer 工具。",
+    "remember": [
+     "**IOI 电路**：GPT-2 small 中约 26 个头，分名称移动、S 抑制等类",
+     "**ACDC** 按修补效应自动剪边找电路",
+     "**归因图**在替代模型上追踪特征，发现提前规划押韵"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.8.7",
+    "name": "表征工程与激活 steering",
+    "from": [
+     "EV.8.7"
+    ],
+    "dims": [
+     "算法",
+     "产品"
+    ],
+    "core": "在残差流中找到概念方向（对比提示或对比激活差），推理时加减该向量以控制行为（诚实、拒答、人格），不改权重；需在目标行为与通用能力间调系数。",
+    "keypoints": [
+     "方向消去：h ← h − (vᵀh)v，可移除某概念的影响。",
+     "ITI：头级真值方向偏移。",
+     "persona vectors：监控与控制人格特质漂移。",
+     "拒答方向的存在说明安全对齐可能是浅层的（与 SAF.2 衔接）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "表征工程",
+      "rel": "起点",
+      "problem": "控制模型行为只能靠提示或微调。",
+      "change": "用对比提示读取概念方向并在推理时加减。",
+      "effect": "不改权重控制诚实等行为。",
+      "refs": [
+       "Representation Engineering (Zou et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "推理时干预 ITI",
+      "rel": "改进",
+      "problem": "整层 steering 粗糙、副作用大。",
+      "change": "只在少数注意力头上沿真值方向偏移。",
+      "effect": "TruthfulQA 真实性显著提升。",
+      "refs": [
+       "Inference-Time Intervention (Li et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "CAA 对比激活加法",
+      "rel": "改进",
+      "problem": "steering 向量构造依赖手工提示。",
+      "change": "用大量正负样本激活差的均值作 steering 向量。",
+      "effect": "Llama 2 上可控多种行为。",
+      "refs": [
+       "Steering Llama 2 via Contrastive Activation Addition (Rimsky et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "拒答单一方向",
+      "rel": "反思",
+      "problem": "默认安全对齐深植于权重。",
+      "change": "找到并消去拒答方向。",
+      "effect": "消去即去除拒答，揭示对齐的脆弱性。",
+      "refs": [
+       "Refusal in Language Models Is Mediated by a Single Direction (Arditi et al. 2024)"
+      ],
+      "link": "SAF.2.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "persona vectors",
+      "rel": "扩展",
+      "problem": "微调或对话中人格特质会漂移。",
+      "change": "提取人格方向用于监控与控制。",
+      "effect": "可在训练中预警不良人格漂移。",
+      "refs": [
+       "Persona Vectors (Chen et al. 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "方向消去（ablation）",
+      "tex": "h\\leftarrow h-\\hat r\\hat r^\\top h",
+      "symbols": [
+       [
+        "r̂",
+        "单位化的拒答方向"
+       ],
+       [
+        "h",
+        "残差流激活"
+       ]
+      ],
+      "explain": "把激活在拒答方向上的分量减掉；在每一层、每个位置执行，模型即不再拒答（Arditi 2024）。反过来加上 αr̂ 则诱导拒答。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "拒答由单一方向介导：消去该方向即可去除拒答，加入则诱导拒答（与 SAF.2 衔接）。"
+     },
+     {
+      "tag": "机制",
+      "text": "ITI 在少数注意力头上沿真值方向偏移，TruthfulQA 真实性显著提升。"
+     },
+     {
+      "tag": "机制",
+      "text": "steering 强度过大会损害流畅度，需在目标行为与通用能力间调系数。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "拒答单一方向的发现对安全意味着什么？",
+      "a": "只要能访问激活或权重，就能低成本去除拒答，说明对齐可能是浅层的，需要更深的防护。"
+     },
+     {
+      "q": "steering 系数越大越好吗？",
+      "a": "不是，过大会损害流畅度与通用能力，要在目标行为与能力间调。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.2.5",
+      "why": "对齐脆弱性：拒答方向可被消去"
+     },
+     {
+      "id": "EV.8.1",
+      "why": "探针找到的方向是 steering 向量的来源之一"
+     },
+     {
+      "id": "EV.8.5",
+      "why": "SAE 特征（如金门大桥）可直接用于 steering"
+     },
+     {
+      "id": "KR.6.4",
+      "why": "ITI 是解码侧缓解幻觉的一种方法"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Representation Engineering (Zou et al. 2023)",
+     "Refusal in Language Models Is Mediated by a Single Direction (Arditi et al. 2024)",
+     "Inference-Time Intervention (Li et al. 2023)",
+     "Steering Llama 2 via Contrastive Activation Addition (Rimsky et al. 2024)",
+     "Persona Vectors (Chen et al. 2025)"
+    ],
+    "oss": [
+     "andyzoujm/representation-engineering"
+    ],
+    "kw": [
+     "representation engineering",
+     "activation steering",
+     "steering vector",
+     "refusal direction",
+     "表征工程"
+    ],
+    "v1": [],
+    "essence": "在残差流里找到概念方向，加减这个向量就能控制行为，不用改权重。",
+    "story": "如果「诚实」「拒答」这些概念在残差流里对应某个**方向**，那推理时往激活上加减这个向量，就能**不改权重地控制行为**。表征工程（2023）用对比提示（诚实 vs 撒谎）读出概念方向；ActAdd / CAA 用正负样本激活差直接当 steering 向量。\n\n最有名的结果是**拒答由单一方向介导**（Arditi 2024）：消去这个方向模型就不再拒答，加进去就诱导拒答——这对安全对齐既是工具也是警示。ITI（2023）只在少数注意力头上沿真值方向偏移，TruthfulQA 真实性显著提升；persona vectors（2025）用来监控和控制人格特质漂移。\n\n代价是**强度要调**：系数过大会损害流畅度，要在目标行为和通用能力之间找平衡。",
+    "remember": [
+     "**拒答由单一方向介导**：消去即去拒答，加入即诱导拒答",
+     "**ITI** 只动少数头，TruthfulQA 真实性显著提升",
+     "**steering 过强损害流畅度**，系数要调"
+    ],
+    "key_formula": {
+     "tex": "h^{(\\ell)}\\leftarrow h^{(\\ell)}+\\alpha\\,v,\\quad v=\\bar h_{+}-\\bar h_{-}",
+     "read": "在某层加上「正例减负例」的平均激活差"
+    }
+   }
+  ]
+ }
+]

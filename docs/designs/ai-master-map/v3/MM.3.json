@@ -1,0 +1,1411 @@
+[
+ {
+  "id": "MM.3",
+  "name": "VLM 架构",
+  "en": "Vision-Language Model Architecture",
+  "summary": "视觉 token 如何接进 LLM：交叉注意力适配器、Q-Former 压缩、MLP 投影拼接、2×2 merger、解码器侧布局，原生联合 vs 晚融合，以及统一理解与生成；训练配方归 MM.4。",
+  "lineage": "Flamingo 门控交叉注意 (2022) → BLIP-2 Q-Former (2023) → LLaVA MLP 投影 (2023) → Qwen-VL/InternVL 动态分辨率+merger (2024) → Chameleon/Emu3/Janus/Transfusion 统一 (2024) → InternVL3 原生预训练 (2025) → M4 原生联合时空 VLM (2026)",
+  "tax": [
+   "vlm",
+   "img_gen"
+  ],
+  "points": [
+   {
+    "id": "MM.3.1",
+    "name": "Flamingo 门控交叉注意力",
+    "from": [
+     "MM.3.1"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "essence": "冻结 LLM 层间插入门控交叉注意力读视觉，门初值 0 保住语言能力。",
+    "story": "已有一个会说话的 LLM，怎么让它看图又不弄坏语言能力？**Flamingo（2022）**不动 LLM，在层间插入**交叉注意力层**让文本去查阅视觉特征；视觉侧先用 Perceiver Resampler 压成 **64 个 latent**。\n\n关键是**门**：新层输出乘 tanh(α)，α 初值 0，训练伊始模型与原 LLM 完全等价，再慢慢学会用视觉，像新同事先旁听再发言。它天然支持图文交错 few-shot；Llama 3.2 Vision 也走这条适配器路线，文本能力原封不动。\n\n代价是视觉只能经交叉注意力间接进入，**难做细粒度对齐**，主流后来转向把视觉 token 直接拼进序列。",
+    "remember": [
+     "**tanh 门初值 0**：训练开始时与原 LLM 完全等价，不破坏语言能力",
+     "**Perceiver Resampler**：任意多视觉特征压成 64 个 latent",
+     "**适配器路线**：Llama 3.2 Vision 也用交叉注意力保文本能力",
+     "**短板**：视觉只经交叉注意力进入，细粒度对齐难"
+    ],
+    "key_formula": {
+     "tex": "y=x+\\tanh(\\alpha)\\cdot\\mathrm{XAttn}(x,\\,V),\\quad \\alpha_0=0",
+     "read": "门从 0 开始，视觉信息慢慢放进来"
+    },
+    "core": "Flamingo 冻结预训练 LLM，在其层间插入门控交叉注意力层：文本隐状态为 query，Perceiver Resampler 输出的固定数量视觉 latent 为 key/value，输出经 tanh(α) 门（α 初值 0）加回残差。保证初始等价于原 LLM，支持图文交错 few-shot；代价是视觉信息无法参与 LLM 自注意力。",
+    "keypoints": [
+     "Perceiver Resampler 把任意多视觉特征压成 64 个 latent。",
+     "tanh(α) 门 α 初值 0，训练初期不破坏语言能力。",
+     "交叉注意力路线视觉 token 不占 LLM 序列长度，长上下文省 token。",
+     "Llama 3.2 Vision 也采用 cross-attention 适配器路线保持文本能力不变。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "Flamingo",
+      "rel": "起点",
+      "problem": "想让强 LLM 获得视觉能力，又不破坏语言能力。",
+      "change": "冻结 LLM，层间插 gated cross-attention + Perceiver Resampler。",
+      "effect": "图文交错 few-shot 强；奠定适配器式 VLM。",
+      "refs": [
+       "Flamingo (Alayrac 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "OpenFlamingo / IDEFICS",
+      "rel": "工程化",
+      "problem": "Flamingo 不开源。",
+      "change": "开源复现同一架构。",
+      "effect": "社区可用，但同期 LLaVA 式更简单的方案更流行。",
+      "refs": [
+       "OpenFlamingo (Awadalla 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "LLaVA：直接拼进序列",
+      "rel": "替代",
+      "problem": "交叉注意力路线难做细粒度对齐、训练复杂。",
+      "change": "视觉 token 经 MLP 投影后拼进 LLM 输入。",
+      "effect": "成为主流架构。",
+      "refs": [
+       "LLaVA (Liu 2023)"
+      ],
+      "link": "MM.3.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Llama 3.2 Vision",
+      "rel": "工程化",
+      "problem": "要在不改文本能力的前提下发布视觉版本。",
+      "change": "交叉注意力适配器接冻结的 Llama 3.1 文本模型。",
+      "effect": "文本能力与原模型一致。",
+      "refs": [
+       "Llama 3.2 Vision (Meta 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Perceiver Resampler 把任意多视觉特征压成 64 个 latent。"
+     },
+     {
+      "tag": "机制",
+      "text": "tanh(α) 门 α 初值 0，训练初期不破坏语言能力。"
+     },
+     {
+      "tag": "对照",
+      "text": "Llama 3.2 Vision 也采用 cross-attention 适配器路线保持文本能力不变。"
+     },
+     {
+      "tag": "对照",
+      "text": "开源复现：OpenFlamingo / IDEFICS（Awadalla 2023）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "交叉注意力路线 token 省但难利用 LLM 自注意力做细粒度对齐。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 Flamingo 的门要用 tanh(α) 且 α 初始化为 0？",
+      "a": "初始输出为 0，新层不改变原 LLM 行为；训练中 α 逐渐增大，平滑引入视觉信息。"
+     },
+     {
+      "q": "交叉注意力路线相对“拼进序列”的主要优缺点？",
+      "a": "优点：不占序列长度、文本能力不变；缺点：视觉不参与自注意力，细粒度对齐弱。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.3.2",
+      "why": "另一种固定数量 query 压缩视觉特征的方案"
+     },
+     {
+      "id": "MM.3.3",
+      "why": "取代交叉注意力路线的 LLaVA 式拼接"
+     },
+     {
+      "id": "MM.4.4",
+      "why": "适配器路线回避的文本能力退化问题"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/00"
+    ],
+    "papers": [
+     "Flamingo (Alayrac 2022)",
+     "OpenFlamingo (Awadalla 2023)"
+    ],
+    "oss": [
+     "mlfoundations/open_flamingo"
+    ],
+    "kw": [
+     "Flamingo",
+     "gated cross-attention",
+     "Perceiver Resampler",
+     "交叉注意力 VLM"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.3.2",
+    "name": "BLIP-2 Q-Former 与 Resampler 压缩",
+    "from": [
+     "MM.3.2"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "essence": "用 32 个可学习 query 抽取视觉信息，桥接 ViT 与 LLM。",
+    "story": "视觉塔一张图吐出几百上千个特征，全塞给 LLM 太贵。**BLIP-2（2023）**选择“派代表”：**32 个可学习 query** 经交叉注意力从冻结 ViT 里抽信息，只把这 32 个 token 交给冻结的 LLM。这个模块叫 **Q-Former**，先用对比、匹配、生成三损失学表征，再接 LLM 学生成。\n\n省是真省，但**丢细节**：32 个代表讲不清一页小字，OCR 明显弱。LLaVA-1.5 证明简单 MLP + 保留全部 patch 更强，主流回到“**2×2 合并 + 2 层 MLP**”。InstructBLIP 让代表“带着问题去看”，是这条线最后一次重要改进。",
+    "remember": [
+     "**32 个 query**：BLIP-2 每图固定 32 个视觉 token",
+     "**两阶段**：ITC+ITM+ITG 学表征，再接 LLM 学生成",
+     "**丢细节**：固定少量 token 让 OCR/小字明显变弱",
+     "**主流回归**：2×2 合并 + 2 层 MLP 保留更多空间 token"
+    ],
+    "key_formula": null,
+    "core": "Q-Former 是一个轻量 Transformer，持有固定数量的可学习 query，通过交叉注意力从冻结视觉编码器的特征中抽取信息，输出固定长度视觉 token 给冻结 LLM。两阶段预训练：表征学习（ITC/ITM/ITG）与生成学习。显著节省 LLM 侧 token，但固定瓶颈损失细粒度信息。",
+    "keypoints": [
+     "Q-Former 固定输出 32 个 token；Qwen-VL 第一代用单层交叉注意力重采样到 256 个（multimodal/03）。",
+     "第一阶段 ITC+ITM+ITG 三损失，第二阶段接 LLM 做生成。",
+     "省算力但丢细粒度：OCR/小字任务明显弱，后来主流回到「2×2 合并 + 2 层 MLP」保留更多空间 token。",
+     "InstructBLIP：把指令也输入 Q-Former，按问题抽取视觉信息。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "Perceiver Resampler",
+      "rel": "起点",
+      "problem": "视觉特征数量不定、过多。",
+      "change": "固定数量 latent 交叉注意视觉特征。",
+      "effect": "Flamingo 每图 64 个 latent。",
+      "refs": [
+       "Flamingo (Alayrac 2022)"
+      ],
+      "link": "MM.3.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "BLIP-2 Q-Former",
+      "rel": "改进",
+      "problem": "冻结 ViT 与冻结 LLM 之间需要一座便宜的桥。",
+      "change": "32 个 query 的 Q-Former，两阶段预训练。",
+      "effect": "可训参数少、效果强，一度成为主流连接器。",
+      "refs": [
+       "BLIP-2 (Li 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Qwen-VL 单层重采样",
+      "rel": "工程化",
+      "problem": "需要更多视觉 token 支撑定位与 OCR。",
+      "change": "单层交叉注意力把特征重采样到 256 个。",
+      "effect": "比 32 个保留更多信息。",
+      "refs": [
+       "Qwen-VL (Bai 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "InstructBLIP",
+      "rel": "改进",
+      "problem": "Q-Former 抽取与问题无关。",
+      "change": "把指令也输入 Q-Former。",
+      "effect": "指令感知的视觉抽取，泛化更好。",
+      "refs": [
+       "InstructBLIP (Dai 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "回到 MLP + 多 token",
+      "rel": "替代",
+      "problem": "固定瓶颈丢细节。",
+      "change": "LLaVA-1.5 用 2 层 MLP 保留全部 576 个 patch；后续加 2×2 merge 控制数量。",
+      "effect": "细粒度任务更强，Q-Former 路线式微。",
+      "refs": [
+       "LLaVA-1.5 (Liu 2024)"
+      ],
+      "link": "MM.3.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Q-Former 固定输出 32 个 token；Qwen-VL 第一代用单层交叉注意力重采样到 256 个（multimodal/03）。"
+     },
+     {
+      "tag": "坑",
+      "text": "省算力但丢细粒度：OCR/小字任务明显弱，后来主流回到「2×2 合并 + 2 层 MLP」保留更多空间 token。"
+     },
+     {
+      "tag": "机制",
+      "text": "第一阶段 ITC+ITM+ITG 三损失，第二阶段接 LLM 做生成。"
+     },
+     {
+      "tag": "对照",
+      "text": "InstructBLIP 指令感知 Q-Former：把指令也输入 Q-Former（Dai 2023）；回到 MLP + 多 token：LLaVA-1.5 证明简单 MLP 更强。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "Q-Former 的 32 个 query 与 2×2 merge 相比，token 数随分辨率怎么变？",
+      "a": "Q-Former 固定 32 个，与分辨率无关；2×2 merge 随面积线性增长，分辨率越高保留越多细节。"
+     },
+     {
+      "q": "为什么 Q-Former 在 OCR 上明显弱？",
+      "a": "一页小字的信息量远超 32 个 token 的容量，固定瓶颈必然丢失字符级细节。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.3.1",
+      "why": "Perceiver Resampler 是同类固定 query 压缩"
+     },
+     {
+      "id": "MM.3.3",
+      "why": "取代 Q-Former 的简单 MLP 投影"
+     },
+     {
+      "id": "MM.3.4",
+      "why": "保留更多空间 token 的 2×2 merger"
+     },
+     {
+      "id": "MM.6.2",
+      "why": "另一种减少视觉 token 的思路：剪枝与合并"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/03",
+     "multimodal/00"
+    ],
+    "papers": [
+     "BLIP-2 (Li 2023)",
+     "InstructBLIP (Dai 2023)",
+     "Qwen-VL (Bai 2023)"
+    ],
+    "oss": [
+     "salesforce/LAVIS"
+    ],
+    "kw": [
+     "Q-Former",
+     "BLIP-2",
+     "learnable queries",
+     "visual resampler",
+     "视觉压缩"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.3.3",
+    "name": "LLaVA 式 MLP 投影与占位符拼接",
+    "from": [
+     "MM.3.3"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "essence": "patch 特征经 MLP 投影，覆盖文本里的图像占位符，统一自注意力。",
+    "story": "最简单的 VLM 只要三样：视觉塔、投影层、LLM。**LLaVA（2023）**把每个 patch 特征投影成 LLM 能读的向量，在文本里预留一串 **<image_pad> 占位符**，再把视觉特征原位覆盖进去，之后和普通文本一样走自注意力，像作文里留空再贴照片。\n\nLLaVA-1 用单层 Linear、256 个 token；**LLaVA-1.5 换成 2 层 MLP、576 个 token**，超过复杂的 Q-Former 方案。minimind-v 的核心改动**不到 50 行**：<image> 展开成 64 个 pad，嵌入前 64 行被替换。\n\n常见坑：解冻视觉塔前要删掉特征函数里的 **torch.no_grad()**，否则梯度恒为 0。",
+    "remember": [
+     "**占位符原位覆盖**：<image> 展开成 N 个 pad，嵌入被视觉特征替换",
+     "**LLaVA-1 → 1.5**：Linear 256 token → 2 层 MLP 576 token",
+     "**minimind-v**：核心改动不到 50 行，64 个视觉 token",
+     "**解冻视觉塔先删 no_grad**：否则梯度恒为 0"
+    ],
+    "key_formula": {
+     "tex": "H_v=W_2\\,\\mathrm{GELU}(W_1\\,\\mathrm{LN}(Z_v)),\\quad E[\\text{pad}]\\leftarrow H_v",
+     "read": "投影后把视觉向量填进占位位置"
+    },
+    "core": "LLaVA 式 VLM 把视觉塔输出的 patch 特征经 MLP 投影到 LLM 嵌入维度，替换文本序列中预留的图像占位 token 的嵌入，随后 LLM 对图文统一做因果自注意力。结构简单、视觉 token 直接参与自注意力，成为开源 VLM 主流范式。",
+    "keypoints": [
+     "minimind-v 投影层 LayerNorm→Linear→GELU→Linear，768→768；核心改动不到 50 行（multimodal/03）。",
+     "<image> 展开成 64 个 <|image_pad|>，'这是什么？' 共 68 token，(68,768) 嵌入前 64 行被覆盖成视觉特征。",
+     "LLaVA-1 单 Linear 256 token；LLaVA-1.5 2 层 MLP 576 token；minimind-v 64 token。",
+     "视觉 token 直接参与 LLM 自注意力，是相对交叉注意力路线的核心优势。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "LLaVA：单层 Linear",
+      "rel": "起点",
+      "problem": "需要最简单可行的 VLM 架构。",
+      "change": "CLIP ViT-L/14 patch 特征经单层 Linear 投影，拼入 LLM 输入，GPT-4 合成指令数据训练。",
+      "effect": "256 个视觉 token，效果惊艳，开源 VLM 爆发。",
+      "refs": [
+       "LLaVA (Liu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LLaVA-1.5：2 层 MLP",
+      "rel": "改进",
+      "problem": "线性投影对齐能力有限。",
+      "change": "换成 2 层 MLP，336 分辨率 576 token，加入学术 VQA 数据。",
+      "effect": "简单方案超过 Q-Former 类复杂连接器。",
+      "refs": [
+       "LLaVA-1.5 (Liu 2024)"
+      ],
+      "link": "MM.3.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LLaVA-OneVision",
+      "rel": "扩展",
+      "problem": "单图、多图、视频各要一套模型。",
+      "change": "统一 AnyRes 与训练配方覆盖三类场景。",
+      "effect": "一个模型跨场景迁移。",
+      "refs": [
+       "LLaVA-OneVision (Li 2024)"
+      ],
+      "link": "MM.5.2",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "minimind-v 教学实现",
+      "rel": "工程化",
+      "problem": "需要可读、可跑的最小 VLM。",
+      "change": "LN→Linear→GELU→Linear 投影，64 个视觉 token，改动不到 50 行。",
+      "effect": "课内可完整复现对齐与 SFT。",
+      "refs": [
+       "minimind-v (jingyaogong)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "投影与占位符覆盖",
+      "tex": "H_v=W_2\\,\\mathrm{GELU}\\big(W_1\\,\\mathrm{LN}(Z_v)\\big)\\in\\mathbb{R}^{N_v\\times d},\\qquad E_{[p_1:p_{N_v}]}\\leftarrow H_v",
+      "symbols": [
+       [
+        "Z_v",
+        "视觉塔 patch 特征 N_v×d_v"
+       ],
+       [
+        "W_1,W_2",
+        "两层投影"
+       ],
+       [
+        "E",
+        "文本序列嵌入矩阵"
+       ],
+       [
+        "p_i",
+        "<image_pad> 所在位置"
+       ]
+      ],
+      "explain": "minimind-v：N_v=64、d=768，文本 4 token，总 68 行，前 64 行被覆盖（multimodal/03）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "minimind-v 投影层 LayerNorm→Linear→GELU→Linear，768→768；核心改动不到 50 行（multimodal/03）。"
+     },
+     {
+      "tag": "数字",
+      "text": "<image> 展开成 64 个 <|image_pad|>，'这是什么？' 共 68 token，(68,768) 嵌入前 64 行被覆盖成视觉特征。"
+     },
+     {
+      "tag": "数字",
+      "text": "LLaVA-1 单 Linear 256 token；LLaVA-1.5 2 层 MLP 576 token；minimind-v 64 token。"
+     },
+     {
+      "tag": "坑",
+      "text": "解冻视觉塔时注意 get_image_embeddings 里的 torch.no_grad()，否则梯度恒为 0（multimodal/03 坑 2）。"
+     },
+     {
+      "tag": "对照",
+      "text": "Linear → MLP：非线性投影对齐更好（LLaVA-1.5）；LLaVA-OneVision 统一单图/多图/视频。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "<image> 展开成 64 个 pad 后，文本 '这是什么？' 4 个 token，嵌入矩阵多大？哪些行被替换？",
+      "a": "(68,768)，前 64 行（pad 位置）被视觉特征覆盖。"
+     },
+     {
+      "q": "想解冻视觉塔但 loss 不变、视觉塔权重不动，第一处该查哪？",
+      "a": "视觉特征提取函数是否包在 torch.no_grad() 里，导致梯度断开。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.3.4",
+      "why": "在 MLP 前后加 2×2 merge 控制 token 数"
+     },
+     {
+      "id": "MM.4.1",
+      "why": "投影层先单独对齐预训练"
+     },
+     {
+      "id": "F.1.5",
+      "why": "图像占位等特殊 token 与 chat template"
+     },
+     {
+      "id": "MM.3.1",
+      "why": "被取代的交叉注意力路线"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/03",
+     "multimodal/00",
+     "multimodal/06"
+    ],
+    "papers": [
+     "LLaVA (Liu 2023)",
+     "LLaVA-1.5 (Liu 2024)",
+     "LLaVA-OneVision (Li 2024)"
+    ],
+    "oss": [
+     "haotian-liu/LLaVA",
+     "jingyaogong/minimind-v"
+    ],
+    "kw": [
+     "LLaVA",
+     "MLP projector",
+     "image placeholder token",
+     "visual instruction tuning architecture",
+     "投影层"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.3.4",
+    "name": "Patch merger 空间压缩",
+    "from": [
+     "MM.3.4"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "essence": "2×2 相邻 patch 融成一个 token，保结构、数量减到 1/4。",
+    "story": "高分辨率图 patch 太多，Q-Former 式压到几十个又丢细节。折中是**只合并相邻 2×2 个 patch**：token 减为 1/4，空间结构仍在，像把照片降一档分辨率而不是换成文字摘要。\n\nQwen2-VL（2024）先拼 4 个 patch 再过 MLP；**M4 先让每个 patch 过 MLP_proj 到 LM 宽度，再拼 4 个过 MLP_merge**，叠加输入端帧对，视频共 **8× 压缩**。M4 按 (t,h_blk,w_blk,h_m,w_m) 排列让窗口内 4 个输出相邻，**顺序错了会把 1×4 条带当成 2×2 窗口**且不报错。\n\nQwen3-VL 另加 **DeepStack**，把视觉塔中间层特征注入 LLM 浅层，补回笔画纹理。",
+    "remember": [
+     "**2×2 merge**：图像 4×、叠加帧对后视频 8× 压缩",
+     "**M4 顺序**：先逐个 MLP_proj 到 LM 宽度，再拼 4 过 MLP_merge",
+     "**坐标顺序要一致**：否则 1×4 条带被当成 2×2 窗口",
+     "**DeepStack**：中间层视觉特征注入 LLM 浅层保细节"
+    ],
+    "key_formula": {
+     "tex": "z_i=\\mathrm{MLP}_{\\text{proj}}(h_i),\\quad e_m=\\mathrm{MLP}_{\\text{merge}}[z_{4m},\\dots,z_{4m+3}]",
+     "read": "先各自投影，再四合一"
+    },
+    "core": "Patch merger 在视觉编码器输出端把空间上相邻的 2×2 个 patch 融合成一个 LM token，在保留空间结构的前提下把图像 token 减为 1/4。Qwen2-VL 为“拼 4 → MLP”，M4 为“逐个 MLP_proj → 拼 4 → MLP_merge”；需按窗口顺序序列化保证 4 个输出相邻。",
+    "keypoints": [
+     "M4 按 (t,h_blk,w_blk,h_m,w_m) 序列化让 2×2 窗口 4 个输出相邻。",
+     "每个融合 embedding 对应图像 28×28 区域或两帧中的同一区域：图像 4×、视频 8× 压缩。",
+     "Qwen3-VL DeepStack：中间层视觉特征注入 LLM 前几层，保留纹理/笔画细节。",
+     "课内三种 merger（平均池化/先拼后 MLP/M4）冒烟 100 步区分不开，以 Colab 正式规模为准。"
+    ],
+    "timeline": [
+     {
+      "year": "—",
+      "title": "平均池化",
+      "rel": "起点",
+      "problem": "视觉 token 太多。",
+      "change": "2×2 平均池化。",
+      "effect": "最简单，丢信息。",
+      "refs": [],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Qwen2-VL merger",
+      "rel": "改进",
+      "problem": "池化丢信息，Q-Former 丢更多。",
+      "change": "相邻 2×2 patch 拼接 → MLP。",
+      "effect": "4× 压缩且保留空间结构，成为主流。",
+      "refs": [
+       "Qwen2-VL (Wang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "InternVL pixel shuffle",
+      "rel": "改进",
+      "problem": "同样需要 4× 压缩。",
+      "change": "pixel shuffle 把 2×2 空间块重排到通道维再 MLP。",
+      "effect": "448² 切片 1024→256 token。",
+      "refs": [
+       "InternVL 1.5 (Chen 2024)"
+      ],
+      "link": "MM.3.5",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "DeepStack 多层注入",
+      "rel": "扩展",
+      "problem": "合并压缩后细节（笔画、纹理）损失。",
+      "change": "把视觉塔中间层特征注入 LLM 前几层。",
+      "effect": "Qwen3-VL 采用，细粒度更好。",
+      "refs": [
+       "DeepStack (Meng 2024)",
+       "Qwen3-VL (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：先投影后合并",
+      "rel": "案例",
+      "problem": "merger 设计影响信息保留。",
+      "change": "MLP_proj（逐 patch 到 LM 宽度）→ 拼 4 → MLP_merge，两层 GELU MLP。",
+      "effect": "图像 4×、视频 8× 压缩；论文未给与其他 merger 对比数字。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "M4 merger",
+      "tex": "z_i=\\mathrm{MLP}_{\\text{proj}}(h_i)\\in\\mathbb{R}^{d_{\\text{LM}}},\\qquad e_m=\\mathrm{MLP}_{\\text{merge}}\\big([z_{4m};z_{4m+1};z_{4m+2};z_{4m+3}]\\big)",
+      "symbols": [
+       [
+        "h_i",
+        "第 i 个编码器输出（宽 1280）"
+       ],
+       [
+        "d_LM",
+        "语言模型宽度（M4 为 7168）"
+       ],
+       [
+        "e_m",
+        "第 m 个融合视觉 token"
+       ]
+      ],
+      "explain": "Qwen2-VL 是先拼接 4×1280 再 MLP；M4 先把每个 patch 投到 LM 宽度再拼接（4×d_LM 输入第二个 MLP），参数更多、投影更早。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【MM-07】M4 按 (t,h_blk,w_blk,h_m,w_m) 序列化让 2×2 窗口 4 个输出相邻；每个输出先过 GELU MLP_proj 到 LM 宽度，再拼 4 个过第二个 GELU MLP_merge；图像 4×、视频（叠加帧对）8× 压缩。"
+     },
+     {
+      "tag": "坑",
+      "text": "坐标必须同一顺序生成，否则 1×4 条带被当成 2×2 窗口（minimax-m4/05 防坑）。"
+     },
+     {
+      "tag": "对照",
+      "text": "Qwen3-VL 加 DeepStack：把视觉塔中间层特征注入 LLM 前几层，保留纹理/笔画细节（multimodal/03）。"
+     },
+     {
+      "tag": "验证",
+      "text": "课内三种 merger（平均池化/先拼后 MLP/M4）冒烟 100 步区分不开，以 Colab 正式规模为准。"
+     },
+     {
+      "tag": "对照",
+      "text": "平均池化：最简单，丢信息；Qwen2-VL merger：拼 4 → MLP；M4：MLP_proj → 拼 4 → MLP_merge；DeepStack 多层注入（Meng 2024、Qwen3-VL 2025）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Qwen2-VL",
+      "m4": [],
+      "sec": "",
+      "what": "拼 4 个 1280 维 patch → MLP → LM 宽度。",
+      "why": "最简单的保结构 4× 压缩。",
+      "vs": "M4 改为先逐个投影再融合。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MM-07"
+      ],
+      "sec": "2.2",
+      "what": "MLP_proj → 拼 4 → MLP_merge；序列化顺序 (t,h_blk,w_blk,h_m,w_m)。",
+      "why": "每个 patch 先映射到 LM 空间再融合，融合层看到的是“LM 语义”下的 4 个向量。",
+      "vs": "比 Qwen2-VL 多一层逐 patch 投影。"
+     }
+    ],
+    "open": [
+     "M4 未给与其他 merger 的对比数字。"
+    ],
+    "quiz": [
+     {
+      "q": "一张 1176×672 的图，M4 进 LLM 的视觉 token 是多少？",
+      "a": "(1176/28)×(672/28)=42×24=1008。"
+     },
+     {
+      "q": "序列化顺序错成 (t,h,w) 行优先会发生什么？",
+      "a": "连续 4 个 patch 是同一行的 1×4 条带而非 2×2 窗口，merger 融合了错误的空间邻域，形状不变、无报错。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.3",
+      "why": "对齐 28 的倍数正是为了 2×2 merge 成组"
+     },
+     {
+      "id": "MM.5.2",
+      "why": "输入端帧对压缩与输出端空间压缩叠加成 8×"
+     },
+     {
+      "id": "MM.3.3",
+      "why": "merger 是 LLaVA 式 MLP 投影的演进"
+     },
+     {
+      "id": "MM.3.5",
+      "why": "InternVL 的 pixel shuffle 是同类压缩"
+     },
+     {
+      "id": "MM.6.2",
+      "why": "merger 之外的动态 token 剪枝与合并"
+     }
+    ],
+    "m4": [
+     "MM-07"
+    ],
+    "courses": [
+     "minimax-m4/05",
+     "multimodal/03"
+    ],
+    "papers": [
+     "Qwen2-VL (Wang 2024)",
+     "Qwen2.5-VL (Bai 2025)",
+     "DeepStack (Meng 2024)"
+    ],
+    "oss": [
+     "QwenLM/Qwen3-VL"
+    ],
+    "kw": [
+     "patch merger",
+     "2x2 token merge",
+     "spatial compression",
+     "DeepStack",
+     "MLP_merge",
+     "空间压缩"
+    ],
+    "v1": [
+     "P1.7#7"
+    ]
+   },
+   {
+    "id": "MM.3.5",
+    "name": "InternVL 系：大视觉塔与渐进对齐",
+    "from": [
+     "MM.3.5"
+    ],
+    "dims": [
+     "架构",
+     "数据"
+    ],
+    "essence": "6B 大视觉塔 + pixel shuffle + 动态切图，渐进对齐 LLM。",
+    "story": "多数开源 VLM 视觉塔只有几亿参数。**InternVL（2024）**反其道把视觉编码器做到 **InternViT-6B**，认为视觉容量是细粒度感知的瓶颈，再渐进对齐到 LLM。\n\nInternVL 1.5 加了两件工具：**动态切图**，把大图切成 1–12 个 448² 子块加一张缩略图；**pixel shuffle**，把 2×2 空间块重排到通道维，每块 token 从 **1024 降到 256**，像把大地图分幅扫描再缩印。\n\nInternVL3（2025）改为文本与多模态联合的**原生预训练**，与 M4 殊途同归。它是对照 Qwen-VL 系设计取舍的最好参照。",
+    "remember": [
+     "**InternViT-6B**：把视觉塔扩到 60 亿参数换细粒度",
+     "**pixel shuffle**：448² 切片 1024→256 token",
+     "**动态切图**：1–12 个 448² 子块 + 缩略图",
+     "**InternVL3**：改为原生多模态联合预训练"
+    ],
+    "key_formula": null,
+    "core": "InternVL 系以大视觉塔（InternViT-6B）为特色，配合 pixel shuffle 4× 压缩与动态高分辨率切图，渐进扩大视觉编码器与 LLM 并对齐；InternVL3 改为文本与多模态联合的原生预训练。是开源 VLM 第一梯队与 Qwen-VL 系之外的主要设计参照。",
+    "keypoints": [
+     "pixel shuffle 把 token 降为 1/4（448² 切片 1024→256 token）。",
+     "动态切图 1–12 个 448² 子块 + 缩略图（InternVL 1.5）。",
+     "InternVL3 采用原生多模态预训练（文本与多模态联合）替代后接适配。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "InternVL：InternViT-6B",
+      "rel": "起点",
+      "problem": "视觉塔容量远小于 LLM，细粒度受限。",
+      "change": "把视觉编码器扩到 6B，渐进对齐 LLM。",
+      "effect": "细粒度与 OCR 提升。",
+      "refs": [
+       "InternVL (Chen 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "InternVL 1.5：动态高分辨率",
+      "rel": "改进",
+      "problem": "固定 448² 输入看不清大图。",
+      "change": "AnyRes 动态切 1–12 个 448² 子块 + 缩略图；pixel shuffle 4× 压缩。",
+      "effect": "高分辨率文档/OCR 大幅提升，开源第一梯队。",
+      "refs": [
+       "InternVL 1.5 (Chen 2024)"
+      ],
+      "link": "MM.1.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "InternVL3：原生多模态预训练",
+      "rel": "替代",
+      "problem": "后接适配易导致文本能力退化、对齐不充分。",
+      "change": "单阶段文本与多模态联合预训练。",
+      "effect": "与 M4 原生路线一致。",
+      "refs": [
+       "InternVL3 (Zhu 2025)"
+      ],
+      "link": "MM.3.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "pixel shuffle 把 token 降为 1/4（448² 切片 1024→256 token）。"
+     },
+     {
+      "tag": "数字",
+      "text": "动态切图 1–12 个 448² 子块 + 缩略图（InternVL 1.5）。"
+     },
+     {
+      "tag": "对照",
+      "text": "InternVL3 采用原生多模态预训练（文本与多模态联合）替代后接适配（Zhu 2025）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "pixel shuffle 和 Qwen2-VL 的 2×2 merger 在压缩比上有何异同？",
+      "a": "都是 4×；pixel shuffle 是把 2×2 空间重排到通道（无参数）再接 MLP，merger 是拼接后 MLP，本质相近。"
+     },
+     {
+      "q": "一张 1344×896 图在 InternVL 1.5 下大约切几块？",
+      "a": "按 448² 切 3×2=6 块，加 1 张缩略图，共 7 个 448² 输入，每个 256 token。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.3",
+      "why": "AnyRes 动态切图 vs 原生分辨率"
+     },
+     {
+      "id": "MM.3.4",
+      "why": "pixel shuffle 与 patch merger 同为 4× 空间压缩"
+     },
+     {
+      "id": "MM.3.6",
+      "why": "InternVL3 转向原生多模态预训练"
+     },
+     {
+      "id": "MM.1.1",
+      "why": "视觉塔规模的取舍"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/00",
+     "multimodal/01"
+    ],
+    "papers": [
+     "InternVL (Chen 2024)",
+     "InternVL 1.5 (Chen 2024)",
+     "InternVL3 (Zhu 2025)"
+    ],
+    "oss": [
+     "OpenGVLab/InternVL"
+    ],
+    "kw": [
+     "InternVL",
+     "InternViT",
+     "pixel shuffle",
+     "dynamic tiling",
+     "渐进对齐"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.3.6",
+    "name": "原生多模态联合训练 vs 晚融合",
+    "from": [
+     "MM.3.6"
+    ],
+    "dims": [
+     "架构",
+     "数据",
+     "算法"
+    ],
+    "essence": "从预训练第一步就混图文视频共享主干，替代先训文本再接视觉的晚融合。",
+    "story": "多数开源 VLM 是**晚融合**：先训好纯文本 LLM 再接视觉继续训。切换点上多模态梯度涌入，**文本能力会退化**，只好回放纯文本补救，像突击学看图说话结果中文退步。\n\n**原生多模态**从预训练第一步就让文本、图像、视频一起训、共享主干。Chameleon（2024）、InternVL3（2025）都走这条路，2025 年的原生模型 scaling law 显示早融合同算力下不劣且更省参数。\n\nM4 是原生路线。课内同数据只改顺序的冒烟里，晚融合文本 val loss **1.98→2.59**，原生末尾 **1.74**。配套上，M4 用 **CoCa 预训练 ViT** 缓解 projector 初期噪声，并为视觉 token 单独做 MoE 负载均衡。",
+    "remember": [
+     "**晚融合的代价**：切换点后文本能力退化，需回放 10–20% 纯文本",
+     "**课内冒烟**：晚融合文本 val loss 1.98→2.59，原生末尾 1.74",
+     "**M4 原生**：图文视频从预训练第一步联合，共享主干",
+     "**配套**：CoCa 预训练 ViT 缓解 projector 噪声；视觉专家负载单独均衡"
+    ],
+    "key_formula": null,
+    "core": "原生多模态指文本、图像、视频从预训练开始联合训练，视觉与文本 embedding 交错进同一序列、共享主干；晚融合则先训纯文本 LLM 再接视觉继续训练，易在切换点出现文本能力退化，需文本回放补救。M4 采用原生路线，并配套 CoCa 预训练 ViT 与模态分离 MoE 负载均衡。",
+    "keypoints": [
+     "M4 文本、图像、视频 from the outset of pretraining 联合训练，视觉 embedding 与文本 embedding 交错进同一序列、共享主干。",
+     "晚融合工业补救：后半程回放文本，课里给的改法是每 5 步 1 步文本（20%）；论文未报告原生 vs 晚融合数字。",
+     "随机初始化 projector 早期输出噪声，M4 用 CoCa 预训练 ViT 缓解（PT-03）。",
+     "开源主流仍是第二类（视觉编码器+投影+LLM）；原生/统一路线训练成本极高（multimodal/00 谱系表）。",
+     "视觉 token 相似度高、易集中到少数专家：M4 对视觉用块级 expert-choice，且只用文本 token 统计驱动偏置更新（A.6.7）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "晚融合 + 文本回放",
+      "rel": "起点",
+      "problem": "要在已有 LLM 上加视觉。",
+      "change": "LLM 训完后接视觉塔继续训，混 10–20% 纯文本防退化。",
+      "effect": "开源主流做法；切换点文本能力退化。",
+      "refs": [
+       "LLaVA-OneVision (2024)"
+      ],
+      "link": "MM.4.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Chameleon：早融合",
+      "rel": "替代",
+      "problem": "晚融合模态隔阂、文本退化。",
+      "change": "图文离散 token 从头联合训练。",
+      "effect": "证明早融合可行，但训练稳定性要 QK-Norm、z-loss。",
+      "refs": [
+       "Chameleon (Meta 2024)"
+      ],
+      "link": "MM.3.8",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "原生多模态 scaling law",
+      "rel": "反思",
+      "problem": "原生是否比晚融合更划算？",
+      "change": "系统比较早融合与晚融合的 scaling 行为。",
+      "effect": "同算力下早融合不劣于晚融合且更省参数。",
+      "refs": [
+       "Scaling Laws for Native Multimodal Models (Shukor 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "InternVL3：原生预训练",
+      "rel": "工程化",
+      "problem": "开源 VLM 想摆脱后接适配。",
+      "change": "文本与多模态单阶段联合预训练。",
+      "effect": "开源第一梯队采用原生路线。",
+      "refs": [
+       "InternVL3 (Zhu 2025)"
+      ],
+      "link": "MM.3.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：原生联合时空 VLM",
+      "rel": "案例",
+      "problem": "要同时做强文本、Agent 与多模态。",
+      "change": "图文视频从预训练第一步联合，连续视觉 embedding 与文本交错，ViT 用 CoCa 预训练、lr 为 LLM 1/10。",
+      "effect": "无晚融合切换点；需配套视觉 MoE 负载均衡与 ViT 负载均衡。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "A.6.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【MM-01】M4 文本、图像、视频 from the outset of pretraining 联合训练，视觉 embedding 与文本 embedding 交错进同一序列、共享主干。"
+     },
+     {
+      "tag": "验证",
+      "text": "课内对照（同数据量、只改顺序）：本机冒烟 100 步晚融合文本 val loss 从中点 1.98 升到末尾 2.59，原生末尾 1.74；图文准确率两组冒烟期都为 0。"
+     },
+     {
+      "tag": "经验",
+      "text": "晚融合工业补救：后半程回放文本，课里给的改法是每 5 步 1 步文本（20%）；论文未报告原生 vs 晚融合数字。"
+     },
+     {
+      "tag": "机制",
+      "text": "随机初始化 projector 早期输出噪声，M4 用 CoCa 预训练 ViT 缓解（PT-03）。"
+     },
+     {
+      "tag": "对照",
+      "text": "开源主流仍是第二类（视觉编码器+投影+LLM）；原生/统一路线训练成本极高（multimodal/00 谱系表）。"
+     },
+     {
+      "tag": "对照",
+      "text": "晚融合 + 文本回放：LLaVA 类混 10–20% 纯文本防退化；原生联合预训练：Chameleon / InternVL3 / M4；早融合 scaling law：同算力下不劣于晚融合且更省参数（Shukor 2025）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 报告 2.4.1：视觉 token 相似度高，易集中到少数专家形成热点；对视觉块做 block-wise expert-choice，且只有文本 token 参与驱动偏置更新与辅助损失的负载统计。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MM-01"
+      ],
+      "sec": "2.2 / 2.4.1 / 4.1",
+      "what": "原生联合训练；视觉块级 expert-choice 路由；预训练语料含 alt-text、caption、grounding、OCR、视频、GUI、视觉代码等专项数据。",
+      "why": "避免晚融合切换点的文本退化，让 Agent 所需的视觉能力（GUI、视觉代码）从预训练起就与文本共同成长。",
+      "vs": "相对 LLaVA 式晚融合：无两阶段切换；代价是训练系统更复杂（ViT 负载均衡、视觉 MoE 热点）。"
+     }
+    ],
+    "open": [
+     "大模型上原生是否一定更好与数据规模、模态比例相关，缺少公开大规模对照。"
+    ],
+    "quiz": [
+     {
+      "q": "晚融合为什么会让文本能力退化？",
+      "a": "切换后训练分布突然变为以多模态为主，且新接入的随机 projector 产生大梯度，冲刷原有语言能力（灾难性遗忘）。"
+     },
+     {
+      "q": "原生多模态 MoE 中，视觉 token 为什么容易造成专家热点？",
+      "a": "同一图像的视觉 token 彼此相似，路由去向趋同，长上下文时集中到少数专家；M4 用块级 expert-choice 限制每个专家的视觉负载。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.6.7",
+      "why": "原生多模态 MoE 需要模态分离的负载均衡"
+     },
+     {
+      "id": "MM.4.4",
+      "why": "晚融合下的解冻策略与文本退化"
+     },
+     {
+      "id": "PT.7.2",
+      "why": "灾难性遗忘的度量与缓解"
+     },
+     {
+      "id": "MM.2.3",
+      "why": "CoCa 预训练 ViT 缓解 projector 初期噪声"
+     },
+     {
+      "id": "SYS.5.1",
+      "why": "多模态训练中 ViT 与 LLM 主干解耦"
+     }
+    ],
+    "m4": [
+     "MM-01"
+    ],
+    "courses": [
+     "minimax-m4/05",
+     "multimodal/00"
+    ],
+    "papers": [
+     "Scaling Laws for Native Multimodal Models (Shukor 2025)",
+     "Chameleon (Meta 2024)",
+     "InternVL3 (Zhu 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "native multimodal pretraining",
+     "early fusion",
+     "late fusion",
+     "text capability degradation",
+     "原生多模态",
+     "晚融合"
+    ],
+    "v1": [
+     "P1.7#1"
+    ]
+   },
+   {
+    "id": "MM.3.7",
+    "name": "解码器侧序列布局：边界 token、时间戳与位置 id",
+    "from": [
+     "MM.3.7"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "essence": "视觉 token 进 LLM 时怎么标边界、给时间、编位置。",
+    "story": "视觉 token 拼进 LLM 后，模型要知道“哪段是图、这帧第几秒”。常规做法是**特殊 token 包裹**：<|vision_start|><|image_pad|><|vision_end|>，pad 按网格数/4 展开。\n\n时间的给法分三派：Qwen2-VL 用 **M-RoPE** 在 LLM 侧编码 t/h/w；Qwen2.5-VL 把时间 id 对齐真实秒数；Qwen3-VL 回到**文字时间戳** <1.2 seconds>，兼容性最好。像给录像配字幕，有的写在画面上、有的写在旁白里。\n\nM4 最简：**每个压缩帧（不是每段）一对边界 token**，**预训练不加时间戳**，全序列统一 1D RoPE，时空结构留在编码器。10 帧视频即 5 对边界 token。",
+    "remember": [
+     "**特殊 token 包裹**：pad 按 image_grid_thw 展开成网格数/4 个",
+     "**时间三派**：M-RoPE、绝对时间对齐 M-RoPE、文本时间戳",
+     "**M4 每个压缩帧一对边界 token**：不是每段一对",
+     "**M4 预训练不加时间戳**，LLM 侧统一 1D RoPE"
+    ],
+    "key_formula": null,
+    "core": "解码器侧布局决定 LLM 如何感知视觉段：用特殊边界 token 包裹视觉 token，用 M-RoPE、绝对时间对齐或文本时间戳表达时间，用多轴或 1D 位置 id 编号。M4 每个图像/压缩帧一对边界 token、预训练不加时间戳、全序列标准 1D RoPE。",
+    "keypoints": [
+     "M4 用图像边界特殊 token 包住每张图/每个压缩视频帧（每个压缩帧一对，不是每段一对）；预训练不加文字时间戳；解码器对全序列含视觉段用标准 1D RoPE。",
+     "课内布局：10 帧视频 → 5 个压缩帧、5 对边界 token、1D 位置 id 连续。",
+     "Qwen3-VL 每段前插文本时间戳如 <1.2 seconds>，Qwen2.5-VL 把绝对时间编进 M-RoPE 时间轴（multimodal/08）。",
+     "chat template 中 <|vision_start|><|image_pad|><|vision_end|>，processor 按 image_grid_thw 把 pad 展开成 网格数/4 个（multimodal/06）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "Qwen2-VL M-RoPE",
+      "rel": "起点",
+      "problem": "LLM 侧需要知道视觉 token 的时空位置。",
+      "change": "RoPE 拆成 t/h/w 三段位置 id。",
+      "effect": "显式时空位置，但 LM 侧位置管理复杂。",
+      "refs": [
+       "Qwen2-VL (Wang 2024)"
+      ],
+      "link": "MM.1.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Qwen2.5-VL 绝对时间对齐",
+      "rel": "改进",
+      "problem": "帧率不同时时间 id 不等于真实时间。",
+      "change": "时间轴 id 对齐真实秒数。",
+      "effect": "可回答“第几秒发生了什么”。",
+      "refs": [
+       "Qwen2.5-VL (2025)"
+      ],
+      "link": "MM.5.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Qwen3-VL 文本时间戳",
+      "rel": "替代",
+      "problem": "位置编码里编时间不直观、兼容性差。",
+      "change": "每段前插 <x seconds> 文本时间戳。",
+      "effect": "回到文字形式，兼容性好。",
+      "refs": [
+       "Qwen3-VL (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：边界 token + 1D RoPE",
+      "rel": "案例",
+      "problem": "原生联合训练希望 LM 侧与纯文本一致。",
+      "change": "每张图/每个压缩帧一对边界 token；预训练不加时间戳；全序列标准 1D RoPE；3D 位置留在 ViT 内。",
+      "effect": "LM 侧布局最简；时间信息只靠帧序与边界 token。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "A.5.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【MM-08】M4 用图像边界特殊 token 包住每张图/每个压缩视频帧（每个压缩帧一对，不是每段一对）；预训练不加文字时间戳；解码器对全序列含视觉段用标准 1D RoPE。"
+     },
+     {
+      "tag": "验证",
+      "text": "课内布局：10 帧视频 → 5 个压缩帧、5 对边界 token、1D 位置 id 连续。"
+     },
+     {
+      "tag": "对照",
+      "text": "Qwen3-VL 每段前插文本时间戳如 <1.2 seconds>，Qwen2.5-VL 把绝对时间编进 M-RoPE 时间轴（multimodal/08）。"
+     },
+     {
+      "tag": "工程",
+      "text": "chat template 中 <|vision_start|><|image_pad|><|vision_end|>，processor 按 image_grid_thw 把 pad 展开成 网格数/4 个（multimodal/06）。"
+     },
+     {
+      "tag": "对照",
+      "text": "M-RoPE 三路位置：LLM 侧显式 t/h/w（Qwen2-VL）；绝对时间对齐 M-RoPE（Qwen2.5-VL）；文本时间戳（Qwen3-VL）；1D RoPE + 视觉塔内 3D RoPE（M4）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MM-08"
+      ],
+      "sec": "2.2",
+      "what": "每张图/每个压缩帧一对边界 token，预训练无文字时间戳，全序列 1D RoPE。",
+      "why": "时空结构交给编码器，LM 侧与纯文本完全一致。",
+      "vs": "相对 Qwen 系：不在 LM 侧编码时间/空间。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "M4 中一段 10 帧视频在解码器侧有几对边界 token？",
+      "a": "10 帧成 5 对帧 → 5 个压缩帧 → 5 对边界 token。"
+     },
+     {
+      "q": "image_grid_thw=(1,32,48) 的图，processor 会把 <|image_pad|> 展开成多少个？",
+      "a": "32×48/4=384 个。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.2",
+      "why": "编码器内 3D RoPE 与 LLM 侧位置的分工"
+     },
+     {
+      "id": "A.5.3",
+      "why": "统一 1D 位置的设计"
+     },
+     {
+      "id": "F.1.5",
+      "why": "特殊 token 与 chat template 逐位对齐"
+     },
+     {
+      "id": "MM.5.2",
+      "why": "视频时间建模的整体方案"
+     }
+    ],
+    "m4": [
+     "MM-08"
+    ],
+    "courses": [
+     "minimax-m4/05",
+     "multimodal/06",
+     "multimodal/08"
+    ],
+    "papers": [
+     "Qwen2-VL (Wang 2024)",
+     "Qwen2.5-VL (Bai 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "image boundary token",
+     "vision_start token",
+     "video timestamp token",
+     "1D RoPE multimodal sequence",
+     "交错序列布局"
+    ],
+    "v1": [
+     "P1.7#8"
+    ]
+   },
+   {
+    "id": "MM.3.8",
+    "name": "统一理解与生成：Chameleon / Emu3 / Janus / Transfusion",
+    "from": [
+     "MM.3.8"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "essence": "一个模型既看图又画图：全离散自回归、双编码器、或自回归文本+扩散图像。",
+    "story": "理解和生成长期是两套模型。2024 年起出现**一个模型两件事都做**的尝试。**全离散**：Chameleon 把图文都离散成 token 一起训，要 QK-Norm 和 z-loss 才稳；Emu3 用单一 next-token 统一图像视频的生成与理解。**解耦编码**：Janus 发现两者要的表示冲突，**理解用 SigLIP、生成用 VQ**，共享 Transformer。\n\n**自回归 + 扩散**：Transfusion 文本走 next-token、图像 latent 走扩散损失；Show-o 用掩码扩散画图；BAGEL（2025）用 MoT 分开两类参数。\n\n现状像全能选手：**理解普遍落后同规模专用 VLM**，两种能力是否互相促进尚无定论。",
+    "remember": [
+     "**全离散**：Chameleon 需 QK-Norm + z-loss；Emu3 512² 图 4096 token",
+     "**解耦编码**：Janus 理解 SigLIP、生成 VQ，共享 Transformer",
+     "**混合目标**：Transfusion 文本 next-token + 图像扩散，图像内双向",
+     "**现状**：统一模型理解普遍弱于同规模专用 VLM"
+    ],
+    "key_formula": null,
+    "core": "统一理解与生成模型用一个主干同时完成图像理解与图像生成，路线有：全离散 token 早融合自回归（Chameleon、Emu3）、理解/生成解耦视觉编码（Janus）、文本自回归 + 图像扩散混合目标（Transfusion、Show-o、BAGEL）。目前理解能力普遍弱于专用 VLM。",
+    "keypoints": [
+     "Chameleon：图文都离散成 token 早融合训练，需 QK-Norm 与 z-loss 稳定训练（7B/34B）。",
+     "Emu3：单一 next-token 预测统一图像/视频生成与理解，视觉 tokenizer 把 512² 压到 4096 token（8×8 下采样）。",
+     "Janus：理解用 SigLIP、生成用 VQ tokenizer，共享自回归 Transformer；Janus-Pro 扩数据与 7B。",
+     "Transfusion：同一 Transformer 文本用 next-token 损失、图像 latent patch 用扩散损失，图像内双向注意。",
+     "Show-o 用离散扩散（mask）生成图像，同模型自回归出文本。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "Chameleon：全离散早融合",
+      "rel": "起点",
+      "problem": "理解与生成分属两套模型。",
+      "change": "图文全部离散 token，早融合 next-token 训练（7B/34B）。",
+      "effect": "可任意交错生成图文；训练不稳，需 QK-Norm 与 z-loss。",
+      "refs": [
+       "Chameleon (Meta 2024)"
+      ],
+      "link": "A.1.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Emu3：纯 next-token 统一视频",
+      "rel": "扩展",
+      "problem": "视频生成多依赖扩散。",
+      "change": "单一 next-token 预测统一图像/视频生成与理解，512² → 4096 token。",
+      "effect": "证明纯自回归可做视频生成。",
+      "refs": [
+       "Emu3 (BAAI 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Janus：解耦视觉编码",
+      "rel": "改进",
+      "problem": "理解与生成对视觉表示的要求冲突。",
+      "change": "理解用 SigLIP、生成用 VQ，共享 Transformer；Janus-Pro（2025）扩数据到 7B。",
+      "effect": "两边同时提升。",
+      "refs": [
+       "Janus (DeepSeek 2024)",
+       "Janus-Pro (DeepSeek 2025)"
+      ],
+      "link": "MM.1.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Transfusion / Show-o：AR + 扩散",
+      "rel": "替代",
+      "problem": "离散图像 token 有量化误差。",
+      "change": "Transfusion 图像 latent 用扩散损失；Show-o 用离散掩码扩散。",
+      "effect": "生成质量提升，单模型兼顾。",
+      "refs": [
+       "Transfusion (Zhou 2024)",
+       "Show-o (Xie 2024)"
+      ],
+      "link": "MM.8.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "BAGEL：MoT",
+      "rel": "扩展",
+      "problem": "共享参数让理解和生成互相干扰。",
+      "change": "Mixture-of-Transformers 分开理解与生成参数、共享注意力。",
+      "effect": "大规模交错数据上展现编辑、推理等能力。",
+      "refs": [
+       "BAGEL (ByteDance 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Chameleon：图文都离散成 token 早融合训练，需 QK-Norm 与 z-loss 稳定训练（7B/34B）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Emu3：单一 next-token 预测统一图像/视频生成与理解，视觉 tokenizer 把 512² 压到 4096 token（8×8 下采样）。"
+     },
+     {
+      "tag": "对照",
+      "text": "Janus：理解用 SigLIP、生成用 VQ tokenizer，共享自回归 Transformer；Janus-Pro 扩数据与 7B。"
+     },
+     {
+      "tag": "对照",
+      "text": "Transfusion：同一 Transformer 文本用 next-token 损失、图像 latent patch 用扩散损失，图像内双向注意。"
+     },
+     {
+      "tag": "对照",
+      "text": "Show-o 用离散扩散（mask）生成图像，同模型自回归出文本；BAGEL MoT。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "统一模型的理解能力普遍落后同规模专用 VLM。",
+     "生成与理解是否互相促进证据不一。"
+    ],
+    "quiz": [
+     {
+      "q": "Chameleon 为什么需要 QK-Norm 和 z-loss？",
+      "a": "图文 token 混训时不同模态的范数/logit 尺度竞争，导致 logit 漂移与 loss 发散，需要约束注意力 logit 与输出 logit。"
+     },
+     {
+      "q": "Transfusion 中图像 patch 的注意力为什么是双向的？",
+      "a": "扩散去噪需要看到整张图的所有 patch；只有跨模态和文本部分保持因果。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.6",
+      "why": "离散 vs 连续视觉表示的取舍"
+     },
+     {
+      "id": "MM.1.5",
+      "why": "全离散路线依赖的 VQ tokenizer"
+     },
+     {
+      "id": "MM.8.9",
+      "why": "自回归与掩码式图像生成"
+     },
+     {
+      "id": "A.1.3",
+      "why": "Chameleon 稳训用到的 QK-Norm 与 z-loss"
+     },
+     {
+      "id": "MM.3.6",
+      "why": "早融合联合训练的另一形态"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/00"
+    ],
+    "papers": [
+     "Chameleon (2024)",
+     "Emu3 (2024)",
+     "Janus (2024)",
+     "Transfusion (2024)",
+     "Janus-Pro (DeepSeek 2025)",
+     "Show-o (Xie 2024)",
+     "BAGEL (ByteDance 2025)"
+    ],
+    "oss": [
+     "deepseek-ai/Janus",
+     "facebookresearch/chameleon",
+     "baaivision/Emu3"
+    ],
+    "kw": [
+     "unified understanding and generation",
+     "Chameleon",
+     "Emu3",
+     "Janus",
+     "Transfusion",
+     "统一多模态生成"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

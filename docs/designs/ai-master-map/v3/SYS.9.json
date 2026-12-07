@@ -1,0 +1,781 @@
+[
+ {
+  "id": "SYS.9",
+  "name": "RL 训练效率与训推一致性",
+  "en": "RL Training Efficiency & Train–Rollout Consistency",
+  "summary": "RL 中训练与推理双向利用对方信息：逐位对齐消除训推不一致、Tree-MSA 前缀树训练、树感知选块与 CP、rollout 驱动的 EPLB、共享视觉编码器。",
+  "lineage": "TIS 截断重要性采样修 mismatch (2025) → batch-invariant kernels (2025) → RadixAttention / Prefix Grouper 前缀共享 (2024–2025) → Forge Tree-MSA + Rollout-EPLB + 共享视觉编码器 (M4 2026) → Forge V2 逐位对齐日常化 + heavy-path-first (2026)",
+  "tax": [
+   "reason_rl",
+   "accel",
+   "moe"
+  ],
+  "points": [
+   {
+    "id": "SYS.9.1",
+    "name": "训推逐位对齐：batch invariance 与逐模块对齐",
+    "from": [
+     "SYS.8.1"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "让推理引擎对同一输入算出与训练前向逐位相同的概率，从根上消除训推不一致。",
+    "story": "RL 用推理引擎采样、用训练框架算梯度，两边对同一 token 算出的概率往往**不一样**——batch 大小、切块、并行切分、kernel 实现都会改变浮点归约顺序，本该 on-policy 的训练悄悄变成 off-policy。2025 年主流做法是**容忍**它，用 TIS 事后校正；Thinking Machines 展示了 batch-invariant kernel 能让输出与 batch 无关。\n\nForge V2 把**逐位对齐**做成日常配置：输出与 batch、切块、并行切分无关（如固定归约树）；两侧共用同一量化器和逐位等价的 kernel。原则是**先保护 rollout**：MoE 等关键模块保留推理 kernel、训练侧反过来调用它，轻算子让推理侧迁就训练。全开加速后效率仍有 **95.64%**。",
+    "remember": [
+     "**两条腿**：batch invariance + 逐模块对齐（同量化器、等价 kernel）",
+     "**先保护 rollout**：其余算子向性能约束更紧的一侧对齐",
+     "**效率 95.64%**：开 Fast MegaEngine 与 Tree-MSA 后仍逐位对齐",
+     "**FP4 冷启动坑**：小 LR 更新不足半格，码字几乎不翻转"
+    ],
+    "key_formula": null,
+    "core": "让推理引擎对同一输入给出与训练前向逐位相同的 logprob：输出与 batch 大小、chunk 切分、并行切分无关（batch invariance），且两侧共用同一量化器与等价 kernel（逐模块对齐）；性能上先保护 rollout，其余算子向约束更紧的一侧对齐。",
+    "keypoints": [
+     "batch invariance：split-k=1 GEMM、TP all-reduce 固定归约树。",
+     "逐模块对齐：router 与 indexer 打分、top-k 选块逻辑两侧一致。",
+     "训练侧调用推理侧 MegaMoE 替换原生 MoE 层；RMSNorm 由推理侧镜像训练实现。",
+     "对齐后算法侧的 mismatch 补偿（RL.3.6）可以大幅简化。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "容忍 mismatch + TIS",
+      "rel": "起点",
+      "problem": "训推概率不一致导致隐性 off-policy。",
+      "change": "接受不一致，用截断重要性采样校正。",
+      "effect": "稳定性改善，但偏差仍在。",
+      "refs": [
+       "Your Efficient RL Framework Secretly Brings You Off-Policy RL Training (Yao 2025)"
+      ],
+      "link": "RL.3.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "batch-invariant kernels",
+      "rel": "改进",
+      "problem": "推理输出随 batch 组成变化。",
+      "change": "固定归约顺序消除推理非确定性。",
+      "effect": "同一输入在任意 batch 中输出相同。",
+      "refs": [
+       "Defeating Nondeterminism in LLM Inference (Thinking Machines 2025)",
+       "Defeating Nondeterminism in LLM Inference (He 2025)",
+       "thinking-machines-lab/batch_invariant_ops"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "逐模块向瓶颈侧对齐",
+      "rel": "工程化",
+      "problem": "batch invariance 不保证训推两套实现一致。",
+      "change": "共用量化器与等价 kernel，先保护 rollout 性能。",
+      "effect": "生产级逐位对齐，效率 95.64%。",
+      "refs": [
+       "Forge V2 Blog (MiniMax 2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【FV2-01】batch invariance：如 split-k=1 GEMM、TP all-reduce 用固定归约树；逐模块对齐：共用同一量化器与量化字节布局、相同或数学上逐位等价的 kernel（如 router 与 indexer 打分、top-k 选块逻辑两侧一致）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-02】性能原则：先保护 rollout（rollout 主导 RL 墙钟），其余算子向性能约束更紧的一侧对齐——MoE 等 rollout 关键模块保留推理 kernel，训练侧调用推理侧 MegaMoE 替换原生 MoE 层；RMSNorm 等轻量算子让推理侧镜像训练实现，再用自定义融合 kernel 摊掉布局转换与胶水算子。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-02】开启 Fast MegaEngine 与 Tree-MSA 后仍保持逐位对齐，端到端效率比 95.64%。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-06】FP4 RL 冷启动：小学习率下 FP32 master 单步更新小于半个 NVFP4 量化格，从预量化权重冷启动时 384 个 routed expert 的 4-bit 码字几乎不翻转；修复为从高精度 SFT master 初始化、FP4 权重同步时随机舍入（低精度算法细节归量化/后训练支柱）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax Forge V2",
+      "m4": [
+       "FV2-01",
+       "FV2-02"
+      ],
+      "sec": "Forge V2 博客",
+      "what": "逐位对齐作为日常生产配置，含 Fast MegaEngine 与 Tree-MSA。",
+      "why": "rollout 主导 RL 墙钟，对齐不能拖慢 rollout。",
+      "vs": "多数框架用 TIS/MIS 事后补偿。"
+     }
+    ],
+    "open": [
+     "逐位对齐要求训推共享 kernel 栈，换推理引擎或硬件时的迁移成本很高。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 batch invariance 还不够，还需要逐模块对齐？",
+      "a": "batch invariance 只保证推理引擎自身稳定；训练框架用的是另一套 kernel 与量化实现，两套之间仍可能不同。"
+     },
+     {
+      "q": "“先保护 rollout”具体怎么落地？",
+      "a": "MoE 这类 rollout 关键模块保留推理 kernel，让训练侧调用它；轻量算子则推理侧迁就训练侧。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.3.6",
+      "why": "算法侧的训推不一致补偿"
+     },
+     {
+      "id": "RL.4.3",
+      "why": "FP4 主权重冷启动"
+     },
+     {
+      "id": "SYS.4.4",
+      "why": "TP 归约顺序"
+     },
+     {
+      "id": "SYS.2.5",
+      "why": "融合 kernel 摊掉对齐开销"
+     },
+     {
+      "id": "SYS.3.5",
+      "why": "原子累加的非确定性"
+     }
+    ],
+    "m4": [
+     "FV2-01",
+     "FV2-02"
+    ],
+    "courses": [
+     "minimax-m4/26",
+     "efficient-post-training/12"
+    ],
+    "papers": [
+     "Defeating Nondeterminism in LLM Inference (He 2025)"
+    ],
+    "oss": [
+     "thinking-machines-lab/batch_invariant_ops"
+    ],
+    "kw": [
+     "bitwise training inference alignment",
+     "batch invariance",
+     "deterministic kernels",
+     "split-k reduction order",
+     "train-inference consistency",
+     "逐位对齐"
+    ],
+    "v1": [
+     "P5.4#11"
+    ]
+   },
+   {
+    "id": "SYS.9.2",
+    "name": "Tree-MSA：前缀树合并训练与树形掩码执行计划",
+    "from": [
+     "SYS.8.3",
+     "SYS.3.8"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "共享长前缀的多次调用合成前缀树，共享部分只存一次、算一次，梯度精确等价。",
+    "story": "Agent 轨迹里，上下文压缩、改写历史、子 agent 调用让**同一轨迹的多次调用共享很长的前缀**，按独立序列训练要重复存、重复算。\n\n**Tree-MSA** 沿 KV 块边界把这些调用合成前缀树：共享前缀只存一次、算一次；树注意力让每个 token 只看自己分支的祖先，输出按位置拆回去分别算 loss，**loss 与梯度精确等价**。树太大时按容量拆成多行，每行带上所需祖先；heavy-path-first 展平（先遍历最大子树）让祖先聚成少数连续段，主干留在一行。树 mask 预编译成**跨层复用的执行计划**，效率与普通因果序列相当。\n\n效果：后期每 step 训练加速 **1.77×**。",
+    "remember": [
+     "**精确等价**：loss 与梯度和独立序列训练一致",
+     "**heavy-path-first**：先遍历最大子树，祖先成连续 span",
+     "**执行计划跨层复用**：树 mask 效率≈普通因果",
+     "**1.77×**：后期每 step 训练加速（AutomationBench）"
+    ],
+    "key_formula": null,
+    "core": "Agent 轨迹中多次模型调用共享长前缀；沿 KV 块边界合并成前缀树，共享前缀只存一次、算一次，树注意力让每个 token 只看祖先路径，保持与独立序列训练精确等价；容量 M 的行打包 + heavy-path-first 展平 + 预编译树 mask 执行计划。",
+    "keypoints": [
+     "容量 M 的序列行打包：每行保留所需祖先前缀，前后向无跨 micro-batch 状态。",
+     "main-path-first（先放最长主路径及深分叉）优于插入序打包。",
+     "FlexAttention 的 block mask + score_mod 是通用树 mask 的实现路径。",
+     "课程在 0.5B 小模型上验证 loss/梯度差在 fp32 舍入量级，加速本规模不可测。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "前缀共享推理",
+      "rel": "起点",
+      "problem": "多请求共享前缀时重复计算 KV。",
+      "change": "RadixAttention 在推理侧共享前缀 KV。",
+      "effect": "推理吞吐大增。",
+      "refs": [
+       "SGLang RadixAttention (Zheng 2024)"
+      ],
+      "link": "INF.5.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FlexAttention block mask",
+      "rel": "工程化",
+      "problem": "任意 mask 要手写 kernel。",
+      "change": "编译期生成稀疏块表，自动跳过全空块。",
+      "effect": "任意 mask 也能接近 FA 性能。",
+      "refs": [
+       "FlexAttention (Dong 2024)",
+       "pytorch/pytorch"
+      ],
+      "link": "SYS.3.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "共享前缀训练",
+      "rel": "扩展",
+      "problem": "GRPO 组内同一 prompt 被重复计算。",
+      "change": "组内共享 prompt 只算一次。",
+      "effect": "训练侧共享前缀。",
+      "refs": [
+       "Prefix Grouper (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "Tree-MSA",
+      "rel": "改进",
+      "problem": "Agent 轨迹是树而非单前缀。",
+      "change": "块对齐前缀树 + 树 mask + main/heavy-path-first 打包。",
+      "effect": "每 step 1.77×。",
+      "refs": [
+       "MiniMax-M4 §6.4.2 (2026)",
+       "Forge V2 Blog (MiniMax 2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "树 mask 执行计划复用",
+      "rel": "工程化",
+      "problem": "mask 预处理每层重复。",
+      "change": "一次构建、跨层复用。",
+      "effect": "效率与普通因果序列相当。",
+      "refs": [
+       "Forge V2 Blog (MiniMax 2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【FORGE-10】沿 MSA2 KV 块边界把调用合并成前缀树；树注意力让每个 token 只看自己分支的祖先路径，前向输出按位置映射拆回计算每次调用的 loss，loss 与梯度精确等价。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FORGE-11】容量 M 的序列行打包：树超出 M 时把调用拆到多行，每行保留所需祖先前缀，前后向独立无跨 micro-batch 状态；main-path-first（先把最长主路径及其深分叉放主行，只拆出浅的近根分支）优于插入序打包。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-05】heavy-path-first 展平：按“先遍历最大子树”顺序展平成一维序列，使每个分支可见的祖先前缀聚成少数连续 span；超容量拆行时主干完整留在一行、前缀重复大幅减少；树 mask 预编译成跨层复用的执行计划，效率与普通因果序列相当。"
+     },
+     {
+      "tag": "实验",
+      "text": "效果：后期每 step 训练加速 1.77×（AutomationBench）；minimax-m4/24 在 0.5B 小模型上验证 loss/梯度差在 fp32 舍入量级，加速幅度本规模不可测。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-05】heavy-path-first 展平让每个分支可见的祖先前缀聚成少数连续 span，避免 mask 碎片化；稀疏注意力 kernel 把树 mask 预编译成跨层复用的执行计划（训练侧打包细节见 SYS.9.2）。"
+     },
+     {
+      "tag": "机制",
+      "text": "FlexAttention 用 block mask + score_mod 描述任意 mask，自动跳过全空块，是通用树 mask 的实现路径。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 Forge",
+      "m4": [
+       "FORGE-10",
+       "FORGE-11",
+       "FV2-05"
+      ],
+      "sec": "6.4.2 / Forge V2 博客",
+      "what": "Tree-MSA 前缀树训练 + heavy-path-first 展平。",
+      "why": "Agent 轨迹的压缩/改写/子 agent 产生大量共享前缀。",
+      "vs": "独立序列训练重复计算前缀。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么沿 KV 块边界合并？",
+      "a": "稀疏注意力按块选择与存储 KV，块对齐的前缀才能被各分支整块共享，选块逻辑也不必改。"
+     },
+     {
+      "q": "heavy-path-first 为什么能减少前缀重复？",
+      "a": "最大子树先展平并留在主行，只把浅分支拆出去，被拆行需要复制的祖先前缀最短。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.9.3",
+      "why": "树 mask 下的 indexer 与 CP"
+     },
+     {
+      "id": "INF.5.3",
+      "why": "推理侧前缀缓存"
+     },
+     {
+      "id": "SYS.3.1",
+      "why": "FlexAttention"
+     },
+     {
+      "id": "SYS.8.9",
+      "why": "共享前缀来自 harness 的压缩与子 agent 调用"
+     }
+    ],
+    "m4": [
+     "FORGE-10",
+     "FORGE-11",
+     "FV2-05"
+    ],
+    "courses": [
+     "minimax-m4/24",
+     "minimax-m4/26"
+    ],
+    "papers": [
+     "FlexAttention (Dong 2024)"
+    ],
+    "oss": [
+     "pytorch/pytorch"
+    ],
+    "kw": [
+     "prefix tree training",
+     "tree attention mask",
+     "shared prefix packing",
+     "heavy-path-first flattening",
+     "FlexAttention",
+     "execution plan reuse",
+     "前缀树训练"
+    ],
+    "v1": [
+     "P5.4#5"
+    ]
+   },
+   {
+    "id": "SYS.9.3",
+    "name": "树感知 Indexer 与按真实扫描负载切 CP",
+    "from": [
+     "SYS.8.4"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "树 mask 下选块不能选兄弟分支，CP 也要按祖先路径长度而非位置切分。",
+    "story": "把轨迹合成前缀树后，稀疏注意力的另外两个环节也得跟着改。\n\n一是**选块**：Index Branch 扫描历史、选 top-k 块时同样要遵守树 mask——兄弟分支的块对当前 token 不可见，就**永远不能被选**。课程验证：沿用物理因果 mask 会出现违规选块，树感知选块违规为 0（候选集限定在祖先块）。\n\n二是**上下文并行**：在树里，一个 token 要扫描多少历史取决于**祖先路径长度**，而不是它在一维序列里的物理位置。按位置等分 CP 会严重失衡，所以改成**按真实扫描负载切 rank**，并按节点粒度合并跨节点 KV 传输，与双分支计算重叠。",
+    "remember": [
+     "**兄弟不可选**：选块候选集限定在祖先块",
+     "**课程**：因果 mask 有违规选块，树感知为 0",
+     "**扫描量看祖先路径**：不看物理位置，CP 按负载切"
+    ],
+    "key_formula": null,
+    "core": "在树 mask 下，稀疏注意力的 Index Branch 选块与 CP 切分都要改：兄弟分支的块不可见也不可选；每个 query 的扫描量由祖先路径长度决定，CP 按真实扫描负载切 rank 并按节点粒度合并 KV 传输。",
+    "keypoints": [
+     "Index Branch 扫描与 top-k 都受树 mask 约束。",
+     "扫描量 = 可见祖先路径长度。",
+     "跨节点 KV 传输按节点粒度合并，与双分支计算重叠。",
+     "与 MagiSparse 的“按真实计算量切”同一思路（SYS.5.3）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "按物理位置等分 CP",
+      "rel": "起点",
+      "problem": "长序列需要切到多卡。",
+      "change": "按 token 位置等分。",
+      "effect": "树 mask 下严重失衡。",
+      "refs": [
+       "Ring Attention (Liu 2023)"
+      ],
+      "link": "SYS.4.6",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "按扫描负载切 CP",
+      "rel": "改进",
+      "problem": "树 mask 下扫描量与位置无关。",
+      "change": "以祖先路径长度估代价切 rank。",
+      "effect": "CP 负载重新均衡。",
+      "refs": [
+       "MiniMax-M4 §6.4.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【FORGE-12】Index Branch 在扫描历史与 top-k 选块时同样受树 mask 约束，兄弟分支不可见块永不被选。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FORGE-12】扫描量取决于可见祖先路径长度而非物理位置，据此改造 CP 按真实扫描负载切 rank、按节点粒度合并跨节点 KV 传输并与双分支计算重叠。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/24 验证：物理因果 mask 下有违规选块，树感知选块违规为 0（候选集限定在祖先块）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 Forge",
+      "m4": [
+       "FORGE-12"
+      ],
+      "sec": "6.4.2",
+      "what": "树感知 Index Branch + 负载感知 CP。",
+      "why": "Tree-MSA 改变了可见性与扫描量分布。",
+      "vs": "预训练的 CP 按因果/稀疏模式均衡。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "若 indexer 没改成树感知，会出什么问题？",
+      "a": "会选中兄弟分支的块，相当于偷看了另一次调用的上下文，破坏与独立训练的等价性。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.9.2",
+      "why": "Tree-MSA 前缀树"
+     },
+     {
+      "id": "A.3.5",
+      "why": "Index Branch + Main Branch 双分支"
+     },
+     {
+      "id": "SYS.5.3",
+      "why": "按真实计算量切 CP"
+     },
+     {
+      "id": "SYS.4.6",
+      "why": "CP 基础"
+     }
+    ],
+    "m4": [
+     "FORGE-12"
+    ],
+    "courses": [
+     "minimax-m4/24"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "tree-aware indexer",
+     "sparse attention tree mask",
+     "load-aware context parallel",
+     "ancestor path",
+     "树感知选块"
+    ],
+    "v1": [
+     "P5.4#5"
+    ]
+   },
+   {
+    "id": "SYS.9.4",
+    "name": "Rollout 驱动的两级 EPLB",
+    "from": [
+     "SYS.8.5"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "rollout 已记下每个 token 的专家分配，能预测下一步训练负载。",
+    "story": "预训练做专家均衡只能拿历史外推，RL 有现成的“预告片”：rollout 时已**记录了每个 token 的专家分配**，半异步下滞后有界，它近似下一个训练 step 的负载。\n\n训练侧受优化器显存和跨节点带宽限制，不能大规模动态复制，于是分**两级**：每 step 前跨节点 **Expert Shuffle**——冷热专家交换，参数和优化器状态一起迁移；每层执行时节点内 **Expert Duplication**——热专家权重流到同节点其他卡的临时 buffer 分摊 token，buffer 只活一层。rollout 侧没有优化器状态，权重同步时直接更新副本。\n\n效果：训练 **+15%**、Decode +18%。",
+    "remember": [
+     "**预测而非外推**：rollout 路由统计近似下一步训练负载",
+     "**跨节点 shuffle**：每 step 一次，带优化器状态迁移",
+     "**节点内 duplication**：临时 buffer 只活一层",
+     "**效果**：训练 +15%、Decode +18%"
+    ],
+    "key_formula": null,
+    "core": "RL 中 rollout 已经记录了每个 token 的专家分配，可准确预测下一个训练 step 的路由负载；训练侧分两级均衡（跨节点 Expert Shuffle + 节点内 Expert Duplication），rollout 侧在权重同步时更新常驻映射与冗余副本槽。",
+    "keypoints": [
+     "半异步滞后有界，统计的时效性有保证。",
+     "Shuffle：step 内固定，参数与优化器状态一起迁移。",
+     "Duplication：每层临时 buffer，反向归约梯度，不增常驻显存。",
+     "Rollout EPLB：无优化器状态，可在权重同步时自由调整。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "历史外推 EPLB",
+      "rel": "起点",
+      "problem": "热点专家拖慢整层。",
+      "change": "按过去窗口统计复制专家。",
+      "effect": "平均改善，单步热点仍在。",
+      "refs": [
+       "deepseek-ai/EPLB (2025)"
+      ],
+      "link": "SYS.5.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "实时冗余 UltraEP",
+      "rel": "改进",
+      "problem": "历史统计跟不上波动。",
+      "change": "预训练按 micro-batch 实时复制。",
+      "effect": "max/mean 进一步下降。",
+      "refs": [
+       "MiniMax-M4 §3.2.1 (2026)"
+      ],
+      "link": "SYS.4.8",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "Rollout 预测 + 两级均衡",
+      "rel": "改进",
+      "problem": "RL 训练侧无法大规模实时复制。",
+      "change": "跨节点 shuffle + 节点内临时 duplication。",
+      "effect": "训练 +15%、Decode +18%。",
+      "refs": [
+       "MiniMax-M4 §6.4.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【FORGE-13】半异步下滞后有界，rollout 路由统计既近似下一训练 step 的负载，也反映下一轮 rollout 趋势。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FORGE-14】训练侧受优化器显存与跨节点带宽限制不能大规模动态复制，分两级：每 step 前按 mini-batch 路由计数做跨节点 Expert Shuffle（热冷专家交换，参数与优化器状态一起迁移，step 内固定）；每层执行时节点内 Expert Duplication（热专家权重经节点内高速互联流到同节点其他卡的每层临时 buffer，分摊 token，反向归约梯度，buffer 只活一层不增常驻显存）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FORGE-14】rollout 侧无优化器状态，在权重同步时按上一步统计更新跨节点常驻映射与冗余副本槽（Rollout EPLB）。"
+     },
+     {
+      "tag": "数字",
+      "text": "效果：训练 +15%、Decode +18%。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 Forge",
+      "m4": [
+       "FORGE-13",
+       "FORGE-14"
+      ],
+      "sec": "6.4.2",
+      "what": "Rollout 驱动的两级 EPLB（训练）+ Rollout EPLB（推理）。",
+      "why": "RL 天然有下一步负载的预告。",
+      "vs": "预训练只能历史外推或实时复制。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么训练侧热专家复制只能在节点内做？",
+      "a": "跨节点带宽低，且复制要连优化器状态考虑；节点内高速互联才能每层临时流动权重。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.8",
+      "why": "预训练的 UltraEP"
+     },
+     {
+      "id": "SYS.5.4",
+      "why": "系统侧均衡综述"
+     },
+     {
+      "id": "SYS.4.2",
+      "why": "跨节点带宽限制"
+     },
+     {
+      "id": "A.6.6",
+      "why": "算法侧 bias 均衡"
+     }
+    ],
+    "m4": [
+     "FORGE-13",
+     "FORGE-14"
+    ],
+    "courses": [
+     "minimax-m4/24"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "rollout-driven EPLB",
+     "expert shuffle",
+     "expert duplication",
+     "MoE RL load balancing",
+     "routing statistics prediction",
+     "专家均衡"
+    ],
+    "v1": [
+     "P5.4#6"
+    ]
+   },
+   {
+    "id": "SYS.9.5",
+    "name": "共享视觉编码器：训练复用 rollout 视觉特征",
+    "from": [
+     "SYS.8.6"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "ViT 冻结且预处理逐位一致，训练直接复用 rollout 算好的视觉特征。",
+    "story": "多模态 RL 里同一张图 rollout 时过一遍 ViT，训练时又过一遍。但 RL 阶段 **ViT 是冻结的**，只要训推图像预处理**逐位对齐**，两次结果完全相同——第二遍纯属浪费。\n\nForge 把它省掉：专用视觉编码节点把 rollout 产生的 embedding **写进全局存储池**，多轮 prefill 和 trainer 都来取；未命中时把编码池当成流水线最前面的远程阶段，流水编码后经 RDMA 推给 trainer。\n\n好处不止省算力：trainer 显存不再放原图与 ViT 激活，**异构 ViT 计算也不再扰乱流水线均衡**。多模态 RL 吞吐：报告口径 +4.6%，博客口径 +5%–10%。",
+    "remember": [
+     "**前提**：ViT 冻结 + 训推预处理逐位对齐",
+     "**零视觉重算**：trainer 不放原图与 ViT 激活",
+     "**吞吐**：报告 +4.6%，博客 +5%–10%（随视觉负载变）"
+    ],
+    "key_formula": null,
+    "core": "RL 时 ViT 与 projector 冻结、训推图像预处理逐位对齐，两次前向结果相同，训练直接复用 rollout 算好的视觉 embedding；EPD 解耦的 Vision Encoder 节点写入全局存储池，未命中时作为 stage 0 之前的远程阶段流水编码。",
+    "keypoints": [
+     "视觉 embedding 供多轮 prefill 与 trainer 复用。",
+     "未命中：按 micro-batch 流水编码、RDMA 推给 trainer。",
+     "trainer HBM 释放原图与 ViT 激活。",
+     "异构 ViT 计算不再扰乱 PP 均衡（对比 SYS.5.2）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "EPD 视觉编码解耦",
+      "rel": "扩展",
+      "problem": "视觉编码与 LLM 推理互相干扰。",
+      "change": "推理侧 Encode 独立实例。",
+      "effect": "编码可独立扩缩。",
+      "refs": [
+       "EPD Disaggregation (Singh 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "训练侧重算 ViT",
+      "rel": "起点",
+      "problem": "多模态训练要过 ViT。",
+      "change": "预训练做法，ViT 负载需三级均衡。",
+      "effect": "均衡复杂、算力重复。",
+      "refs": [
+       "MiniMax-M4 §3.2.2 (2026)"
+      ],
+      "link": "SYS.5.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "训推共享视觉缓存",
+      "rel": "改进",
+      "problem": "RL 中同一图像编码两次。",
+      "change": "逐位对齐前提下全局池复用。",
+      "effect": "训练零视觉重算，吞吐 +4.6%～+10%。",
+      "refs": [
+       "MiniMax-M4 §6.4.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【FORGE-17】EPD 解耦出专用 Vision Encoder 节点，rollout 产生的视觉 embedding 写进全局存储池供多轮 prefill 与 trainer 复用；未命中时把共享视觉编码池当成 pipeline stage 0 之前的远程阶段，按 micro-batch 流水编码、RDMA 推给 trainer。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-11】训练时零视觉重算，trainer HBM 不再放原图与 ViT 激活，异构 ViT 计算不再扰乱流水线并行均衡。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-11】多模态 RL 端到端吞吐：报告口径 +4.6%，博客口径 +5%–10%（随视觉负载强度变化）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 Forge",
+      "m4": [
+       "FORGE-17",
+       "FV2-11"
+      ],
+      "sec": "6.4.2 / Forge V2 博客",
+      "what": "共享视觉编码池 + 全局 embedding 缓存。",
+      "why": "ViT 冻结使训推特征可复用。",
+      "vs": "预训练 ViT 解耦 + 三级均衡（SYS.5.1、SYS.5.2）。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "如果 RL 阶段也微调 ViT，这个方案还成立吗？",
+      "a": "不成立：ViT 权重变化后 rollout 时的特征就不是训练时的特征，且需要 ViT 激活做反向。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.5.1",
+      "why": "预训练 ViT 解耦"
+     },
+     {
+      "id": "SYS.5.2",
+      "why": "ViT 负载均衡"
+     },
+     {
+      "id": "SYS.9.1",
+      "why": "逐位对齐是前提"
+     },
+     {
+      "id": "SYS.8.3",
+      "why": "EPD 解耦与存储池"
+     }
+    ],
+    "m4": [
+     "FORGE-17",
+     "FV2-11"
+    ],
+    "courses": [
+     "minimax-m4/24",
+     "minimax-m4/26"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "shared vision encoder",
+     "vision embedding cache",
+     "encode prefill decode disaggregation",
+     "multimodal RL throughput",
+     "视觉特征复用"
+    ],
+    "v1": [
+     "P5.4#8"
+    ]
+   }
+  ]
+ }
+]

@@ -1,0 +1,1167 @@
+[
+ {
+  "id": "PT.3",
+  "name": "学习率调度与 Batch Size",
+  "en": "Learning-Rate Schedules & Batch Size",
+  "summary": "学习率随时间怎么变、一步喂多少数据：warmup、cosine、WSD、退火/cooldown 与可塑性陷阱、batch size 与 critical batch、schedule-free 与权重平均；超参的规模律与 µP 迁移归 F.3。",
+  "lineage": "Step decay → Linear warmup (Goyal 2017 / Transformer 2017) + Cosine (SGDR 2016) → Chinchilla 余弦长度对齐 (2022) → WSD (MiniCPM 2024) → 1−sqrt cooldown (Hägele 2024) → Schedule-Free (2024) → M4 WSD 峰值 2e-5 + mid-training 分阶段调度 (2026)；batch：Gradient noise scale (2018) → batch ramp → Critical batch 随数据规模增长 (2024)",
+  "tax": [
+   "optim",
+   "scaling"
+  ],
+  "points": [
+   {
+    "id": "PT.3.1",
+    "name": "学习率 Warmup",
+    "from": [
+     "PT.3.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "训练初期从很小的学习率线性升到峰值，避免 Adam 二阶矩估计不准、权重/激活尺度未稳定时的大更新导致发散。",
+    "keypoints": [
+     "常见设置：线性 warmup 数百到数千步（GPT-3 375M token、Llama 2 2000 步）。",
+     "RAdam 把 warmup 必要性归因于早期 Adam 自适应学习率方差过大，并用方差修正替代。",
+     "Post-LN Transformer 对 warmup 极其敏感，Pre-LN 可缩短甚至去掉 warmup。",
+     "M4：Stage1 lr 先 warmup 再线性衰减；Stage3 SFT 短 warmup + cosine；每阶段开头重置优化器状态。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "无 warmup → 线性 warmup",
+      "rel": "起点",
+      "problem": "大 batch SGD 与 Transformer 训练初期易发散。",
+      "change": "Goyal 用 5 epoch 线性升温配合线性缩放；Transformer 用 4000 步 warmup 后按 step^{-0.5} 衰减。",
+      "effect": "大 batch ImageNet 一小时训完；Transformer 训练稳定，warmup 成为标配。",
+      "refs": [
+       "Attention Is All You Need (Vaswani 2017)",
+       "Goyal (2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "warmup → 方差修正 RAdam",
+      "rel": "反思",
+      "problem": "warmup 为什么有用缺少解释，步数全凭经验。",
+      "change": "分析出早期 Adam 自适应学习率方差过大，加入方差修正项。",
+      "effect": "理论解释 warmup，并可在一定程度上替代它。",
+      "refs": [
+       "RAdam (Liu 2020)"
+      ],
+      "link": "PT.2.2",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "Post-LN → Pre-LN 降低依赖",
+      "rel": "改进",
+      "problem": "Post-LN 初始化时靠近输出层的梯度很大，没有 warmup 就发散。",
+      "change": "把 LayerNorm 移到残差分支内部（Pre-LN）。",
+      "effect": "可缩短甚至去掉 warmup。",
+      "refs": [
+       "On Layer Normalization in the Transformer Architecture (Xiong 2020)"
+      ],
+      "link": "A.1.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：分阶段 warmup",
+      "rel": "案例",
+      "problem": "mid-training 每阶段数据长度分布变化且优化器状态被重置。",
+      "change": "Stage1 warmup 后线性衰减；Stage2 保持 Stage1 末值恒定；Stage3 SFT 短 warmup + cosine。",
+      "effect": "每段切换平稳衔接。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "PT.6.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "线性 warmup 与 Transformer 原版调度",
+      "tex": "\\eta_t=\\eta_{\\max}\\min\\!\\Big(1,\\frac{t}{T_w}\\Big);\\qquad \\eta_t^{\\text{Vaswani}}=d^{-0.5}\\min\\!\\big(t^{-0.5},\\;t\\,T_w^{-1.5}\\big)",
+      "symbols": [
+       [
+        "T_w",
+        "warmup 步数（Transformer 原版 4000）"
+       ],
+       [
+        "d",
+        "模型维度"
+       ]
+      ],
+      "explain": "前 T_w 步线性升温，之后进入主调度（cosine、WSD 或 Transformer 原版的 1/√t）。warmup 长度一般占总步数很小的比例。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "常见设置：线性 warmup 数百到数千步（如 GPT-3 375M token、Llama 2 2000 步）。"
+     },
+     {
+      "tag": "机制",
+      "text": "RAdam (Liu 2020) 将 warmup 必要性归因于早期 Adam 自适应学习率方差过大，并用方差修正替代 warmup。"
+     },
+     {
+      "tag": "机制",
+      "text": "Post-LN Transformer 对 warmup 极其敏感（Xiong 2020），Pre-LN 可缩短甚至去掉 warmup。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 Stage1 lr 先 warmup 再线性衰减；Stage3 SFT 用短 warmup + cosine（MID-06）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 mid-training",
+      "m4": [
+       "MID-06"
+      ],
+      "sec": "5.2",
+      "what": "三阶段各自安排调度：Stage1 warmup→线性衰减，Stage2 恒定，Stage3 短 warmup + cosine。",
+      "why": "每阶段开头重置优化器状态，需要 warmup 让新统计量稳定。",
+      "vs": "相对一次性长调度：阶段可独立调整，但每段都要处理衔接。"
+     }
+    ],
+    "open": [
+     "warmup 长度与 batch、模型规模、优化器（AdamW vs Muon）的关系缺少可迁移的规律。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 Adam 比 SGD 更需要 warmup？",
+      "a": "前几步二阶矩 v 只由极少梯度估计，偏小或方差大，m/√v 可能异常大；warmup 用小学习率熬过这段。"
+     },
+     {
+      "q": "续训时只加载权重、不加载优化器状态，为什么要重新 warmup？",
+      "a": "新建的优化器状态又回到“估计不准”的初期，直接用大学习率会出现 loss spike（见 PT.5.1）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.1.2",
+      "why": "Pre-LN vs Post-LN 决定对 warmup 的依赖程度"
+     },
+     {
+      "id": "PT.2.2",
+      "why": "Adam 二阶矩早期估计方差是 warmup 的根源"
+     },
+     {
+      "id": "PT.6.3",
+      "why": "阶段切换重置优化器状态后需要重新 warmup"
+     },
+     {
+      "id": "PT.5.1",
+      "why": "续训未恢复优化器状态导致 loss spike"
+     }
+    ],
+    "m4": [
+     "MID-06"
+    ],
+    "courses": [
+     "minimind/05",
+     "minimax-m4/10"
+    ],
+    "papers": [
+     "RAdam (Liu 2020)",
+     "On Layer Normalization in the Transformer Architecture (Xiong 2020)",
+     "Attention Is All You Need (Vaswani 2017)",
+     "Goyal (2017)"
+    ],
+    "oss": [],
+    "kw": [
+     "learning rate warmup",
+     "linear warmup",
+     "RAdam variance rectification",
+     "学习率预热",
+     "warmup steps"
+    ],
+    "v1": [],
+    "essence": "开训时学习率从很小线性升到峰值，避免统计量还不准时的大步更新把模型打飞。",
+    "key_formula": {
+     "tex": "\\eta_t=\\eta_{\\max}\\cdot\\min\\!\\Big(1,\\frac{t}{T_w}\\Big)",
+     "read": "前 T_w 步线性升到峰值"
+    },
+    "story": "刚开训时 Adam 的二阶矩只见过几步梯度，**估计方差很大**，权重和激活尺度也没定型。这时直接上峰值学习率，像冷车一脚油门踩到底，**几步大更新就可能发散**。Warmup 让前几百到几千步的学习率从接近 0 线性升到峰值：GPT-3 用了 375M token，Llama 2 用了 2000 步。\n\nRAdam（2020）给出解释：warmup 的作用主要是压住早期 **Adam 自适应学习率的方差**，并用方差修正项替代它。结构也有影响：**Post-LN 对 warmup 极其敏感**，换成 Pre-LN 后可以缩短甚至去掉。\n\nM4 的 mid-training 每阶段开头都重置优化器状态，于是 Stage1 先 warmup 再线性衰减，Stage3 SFT 用**短 warmup + cosine**。",
+    "remember": [
+     "**典型长度**：GPT-3 用 375M token，Llama 2 用 2000 步",
+     "**本质是压 Adam 早期方差**：RAdam 用方差修正替代 warmup",
+     "**Post-LN 离不开 warmup**：Pre-LN 可缩短甚至去掉",
+     "**阶段切换要重 warmup**：M4 每阶段重置优化器状态，Stage1 先 warmup 再线性衰减"
+    ]
+   },
+   {
+    "id": "PT.3.2",
+    "name": "Cosine 衰减",
+    "from": [
+     "PT.3.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "warmup 后按余弦曲线把学习率从峰值降到最小值（常为峰值 10%），是 GPT-3/Llama 系列的默认调度。",
+    "keypoints": [
+     "minimind 预训练：5e-4 + 余弦退火；5e-3 剧烈震荡甚至发散，5e-5 下降极慢。",
+     "Chinchilla：余弦周期长度应与实际训练 token 数匹配，长 25% 以上明显变差。",
+     "缺点：必须提前定死总步数，衰减到底后难以追加数据续训。"
+    ],
+    "timeline": [
+     {
+      "year": "2016",
+      "title": "Step decay → Cosine",
+      "rel": "起点",
+      "problem": "阶梯衰减在跳变点引起 loss 突变，需手调里程碑。",
+      "change": "SGDR 用余弦曲线平滑衰减（可带重启）。",
+      "effect": "平滑、超参少，成为大模型默认。",
+      "refs": [
+       "SGDR (Loshchilov 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "任意周期 → 周期与训练长度对齐",
+      "rel": "改进",
+      "problem": "早期 scaling 研究对不同训练长度共用一个余弦周期。",
+      "change": "Chinchilla 让每次训练的余弦周期与其 token 数匹配。",
+      "effect": "发现周期失配会高估最优模型规模，修正了 compute-optimal 结论。",
+      "refs": [
+       "Chinchilla (Hoffmann 2022)"
+      ],
+      "link": "F.3.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Cosine → WSD",
+      "rel": "替代",
+      "problem": "余弦必须预定总步数，无法续训或分叉。",
+      "change": "稳定期恒定学习率 + 短衰减期。",
+      "effect": "去掉总步数约束（见 PT.3.3）。",
+      "refs": [
+       "MiniCPM (Hu 2024)"
+      ],
+      "link": "PT.3.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "余弦衰减",
+      "tex": "\\eta_t=\\eta_{\\min}+\\frac{1}{2}(\\eta_{\\max}-\\eta_{\\min})\\Big(1+\\cos\\frac{\\pi(t-T_w)}{T-T_w}\\Big),\\quad T_w\\le t\\le T",
+      "symbols": [
+       [
+        "T",
+        "总步数（必须事先确定）"
+       ],
+       [
+        "T_w",
+        "warmup 步数"
+       ],
+       [
+        "η_min",
+        "常取 0.1·η_max"
+       ]
+      ],
+      "explain": "公式里写死了 T，这正是余弦的结构性限制。前段下降慢、中段快、末段又变慢，末段的小学习率起到“退火”作用。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "minimind 预训练：学习率 5e-4 + 余弦退火；改成 5e-3 剧烈震荡甚至发散，5e-5 下降极慢——预训练学习率窗口很窄。"
+     },
+     {
+      "tag": "数字",
+      "text": "Chinchilla：余弦周期长度应与实际训练 token 数匹配，周期设得比训练长 25% 以上会明显变差。"
+     },
+     {
+      "tag": "坑",
+      "text": "缺点：必须提前定死总步数，衰减到底后难以追加数据续训（“加数据必须重训”）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：Step decay → Cosine（平滑衰减）；任意周期 → 周期与训练长度对齐（周期失配会高估最优规模）；Cosine → WSD（去掉总步数约束，见 PT.3.3）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind",
+      "m4": [],
+      "sec": "",
+      "what": "预训练 lr 5e-4 + 余弦退火。",
+      "why": "小模型从零训练的稳妥默认。",
+      "vs": "5e-3 发散、5e-5 太慢，说明窗口很窄。"
+     },
+     {
+      "model": "MiniMax-M4 Stage3 SFT",
+      "m4": [
+       "MID-06"
+      ],
+      "sec": "5.2",
+      "what": "mid-training 最后一段用短 warmup + cosine。",
+      "why": "SFT 段长度固定、不需要再分叉。",
+      "vs": "相对 Stage1 的线性衰减：段长已知时余弦是简单可靠的选择。"
+     }
+    ],
+    "open": [
+     "最小学习率取峰值 10% 还是降到 0、对后续 SFT/RL 可塑性的影响，缺少系统对照。"
+    ],
+    "quiz": [
+     {
+      "q": "训到一半想多加 30% 数据，余弦调度会遇到什么问题？",
+      "a": "学习率已沿原周期衰减，继续训要么在很小 lr 下学不动，要么重新升温导致 loss 先上升；WSD 可从稳定期直接续训。"
+     },
+     {
+      "q": "为什么余弦周期比实际训练长会变差？",
+      "a": "训练结束时学习率还没降下来，参数没有“沉”到盆地底部，终点 loss 偏高。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.3.3",
+      "why": "WSD 去掉余弦的总步数约束"
+     },
+     {
+      "id": "F.3.1",
+      "why": "Chinchilla 的周期对齐修正了 compute-optimal 结论"
+     },
+     {
+      "id": "PT.3.1",
+      "why": "warmup 后接余弦是经典组合"
+     }
+    ],
+    "m4": [
+     "MID-06"
+    ],
+    "courses": [
+     "minimind/05",
+     "efficient-post-training/05"
+    ],
+    "papers": [
+     "SGDR (Loshchilov 2016)",
+     "Chinchilla (Hoffmann 2022)",
+     "MiniCPM (Hu 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "cosine learning rate decay",
+     "cosine annealing",
+     "schedule length mismatch",
+     "余弦退火"
+    ],
+    "v1": [],
+    "essence": "warmup 后按余弦曲线把学习率从峰值平滑降到最低值；缺点是总步数必须事先定死。",
+    "key_formula": {
+     "tex": "\\eta_t=\\eta_{\\min}+\\tfrac12(\\eta_{\\max}-\\eta_{\\min})\\big(1+\\cos\\tfrac{\\pi t}{T}\\big)",
+     "read": "沿半个余弦从峰值滑到最小值"
+    },
+    "story": "训练前期需要大学习率快速前进，后期需要小学习率**把参数“放稳”**到盆地底部。Cosine（SGDR 2016）让学习率沿余弦曲线从峰值平滑降到最小值（常取峰值的 10%），成了 GPT-3、Llama 系列的默认调度。\n\n两个经验值得记。第一，**预训练学习率窗口很窄**：minimind 用 5e-4 + 余弦，改成 5e-3 剧烈震荡甚至发散，改成 5e-5 下降极慢。第二，Chinchilla 发现余弦**周期必须和实际训练长度对齐**，周期设得比训练长 25% 以上效果明显变差——早期一些 scaling 研究正因此高估了最优模型规模。\n\n它最大的缺点是**总步数要事先定死**：衰减到底后再想追加数据，只能重新升温或重训。WSD 正是为解决这一点出现的。",
+    "remember": [
+     "**最小值常取峰值 10%**：GPT-3、Llama 默认",
+     "**学习率窗口窄**：minimind 5e-4 正常，5e-3 发散，5e-5 极慢",
+     "**周期要对齐训练长度**：长 25% 以上明显变差（Chinchilla）",
+     "**定死总步数**：衰减到底后加数据只能重升温或重训"
+    ]
+   },
+   {
+    "id": "PT.3.3",
+    "name": "WSD（Warmup-Stable-Decay）调度",
+    "from": [
+     "PT.3.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "把训练拆成升温、恒定学习率的稳定期、短衰减期；稳定期 checkpoint 可随时分叉出不同衰减分支或业务分支，不必预定总步数。",
+    "keypoints": [
+     "MiniCPM：约 10% 的衰减段即可追平余弦。",
+     "稳定期 loss 高于余弦，衰减期快速追平：高学习率下参数在盆地中振荡，衰减让其“沉下来”。",
+     "Hägele 2024：1−sqrt cooldown、约 20% 衰减长度匹配余弦；一次长训练 + 多次 cooldown 低成本做 Scaling Law。",
+     "比较必须用衰减后的终点 loss；课程判据允许 0.02 的单种子误差带。",
+     "M4 §4.2：WSD，峰值 2×10⁻⁵，weight decay 0.1。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "Cosine 定死步数 → WSD 可分叉",
+      "rel": "起点",
+      "problem": "余弦需预定总步数，加数据要重训。",
+      "change": "Warmup + 恒定稳定期 + 约 10% 衰减期。",
+      "effect": "稳定期可续训/分叉；同预算追平余弦。",
+      "refs": [
+       "MiniCPM (Hu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "线性/指数衰减 → 1−sqrt cooldown",
+      "rel": "改进",
+      "problem": "衰减形状影响终点 loss。",
+      "change": "1−sqrt 形状、约 20% 衰减长度。",
+      "effect": "匹配余弦，并支持一次长训练 + 多次 cooldown 做 Scaling Law 实验。",
+      "refs": [
+       "Scaling Laws and Compute-Optimal Training Beyond Fixed Training Durations (Hägele 2024)"
+      ],
+      "link": "F.3.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "WSD → 河谷视角理论",
+      "rel": "反思",
+      "problem": "为什么稳定期 loss 高、衰减后快速追平？",
+      "change": "损失地形是“河谷”：高 lr 沿谷底前进同时在两岸振荡，衰减消除振荡。",
+      "effect": "解释稳定期与衰减期分工，提出 WSD-S 变体。",
+      "refs": [
+       "Understanding Warmup-Stable-Decay Learning Rates: A River Valley Loss Landscape Perspective (Wen 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：WSD 预训练",
+      "rel": "案例",
+      "problem": "万亿级预训练需要可续训、可分叉的调度。",
+      "change": "WSD，峰值 2×10⁻⁵，weight decay 0.1。",
+      "effect": "为后续三阶段 mid-training 提供衔接点。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "PT.6.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "WSD 三段式（1−sqrt cooldown）",
+      "tex": "\\eta_t=\\begin{cases}\\eta_{\\max}\\,t/T_w & t<T_w\\\\ \\eta_{\\max} & T_w\\le t<T_s\\\\ \\eta_{\\max}\\Big(1-\\sqrt{\\frac{t-T_s}{T_d}}\\Big) & T_s\\le t\\le T_s+T_d\\end{cases}",
+      "symbols": [
+       [
+        "T_s",
+        "稳定期结束（开始衰减）的步数，可随时决定"
+       ],
+       [
+        "T_d",
+        "衰减段长度，约总长的 10–20%"
+       ]
+      ],
+      "explain": "T_s 不需要事先确定——这就是“可分叉”。1−sqrt 先降得快后降得慢，在相同长度下比线性衰减终点更低。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "案例",
+      "text": "【TRAIN-02】M4 §4.2：WSD 学习率，峰值 2×10⁻⁵，weight decay 0.1；该峰值对应其规模，nano 模型不能照搬。"
+     },
+     {
+      "tag": "数字",
+      "text": "MiniCPM 报告约 10% 的衰减段即可追平余弦；本课把衰减从 0.2 改成 0.05，分叉终点 val 高于同预算余弦——衰减段长度是 WSD 唯一关键超参。"
+     },
+     {
+      "tag": "机制",
+      "text": "WSD 稳定期 loss 高于余弦，衰减期快速追平：高学习率下参数在损失盆地中振荡，衰减让其“沉下来”。"
+     },
+     {
+      "tag": "案例",
+      "text": "EPT 第 05 课：在 Stable 期存通用主干 checkpoint，可分叉出 5 条业务线的短退火分支，解决“加数据必须重训”。"
+     },
+     {
+      "tag": "数字",
+      "text": "Hägele 2024：1−sqrt 形状的 cooldown、约 20% 衰减长度即可匹配余弦，并支持用一次长训练 + 多次 cooldown 低成本做 Scaling Law 实验。"
+     },
+     {
+      "tag": "坑",
+      "text": "比较时必须用衰减后的终点 loss，不能拿稳定段 loss 比较；本课判据允许 0.02 的单种子误差带。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniCPM",
+      "m4": [],
+      "sec": "",
+      "what": "首个系统提出 WSD 的模型，稳定期分叉做衰减与数据实验。",
+      "why": "小模型需要大量对照实验，WSD 让多次实验共享稳定期。",
+      "vs": "相对余弦：同预算终点相当，实验成本大幅下降。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "TRAIN-02"
+      ],
+      "sec": "4.2",
+      "what": "WSD，峰值 2×10⁻⁵，weight decay 0.1。",
+      "why": "预训练之后还有多阶段 mid-training，需要灵活衔接。",
+      "vs": "相对余弦：不必在开训前定死总 token 数。"
+     },
+     {
+      "model": "EPT 第 05 课",
+      "m4": [],
+      "sec": "",
+      "what": "Stable 期存主干 checkpoint，分叉 5 条业务线短退火。",
+      "why": "多业务共用一次长训练。",
+      "vs": "相对每业务从头训：只需各自付一段短退火的成本。"
+     }
+    ],
+    "open": [
+     "衰减段最优长度如何随模型规模、数据量变化，以及分叉多次后各分支能否再合并，仍缺规律。"
+    ],
+    "quiz": [
+     {
+      "q": "WSD 稳定期的 val loss 比同时刻余弦高 0.1，说明 WSD 更差吗？",
+      "a": "不能这样比。稳定期学习率高、参数在振荡，衰减后才快速追平；必须比衰减后的终点 loss。"
+     },
+     {
+      "q": "用 WSD 做 Scaling Law 实验为什么更省？",
+      "a": "多个训练长度可以共享同一条稳定期，只需从不同 checkpoint 各做一次短 cooldown，而余弦每个长度都要从头训。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.3.4",
+      "why": "衰减期同时切换高质量数据就是退火"
+     },
+     {
+      "id": "PT.2.13",
+      "why": "比较调度类方法必须用衰减后终点"
+     },
+     {
+      "id": "PT.7.1",
+      "why": "从稳定期 checkpoint 续训免去再升温"
+     },
+     {
+      "id": "F.3.1",
+      "why": "1−sqrt cooldown 让 Scaling Law 实验更便宜"
+     },
+     {
+      "id": "PT.3.6",
+      "why": "另一条去掉总步数依赖的路线：Schedule-Free"
+     }
+    ],
+    "m4": [
+     "TRAIN-02"
+    ],
+    "courses": [
+     "minimax-m4/06",
+     "efficient-post-training/05",
+     "minimind/05"
+    ],
+    "papers": [
+     "MiniCPM (Hu 2024)",
+     "Scaling Laws and Compute-Optimal Training Beyond Fixed Training Durations (Hägele 2024)",
+     "Understanding Warmup-Stable-Decay Learning Rates (Wen 2024)",
+     "MiniMax-M4 (2026)",
+     "Understanding Warmup-Stable-Decay Learning Rates: A River Valley Loss Landscape Perspective (Wen 2024)"
+    ],
+    "oss": [
+     "OpenBMB/MiniCPM",
+     "huggingface/nanotron"
+    ],
+    "kw": [
+     "WSD learning rate schedule",
+     "warmup-stable-decay",
+     "cooldown branching",
+     "1-sqrt cooldown",
+     "学习率分叉",
+     "trapezoidal schedule"
+    ],
+    "v1": [
+     "P2.3#1"
+    ],
+    "essence": "升温→恒定稳定期→短衰减；稳定期可随时分叉，不必预定总步数。",
+    "key_formula": {
+     "tex": "\\eta_t=\\eta_{\\max}\\Big(1-\\sqrt{\\tfrac{t-T_s}{T_d}}\\Big),\\;\\;T_s\\le t\\le T_s+T_d",
+     "read": "1−sqrt 形 cooldown：先降得快后降得慢"
+    },
+    "story": "余弦要求开训前定死总步数，可现实里数据会追加、业务会分叉。WSD（MiniCPM 2024）拆成**升温、恒定稳定期、短衰减期**三段，稳定期任何 checkpoint 都能随时**分叉**出衰减分支或接着训。\n\n稳定期 loss 高于余弦，**一进衰减期就快速追平**：高学习率下参数在“河谷”两岸振荡，衰减让它沉到谷底。MiniCPM 报告约 10% 衰减段即可追平余弦；Hägele（2024）用 **1−sqrt 形**、约 20% 长的 cooldown 匹配余弦，一次长训练 + 多次 cooldown 就能做 Scaling Law。课程把衰减从 0.2 改成 0.05，终点就不如余弦——**衰减段长度是唯一关键超参**。\n\nM4 预训练用 WSD，峰值 2×10⁻⁵、weight decay 0.1。",
+    "remember": [
+     "**衰减段是唯一关键超参**：约 10–20% 即可追平余弦，压到 5% 就变差",
+     "**比终点不比中途**：稳定期 loss 本来偏高，单种子误差带约 0.02",
+     "**M4 配方**：峰值 2×10⁻⁵、wd 0.1；对应其规模，nano 模型不能照搬",
+     "**分叉省重训**：稳定期 checkpoint 可分出多条业务线的短退火分支"
+    ]
+   },
+   {
+    "id": "PT.3.4",
+    "name": "退火 / Cooldown 与可塑性陷阱",
+    "from": [
+     "PT.3.4"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "core": "衰减阶段同时降低学习率并切换到高质量数据，可显著提升最终能力；但压得过死的 checkpoint 会失去后续 SFT/RL 的可塑性。",
+    "keypoints": [
+     "二阶段退火：稳定期大规模多样数据 → 衰减期上采样高质量、数学、代码、指令数据（见 D.4.4）。",
+     "可塑性陷阱：SFT 压太死导致后续 RL 训不动；从 WSD Stable 期取 checkpoint 接后续训练，并控制 epoch。",
+     "OLMo 2 对多次不同数据顺序的退火结果做 model soup 进一步提升。",
+     "WSD 稳定期可分叉多条短退火分支，各自面向不同目标。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "单次长衰减 → 多分支短退火",
+      "rel": "起点",
+      "problem": "余弦衰减与数据切换绑死在一次训练里。",
+      "change": "从 WSD 稳定期分叉多条短退火分支，每条换不同的高质量数据。",
+      "effect": "一次长训练服务多个目标。",
+      "refs": [
+       "MiniCPM (Hu 2024)"
+      ],
+      "link": "PT.3.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "退火阶段数据上采样",
+      "rel": "扩展",
+      "problem": "高质量数据放在全程稀释，效果有限。",
+      "change": "Llama 3 在训练末期对高质量数学/代码数据退火。",
+      "effect": "小模型数学、代码明显提升（量化结果见 PT.6.4）。",
+      "refs": [
+       "Llama 3 (Meta 2024)"
+      ],
+      "link": "PT.6.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "单 checkpoint → 退火 soup",
+      "rel": "改进",
+      "problem": "单次退火结果受数据顺序随机性影响。",
+      "change": "OLMo 2 用不同数据顺序做多次退火，再做权重平均。",
+      "effect": "最终模型进一步提升。",
+      "refs": [
+       "OLMo 2 (OLMo Team 2024)"
+      ],
+      "link": "PO.8.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "退火末期接 RL → 稳定期接 RL",
+      "rel": "反思",
+      "problem": "退火/SFT 压得过死，RL 阶段奖励涨不动。",
+      "change": "从 WSD 稳定期 checkpoint 接后续训练，控制 SFT epoch。",
+      "effect": "避开可塑性陷阱。",
+      "refs": [
+       "efficient-post-training 课程实践"
+      ],
+      "link": "PT.7.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "二阶段退火：稳定期大规模多样数据 → 衰减期上采样高质量、数学、代码、指令数据（见 D.4.4）。"
+     },
+     {
+      "tag": "坑",
+      "text": "可塑性陷阱（Plasticity Trap）：SFT 压太死导致后续 RL 训不动；解法是从 WSD Stable 期（而非退火末期）取 checkpoint 接后续训练，并控制 epoch。"
+     },
+     {
+      "tag": "案例",
+      "text": "OLMo 2 在退火阶段对多次不同数据顺序的退火结果做 model soup（权重平均）进一步提升。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：单次长衰减 → 多分支短退火（从稳定期分叉不同目标，MiniCPM）；单 checkpoint → 退火 soup（多次退火权重平均，OLMo 2）；退火末期接 RL → 稳定期接 RL（避开可塑性陷阱，efficient-post-training 课程实践）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "OLMo 2",
+      "m4": [],
+      "sec": "",
+      "what": "Dolmino Mix 退火到 0，多种数据顺序退火后做 soup。",
+      "why": "退火结果对数据顺序敏感，平均可降方差。",
+      "vs": "相对单次退火：进一步提升。"
+     },
+     {
+      "model": "EPT 课程",
+      "m4": [],
+      "sec": "",
+      "what": "从 WSD Stable 期取 checkpoint 接 SFT/RL，控制 epoch。",
+      "why": "退火末期 checkpoint 可塑性差。",
+      "vs": "相对退火末期接 RL：RL 奖励能继续上涨。"
+     }
+    ],
+    "open": [
+     "“压太死”缺少可量化的事前指标（如有效秩、权重范数、梯度信噪比），目前多靠事后发现 RL 训不动。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么高质量数据放在衰减期比放在稳定期收益更大？",
+      "a": "衰减期学习率下降，参数正向最终位置收敛，此时的数据对最终参数影响最直接；稳定期的数据会被后续大量更新冲淡。"
+     },
+     {
+      "q": "RL 阶段奖励怎么都涨不动，回头查预训练/SFT 的什么？",
+      "a": "是否用了退火末期或 SFT 多 epoch 过拟合的 checkpoint；改从 WSD 稳定期或少 epoch 的 checkpoint 起步。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.4.4",
+      "why": "课程学习与阶段式配比"
+     },
+     {
+      "id": "PT.6.4",
+      "why": "退火阶段数据上采样效果与评估"
+     },
+     {
+      "id": "PT.7.6",
+      "why": "可塑性丧失与 warm-start 问题"
+     },
+     {
+      "id": "PO.8.1",
+      "why": "检查点平均与 soup"
+     },
+     {
+      "id": "PT.3.3",
+      "why": "WSD 稳定期是分叉与避坑的起点"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/05",
+     "efficient-post-training/06"
+    ],
+    "papers": [
+     "MiniCPM (Hu 2024)",
+     "OLMo 2 (OLMo Team 2024)",
+     "Llama 3 (Meta 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "annealing phase",
+     "learning rate cooldown",
+     "plasticity trap",
+     "checkpoint souping",
+     "退火",
+     "high-quality data annealing"
+    ],
+    "v1": [
+     "P2.3#4"
+    ],
+    "essence": "衰减期换上高质量数据能显著提能力；但压太死的模型后续学不动。",
+    "key_formula": null,
+    "story": "学习率衰减那一段，模型对数据**最“敏感”**：参数正在沉到谷底，这时喂什么就记住什么。所以主流做法是**二阶段退火**：稳定期用大规模多样数据打底，衰减期上采样高质量网页、数学、代码和指令数据。OLMo 2 更进一步，用不同数据顺序做多次退火，再把结果**权重平均（soup）**。\n\n但退火是双刃剑。压得太死的 checkpoint 会失去**可塑性**：SFT 训得过头，后面的 RL 就“训不动”，这就是可塑性陷阱（Plasticity Trap）。解法是从 WSD **稳定期**（而非退火末期）取 checkpoint 接后续训练，并控制 epoch 数。WSD 的分叉能力在这里也有用：从同一个稳定期 checkpoint，分出多条面向不同目标的**短退火分支**。",
+    "remember": [
+     "**衰减期换好数据**：上采样数学、代码、指令等高质量数据，收益大于稳定期",
+     "**可塑性陷阱**：SFT 压太死导致 RL 训不动；从稳定期取 checkpoint、控 epoch",
+     "**退火 soup**：OLMo 2 对不同数据顺序的多次退火结果做权重平均"
+    ]
+   },
+   {
+    "id": "PT.3.5",
+    "name": "Batch Size、梯度累积与 Critical Batch",
+    "from": [
+     "PT.3.5"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "batch 越大梯度噪声越小，但超过 critical batch 后增加 batch 不再等比减少所需步数；梯度累积用时间换显存。",
+    "keypoints": [
+     "B_noise≈tr(Σ)/|G|²：batch 小于它时近线性加速，大于它时收益递减；训练中随 loss 下降而增大。",
+     "critical batch 主要随数据量增长，与模型规模关系较弱。",
+     "梯度累积：每批 loss 除以累积步数；minimind accumulation_steps=8 等价于一次 32 条的平均梯度。",
+     "全局 batch 变化需调学习率与步数：Adam 常用平方根缩放、SGD 线性缩放；minimind 换卡续训按卡数换算 step。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "大 batch + 线性缩放",
+      "rel": "起点",
+      "problem": "大 batch 训练精度下降。",
+      "change": "Goyal：batch ×k 时学习率 ×k，配合 warmup。",
+      "effect": "ImageNet 8K batch 一小时训完，精度不降。",
+      "refs": [
+       "Accurate, Large Minibatch SGD (Goyal 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "梯度噪声尺度",
+      "rel": "扩展",
+      "problem": "大 batch 的收益边界在哪？",
+      "change": "定义 B_noise=tr(Σ)/|G|²，推导步数–样本数的权衡曲线。",
+      "effect": "解释收益递减，成为 batch ramp-up 的依据。",
+      "refs": [
+       "An Empirical Model of Large-Batch Training (McCandlish 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "固定 batch → batch ramp-up",
+      "rel": "工程化",
+      "problem": "训练早期 B_noise 小，大 batch 浪费样本。",
+      "change": "前期小 batch、后期逐步增大。",
+      "effect": "GPT-3 等大模型采用。",
+      "refs": [
+       "GPT-3 (Brown 2020)",
+       "An Empirical Model of Large-Batch Training (McCandlish 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "线性缩放 lr → 平方根缩放（Adam）",
+      "rel": "改进",
+      "problem": "Adam 下线性缩放学习率会过大。",
+      "change": "用 SDE 近似推出 Adam 的 batch ×k 时 lr ×√k。",
+      "effect": "大 batch Adam 的 lr 规则。",
+      "refs": [
+       "Malladi (2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "经验 batch → critical batch 规模律",
+      "rel": "扩展",
+      "problem": "critical batch 随什么变化？",
+      "change": "控制变量拟合 critical batch 与模型、数据规模的关系。",
+      "effect": "主要随数据量增长，与模型规模关系较弱。",
+      "refs": [
+       "How Does Critical Batch Size Scale in Pre-training? (Zhang 2024)"
+      ],
+      "link": "F.3.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "步数–样本数权衡",
+      "tex": "\\Big(\\frac{S}{S_{\\min}}-1\\Big)\\Big(\\frac{E}{E_{\\min}}-1\\Big)=1,\\qquad B_{\\text{crit}}\\approx\\frac{E_{\\min}}{S_{\\min}}\\approx B_{\\text{noise}}",
+      "symbols": [
+       [
+        "S",
+        "达到目标 loss 所需步数"
+       ],
+       [
+        "E",
+        "所需样本数 = S·B"
+       ],
+       [
+        "S_min, E_min",
+        "无限大 batch 的最少步数、无限小 batch 的最少样本数"
+       ]
+      ],
+      "explain": "batch 远小于 B_crit 时 E≈E_min（样本高效、步数多）；远大于时 S≈S_min（步数省、样本浪费）。在 B_crit 附近两者各多花约一倍，是常用的折中点。"
+     },
+     {
+      "title": "梯度累积的正确写法",
+      "tex": "g=\\frac{1}{k}\\sum_{j=1}^{k}\\nabla\\mathcal{L}_j\\;\\Longleftrightarrow\\;\\texttt{loss}_j/k\\text{ 再 backward}",
+      "symbols": [
+       [
+        "k",
+        "累积步数"
+       ],
+       [
+        "L_j",
+        "第 j 个 micro-batch 的平均 loss"
+       ]
+      ],
+      "explain": "不除 k，累积出的梯度是平均梯度的 k 倍，等于学习率放大 k 倍。minimind accumulation_steps=8、micro-batch 4 → 等价 32 条。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "McCandlish 2018 梯度噪声尺度 B_noise≈tr(Σ)/|G|²：batch 小于它时近线性加速，大于它时收益递减；训练中 B_noise 随 loss 下降而增大，是 batch ramp-up 的依据。"
+     },
+     {
+      "tag": "数字",
+      "text": "Zhang 2024 (How Does Critical Batch Size Scale in Pre-training?)：critical batch 主要随数据量增长，而与模型规模关系较弱。"
+     },
+     {
+      "tag": "坑",
+      "text": "minimind：accumulation_steps=8，每批 loss 除以 8，等价于一次 32 条的平均梯度；不除相当于把学习率偷偷放大 8 倍。"
+     },
+     {
+      "tag": "坑",
+      "text": "单卡换 4 卡 DDP（每卡 batch 不变）时全局 batch 扩大 4 倍，学习率与总步数需相应调整（Adam 常用平方根缩放，SGD 线性缩放）；minimind 换卡续训会按卡数换算 step。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：固定 batch → batch ramp-up（GPT-3、McCandlish 2018）；线性缩放 lr → 平方根缩放（Adam，Malladi 2022）；经验 batch → critical batch 规模律（Zhang 2024）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind",
+      "m4": [],
+      "sec": "",
+      "what": "8 步梯度累积，loss 每步除以 8；换卡续训按卡数换算 step。",
+      "why": "显存小，靠累积凑大 batch。",
+      "vs": "不除 8 时学习率等效放大 8 倍，训练易不稳。"
+     },
+     {
+      "model": "GPT-3",
+      "m4": [],
+      "sec": "",
+      "what": "训练前期 batch 从 32K token 逐步增大到 3.2M token。",
+      "why": "早期 B_noise 小，大 batch 浪费样本。",
+      "vs": "相对固定大 batch：样本效率更高。"
+     }
+    ],
+    "open": [
+     "RL 与后训练中 batch 的“噪声尺度”由 rollout 采样主导，critical batch 的规律是否同样适用仍不清楚。"
+    ],
+    "quiz": [
+     {
+      "q": "把 batch 从 1M token 加到 4M token，步数却只少了 20%，说明什么？",
+      "a": "batch 已经超过 critical batch，多出的样本主要在重复估计同一梯度方向，样本效率下降。"
+     },
+     {
+      "q": "单卡训练调好 lr=3e-4，换成 4 卡 DDP（每卡 batch 不变）用 AdamW，lr 起点设多少？",
+      "a": "全局 batch ×4，按平方根缩放约 6e-4，总步数相应缩为 1/4，再小范围验证。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.3.4",
+      "why": "批大小、学习率与超参的 scaling 规律"
+     },
+     {
+      "id": "F.3.3",
+      "why": "µP 与超参迁移"
+     },
+     {
+      "id": "SYS.4.3",
+      "why": "数据并行与全局 batch 的系统实现"
+     },
+     {
+      "id": "PO.3.6",
+      "why": "Loss 归一化与梯度累积 Bug"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/05"
+    ],
+    "papers": [
+     "An Empirical Model of Large-Batch Training (McCandlish 2018)",
+     "Accurate, Large Minibatch SGD (Goyal 2017)",
+     "How Does Critical Batch Size Scale in Pre-training? (Zhang 2024)",
+     "GPT-3 (Brown 2020)",
+     "Malladi (2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "critical batch size",
+     "gradient noise scale",
+     "batch size ramp-up",
+     "gradient accumulation",
+     "large batch training",
+     "批大小"
+    ],
+    "v1": [],
+    "essence": "batch 越大噪声越小，过了 critical batch 收益递减；累积用时间换显存。",
+    "key_formula": {
+     "tex": "B_{\\text{noise}}\\approx\\frac{\\mathrm{tr}(\\Sigma)}{|G|^2}",
+     "read": "梯度噪声 / 梯度信号，决定 batch 天花板"
+    },
+    "story": "batch 越大梯度越准，但收益有天花板。McCandlish（2018）用**梯度噪声尺度** B_noise 刻画：batch 小于它时，加倍 batch 几乎**线性减少步数**；超过它，多出的样本只在重复确认同一方向。B_noise 随 loss 下降而增大，所以 GPT-3 采用 batch ramp-up。Zhang（2024）发现 critical batch 主要**随数据量增长**。\n\n工程上两个坑。**梯度累积**要把 loss 除以累积步数，minimind 8 步累积不除 8，等于学习率偷偷放大 8 倍。换卡数时全局 batch 跟着变，学习率要调：SGD 常线性缩放，**Adam 常用平方根缩放**。",
+    "remember": [
+     "**过了 critical batch 收益递减**：之前近线性加速，之后多花样本少省步数",
+     "**critical batch 随数据量涨**：与模型规模关系较弱（Zhang 2024）",
+     "**累积要除步数**：8 步累积不除 8，相当于学习率偷偷放大 8 倍",
+     "**换卡调 lr**：全局 batch ×k 时，SGD 线性缩放，Adam 常用 √k"
+    ]
+   },
+   {
+    "id": "PT.3.6",
+    "name": "Schedule-Free 与权重平均",
+    "from": [
+     "PT.3.7"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "不设衰减调度，而用迭代平均（Polyak/EMA/checkpoint 平均）获得低 loss 的参数，与调度衰减效果相当。",
+    "keypoints": [
+     "Schedule-Free AdamW：把动量重写为插值 + 平均，无需指定总步数，赢得 AlgoPerf 2024 自调参赛道。",
+     "LAWA / checkpoint 平均：对训练后期多个 checkpoint 做权重平均，不衰减 lr 也能取得类似退火收益。",
+     "EMA 在稳定期提供“免费退火”估计，常用于监控与选点；EPT 第 13 课 SWA/EMA 稳定涨点。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "单点 checkpoint → 权重平均（SWA）",
+      "rel": "起点",
+      "problem": "单个 checkpoint 落在尖锐极小值附近，泛化差。",
+      "change": "对训练后期（周期或恒定 lr）多个点取平均。",
+      "effect": "更宽的极小值、更好泛化。",
+      "refs": [
+       "SWA (Izmailov 2018)"
+      ],
+      "link": "PO.8.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "LAWA / 早期权重平均",
+      "rel": "改进",
+      "problem": "平均只在训练末尾用，没利用训练中途。",
+      "change": "对最近若干 checkpoint 滑动平均。",
+      "effect": "训练中途就能得到接近退火的 loss。",
+      "refs": [
+       "Early Weight Averaging (Sanyal 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "调度衰减 → Schedule-Free",
+      "rel": "替代",
+      "problem": "衰减调度依赖总步数，余弦/WSD 都要提前规划。",
+      "change": "优化序列 z、插值点 y、平均序列 x 三条轨迹，梯度在 y 处求，评估用 x。",
+      "effect": "无需指定总步数；AlgoPerf 2024 自调参赛道冠军。",
+      "refs": [
+       "The Road Less Scheduled (Defazio 2024)"
+      ],
+      "link": "PT.2.13",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Schedule-Free SGD",
+      "tex": "y_t=(1-\\beta)z_t+\\beta x_t,\\qquad z_{t+1}=z_t-\\gamma\\nabla f(y_t),\\qquad x_{t+1}=(1-c_{t+1})x_t+c_{t+1}z_{t+1}",
+      "symbols": [
+       [
+        "z",
+        "基础优化序列（恒定步长）"
+       ],
+       [
+        "x",
+        "z 的均匀平均，用于评估"
+       ],
+       [
+        "y",
+        "求梯度的插值点"
+       ],
+       [
+        "β",
+        "插值系数（常取 0.9）"
+       ],
+       [
+        "c_{t+1}",
+        "平均权重，常取 1/(t+1)"
+       ]
+      ],
+      "explain": "z 一直用恒定学习率走，x 是 z 的平均，相当于自带“退火”；y 介于两者之间，起到类似动量的作用。AdamW 版本在 z 的更新里换成 Adam 的自适应步长。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "案例",
+      "text": "Schedule-Free AdamW (Defazio 2024)：把动量重写为插值+平均，无需指定总步数，赢得 AlgoPerf 2024 自调参赛道。"
+     },
+     {
+      "tag": "机制",
+      "text": "LAWA / checkpoint 平均：对训练后期多个 checkpoint 做权重平均，可在不衰减 lr 的情况下取得类似退火收益。"
+     },
+     {
+      "tag": "经验",
+      "text": "EMA 在稳定期提供“免费退火”估计，常用于监控与选点（EPT 第 13 课 SWA/EMA 稳定涨点）。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进线：调度衰减 → Schedule-Free（去掉总步数依赖）；单点 checkpoint → 权重平均（SWA / LAWA）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "AlgoPerf 2024",
+      "m4": [],
+      "sec": "",
+      "what": "Schedule-Free AdamW 获自调参赛道冠军。",
+      "why": "无需按工作负载调总步数与调度。",
+      "vs": "相对 NAdamW + 调好的余弦：在统一墙钟计分下胜出。"
+     }
+    ],
+    "open": [
+     "Schedule-Free 在万亿 token LLM 预训练、以及与 Muon 组合时的表现，公开证据有限。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么对高学习率下的多个 checkpoint 取平均能接近退火效果？",
+      "a": "高 lr 时参数在谷底两侧来回振荡，振荡点的平均落在谷底附近，相当于把振荡“滤掉”。"
+     },
+     {
+      "q": "Schedule-Free 里求梯度用哪个点、评估用哪个点？",
+      "a": "梯度在插值点 y 处求，评估和部署用平均序列 x。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.8.1",
+      "why": "检查点平均：SWA / EMA / 尾部多点平均"
+     },
+     {
+      "id": "PT.3.3",
+      "why": "WSD 是另一条摆脱总步数约束的路线"
+     },
+     {
+      "id": "PT.2.13",
+      "why": "AlgoPerf 统一基准与计分"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/13"
+    ],
+    "papers": [
+     "The Road Less Scheduled (Defazio 2024)",
+     "Averaging Weights Leads to Wider Optima and Better Generalization (Izmailov 2018)",
+     "SWA (Izmailov 2018)",
+     "Early Weight Averaging (Sanyal 2023)"
+    ],
+    "oss": [
+     "facebookresearch/schedule_free"
+    ],
+    "kw": [
+     "schedule-free optimizer",
+     "weight averaging",
+     "EMA of weights",
+     "LAWA checkpoint averaging",
+     "无调度优化"
+    ],
+    "v1": [],
+    "essence": "不设衰减调度，靠对迭代点取平均得到低 loss 参数，效果与退火相当且不必预定步数。",
+    "key_formula": {
+     "tex": "x_{t+1}=(1-c_{t+1})\\,x_t+c_{t+1}\\,z_{t+1},\\;\\;c_{t+1}=\\tfrac{1}{t+1}",
+     "read": "评估用的 x 是优化轨迹 z 的均匀平均"
+    },
+    "story": "衰减调度的作用是让参数最后“沉下来”，那能不能**不降学习率、直接把轨迹平均一下**？高学习率下参数在谷底两侧振荡，振荡点的平均恰好落在谷底附近——这就是权重平均的思路，Polyak 平均、SWA（2018）、EMA 都属此类。\n\nSchedule-Free AdamW（Defazio 2024）把它做进优化器：把动量重写成“插值 + 平均”两条序列，**不需要指定总步数**，在 AlgoPerf 2024 拿下**自调参赛道冠军**。LAWA 等 checkpoint 平均则更轻量：对训练后期多个 checkpoint 取平均，不衰减学习率也能拿到**类似退火的收益**。\n\n实用价值有两点：稳定期的 **EMA 可当“免费退火”估计**，用于监控与选点；后训练阶段 SWA/EMA 也能稳定涨点（EPT 第 13 课）。",
+    "remember": [
+     "**平均 ≈ 退火**：高 lr 振荡点的平均落在谷底附近",
+     "**Schedule-Free AdamW**：不需总步数，AlgoPerf 2024 自调参赛道冠军",
+     "**EMA 当监控**：稳定期 EMA 提供“免费退火”估计，便于选点"
+    ]
+   }
+  ]
+ }
+]

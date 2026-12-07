@@ -1,0 +1,810 @@
+[
+ {
+  "id": "PO.8",
+  "name": "模型合并与权重平均",
+  "en": "Model Merging & Weight Averaging",
+  "summary": "不再训练、直接在权重空间做加减平均：同一轨迹尾部的 checkpoint 平均，同底座微调模型的 Soup 与任务向量，TIES / DARE 的冲突消解与稀疏化，SLERP 与合并几何，以及“零算力融合”与“训练式合一（MOPD）”的分界。MOPD 本身归 PO.7.8–PO.7.11。",
+  "lineage": "SWA (2018) / LAWA (2022) → Model Soups (2022) → Task Arithmetic (2022) → TIES-Merging (2023) → DARE (2023) → SLERP / Model Stock / 进化合并 / WARP (2024) → 强异构专家改用 MOPD 训练式合一 (M4 2026)",
+  "tax": [
+   "distill",
+   "optim"
+  ],
+  "points": [
+   {
+    "id": "PO.8.1",
+    "name": "检查点平均：SWA / EMA / 尾部多点平均",
+    "from": [
+     "PO.8.6",
+     "SYS.6.8"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "把同一训练轨迹尾部的多个 checkpoint 平均，零算力平滑末段抖动。",
+    "story": "训练末段的权重在最优点附近来回抖，**最后一步恰好撞上一次梯度抖动**，就可能白丢约 1.2 个点。**检查点平均**是最便宜的保险：把同一条训练轨迹尾部的几个 checkpoint 做等权平均（SWA）或在训练中维护指数滑动平均（EMA），相当于取抖动的中心，v1 经验是能**稳定白拿 0.5–1.5 个点**。\n\n它有效的前提是这些点在**同一个盆地里**：同一轨迹尾部、学习率已较小。**严禁跨大阶段硬平均**，比如把高学习率早期的点和末期的点放在一起，它们之间的连线上 loss 会很高。工程上 SWA 只需在保存的 checkpoint 上离线平均；EMA 要多一份 **FP32 权重**的显存，可放 CPU 或分片。它和 WSD 调度的衰减段配合，平均后的权重近似一次退火；LAWA 发现预训练中对最近 k 个点做滑动平均还能加速收敛。",
+    "remember": [
+     "**零算力涨点**：尾部多点平均稳定白拿 0.5–1.5 个点",
+     "**末步风险**：撞上梯度抖动可白丢约 1.2 个点",
+     "**只平均同一盆地**：严禁跨高 LR 早期与末期硬平均",
+     "**EMA 代价**：多一份 FP32 权重，可放 CPU 或分片"
+    ],
+    "key_formula": {
+     "tex": "\\bar\\theta=\\frac{1}{K}\\sum_{k=1}^{K}\\theta_{T-k+1}\\quad\\text{或}\\quad\\bar\\theta\\leftarrow\\gamma\\bar\\theta+(1-\\gamma)\\theta_t",
+     "read": "取末段抖动的中心点"
+    },
+    "core": "对同一训练轨迹后期的多个 checkpoint 做等权（SWA）或指数滑动（EMA）平均，不增加训练算力即可平滑梯度抖动带来的末步波动；前提是这些点位于同一低损失盆地。",
+    "keypoints": [
+     "v1：尾部多点平均稳定白嫖 0.5–1.5 个点；课程 13：最后一步撞上梯度抖动可白丢约 1.2 个点。",
+     "严禁跨大阶段（高 LR 早期 + 末期）硬平均；适用于同一轨迹尾部（如 RL 后期抖动）。",
+     "EMA 需额外一份 FP32 权重显存（可放 CPU 或分片）；SWA 只需离线平均保存的 checkpoint。",
+     "与 WSD decay 段配合，平均权重近似退火效果；LAWA 预训练中滑动平均最近 k 点可加速收敛。"
+    ],
+    "timeline": [
+     {
+      "year": "1992",
+      "title": "Polyak 平均 / EMA 权重",
+      "rel": "起点",
+      "problem": "SGD 末段在最优点附近振荡。",
+      "change": "对迭代点做算术或指数平均。",
+      "effect": "理论上加速收敛，EMA 成为生成模型等领域标配。",
+      "refs": [
+       "Polyak averaging"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "SWA",
+      "rel": "改进",
+      "problem": "深度网络末段振荡，单点泛化差。",
+      "change": "循环 / 常数学习率下等间隔取点并平均。",
+      "effect": "落到更宽的最优区域，泛化更好。",
+      "refs": [
+       "Averaging Weights Leads to Wider Optima / SWA (Izmailov 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022–2023",
+      "title": "LAWA / 早期权重平均",
+      "rel": "扩展",
+      "problem": "大模型预训练能否也用权重平均？",
+      "change": "训练中对最近 k 个 checkpoint 滑动平均。",
+      "effect": "加速收敛，可部分替代学习率衰减。",
+      "refs": [
+       "Stop Wasting My Time! / LAWA (Kaddour 2022)",
+       "Early Weight Averaging (Sanyal 2023)"
+      ],
+      "link": "PT.3.6",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "跨任务合并",
+      "rel": "扩展",
+      "problem": "不同任务微调的模型能否也平均？",
+      "change": "同底座多次微调做 Soup。",
+      "effect": "归入模型合并方向，见 PO.8.2。",
+      "refs": [
+       "Model Soups (Wortsman 2022)"
+      ],
+      "link": "PO.8.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "SWA 与 EMA",
+      "tex": "\\theta_{\\text{SWA}}=\\frac{1}{K}\\sum_{k=1}^{K}\\theta_{t_k},\\qquad \\theta_{\\text{EMA}}^{(t)}=\\gamma\\,\\theta_{\\text{EMA}}^{(t-1)}+(1-\\gamma)\\,\\theta^{(t)}",
+      "symbols": [
+       [
+        "θ_{t_k}",
+        "尾部第 k 个保存点"
+       ],
+       [
+        "γ",
+        "EMA 衰减，常取 0.999 量级"
+       ]
+      ],
+      "explain": "末段参数在最优点附近随机游走，平均值更接近盆地中心，相当于对噪声做低通滤波。前提是线性插值路径上 loss 不升高（同一盆地），否则平均点可能落在山脊上。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "v1：尾部多点平均稳定白嫖 0.5–1.5 个点。"
+     },
+     {
+      "tag": "数字",
+      "text": "efficient-post-training/13：最后一个 step 撞上梯度抖动可白丢约 1.2 个点，尾部 checkpoint 平均可零算力稳态涨点。"
+     },
+     {
+      "tag": "坑",
+      "text": "严禁跨大阶段（如高 LR 早期 + 末期）硬平均；适用于同一轨迹尾部（如 RL 后期抖动）。"
+     },
+     {
+      "tag": "经验",
+      "text": "课程 efficient-post-training/13 第三步实测 SWA/EMA 尾部平均。"
+     },
+     {
+      "tag": "工程",
+      "text": "EMA 需要额外一份 FP32 权重显存，可放 CPU 或分片；SWA 只需在保存的 checkpoint 上离线平均。"
+     },
+     {
+      "tag": "机制",
+      "text": "与 WSD 学习率调度的 decay 段配合，平均权重近似退火效果。"
+     },
+     {
+      "tag": "对照",
+      "text": "LAWA：LLM 预训练中对最近 k 个 checkpoint 平均可加速收敛；Early Weight Averaging（Sanyal 2023）同类。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 13",
+      "m4": [],
+      "sec": "",
+      "what": "在训练尾部保存多个 checkpoint，对比单点、SWA、EMA 的评测结果与方差。",
+      "why": "证明末步撞抖动的损失可以零算力找回。",
+      "vs": "单点结果随最后一步的随机性波动约 1 个点。"
+     }
+    ],
+    "open": [
+     "平均窗口大小与学习率调度的最优配合缺统一规则"
+    ],
+    "quiz": [
+     {
+      "q": "为什么不能把训练早期（高 LR）的 checkpoint 和末期的平均？",
+      "a": "两点不在同一低损失盆地，线性插值路径上 loss 很高，平均点可能比两端都差。"
+     },
+     {
+      "q": "EMA 和 SWA 在工程代价上的主要区别？",
+      "a": "EMA 训练中实时维护一份 FP32 权重，占额外显存；SWA 只需离线平均已保存的 checkpoint。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.3.6",
+      "why": "Schedule-Free 与权重平均"
+     },
+     {
+      "id": "PT.3.3",
+      "why": "WSD 衰减段与平均的关系"
+     },
+     {
+      "id": "PO.8.2",
+      "why": "同底座不同任务模型的线性合并"
+     },
+     {
+      "id": "SYS.7.6",
+      "why": "checkpoint 保存的工程实现"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/13",
+     "efficient-post-training/14"
+    ],
+    "papers": [
+     "Averaging Weights Leads to Wider Optima / SWA (Izmailov 2018)",
+     "Stop Wasting My Time! / LAWA (Kaddour 2022)",
+     "Averaging Weights Leads to Wider Optima (Izmailov 2018)",
+     "Early Weight Averaging (Sanyal 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "checkpoint averaging",
+     "SWA stochastic weight averaging",
+     "EMA weights",
+     "尾部平均",
+     "LAWA",
+     "stochastic weight averaging",
+     "权重平均"
+    ],
+    "v1": [
+     "P3.5#1"
+    ]
+   },
+   {
+    "id": "PO.8.2",
+    "name": "Model Soup 与 Task Arithmetic（线性合并）",
+    "from": [
+     "PO.8.7"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "同底座微调出的模型权重可以直接平均，或把任务向量相加相减。",
+    "story": "从同一个预训练模型出发微调出的几个模型，权重差别不大，**直接平均**往往比任何单个都好——这就是 Model Soup（2022）。贪心版本只把“加进来能提升验证集”的成分放进汤里，ImageNet 上提升明显且推理零成本。**Task Arithmetic** 更进一步，把“微调后 − 底座”定义为**任务向量** τ，能力就能做加减法：加上数学向量、加上代码向量组合能力；**减去**有害行为的向量还能让模型遗忘它。\n\n这一切的前提是**线性模式连通性**：同底座分叉出的模型之间，插值路径上 loss 不升高。线性合并的毛病是**范数收缩**：方向不一致的任务向量平均后模长变小，能力被稀释。RL 更新尤其稀疏且方向各异，平均会互相抵消——M4 课 21 的对照里，权重平均就不如 MOPD。",
+    "remember": [
+     "**Soup**：同底座多次微调直接平均，推理零成本",
+     "**任务向量** τ=θ_ft−θ_base：可加可减，减去即遗忘",
+     "**前提**：同底座分叉，满足线性模式连通性",
+     "**范数收缩**：方向不一致时平均会稀释能力，RL 更新尤甚"
+    ],
+    "key_formula": {
+     "tex": "\\theta=\\theta_{\\text{base}}+\\lambda\\sum_d\\tau_d,\\quad\\tau_d=\\theta_d-\\theta_{\\text{base}}",
+     "read": "把各任务学到的变化量加回底座"
+    },
+    "core": "同底座微调模型的权重可直接平均（Soup），或把任务向量 τ=θ_ft−θ_base 线性相加 / 相减来组合或遗忘能力；前提是线性模式连通性，缺点是方向不一致时的范数收缩。",
+    "keypoints": [
+     "Model Soups：同一预训练模型多组超参微调结果做 greedy soup，ImageNet 上提升且推理零成本。",
+     "Task Arithmetic：θ=θ_base+λΣτ_d；减任务向量可遗忘有害行为。",
+     "线性合并范数收缩：方向不一致的任务向量平均后模长变小。",
+     "RL 更新稀疏且方向各异，平均会互相抵消（M4 课 21 对照）。",
+     "前提：线性模式连通性。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "线性模式连通性",
+      "rel": "起点",
+      "problem": "两个模型能否在权重空间直接插值？",
+      "change": "研究同初始化 / 同预训练出发的模型间插值路径上的 loss。",
+      "effect": "共享足够早的起点时，插值路径无 loss 屏障，为合并奠基。",
+      "refs": [
+       "Linear Mode Connectivity and the Lottery Ticket Hypothesis (Frankle 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021–2022",
+      "title": "加权平均：Fisher / RegMean",
+      "rel": "改进",
+      "problem": "均匀平均忽略参数重要性差异。",
+      "change": "按 Fisher 信息或回归闭式解加权合并。",
+      "effect": "合并效果优于简单平均。",
+      "refs": [
+       "Fisher Merging (Matena 2021)",
+       "RegMean (Jin 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Model Soups",
+      "rel": "起点",
+      "problem": "多组超参微调只挑最好的一个，其余浪费。",
+      "change": "把多个微调模型权重平均（贪心只加有益成分）。",
+      "effect": "ViT-G 上 ImageNet top-1 约 90.9%，推理零额外成本。",
+      "refs": [
+       "Model Soups (Wortsman 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "任务向量代数",
+      "rel": "扩展",
+      "problem": "如何组合或去除特定能力？",
+      "change": "定义 τ=θ_ft−θ_base，对任务向量做加减。",
+      "effect": "多任务组合与行为遗忘都可零训练实现。",
+      "refs": [
+       "Task Arithmetic (Ilharco 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "处理冲突：TIES / DARE",
+      "rel": "改进",
+      "problem": "任务向量直接相加互相干扰。",
+      "change": "裁剪、符号表决、随机丢弃重缩放。",
+      "effect": "见 PO.8.3。",
+      "refs": [
+       "TIES-Merging (Yadav 2023)"
+      ],
+      "link": "PO.8.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "任务算术与范数收缩",
+      "tex": "\\theta_{\\text{merge}}=\\theta_{\\text{base}}+\\frac{\\lambda}{D}\\sum_{d=1}^{D}\\tau_d,\\qquad \\Big\\lVert\\frac{1}{D}\\sum_d\\tau_d\\Big\\rVert\\le\\frac{1}{D}\\sum_d\\lVert\\tau_d\\rVert",
+      "symbols": [
+       [
+        "τ_d",
+        "第 d 个任务向量"
+       ],
+       [
+        "λ",
+        "缩放系数，λ=D 时等价直接相加"
+       ]
+      ],
+      "explain": "三角不等式说明：方向越不一致，平均后的模长越小于各自模长的平均，每个任务的“改动幅度”被稀释。RL 更新稀疏、方向各异，稀释最严重。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Model Soups：同一预训练模型多组超参微调结果做 greedy soup，ImageNet 上提升且推理零成本。"
+     },
+     {
+      "tag": "机制",
+      "text": "Task Arithmetic：θ=θ_base+λΣτ_d；减任务向量可遗忘有害行为。"
+     },
+     {
+      "tag": "坑",
+      "text": "线性合并的范数收缩：方向不一致的任务向量平均后模长变小，能力被稀释。"
+     },
+     {
+      "tag": "对照",
+      "text": "RL 更新稀疏且方向各异，平均会互相抵消（M4 课 21 对照）。"
+     },
+     {
+      "tag": "机制",
+      "text": "前提：线性模式连通性——同底座分叉的模型之间插值路径上 loss 不升高。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimax-m4 课程 21",
+      "m4": [],
+      "sec": "",
+      "what": "三个领域 RL 专家分别用权重平均与 MOPD 合一，对照各域得分。",
+      "why": "检验零算力合并能否处理 RL 专家。",
+      "vs": "RL 更新方向各异，平均后互相抵消，MOPD 明显更好。"
+     }
+    ],
+    "open": [
+     "任务向量的可加性在多大规模、多少任务后失效缺系统刻画"
+    ],
+    "quiz": [
+     {
+      "q": "任务向量 τ 怎么用来让模型“忘掉”某个行为？",
+      "a": "在该行为数据上微调得到 τ，然后 θ = θ_base − λτ，即沿反方向移动。"
+     },
+     {
+      "q": "为什么 RL 专家用简单平均合并效果差？",
+      "a": "RL 更新稀疏、方向各异，平均时互相抵消，导致范数收缩、能力被稀释。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.8.3",
+      "why": "TIES / DARE 处理任务向量冲突"
+     },
+     {
+      "id": "PO.8.4",
+      "why": "SLERP 解决范数收缩"
+     },
+     {
+      "id": "PO.7.8",
+      "why": "强异构专家改用 MOPD"
+     },
+     {
+      "id": "PO.5.1",
+      "why": "WARM：奖励模型的权重平均"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/14",
+     "minimax-m4/21"
+    ],
+    "papers": [
+     "Model Soups (Wortsman 2022)",
+     "Editing Models with Task Arithmetic (Ilharco 2022)",
+     "Linear Mode Connectivity and the Lottery Ticket Hypothesis (Frankle 2020)",
+     "Fisher Merging (Matena 2021)",
+     "RegMean (Jin 2022)"
+    ],
+    "oss": [
+     "arcee-ai/mergekit",
+     "mlfoundations/model-soups"
+    ],
+    "kw": [
+     "model soups",
+     "task arithmetic",
+     "task vector",
+     "weight averaging merge",
+     "任务向量",
+     "linear mode connectivity"
+    ],
+    "v1": [
+     "P3.5#2"
+    ]
+   },
+   {
+    "id": "PO.8.3",
+    "name": "TIES 与 DARE：冲突消解与稀疏化合并",
+    "from": [
+     "PO.8.8"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "TIES 裁小值、按符号表决再平均；DARE 随机丢弃大部分增量再放大。",
+    "story": "任务向量直接相加有两个问题：大量**微小的冗余改动**互相干扰；同一个参数在不同任务里一个要加、一个要减。**TIES**（2023）三步处理：trim，每个任务向量只留幅值最大的 20%；elect，按总和给每个参数**投票选符号**；最后只对与多数同号的非零元素求平均。\n\n**DARE** 换个思路：增量大多冗余，就随机丢掉一大半，再把保留的按 1/(1−p) 放大补回期望，丢弃率高达 **90%** 仍保持性能，但 density 别低于 0.2。两者常组合成 DARE-TIES。实战配方：3–6 个业务专家合一用 TIES 或 DARE-TIES，**必须从同一底座分叉**；合并后若格式松动，接 100–300 步低 LR Cooldown 或 OPD 校准。",
+    "remember": [
+     "**TIES 三步**：trim 留前 20% → 符号表决 → 同号平均",
+     "**DARE**：随机丢弃再按 1/(1−p) 放大，drop 可达 90%",
+     "**density ≥ 0.2**：太低缩放方差爆炸",
+     "**合并后校准**：100–300 步低 LR Cooldown 或 OPD"
+    ],
+    "key_formula": {
+     "tex": "\\hat\\tau=\\frac{m\\odot\\tau}{1-p},\\;m\\sim\\mathrm{Bernoulli}(1-p)",
+     "read": "丢掉大半改动，剩下的放大补回来"
+    },
+    "core": "TIES 先裁剪小幅值、再按符号多数表决、只对同号元素平均；DARE 随机丢弃大部分增量并按 1/(1−p) 放大保留部分；二者降低冗余与符号冲突，常组合为 DARE-TIES，要求同底座分叉。",
+    "keypoints": [
+     "TIES：trim（每个 τ_d 保留幅值最大 20%）→ elect（γ=sign(Σ τ̂_d)）→ disjoint merge（只对与 γ 同号的非零元素平均）；M4 课 21 用 λ=1。",
+     "DARE：drop 率可达 90% 仍保持性能；density 不宜低于 0.2。",
+     "3–6 个垂直业务专家合一推荐 TIES 或 DARE-TIES（mergekit），必须同底座分叉。",
+     "合并后接 100–300 步低 LR Cooldown/OPD 校准格式与指令遵循。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Task Arithmetic → TIES",
+      "rel": "改进",
+      "problem": "任务向量直接相加：冗余小改动干扰、符号冲突互相抵消。",
+      "change": "trim → 符号多数表决 → 同号不相交平均。",
+      "effect": "多任务合并效果明显优于简单相加 / 平均。",
+      "refs": [
+       "TIES-Merging (Yadav 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "DARE：随机丢弃重缩放",
+      "rel": "改进",
+      "problem": "微调增量高度冗余。",
+      "change": "随机丢弃比例 p 的增量，保留部分乘 1/(1−p)。",
+      "effect": "丢弃 90% 甚至更多仍保持性能，降低合并干扰。",
+      "refs": [
+       "DARE / Language Models are Super Mario (Yu 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "进化算法搜索合并配方",
+      "rel": "扩展",
+      "problem": "合并方法与系数靠手调。",
+      "change": "用进化算法在参数空间与层空间搜索合并配方。",
+      "effect": "自动得到跨语言 / 跨领域的合并模型。",
+      "refs": [
+       "Evolutionary Model Merge (Akiba 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "TIES 三步",
+      "tex": "\\hat\\tau_d=\\mathrm{TopK}_{20\\%}(\\tau_d),\\qquad \\gamma=\\mathrm{sign}\\Big(\\sum_d\\hat\\tau_d\\Big),\\qquad \\tau_m^{(j)}=\\frac{\\sum_{d\\in\\mathcal{A}_j}\\hat\\tau_d^{(j)}}{|\\mathcal{A}_j|},\\ \\mathcal{A}_j=\\{d:\\mathrm{sign}(\\hat\\tau_d^{(j)})=\\gamma^{(j)}\\}",
+      "symbols": [
+       [
+        "TopK_20%",
+        "每个任务向量只保留幅值最大的 20% 元素"
+       ],
+       [
+        "γ",
+        "每个参数的多数符号"
+       ],
+       [
+        "A_j",
+        "在参数 j 上与多数同号的任务集合"
+       ]
+      ],
+      "explain": "裁剪去掉冗余小改动，符号表决解决“一个要加一个要减”，同号平均避免被少数派抵消。最后 θ = θ_base + λ·τ_m。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "TIES 三步：trim（每个 τ_d 只保留幅值最大的 20% 元素）→ elect（γ=sign(Σ τ̂_d)）→ disjoint merge（只对与 γ 同号的非零元素求平均）；M4 课 21 用 λ=1。"
+     },
+     {
+      "tag": "数字",
+      "text": "DARE：drop 率可达 90% 仍保持性能；density 不宜低于 0.2，否则缩放方差炸裂；常与 TIES 组合成 DARE-TIES。"
+     },
+     {
+      "tag": "经验",
+      "text": "3–6 个垂直业务专家合一推荐 TIES 或 DARE-TIES（mergekit 一键），必须从同一底座 checkpoint 分叉。"
+     },
+     {
+      "tag": "经验",
+      "text": "合并后格式/指令遵循轻微松动：接 100–300 步低 LR Cooldown/OPD 校准。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training 课程 14",
+      "m4": [],
+      "sec": "",
+      "what": "多个同源业务专家用 Linear / TIES / DARE-TIES 合并并比较 PPL 与业务指标。",
+      "why": "给出 3–6 个业务专家合一的默认配方。",
+      "vs": "Linear 范数收缩明显，TIES 符号冲突最少。"
+     }
+    ],
+    "open": [
+     "TIES 的 20% 保留比例与 DARE 的丢弃率缺按模型规模的选取规律"
+    ],
+    "quiz": [
+     {
+      "q": "TIES 的符号表决解决了什么问题？",
+      "a": "同一参数上一个任务要增大、另一个要减小时，直接相加会互相抵消；表决后只保留多数方向的改动。"
+     },
+     {
+      "q": "DARE 丢掉 90% 增量后为什么要乘 1/(1−p)？",
+      "a": "保持增量的期望不变，否则合并后的改动整体缩小到原来的 10%。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.8.2",
+      "why": "TIES / DARE 改进的是任务向量的线性合并"
+     },
+     {
+      "id": "PO.8.4",
+      "why": "合并方法的几何比较与 MOPD 边界"
+     },
+     {
+      "id": "PO.1.4",
+      "why": "合并即交付的多业务形态"
+     },
+     {
+      "id": "PO.7.5",
+      "why": "合并后用 OPD 校准"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/14",
+     "minimax-m4/21"
+    ],
+    "papers": [
+     "TIES-Merging (Yadav 2023)",
+     "DARE / Language Models are Super Mario (Yu 2023)",
+     "Language Models are Super Mario / DARE (Yu 2023)",
+     "Evolutionary Model Merge (Akiba 2024)",
+     "Evolutionary Optimization of Model Merging Recipes (Akiba 2024)"
+    ],
+    "oss": [
+     "arcee-ai/mergekit",
+     "prateeky2806/ties-merging",
+     "yule-BUAA/MergeLM"
+    ],
+    "kw": [
+     "TIES merging",
+     "DARE drop and rescale",
+     "sign conflict merging",
+     "符号冲突",
+     "DARE-TIES",
+     "sparse task vector"
+    ],
+    "v1": [
+     "P3.5#2"
+    ]
+   },
+   {
+    "id": "PO.8.4",
+    "name": "SLERP 与合并几何视角；合并 vs MOPD 的边界",
+    "from": [
+     "PO.8.9"
+    ],
+    "dims": [
+     "算法",
+     "产品"
+    ],
+    "essence": "SLERP 沿球面插值保模长；几何视角比较各合并法并划清与 MOPD 的边界。",
+    "story": "线性插值两个方向不同的模型，中点的**模长会变短**，能力被稀释。**SLERP** 改为沿超球面插值、**保持模长**，是双模型融合最常用的方法，比如在长思考和短思考两个版本之间折中（Long2Short），网格搜 α∈[0.2,0.8] 画出“数学 vs JSON 格式”的帕累托曲线。限制是只能两两融合，多模型链式 SLERP 依赖顺序。\n\n几何地看：Linear 有范数收缩，SLERP 保模长，TIES 消符号冲突，DARE 去冗余。更重要的是**边界**：权重融合零算力，适合**同源、小漂移**的业务合并；像 M4 那样 28 个强异构 RL 专家要无损合一，就得用 MOPD。另一硬约束：扩过 special token 的模型要先对齐 embed_tokens / lm_head，**严禁截断词表拼接**。",
+    "remember": [
+     "**SLERP 保模长**：只能两两融合，链式顺序敏感",
+     "**Long2Short 折中**：α 在 0.2–0.8 网格搜索",
+     "**边界**：同源小漂移用融合，强异构 RL 专家用 MOPD",
+     "**扩词表先对齐**：严禁截断词表拼接，否则全句乱码"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{slerp}(\\theta_1,\\theta_2;\\alpha)=\\frac{\\sin((1-\\alpha)\\Omega)}{\\sin\\Omega}\\theta_1+\\frac{\\sin(\\alpha\\Omega)}{\\sin\\Omega}\\theta_2",
+     "read": "沿球面走弧线，不走会缩短的直线"
+    },
+    "core": "SLERP 沿超球面插值保持模长，避免线性插值的范数收缩；几何视角统一比较 Linear / SLERP / TIES / DARE，并界定零算力融合（同源小漂移）与 MOPD（强异构专家）的适用场景。",
+    "keypoints": [
+     "几何对比：Linear（范数收缩）/ SLERP（保模长）/ TIES（裁剪 + 符号表决）/ DARE（随机 Drop 去冗余）；课程 14 同屏比较范数、符号冲突与 PPL。",
+     "SLERP 只能两两融合，链式顺序敏感；Long2Short 网格搜 α∈[0.2,0.8]，画“数学 vs JSON”帕累托曲线。",
+     "不同词表 / 扩 special token：先对齐 embed_tokens/lm_head，严禁截断拼接。",
+     "边界：融合适合同源小漂移；MOPD 适合 28 个强异构 RL 专家无损合一（课程 21 对照总表）。",
+     "Model Stock 用几何关系以少量微调模型逼近中心点；WARP 用 SLERP 合并多个 RLHF 策略。"
+    ],
+    "timeline": [
+     {
+      "year": "1985",
+      "title": "SLERP 球面插值",
+      "rel": "起点",
+      "problem": "线性插值单位四元数会改变模长、角速度不均。",
+      "change": "沿大圆弧插值。",
+      "effect": "计算机图形学标准方法，后被移植到模型合并。",
+      "refs": [
+       "SLERP (Shoemake 1985)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Git Re-Basin",
+      "rel": "扩展",
+      "problem": "不同初始化的模型无法直接插值。",
+      "change": "先对神经元做置换对齐，再插值。",
+      "effect": "揭示置换对称性，但在 LLM 上仍不成熟。",
+      "refs": [
+       "Git Re-Basin (Ainsworth 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "线性 → 球面插值（mergekit）",
+      "rel": "工程化",
+      "problem": "双模型合并的范数收缩。",
+      "change": "mergekit 内置逐层 SLERP，可对不同层设不同 α。",
+      "effect": "成为社区双模型合并默认方法。",
+      "refs": [
+       "arcee-ai/mergekit"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Model Stock / WARP",
+      "rel": "扩展",
+      "problem": "需要很多微调模型才能逼近中心；RLHF 策略如何合并？",
+      "change": "Model Stock 用几何关系以少量模型估计中心；WARP 用 SLERP 合并多个 RLHF 策略并向初始化插值。",
+      "effect": "合并更省模型数，RLHF 中 KL-奖励帕累托更优。",
+      "refs": [
+       "Model Stock (Jang 2024)",
+       "WARP (Ramé 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "合并 → 训练式合一",
+      "rel": "替代",
+      "problem": "强异构 RL 专家的权重融合互相抵消。",
+      "change": "MOPD：学生 on-policy 采样、专家逐 token 打分。",
+      "effect": "28 个专家近零损失合一，见 PO.7.8。",
+      "refs": [
+       "MiniMax-M4 §6.3 (2026)"
+      ],
+      "link": "PO.7.8",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "SLERP",
+      "tex": "\\Omega=\\arccos\\frac{\\langle\\theta_1,\\theta_2\\rangle}{\\lVert\\theta_1\\rVert\\lVert\\theta_2\\rVert},\\qquad \\theta_\\alpha=\\frac{\\sin\\big((1-\\alpha)\\Omega\\big)}{\\sin\\Omega}\\,\\theta_1+\\frac{\\sin(\\alpha\\Omega)}{\\sin\\Omega}\\,\\theta_2",
+      "symbols": [
+       [
+        "Ω",
+        "两组权重（或任务向量）的夹角"
+       ],
+       [
+        "α",
+        "插值比例"
+       ]
+      ],
+      "explain": "Ω→0 时退化为线性插值；夹角越大，线性中点的模长缩得越多，SLERP 的优势越明显。实际按层（或按张量）分别计算 Ω。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "几何对比：Linear（范数收缩）vs SLERP（球面插值保模长）vs TIES（裁剪+符号表决消冲突）vs DARE（随机 Drop 去冗余）；课程 14 同屏比较范数保持、符号冲突与真实 PPL。"
+     },
+     {
+      "tag": "经验",
+      "text": "SLERP 只能两两融合，多模型链式 SLERP 顺序敏感；双模型折中（如长思考+短思考 Long2Short）网格搜 α∈[0.2,0.8]，课程 14 交互拖动 α 画“数学 vs JSON”帕累托曲线。"
+     },
+     {
+      "tag": "坑",
+      "text": "不同词表或扩了 special token 的模型：先对齐 embed_tokens/lm_head 维度再融合，严禁截断词表拼接，否则新 token 嵌入错位全句乱码。"
+     },
+     {
+      "tag": "对照",
+      "text": "边界：权重融合零算力，适合同源小漂移业务合并；MOPD 适合 28 个强异构 RL 专家无损合一（课程 21 对照总表：混合 SFT / 联合 RL / 权重融合 / MOPD）。"
+     },
+     {
+      "tag": "机制",
+      "text": "Model Stock 利用几何关系用少量微调模型逼近中心点。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimax-m4 课程 21",
+      "m4": [],
+      "sec": "",
+      "what": "对照总表：混合 SFT / 联合 RL / 权重融合 / MOPD 四种“多专家合一”方式。",
+      "why": "给出何时零算力融合、何时必须训练式合一的判断依据。",
+      "vs": "权重融合在 RL 专家上互相抵消，MOPD 近零损失。"
+     },
+     {
+      "model": "efficient-post-training 课程 14",
+      "m4": [],
+      "sec": "",
+      "what": "Long2Short：长思考与短思考模型 SLERP，拖动 α 观察数学与 JSON 格式两项指标。",
+      "why": "把“折中”变成一条可选的帕累托曲线。",
+      "vs": "线性插值在中段出现明显的范数收缩与掉点。"
+     }
+    ],
+    "open": [
+     "异构架构/不同底座模型的合并（需置换对齐，如 Git Re-Basin）在 LLM 上仍不成熟"
+    ],
+    "quiz": [
+     {
+      "q": "要合并 4 个同源业务模型，SLERP 合适吗？",
+      "a": "不太合适：SLERP 只能两两融合，链式结果依赖顺序；多模型用 TIES / DARE-TIES。"
+     },
+     {
+      "q": "两个模型夹角 Ω 很小时，SLERP 和线性插值有区别吗？",
+      "a": "几乎没有；Ω→0 时 SLERP 退化为线性插值，夹角越大差别越明显。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.8.3",
+      "why": "TIES / DARE 多模型合并"
+     },
+     {
+      "id": "PO.7.8",
+      "why": "强异构专家的训练式合一 MOPD"
+     },
+     {
+      "id": "RL.6.8",
+      "why": "Long2Short 思考长度压缩"
+     },
+     {
+      "id": "F.1.5",
+      "why": "special token 与词表对齐"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/14",
+     "minimax-m4/21"
+    ],
+    "papers": [
+     "Model Stock (Jang 2024)",
+     "WARP (Ramé 2024)",
+     "Git Re-Basin (Ainsworth 2022)",
+     "SLERP (Shoemake 1985)",
+     "MiniMax-M4 §6.3 (2026)"
+    ],
+    "oss": [
+     "arcee-ai/mergekit"
+    ],
+    "kw": [
+     "SLERP merge",
+     "spherical interpolation",
+     "model merging geometry",
+     "norm shrinkage",
+     "合并几何",
+     "merging vs distillation"
+    ],
+    "v1": [
+     "P3.5#2",
+     "P3.5#3"
+    ]
+   }
+  ]
+ }
+]

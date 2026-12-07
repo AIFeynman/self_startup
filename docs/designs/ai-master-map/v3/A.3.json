@@ -1,0 +1,1740 @@
+[
+ {
+  "id": "A.3",
+  "name": "稀疏注意力",
+  "en": "Sparse Attention",
+  "summary": "每个 query 只读一部分历史 KV：从固定模式（滑窗、sink）到可训练选择（NSA、DSA），再到 M4 MSA2 的双分支挑算分离与索引器细节（细粒度块、两层 max 打分、detach+KL、多头压缩索引器、Lookahead），以及从零稀疏还是先 dense 后切。kernel 实现归 SYS.3，KV 存储归 INF.5。",
+  "lineage": "Sparse Transformer (2019) → Longformer/BigBird (2020) → Mistral SWA (2023) → StreamingLLM Sink (2023) → NSA 三分支 / MoBA (2025) → DSA Lightning Indexer (V3.2 2025) → MSA v1 B_k=128 → MSA2 细粒度双分支 + 压缩多头索引器 + Lookahead (M4 2026)",
+  "tax": [
+   "arch",
+   "long_ctx"
+  ],
+  "points": [
+   {
+    "id": "A.3.1",
+    "name": "固定模式稀疏与滑动窗口注意力（SWA）",
+    "from": [
+     "A.3.1"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "每个 query 只看固定模式的 key（局部窗口、步长、全局 token），把 T² 降到 T·w；常与全局层交替以保留远程依赖。",
+    "keypoints": [
+     "Sparse Transformer：strided + fixed 两种模式，复杂度 O(T√T)。",
+     "Longformer/BigBird：滑窗 + 全局 token + 随机块，BigBird 证明保留图灵完备与通用逼近。",
+     "SWA 滚动缓存：KV 固定 w，长对话显存恒定。",
+     "固定模式的缺点：与内容无关，窗口外信息只能靠多层间接传递，检索类任务召回差。",
+     "局部/全局交替是工业主流折中，比例越大 KV 越省、远程能力越依赖少数全局层。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "Sparse Transformer",
+      "rel": "起点",
+      "problem": "全注意力 O(T²) 无法处理长序列。",
+      "change": "strided + fixed 稀疏模式。",
+      "effect": "O(T√T)，可建模数万长度。",
+      "refs": [
+       "Generating Long Sequences with Sparse Transformers (Child 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "Longformer / BigBird",
+      "rel": "改进",
+      "problem": "纯局部模式丢失全局信息。",
+      "change": "滑窗 + 全局 token（+ 随机块）。",
+      "effect": "长文档任务可用，成为长序列编码器标配。",
+      "refs": [
+       "Longformer (Beltagy 2020)",
+       "BigBird (Zaheer 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Mistral 7B SWA",
+      "rel": "工程化",
+      "problem": "decoder 长上下文 KV 过大。",
+      "change": "窗口 4096 的滑窗 + 滚动 KV 缓存。",
+      "effect": "KV 固定，感受野随层数线性扩大。",
+      "refs": [
+       "Mistral 7B (Jiang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "局部/全局交替",
+      "rel": "改进",
+      "problem": "纯滑窗远程召回差。",
+      "change": "Gemma 2 1:1（窗口 4096）、Gemma 3 5:1（窗口 1024）。",
+      "effect": "KV 大幅下降，远程依赖靠全局层。",
+      "refs": [
+       "Gemma 2 (2024)",
+       "Gemma 3 (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "SWA + sink",
+      "rel": "扩展",
+      "problem": "滑窗挤出首 token 后注意力不稳定。",
+      "change": "滑窗层加可学习 sink。",
+      "effect": "gpt-oss 采用。",
+      "refs": [
+       "gpt-oss (2025)"
+      ],
+      "link": "A.3.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Sparse Transformer：strided + fixed 模式 O(T√T)。Longformer/BigBird：滑窗 + 全局 token + 随机块。"
+     },
+     {
+      "tag": "数字",
+      "text": "Mistral 7B：SWA w=4096，多层堆叠理论感受野 ≈ 层数×w；滚动缓存 KV 固定 w。"
+     },
+     {
+      "tag": "数字",
+      "text": "Gemma 2 局部:全局 1:1（窗口 4096）；Gemma 3 5:1（窗口 1024），KV 大幅下降。"
+     },
+     {
+      "tag": "M4",
+      "text": "滑窗召回只取决于针离提问多远，与模型能力无关（minimax-m4/02 对照）。"
+     },
+     {
+      "tag": "演进",
+      "text": "固定模式 → 局部/全局交替：多数层滑窗、少数层全注意力（Gemma 2 (2024)；Gemma 3 (2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "SWA + sink：滑窗加首 token 保持稳定（gpt-oss (2025)）"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "固定模式与内容无关，局部/全局最优比例随任务变化，缺少统一规律。"
+    ],
+    "quiz": [
+     {
+      "q": "32 层、窗口 4096 的 SWA 模型，理论感受野多大？能否检索 50K 前的一个数字？",
+      "a": "约 32×4096≈131K；但信息要逐层间接传递，精确检索 50K 前的针通常失败——滑窗召回只看距离。"
+     },
+     {
+      "q": "Gemma 3 为什么把局部:全局从 1:1 改成 5:1？",
+      "a": "进一步压缩 KV（局部层只存 1024 个 token），远程依赖交给少量全局层。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.2",
+      "why": "滑窗挤掉首 token 会触发 sink 问题"
+     },
+     {
+      "id": "A.3.3",
+      "why": "NSA 把滑窗作为三分支之一"
+     },
+     {
+      "id": "A.4.7",
+      "why": "混合架构同样是局部/全局交替思路"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/02"
+    ],
+    "papers": [
+     "Generating Long Sequences with Sparse Transformers (Child 2019)",
+     "Longformer (Beltagy 2020)",
+     "BigBird (Zaheer 2020)",
+     "Mistral 7B (Jiang 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "sliding window attention",
+     "local global attention interleaving",
+     "fixed sparse pattern",
+     "滑动窗口注意力",
+     "Longformer BigBird",
+     "SWA"
+    ],
+    "v1": [],
+    "essence": "每个词只看固定范围（窗口、步长、全局 token），把 T² 降成 T·w。",
+    "key_formula": null,
+    "story": "全注意力让每个词看所有历史，长度一翻倍计算翻四倍。最朴素的省法是**规定每个词只看固定的一部分**：Sparse Transformer（2019）用步长 + 固定模式，Longformer / BigBird（2020）用**滑窗 + 少数全局 token + 随机块**。\n\n**滑动窗口（SWA）**最常用：Mistral 7B 窗口 4096，多层堆叠后感受野约层数×w，KV 只需滚动保存 w 个。但滑窗有硬伤——**召回只取决于针离提问多远**，与模型能力无关，窗口外的信息直接看不见。\n\n于是主流做法是**局部层与全局层交替**：Gemma 2 是 1:1（窗口 4096），Gemma 3 改成 5:1（窗口 1024），KV 大幅下降；gpt-oss 在滑窗上再加 sink。",
+    "remember": [
+     "**SWA 感受野 ≈ 层数×w**：但窗口外的针一律召回不到",
+     "**Gemma 2 局部:全局 1:1**（窗口 4096）→ **Gemma 3 5:1**（窗口 1024）",
+     "**Mistral 7B w=4096**：滚动缓存，KV 固定 w 个"
+    ]
+   },
+   {
+    "id": "A.3.2",
+    "name": "Attention Sink 与必选首块",
+    "from": [
+     "A.3.2"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "softmax 必须把概率分配出去，模型学会把多余注意力倾倒在首 token 上；去掉它（如滑窗挤出首 token）会导致崩溃，因此稀疏方法常把首块设为必选，或用可学习 sink / 输出门控根治。",
+    "keypoints": [
+     "成因：softmax 归一化约束 + 首 token 对所有位置可见，成为天然“垃圾桶”。",
+     "sink token 的 value 范数常很小，倾倒在它上面近似“不输出”。",
+     "与 massive activations 相关：首 token 的巨大激活充当注意力偏置（A.1.4）。",
+     "可学习 sink：每头一个 logit 加进 softmax 分母，相当于允许总注意力 <1。",
+     "门控注意力（输出逐头 sigmoid 门）让头可以直接关掉输出，sink 不再必要。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "StreamingLLM",
+      "rel": "起点",
+      "problem": "滑窗挤出首 token 后困惑度爆炸。",
+      "change": "保留 4 个初始 token + 滑窗。",
+      "effect": "稳定流式生成 400 万 token。",
+      "refs": [
+       "Efficient Streaming Language Models with Attention Sinks (Xiao 2023)",
+       "StreamingLLM (Xiao 2023)"
+      ],
+      "link": "INF.5.7",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "可学习 sink logit",
+      "rel": "改进",
+      "problem": "固定保留首 token 是权宜之计。",
+      "change": "每头一个可学习 logit 加入 softmax 分母。",
+      "effect": "gpt-oss 滑窗层采用。",
+      "refs": [
+       "gpt-oss (OpenAI 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "门控消除 sink",
+      "rel": "替代",
+      "problem": "sink 伴随大激活，影响量化与稳定。",
+      "change": "SDPA 输出加逐头 sigmoid 门。",
+      "effect": "sink 与大激活消失，Qwen3-Next 采用。",
+      "refs": [
+       "Gated Attention (Qiu 2025)"
+      ],
+      "link": "A.2.1",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MSA2 必选首块",
+      "rel": "案例",
+      "problem": "稀疏选块可能漏掉 sink。",
+      "change": "首块与局部块始终在选中集合 A_i 内。",
+      "effect": "去掉后 LM loss 先变差（minimax-m4/02）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.3.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "StreamingLLM：保留 4 个初始 token + 滑窗即可稳定流式生成 400 万 token。"
+     },
+     {
+      "tag": "M4",
+      "text": "MSA2 必选首块（sink）+ 局部块；去掉后 LM loss 先变差，sink 被挤掉时注意力被迫重新归一化（minimax-m4/02）。"
+     },
+     {
+      "tag": "机制",
+      "text": "可学习 sink：gpt-oss 每头一个可学习 logit 加入 softmax 分母；门控注意力输出也可消除 sink 依赖。"
+     },
+     {
+      "tag": "演进",
+      "text": "保留初始 token：固定保留 sink token（StreamingLLM (Xiao 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "可学习 sink logit：softmax 分母加可学习偏置（gpt-oss (OpenAI 2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "门控消除 sink：输出门控使 sink 不再必要（Gated Attention (Qiu 2025)）"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "sink 是 softmax 的副产品还是有用的“空操作”机制，各家处理方式不同，万亿规模下最优解未定。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么首 token 会成为 sink？",
+      "a": "softmax 必须把权重分完；首 token 对所有位置可见，模型学会把无处可去的概率集中到它上面（其 value 近似无效输出）。"
+     },
+     {
+      "q": "可学习 sink logit 相当于改变了什么？",
+      "a": "允许真实 token 上的注意力总和小于 1，多出的概率被“空位”吸收，无需占用首 token。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.1",
+      "why": "滑窗是最常挤掉 sink 的场景"
+     },
+     {
+      "id": "A.2.1",
+      "why": "门控注意力输出"
+     },
+     {
+      "id": "A.1.4",
+      "why": "sink 与 massive activations 相关"
+     },
+     {
+      "id": "INF.5.7",
+      "why": "StreamingLLM 式 KV 驱逐"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/02"
+    ],
+    "papers": [
+     "Efficient Streaming Language Models with Attention Sinks (Xiao 2023)"
+    ],
+    "oss": [
+     "mit-han-lab/streaming-llm"
+    ],
+    "kw": [
+     "attention sink",
+     "StreamingLLM",
+     "initial tokens",
+     "learnable sink",
+     "注意力汇聚",
+     "sink block",
+     "gated attention"
+    ],
+    "v1": [],
+    "essence": "softmax 必须分出概率，多余注意力倒给首 token；稀疏法要保留它。",
+    "key_formula": {
+     "tex": "p_j=\\frac{e^{s_j}}{e^{b}+\\sum_k e^{s_k}}",
+     "read": "分母加一个可学习的“空位”吸收多余概率"
+    },
+    "story": "softmax 的权重必须加起来等于 1。当一个头“没什么想看的”时，概率也得有地方去，模型就学会**把多余注意力倾倒在第一个 token 上**——它叫 attention sink，像会议上没话说时大家都看主持人。\n\nStreamingLLM（2023）发现：滑窗一旦把首 token 挤出去，模型立刻崩；**只要保留 4 个初始 token + 滑窗**，就能稳定流式生成 400 万 token。后来的解法分两类：给 softmax 分母加一个**可学习 sink logit**（gpt-oss），或在输出加门控让 sink 不再必要（Gated Attention 2025）。\n\nM4 的 MSA2 把**首块（sink 块）和局部块设为必选**；去掉后 LM loss 先变差，因为注意力被迫重新归一化。",
+    "remember": [
+     "**4 个初始 token + 滑窗**：StreamingLLM 稳定生成 400 万 token",
+     "**稀疏法必选首块**：MSA2 去掉 sink 块，LM loss 先变差",
+     "**两种根治**：可学习 sink logit（gpt-oss）或输出门控"
+    ]
+   },
+   {
+    "id": "A.3.3",
+    "name": "NSA：压缩 + 选择 + 滑窗三分支原生稀疏",
+    "from": [
+     "A.3.3"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "NSA 并行三条分支：块压缩注意力（粗粒度全局）、按压缩分数选 top-n 块的精细注意力、滑窗局部注意力，门控相加；端到端可训练且硬件对齐。",
+    "keypoints": [
+     "压缩分支：块 32、步长 16，用 MLP 压成一个 key/value，负责全局粗看并提供选块分数。",
+     "选择分支：块 64、选 16 块（共 1,024 token），精细注意力。",
+     "滑窗分支：最近 512 token，防止局部模式主导另外两支的学习。",
+     "硬件对齐：GQA 组内共享选块，块连续读，kernel 按组加载 query。",
+     "MoBA：块均值 key 与 query 打分选 top-k 块，MoE 式门控，可与全注意力切换。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "推理期选页 Quest",
+      "rel": "起点",
+      "problem": "长上下文 decode 读全部 KV。",
+      "change": "按页 min/max 估计上界，推理时选页。",
+      "effect": "推理加速，但训练与推理不同构。",
+      "refs": [
+       "Quest (Tang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "NSA 原生稀疏",
+      "rel": "改进",
+      "problem": "推理期稀疏与训练分布不一致，且 kernel 不友好。",
+      "change": "压缩 + 选择 + 滑窗三分支门控，从训练起稀疏。",
+      "effect": "64K 解码最高约 11.6×，质量不降反升。",
+      "refs": [
+       "Native Sparse Attention (Yuan / DeepSeek 2025)",
+       "NSA (DeepSeek 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "MoBA 块路由",
+      "rel": "扩展",
+      "problem": "希望用 MoE 思路做注意力选择。",
+      "change": "块均值 key 门控 top-k 块。",
+      "effect": "Kimi 长上下文服务使用。",
+      "refs": [
+       "MoBA: Mixture of Block Attention (Lu / Moonshot 2025)",
+       "MoBA (Moonshot 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MSA2 挑算分离",
+      "rel": "替代",
+      "problem": "三分支门控让误差来源混杂。",
+      "change": "独立 Index Branch 选块，Main Branch 精确 softmax。",
+      "effect": "误差只来自漏选，便于分析与蒸馏。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.3.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "NSA 配置：压缩块 32/步长 16，选择块 64、选 16 块，滑窗 512；GQA 组内共享选块以保证 kernel 连续读。"
+     },
+     {
+      "tag": "数字",
+      "text": "64K 解码相对全注意力最高约 11.6× 加速，长文本基准不降反升（ACL 2025 best paper）。"
+     },
+     {
+      "tag": "M4",
+      "text": "与 MSA 双分支对比：NSA 选块信号来自压缩注意力本身、不需要 KL；MSA 挑与算分离，Main Branch 是精确 softmax，误差全部来自漏选（minimax-m4/02 对照）。"
+     },
+     {
+      "tag": "演进",
+      "text": "推理期稀疏 → 原生可训练稀疏：训练与推理同构（NSA (DeepSeek 2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "MoE 式块路由：MoBA 用块均值 key 门控 top-k 块（MoBA (Moonshot 2025)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "NSA 为什么还要保留滑窗分支？",
+      "a": "局部模式信号最强，没有滑窗分支时压缩和选择分支会被局部依赖主导，学不好远程模式。"
+     },
+     {
+      "q": "NSA 与 MSA2 的选块信号来源有何不同？",
+      "a": "NSA 用压缩分支的注意力分数选块，无需额外损失；MSA2 用独立的 Index Branch 打分，并用 KL 对齐主注意力训练。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.5",
+      "why": "MSA2 双分支是另一种挑算组织方式"
+     },
+     {
+      "id": "A.3.4",
+      "why": "DSA 走 token 级选择"
+     },
+     {
+      "id": "SYS.3.3",
+      "why": "块稀疏 kernel 的一般问题"
+     },
+     {
+      "id": "A.3.9",
+      "why": "key 压缩思路在 MSA2 索引器里复用"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/02"
+    ],
+    "papers": [
+     "Native Sparse Attention (Yuan / DeepSeek 2025)",
+     "MoBA: Mixture of Block Attention (Lu / Moonshot 2025)",
+     "Quest (Tang 2024)"
+    ],
+    "oss": [
+     "fla-org/native-sparse-attention",
+     "MoonshotAI/MoBA"
+    ],
+    "kw": [
+     "native sparse attention NSA",
+     "compression selection sliding branches",
+     "block selection top-n",
+     "原生稀疏注意力",
+     "MoBA mixture of block attention",
+     "hardware-aligned sparse attention"
+    ],
+    "v1": [],
+    "essence": "压缩、选块、滑窗三条分支门控相加，训练推理同构的原生稀疏注意力。",
+    "key_formula": {
+     "tex": "o_t=\\sum_{c\\in\\{\\text{cmp},\\text{slc},\\text{win}\\}} g_t^c\\,\\mathrm{Attn}(q_t,K_t^c,V_t^c)",
+     "read": "三条分支各算注意力，门控加权相加"
+    },
+    "story": "早期稀疏多是推理时临时剪枝，训推分布对不上。NSA（DeepSeek 2025）让稀疏**从训练起就是原生的**，且对硬件友好。\n\n它并行跑三条分支：**压缩分支**把每 32 个 token 压成一个粗粒度 key 看全局；**选择分支**按压缩分数挑 top 16 个 64-token 块做精细注意力；**滑窗分支**看最近 512 个；三者门控相加。64K 解码最高约 **11.6× 加速**，长文本基准不降反升。同期 MoBA 用块均值 key 做块路由。\n\n与 M4 的 MSA 对比：NSA 的选块信号来自压缩注意力本身，不需要 KL；MSA **挑与算分离**，主分支是精确 softmax，误差全部来自漏选。",
+    "remember": [
+     "**NSA 配置**：压缩块 32/步长 16，选 16 个 64-token 块，滑窗 512",
+     "**64K 解码最高约 11.6× 加速**，长文本基准不降反升",
+     "**组内共享选块**：GQA 组共用块集，kernel 才能连续读"
+    ]
+   },
+   {
+    "id": "A.3.4",
+    "name": "DSA：Lightning Indexer 的 token 级选择",
+    "from": [
+     "A.3.4"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "DeepSeek Sparse Attention 用轻量多头 FP8 indexer 给每个历史 token 打分，主注意力只在 top-k（2048）token 上计算，在 MLA 之上实现 token 粒度稀疏；走先 dense 预热 indexer 再切稀疏的适配路线。",
+    "keypoints": [
+     "Lightning Indexer：少量头、ReLU 打分（无 softmax）、FP8，计算量远小于主注意力。",
+     "训练两阶段：dense warm-up（只训 indexer，KL 对齐主注意力）→ sparse 继续训练（indexer 与主干一起，indexer 输入 detach）。",
+     "token 级选择粒度最细，但候选数等于序列长，top-k 与 gather 成本高。",
+     "碎片化：选中 token 分散，无法按页连续读，不利于 KV 卸载。",
+     "与 MLA 结合：选中 token 的 latent KV 才被读取与解压。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "DSA / Lightning Indexer",
+      "rel": "起点",
+      "problem": "MLA 长上下文 decode 仍读全部 KV。",
+      "change": "轻量 FP8 indexer 打分，主注意力只算 top-2048 token。",
+      "effect": "长上下文推理成本显著下降，质量与 V3.1 持平。",
+      "refs": [
+       "DeepSeek-V3.2 DSA / Lightning Indexer (2025)",
+       "DeepSeek-V3.2 DSA (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 细粒度小块",
+      "rel": "改进",
+      "problem": "token 级选择 I/O 碎片化、候选池过大。",
+      "change": "B_k=16、k=128，预算仍 2,048 token。",
+      "effect": "候选池缩 16×，块对齐 4 KiB 页（A.3.6）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.3.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DeepSeek-V3.2-Exp：indexer 用 ReLU 打分、少量头、FP8，选 2,048 token；先 dense warm-up 训练 indexer（KL 对齐主注意力）再切稀疏继续训练。"
+     },
+     {
+      "tag": "M4",
+      "text": "B_k=1（token 级）精度不一定最高：indexer 噪声 + 碎片化 I/O（minimax-m4/02 防坑）。"
+     },
+     {
+      "tag": "机制",
+      "text": "长上下文推理成本显著下降，质量与 V3.1 持平。"
+     },
+     {
+      "tag": "演进",
+      "text": "块级 → token 级：选择粒度最细（DeepSeek-V3.2 DSA (2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "token 级 → 细粒度小块：B_k=16 兼顾精度与 I/O（A.3.6）（MiniMax-M4 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-V3.2-Exp",
+      "m4": [],
+      "sec": "",
+      "what": "在 V3.1 上 dense warm-up indexer 后切 DSA 继续训练。",
+      "why": "复用已有 dense 模型，降低长上下文推理成本。",
+      "vs": "M4 从预训练第一步就稀疏（A.3.11），无需切换。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 DSA 要先做 dense warm-up？",
+      "a": "随机初始化的 indexer 选块近乎随机，直接切稀疏主干会看到错误上下文；先用 KL 让 indexer 学会模仿主注意力再切换。"
+     },
+     {
+      "q": "token 级选择的两大代价？",
+      "a": "indexer 打分噪声直接决定每个 token 去留；选中 token 分散导致 gather/I/O 碎片化，不能按页连续读。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.6",
+      "why": "M4 退到 16-token 块的理由"
+     },
+     {
+      "id": "A.3.8",
+      "why": "indexer 的 KL 训练"
+     },
+     {
+      "id": "A.2.3",
+      "why": "DSA 构建在 MLA 之上"
+     },
+     {
+      "id": "A.3.11",
+      "why": "先 dense 再切 vs 从零稀疏"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/02"
+    ],
+    "papers": [
+     "DeepSeek-V3.2 DSA / Lightning Indexer (2025)"
+    ],
+    "oss": [
+     "deepseek-ai/DeepSeek-V3.2-Exp"
+    ],
+    "kw": [
+     "DeepSeek sparse attention DSA",
+     "lightning indexer",
+     "token-level top-k attention",
+     "索引器",
+     "fine-grained sparse attention",
+     "dense warm-up"
+    ],
+    "v1": [],
+    "essence": "轻量 FP8 索引器给每个历史 token 打分，主注意力只算前 2048",
+    "key_formula": {
+     "tex": "I_{t,s}=\\sum_{j=1}^{H_I} w_{t,j}\\,\\mathrm{ReLU}\\!\\left(q_{t,j}^I\\cdot k_s^I\\right)",
+     "read": "各索引头 ReLU 打分后加权求和"
+    },
+    "story": "DeepSeek-V3.2（2025）的 DSA 走到**最细的 token 粒度**：一个只有少量头、用 ReLU 打分、跑在 FP8 上的 **Lightning Indexer** 给每个历史 token 打分，主注意力（MLA）只在得分最高的 **2,048 个 token** 上计算。长上下文推理成本显著下降，质量与 V3.1 持平。\n\n它是在已有模型上改出来的：先 **dense warm-up**，冻住主干、用 KL 让 indexer 对齐主注意力分布；再切到稀疏继续训练。\n\n但 token 级不一定最好：**索引器噪声 + 碎片化 I/O** 都会拖累——每个 token 单独取，读不成连续块。这正是 M4 退一步用 16-token 小块（A.3.6）的理由。",
+    "remember": [
+     "**top-2048 token**：indexer 少头、ReLU、FP8，主注意力只算选中的",
+     "**先 dense warm-up 再切稀疏**：KL 对齐主注意力后才开稀疏",
+     "**B_k=1 未必最准**：indexer 噪声 + 碎片化 I/O"
+    ]
+   },
+   {
+    "id": "A.3.5",
+    "name": "双分支范式：Index Branch 选块 + Main Branch 精确 softmax",
+    "from": [
+     "A.4.1"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "轻量 Index Branch 对 KV 块打分并选出稀疏子集，Main Branch 只在选中 token 上做精确 softmax 注意力，挑与算分离；所有 query 头共享同一选块集合。",
+    "keypoints": [
+     "Index Branch：块级打分 + TopK，输出 A_i（k 个块）。",
+     "Main Branch：在 S_i（k·B_k=2,048 token）上做标准注意力，数学上与全注意力在 S_i 上一致。",
+     "共享 A_i 是 Shared-KV MQA（G=128）在 kernel 里沿行维打包的前提（SYS.3.4）。",
+     "与 NSA 区别：不门控混合多个分支输出，主分支只有一个。",
+     "M4 所有注意力层都用 MSA2，前两层不做 indexer lookahead。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "NSA 三分支门控",
+      "rel": "起点",
+      "problem": "需要训练可用的原生稀疏注意力。",
+      "change": "压缩、选择、滑窗三分支门控相加。",
+      "effect": "误差来源混合在三分支中。",
+      "refs": [
+       "NSA (2025)"
+      ],
+      "link": "A.3.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MSA v1",
+      "rel": "改进",
+      "problem": "希望挑与算解耦。",
+      "change": "独立 Index Branch + Main Branch，B_k=128、k=16。",
+      "effect": "大块维持算术强度。",
+      "refs": [
+       "MiniMax Sparse Attention v1 & v2 (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MSA2 双分支（M4）",
+      "rel": "改进",
+      "problem": "大块粒度粗、KV 大、索引贵。",
+      "change": "保留双分支，叠加 Shared-KV MQA、细粒度块、压缩多头索引器、Lookahead。",
+      "effect": "1M 上下文可训可服务。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.3.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "【MSA2-01】双分支范式：轻量 Index Branch 块级打分选稀疏 KV 子集 + Main Branch 精确 softmax（P1.2#1）。"
+     },
+     {
+      "tag": "M4",
+      "text": "gather 参考实现在全选时与 SDPA 误差约 1e-6（minimax-m4/02）。"
+     },
+     {
+      "tag": "M4",
+      "text": "所有 128 个 query 头共享一个选块集合 A_i：多样性放在便宜的打分阶段，执行阶段只取一份块（minimax-m4/03）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Main Branch 每 query 取 2,048 token，主分支注意力 FLOPs 恒定（F.2.2）。"
+     },
+     {
+      "tag": "演进",
+      "text": "三分支门控 → 双分支挑算分离：误差只来自漏选（NSA (2025)；MiniMax-M4 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MSA2-01"
+      ],
+      "sec": "2.1",
+      "what": "保留 MSA 双分支范式：Index Branch 块级打分选块 + Main Branch 精确 softmax。",
+      "why": "误差只来自漏选，便于用召回率诊断与用 KL 训练索引器。",
+      "vs": "NSA 三分支门控、DSA token 级选择。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么说 MSA2 的误差全部来自漏选？",
+      "a": "Main Branch 在选中 token 上做精确 softmax，与全注意力限制在该集合上完全一致；只要相关 token 被选中，结果就无近似。"
+     },
+     {
+      "q": "所有 128 头共享一个选块集合有什么好处与代价？",
+      "a": "好处：只取一份 KV 块，128 头打包复用，算术强度高；代价：各头的检索需求被合并，多样性只能靠多索引头在打分阶段体现。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.6",
+      "why": "块大小与数量"
+     },
+     {
+      "id": "A.3.7",
+      "why": "块怎么打分"
+     },
+     {
+      "id": "SYS.3.4",
+      "why": "G=128 行维打包的前向 kernel"
+     },
+     {
+      "id": "A.2.4",
+      "why": "Shared-KV MQA 是主分支的 KV 结构"
+     }
+    ],
+    "m4": [
+     "MSA2-01"
+    ],
+    "courses": [
+     "minimax-m4/02"
+    ],
+    "papers": [
+     "MiniMax Sparse Attention v1 & v2 (2026)"
+    ],
+    "oss": [
+     "MiniMax-AI/MSA"
+    ],
+    "kw": [
+     "two-branch sparse attention",
+     "index branch main branch",
+     "MSA2",
+     "双分支",
+     "exact softmax on selected tokens",
+     "MiniMax Sparse Attention"
+    ],
+    "v1": [
+     "P1.2#1"
+    ],
+    "essence": "轻量索引分支负责挑块，主分支只在选中 token 上做精确 softmax。",
+    "key_formula": {
+     "tex": "o_{h,i}=\\sum_{j\\in S_i}\\mathrm{softmax}_j\\!\\left(\\frac{q_{h,i}^\\top k_j}{\\sqrt{d_h}}\\right)v_j,\\quad S_i=\\bigcup_{b\\in A_i}\\mathcal{B}_b",
+     "read": "只在选中块的 token 上做普通注意力"
+    },
+    "story": "MSA2 的骨架是**挑与算分离**：一个很便宜的 Index Branch 给所有 KV 块打分并选出一个子集，**Main Branch** 只在这些选中 token 上做**精确的 softmax 注意力**，像先让助理在档案室挑出 128 个文件夹，主管再逐页细读。\n\n这样设计的好处是误差来源单一：只要选中的块对，主分支结果就是精确的；**误差全部来自漏选**。gather 参考实现在全选时与 SDPA 误差约 1e-6。另一个关键约束是：**128 个 query 头共享同一个选块集合**——多样性放在便宜的打分阶段（16 个索引头），执行阶段只取一份块，kernel 才能把 128 头打包复用。\n\n主分支每个 query 固定读 2,048 token，**注意力 FLOPs 随长度恒定**。",
+    "remember": [
+     "**挑算分离**：Main Branch 是精确 softmax，误差只来自漏选",
+     "**128 头共享一个选块集 A_i**：多样性放在打分阶段",
+     "**每 query 固定 2,048 token**：主分支注意力 FLOPs 恒定"
+    ]
+   },
+   {
+    "id": "A.3.6",
+    "name": "细粒度块稀疏：B_k=16、k=128",
+    "from": [
+     "A.4.2"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "在固定 2,048 token 预算下把块从 128 缩到 16、块数从 16 增到 128，选择粒度细 8×；Shared-KV MQA 让强度与块大小解耦，因此小块不损失算术强度，又避开 B_k=1 的索引/I/O 碎片化，并对齐 HBM 与 4KiB SSD 页。",
+    "keypoints": [
+     "粒度：同预算下块越小，能覆盖的分散位置越多。",
+     "强度解耦：MSA v1 依赖大块提供 MMA 行维；MSA2 用 128 个 query 头提供行维。",
+     "B_k=128 在预算小时自由名额只剩个位数（必选首块与局部块占去）。",
+     "B_k=1：indexer 噪声直接决定每个 token，候选池等于序列长，gather 碎片化。",
+     "最优 B_k 依赖任务分散度与 indexer 质量，课程结果不能直接外推。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "DSA token 级",
+      "rel": "起点",
+      "problem": "块级选择粒度粗。",
+      "change": "B_k=1，top-2048 token。",
+      "effect": "最细，但 I/O 碎片化。",
+      "refs": [
+       "DeepSeek-V3.2 DSA (2025)"
+      ],
+      "link": "A.3.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MSA v1 大块",
+      "rel": "替代",
+      "problem": "token 级 kernel 强度低。",
+      "change": "B_k=128、k=16。",
+      "effect": "强度够，但粒度粗。",
+      "refs": [
+       "MiniMax Sparse Attention v1 & v2 (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MSA2 细粒度块",
+      "rel": "改进",
+      "problem": "大块漏掉分散的相关 token。",
+      "change": "B_k=16、k=128，强度由 Shared-KV MQA 提供。",
+      "effect": "粒度细 8×，块对齐 4 KiB 页，支撑 SSD 卸载。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "INF.5.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "【MSA2-05】细粒度块稀疏 B_k=16, k=128（预算 2048 token，粒度细 8×）：Shared-KV MQA 将算术强度沿 query-head 维解耦，既避开 B_k=1 的索引/I/O 碎片化，又对齐 HBM 与 4KiB SSD 页（P1.2#2）。"
+     },
+     {
+      "tag": "M4",
+      "text": "1M 时候选数 1,048,576 → 65,536、索引位宽 20 → 16 bit；每块 16×256B（FP8 c_j）= 4 KiB（minimax-m4/02 推导）。"
+     },
+     {
+      "tag": "数字",
+      "text": "课程按比例把预算缩到 512：B_k=16 时 k=32，B_k=128 时 k=4，扫 B_k∈{1,4,16,64,128}。"
+     },
+     {
+      "tag": "M4",
+      "text": "B_k=128 在预算小时自由名额只剩个位数（必选块占去）；B_k=1 受 indexer 噪声与碎片化拖累；MSA 依赖大块维持算术强度（minimax-m4/02）。"
+     },
+     {
+      "tag": "演进",
+      "text": "大块 → 细粒度块：同预算覆盖更多分散位置（MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "块大小对齐存储页：16 token×256B=4KiB 对齐 SSD O_DIRECT（MiniMax-M4 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MSA2-05"
+      ],
+      "sec": "2.1",
+      "what": "细粒度块稀疏 B_k=16、k=128（预算 2,048 token，粒度细 8×）。",
+      "why": "Shared-KV MQA 把强度沿 query-head 维解耦，小块不损强度；16 token 块对齐 HBM 与 4 KiB SSD 页。",
+      "vs": "MSA v1 B_k=128、k=16；DSA B_k=1。"
+     }
+    ],
+    "open": [
+     "最优 B_k 依赖任务分散度与 indexer 质量，不能直接外推（minimax-m4/02）"
+    ],
+    "quiz": [
+     {
+      "q": "1M 上下文下 B_k=16 比 B_k=1 候选池小多少？",
+      "a": "1,048,576 → 65,536，小 16 倍，索引位宽从 20 bit 降到 16 bit。"
+     },
+     {
+      "q": "MSA v1 为什么不能直接用小块？",
+      "a": "v1 的 KV 结构下每个 KV 头服务的 query 头少，MMA 行维靠块内 token 填，块小则强度低；MSA2 改成 128 头共享一个 KV，行维由头提供。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.2.4",
+      "why": "Shared-KV MQA 让强度与块大小解耦"
+     },
+     {
+      "id": "INF.5.5",
+      "why": "4 KiB 页的 SSD 分层存储"
+     },
+     {
+      "id": "SYS.3.6",
+      "why": "TopK 选块 kernel 与块/页对齐"
+     },
+     {
+      "id": "A.3.7",
+      "why": "块内两层 max 打分"
+     }
+    ],
+    "m4": [
+     "MSA2-05"
+    ],
+    "courses": [
+     "minimax-m4/02"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "fine-grained block sparsity",
+     "block size 16 top-k 128",
+     "4KiB page alignment",
+     "块粒度",
+     "token budget 2048"
+    ],
+    "v1": [
+     "P1.2#2"
+    ],
+    "essence": "同样 2,048 token 预算，块从 128 切到 16、块数增到 128。",
+    "key_formula": null,
+    "story": "M4 每个 query 读 2,048 token，可以切成 16 个 128-token 大块（MSA v1），也可以切成 **128 个 16-token 小块**（MSA2）——选择粒度细 **8 倍**，分散在长文各处的相关信息更容易都捞到。\n\n为什么以前不用小块？因为 MSA v1 靠大块维持 kernel 算术强度。MSA2 的 **Shared-KV MQA 让强度沿 query 头维度来**（128 头复用一份 KV），与块大小解耦，小块不再吃亏。不用 token 级（B_k=1）是因为太碎，I/O 碎片化。\n\n16 还恰好对齐存储：**16 token × 256 B（FP8）= 4 KiB**，正好一个 SSD 页；1M 时候选数从 1,048,576 降到 65,536。",
+    "remember": [
+     "**B_k=16、k=128**：预算仍 2,048 token，选择粒度细 8×",
+     "**16×256B = 4 KiB**：一块正好一个 SSD 页",
+     "**1M 候选数 1,048,576 → 65,536**，索引位宽 20 → 16 bit"
+    ]
+   },
+   {
+    "id": "A.3.7",
+    "name": "块打分：两层 max、必选块与无 exp 推理",
+    "from": [
+     "A.4.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "块分数 = 对 index heads 与块内压缩 key 两层取 max 的缩放点积，TopK 选 k 块；首块（sink）与局部块必选；推理打分只有 matmul 与比较，无指数运算。",
+    "keypoints": [
+     "两层 max：压缩窗口维（每块 4 个压缩 key）+ 索引头维（16 头）。",
+     "max 保住单点强信号，适合“块里只有一处相关”的检索。",
+     "必选集合：序列首块（sink）与 query 的局部块，剩余名额由 TopK 填。",
+     "推理只需 GEMM + max 归约 + TopK，无 exp，适合低精度与高吞吐。",
+     "跨头 max 风险：量纲偏高的头会赢下大部分块，需监控赢家头分布。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "块均值打分",
+      "rel": "起点",
+      "problem": "块级选择需要块代表。",
+      "change": "MoBA 用块均值 key；NSA 用压缩注意力分数。",
+      "effect": "单点信号被稀释。",
+      "refs": [
+       "MoBA (Moonshot 2025)",
+       "NSA (2025)"
+      ],
+      "link": "A.3.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 max-max 打分",
+      "rel": "改进",
+      "problem": "mean 池化丢单点信号；lse 推理要大量 exp。",
+      "change": "索引头 × 压缩窗口两层 max，推理零 exp。",
+      "effect": "保住针信号，推理打分只剩 matmul 与比较。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "【MSA2-08】块打分 = index heads × 压缩窗口两层 max 缩放点积，sink 块 + local 块必选；推理打分零 exp 运算（P1.2#5）。"
+     },
+     {
+      "tag": "M4",
+      "text": "小算例：含针块 max-max 8.0 vs mean 0.125（噪声块 0.5）——mean 在「块里只有一处相关」时会选错（minimax-m4/02）。"
+     },
+     {
+      "tag": "数字",
+      "text": "logsumexp 打分训练时与 max 接近，但 1M 时每 query 每层多 419 万次 exp。"
+     },
+     {
+      "tag": "M4",
+      "text": "跨头 max 可能被分数整体偏高的头垄断，要看「赢家头占比」（minimax-m4/03 防坑）。"
+     },
+     {
+      "tag": "演进",
+      "text": "mean 池化 → max：保住单点强信号（MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "lse → max-max：推理去掉 exp（MiniMax-M4 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MSA2-08"
+      ],
+      "sec": "2.1",
+      "what": "块打分 = 对 index heads 与压缩窗口取 max 的缩放点积，TopK 选 k 块；第一个块与局部块必选；推理打分无指数运算。",
+      "why": "检索场景常是块内单点相关，max 不稀释；去 exp 降推理成本。",
+      "vs": "mean 池化会选错含针块；lse 训练近似 max 但推理贵。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "块内 16 个 token 只有 1 个与查询相关（分 8），其余为 0；噪声块全是 0.5。mean 与 max 各选哪个？",
+      "a": "mean：含针块 0.5（若用压缩 key 稀释到 0.125 则更低）≤ 噪声块 0.5，可能选错；max：含针块 8.0 远高于 0.5，选对。"
+     },
+     {
+      "q": "为什么推理时不用 logsumexp 打分？",
+      "a": "lse 与 max 结果接近，但 1M 上下文每 query 每层多约 419 万次 exp，成本高且对低精度不友好。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.9",
+      "why": "压缩 key 与多索引头是 max 的两层"
+     },
+     {
+      "id": "A.3.2",
+      "why": "首块必选即 sink"
+     },
+     {
+      "id": "SYS.3.6",
+      "why": "TopK 选块 kernel"
+     }
+    ],
+    "m4": [
+     "MSA2-08"
+    ],
+    "courses": [
+     "minimax-m4/02",
+     "minimax-m4/03"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "block scoring max pooling",
+     "exp-free indexer scoring",
+     "mandatory sink and local blocks",
+     "块打分",
+     "top-k block selection",
+     "max-max scoring"
+    ],
+    "v1": [
+     "P1.2#5"
+    ],
+    "essence": "块分数取索引头与压缩 key 两层 max，必选首块和局部块，推理无指数运算。",
+    "key_formula": {
+     "tex": "s_{i,b}=\\max_{h\\le H_I}\\ \\max_{W\\subset\\mathcal{B}_b}\\frac{q^{I}_{h,i}\\cdot\\bar k^{I}_{W}}{\\sqrt{d_I}}",
+     "read": "每块取所有索引头、所有压缩 key 的最大分"
+    },
+    "story": "选块要先给每个块打一个分。直觉做法是块内求平均，但相关信息常常**只在块里的一处**：一个块里有根针、其余是噪声时，平均分会被稀释——小算例里含针块 max 是 8.0、mean 只有 0.125，比噪声块的 0.5 还低，**mean 会选错**。\n\nMSA2 用**两层 max**：先在块内 4 个压缩 key 上取 max，再在 16 个索引头上取 max，然后 TopK 选 128 块；**首块（sink）和局部块必选**。训练时也可用 logsumexp，结果与 max 接近，但 1M 时每 query 每层要多做 419 万次 exp——所以推理打分**只有矩阵乘和比较，没有指数运算**。\n\n要留意的坑：跨头 max 可能被分数整体偏高的头垄断，要看“赢家头占比”。",
+    "remember": [
+     "**max 而非 mean**：含针块 max 8.0 vs mean 0.125，mean 会选错",
+     "**推理零 exp**：lse 打分在 1M 时每 query 每层多 419 万次 exp",
+     "**首块 + 局部块必选**；查“赢家头占比”防单头垄断"
+    ]
+   },
+   {
+    "id": "A.3.8",
+    "name": "Indexer 训练：detach + KL 对齐主注意力",
+    "from": [
+     "A.4.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "Index Branch 与主干梯度隔离（detach），用 KL 损失让 indexer 分布对齐组内若干主 query 头在选中 token 上的平均注意力（M4 为 Hq/H_I=8 头一组）。",
+    "keypoints": [
+     "监督信号来自主分支自己的注意力，无需额外标注。",
+     "detach：主干不接收 KL 梯度，主干 loss 也不经索引器回传。",
+     "只在选中集合内计算 KL：未选中 token 没有主注意力分数。",
+     "分组对齐：每个索引头学一组 query 头的检索模式，多头间保持多样性（A.3.9）。",
+     "课程按 Hq/H_I=16/2=8 保持同比做对照实验。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "DSA indexer 蒸馏",
+      "rel": "起点",
+      "problem": "indexer 没有直接监督信号。",
+      "change": "KL 对齐主注意力分布（先 dense warm-up）。",
+      "effect": "indexer 学会模仿主注意力。",
+      "refs": [
+       "DeepSeek-V3.2 (2025)"
+      ],
+      "link": "A.3.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 分组 KL",
+      "rel": "改进",
+      "problem": "单一对齐目标抹平各头检索模式。",
+      "change": "每个索引头对齐其组内 8 个 query 头的平均注意力，索引分支 detach。",
+      "effect": "保留检索多样性，主干不受干扰。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.3.9",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "【MSA2-09】Index Branch 与主干 detach，用 KL 损失对齐组内 Hq/H_I = 128/16 = 8 个主 query heads 在选中 token 上的平均注意力（P1.2#6）。"
+     },
+     {
+      "tag": "M4",
+      "text": "KL 方向为 KL(p̄‖q)，只在选中集合内算；不 detach 则梯度进主干，不训练则是随机投影（minimax-m4/02 三组对照）。"
+     },
+     {
+      "tag": "数字",
+      "text": "课程 Hq/H_I = 16/2 = 8 保持同比；原文没有给出 KL 或召回数值。"
+     },
+     {
+      "tag": "演进",
+      "text": "indexer 蒸馏主注意力：用注意力分布监督选择器（DeepSeek-V3.2 (2025)；MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "每 index 头对齐一组 query 头：保留检索模式多样性（MiniMax-M4 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MSA2-09"
+      ],
+      "sec": "2.1",
+      "what": "Index Branch 与主干 detach，用 KL 损失对齐组内 8 个 query heads 在选中 token 上的平均注意力分布。",
+      "why": "让索引器以主注意力为老师，且不影响主干训练。",
+      "vs": "DSA 同用 KL 蒸馏，但对齐所有头的聚合分布。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "如果不 detach 索引分支会怎样？",
+      "a": "KL 梯度流进主干，主干会被拉去迎合索引器的分布，干扰主任务学习。"
+     },
+     {
+      "q": "为什么 KL 只在选中集合内计算？",
+      "a": "主分支只在选中 token 上算了注意力，未选中 token 没有老师分布；索引器的任务是在候选中把重要的排前。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.9",
+      "why": "多头索引器的结构"
+     },
+     {
+      "id": "A.3.4",
+      "why": "DSA 的同类训练方式"
+     },
+     {
+      "id": "A.3.11",
+      "why": "从零稀疏时 indexer 与主干同步学习"
+     }
+    ],
+    "m4": [
+     "MSA2-09"
+    ],
+    "courses": [
+     "minimax-m4/02"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "indexer KL distillation",
+     "detach index branch",
+     "attention distribution alignment",
+     "索引器训练",
+     "stop-gradient indexer"
+    ],
+    "v1": [
+     "P1.2#6"
+    ],
+    "essence": "索引分支与主干梯度隔离，用 KL 让它模仿主注意力的分布。",
+    "key_formula": {
+     "tex": "\\mathcal{L}_{\\text{idx}}=\\sum_{g}\\mathrm{KL}\\!\\left(\\bar p_{g,i}\\,\\|\\,q_{g,i}\\right),\\ \\ \\bar p_{g,i}=\\frac{1}{8}\\sum_{h\\in g}\\mathrm{sg}(p_{h,i})",
+     "read": "索引头分布去拟合组内主头的平均注意力"
+    },
+    "story": "索引器要学会“主注意力会看哪里”。最直接的老师就是主注意力本身：MSA2 让每个索引头**用 KL 损失对齐它负责的那组 8 个 query 头**（128/16）在选中 token 上的**平均注意力分布**——像实习生对照主管的批注学圈重点。\n\n关键是 **detach**：索引分支与主干梯度隔离，KL 只训练索引器，不反过来扰动主干。课程三组对照：不 detach，梯度会流进主干；完全不训练，索引器就是随机投影，选块近乎瞎猜。KL 方向是 KL(p̄‖q)，只在选中集合内算。\n\nDeepSeek-V3.2 的 DSA 同样用 KL 蒸馏主注意力训练 indexer；M4 的区别是每个索引头各对齐一组 query 头，**保留检索模式的多样性**。原文没有给 KL 或召回数值。",
+    "remember": [
+     "**每索引头对齐 8 个 query 头**的平均注意力（128/16）",
+     "**detach 主干**：不 detach 梯度进主干；不训练就是随机投影",
+     "**KL(p̄‖q) 只在选中集合内算**"
+    ]
+   },
+   {
+    "id": "A.3.9",
+    "name": "压缩多头索引器",
+    "from": [
+     "A.4.5",
+     "A.4.6"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "Index Branch 用 16 个 index query 头 + 1 个 index key 头（d_I=128，其中 64 维 RoPE，Q/K 先 Norm 再 RoPE），多头捕捉多样检索模式；文档内每 4 个连续 index key 用每层可学习 query q̂ 做 softmax 池化成 1 个代表 key，索引计算与 key cache 都降 4×，Main Branch 仍看未压缩 KV。",
+    "keypoints": [
+     "每个索引头对应 128/16=8 个 query 头（KL 分组，A.3.8）；课程 Hq=16 时 H_I=16 每个只跟 1 头，单调性不一定成立。",
+     "MQA 式索引：1 个 index key 头，key cache 小。",
+     "learned-query 池化：比均值池化更能保留单点强信号；q̂ 每层一个、与 query 无关，检索目标多样时可能接近均值池化。",
+     "压缩只影响挑哪块，损失表现为召回下降而非 softmax 误差。",
+     "key 序列压缩思路来自 DeepSeek-V4 与 Qiu et al. 2026（M4 原文引用）。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "NSA 压缩分支均值式压缩",
+      "rel": "起点",
+      "problem": "全序列索引仍是 T²。",
+      "change": "块内 key 压缩成粗粒度代表。",
+      "effect": "单点信号会被稀释。",
+      "refs": [
+       "NSA (2025)"
+      ],
+      "link": "A.3.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Lightning Indexer 少头打分",
+      "rel": "改进",
+      "problem": "单头索引无法覆盖多种检索模式。",
+      "change": "多头 ReLU 打分加权。",
+      "effect": "token 级 top-k。",
+      "refs": [
+       "DeepSeek-V3.2 DSA (2025)"
+      ],
+      "link": "A.3.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 压缩多头索引器",
+      "rel": "改进",
+      "problem": "128 头共享选块，需在打分阶段保留多样性；索引成本随长度二次增长。",
+      "change": "16 索引头 + 跨头 max；文档内 learned-query 4→1 key 池化。",
+      "effect": "索引计算与 key cache 降 4×，1M 时 4.29→1.07 GFLOP/query。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "【MSA2-06】压缩多头索引器：H_I=16 index query heads + 1 index key head (d_I=128, 64 维 RoPE, Q/K 先 Norm)，128 主头共享选块集时捕捉多样检索模式（P1.2#3）。"
+     },
+     {
+      "tag": "M4",
+      "text": "头多不等于召回高：逐头 softmax KL 不约束头间量纲；课程对比 H_I∈{1,4,16} 的召回与头间 top 块 Jaccard（minimax-m4/03）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 每个 index 头对应 128/16=8 个 query 头；课程 Hq=16 时 H_I=16 每个只跟 1 头，单调性不一定成立。"
+     },
+     {
+      "tag": "数字",
+      "text": "【MSA2-07】Key 序列压缩：文档内每 4 个连续 index key 用每层可学习 query q̂ softmax 池化为 1 个代表 key（不跨文档），索引计算与 key cache 均降 4×（P1.2#4）。"
+     },
+     {
+      "tag": "M4",
+      "text": "1M 时 indexer 计算 4.29 → 1.07 GFLOP/query；每 16-token 块剩 4 个压缩 key（minimax-m4/03）。"
+     },
+     {
+      "tag": "机制",
+      "text": "池化跨文档会把别的文档信息混进代表 key：坏处集中在文档开头窗口，平均召回看不出，要单看边界针召回与混入权重。"
+     },
+     {
+      "tag": "机制",
+      "text": "q̂ 每层一个、与 query 无关，检索目标多样时可能与均值池化接近；压缩只影响挑哪块，损失表现为召回而非 softmax 误差。"
+     },
+     {
+      "tag": "演进",
+      "text": "单 index 头 → 多头 + 跨头 max：覆盖不同检索模式（MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "均值池化（NSA 式）→ learned-query softmax 池化：避免稀释单点信号（NSA (2025)；MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "文档边界感知池化：packing 下不跨文档（MiniMax-M4 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MSA2-06",
+       "MSA2-07"
+      ],
+      "sec": "2.1",
+      "what": "H_I=16 index query heads + 1 index key head，d_I=128，RoPE 作用于 64 维，Q/K 先 Norm 再 RoPE；文档内每 4 个连续 index key 用每层可学习 q̂ softmax 池化成 1 个代表 key。",
+      "why": "主头共享选块，多样性只能在打分阶段；压缩让 1M 索引可负担。",
+      "vs": "DSA 不做 key 压缩、token 级选择；NSA 压缩用于注意力本身。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么池化不能跨文档？",
+      "a": "packing 时一个窗口可能跨两篇文档，代表 key 会混入别的文档信息，导致文档开头附近的块被错选或漏选。"
+     },
+     {
+      "q": "压缩 index key 会不会让主注意力变近似？",
+      "a": "不会。主分支仍在未压缩的 K/V 上做精确 softmax；压缩只影响挑哪些块，代价体现为召回。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.7",
+      "why": "索引头与压缩 key 构成两层 max"
+     },
+     {
+      "id": "A.3.8",
+      "why": "每个索引头的 KL 分组"
+     },
+     {
+      "id": "A.5.3",
+      "why": "索引器也用 partial RoPE（64 维）"
+     },
+     {
+      "id": "A.3.10",
+      "why": "索引器输入来自 Lookahead"
+     }
+    ],
+    "m4": [
+     "MSA2-06",
+     "MSA2-07"
+    ],
+    "courses": [
+     "minimax-m4/03"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "multi-head indexer",
+     "index query heads",
+     "compressed indexer",
+     "key sequence compression",
+     "learned query pooling",
+     "document-aware pooling",
+     "多头索引器",
+     "index key cache 4x"
+    ],
+    "v1": [
+     "P1.2#3",
+     "P1.2#4"
+    ],
+    "essence": "16 个索引头捕捉多样检索模式，key 4 合 1 让索引成本降 4 倍。",
+    "key_formula": {
+     "tex": "\\bar k^I_W=\\sum_{j\\in W}w_j k^I_j,\\quad w_j=\\frac{\\exp(\\hat q^\\top k^I_j/\\sqrt{d_I})}{\\sum_{t\\in W}\\exp(\\hat q^\\top k^I_t/\\sqrt{d_I})}",
+     "read": "用可学习 query 给 4 个 key 打权重后加权合一"
+    },
+    "story": "128 个主头共用一个选块集合，检索需求怎么兼顾？M4 的索引器用 **16 个 index query 头 + 1 个 index key 头**（d_I=128），各头在打分阶段捕捉一种检索模式，再取 max 合并。\n\n索引本身仍随长度二次增长，所以再做 **key 序列压缩**：文档内每 4 个连续 index key，用一个每层可学习的 query q̂ 做 **softmax 池化**成 1 个代表 key，**不跨文档**。索引计算和 key cache 都降 4 倍；主分支仍看未压缩 KV。\n\n两个坑：**头多不等于召回高**（逐头 KL 不约束头间量纲）；池化若跨文档，坏处集中在文档开头，平均召回看不出，要单看边界针。",
+    "remember": [
+     "**16 索引头 + 1 key 头**：d_I=128，64 维 RoPE，先 Norm 再 RoPE",
+     "**4→1 learned-query 池化**：文档内、不跨文档，索引算力与 cache 降 4×",
+     "**1M 索引 4.29 → 1.07 GFLOP/query**；每 16-token 块剩 4 个 key",
+     "**头多≠召回高**；跨文档池化要单看边界针召回"
+    ]
+   },
+   {
+    "id": "A.3.10",
+    "name": "Indexer Lookahead：提前 2 层选块以重叠通信与预取",
+    "from": [
+     "A.4.7"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "第 n 层的选块在第 n−2 层 attention 之后、MoE 之前的残差上计算（经第 n 层自己的 RMSNorm），把选块移出关键路径，换出调度窗口重叠 EP 通信与异步 KV 预取；可进一步把索引器放到独立设备。",
+    "keypoints": [
+     "输入 RMSNorm_n(x'_{n−m})：尺度与本层索引器参数匹配；本层保留自己的 W_IQ、W_IK、norm 与 q̂。",
+     "Main Branch 仍用 x_n；前 m 层用本层输入不前瞻；硬前瞻只能用 embedding，Jaccard 明显更低。",
+     "前瞻越远越省时，但选块漂移越大，看 Jaccard 拐点选 m。",
+     "同卡两个计算 kernel 抢 SM，只有拷贝（copy engine）或独立 indexer 设备能真正免费重叠。",
+     "超低时延配置：rank0 专跑 68 层的索引投影与压缩 index cache，其余 rank 分担 128 个 query 头。"
+    ],
+    "timeline": [
+     {
+      "year": "2026",
+      "title": "MSA2 Indexer Lookahead",
+      "rel": "起点",
+      "problem": "选块与 KV 读取（含 SSD）处于 decode 关键路径。",
+      "change": "第 n 层选块在 n−2 层算，m=2。",
+      "effect": "换出 2 MoE + 1 Attn 窗口重叠 EP 通信与异步预取。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "INF.5.6",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "独立 indexer 设备",
+      "rel": "工程化",
+      "problem": "国产超节点通信已很快，重叠收益有限，索引器成为串行步骤。",
+      "change": "索引器解耦部署到独立设备组，与主模型前向并行。",
+      "effect": "端到端时延降约 10%，吞吐降不到 2%。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "【MSA2-10】Indexer Lookahead（m=2）：第 n 层选块在第 n−2 层 attention 后/MoE 前残差 x'_{n-2} 计算，换出 2 MoE + 1 Attn 调度窗口用于重叠 EP 通信与异步预取 KV（P1.2#7）。"
+     },
+     {
+      "tag": "M4",
+      "text": "输入为 RMSNorm_n(x'_{n−m})，尺度与本层 indexer 参数匹配；Main Branch 仍用 x_n；前 m 层不前瞻（用本层输入），硬前瞻只能用 embedding、Jaccard 明显更低（minimax-m4/03）。"
+     },
+     {
+      "tag": "机制",
+      "text": "前瞻层数越大越省时但选块漂移越大，看 Jaccard 拐点；同卡两个计算 kernel 抢 SM，只有拷贝（copy engine）或独立 indexer 设备能真正免费重叠。"
+     },
+     {
+      "tag": "机制",
+      "text": "论文：独立 indexer 设备端到端时延降约 10%，吞吐降不到 2%（课程本规模不可测）。"
+     },
+     {
+      "tag": "演进",
+      "text": "m=0 → m=2 前瞻：选块与取块移出关键路径（MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "独立 indexer 设备：解耦部署 indexer（MiniMax-M4 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MSA2-10"
+      ],
+      "sec": "2.1",
+      "what": "第 n 层的选块在第 n−m 层算（m=2），输入取 n−m 层 attention 之后、MoE 之前的残差 x'_{n−m}，经第 n 层自己的 RMSNorm。",
+      "why": "把索引与 SSD KV 读取移出 decode 关键路径。",
+      "vs": "NSA/DSA 都在本层选块，选块与取块串行。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么取 MoE 之前的残差 x'_{n−2}，而不是第 n−2 层最终输出？",
+      "a": "取 MoE 之前可以多换出一个 MoE 块的时间：从 n−2 层 MoE 开始到 n 层注意力，窗口是 2 个 MoE + 1 个注意力。"
+     },
+     {
+      "q": "同一张卡上重叠索引器计算一定免费吗？",
+      "a": "不一定。两个计算 kernel 抢 SM；只有数据拷贝走 copy engine，或索引器放到独立设备，才是真正并行。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.5.6",
+      "why": "MFlashKV 用 lookahead 规划缓存与提前读取"
+     },
+     {
+      "id": "SYS.4.7",
+      "why": "被重叠的 EP 通信"
+     },
+     {
+      "id": "A.3.9",
+      "why": "被前瞻的索引器"
+     },
+     {
+      "id": "INF.6.2",
+      "why": "分离式推理中的 indexer 部署"
+     }
+    ],
+    "m4": [
+     "MSA2-10"
+    ],
+    "courses": [
+     "minimax-m4/03"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "indexer lookahead",
+     "prefetch KV overlap",
+     "expert parallel communication overlap",
+     "前瞻选块",
+     "residual stream reuse across layers",
+     "standalone indexer"
+    ],
+    "v1": [
+     "P1.2#7"
+    ],
+    "essence": "第 n 层的选块提前在第 n−2 层算好，把选块和取 KV 移出关键路径。",
+    "key_formula": {
+     "tex": "x^I_n=\\begin{cases}\\mathrm{RMSNorm}_n(x'_{n-m}), & n\\ge m\\\\ \\mathrm{RMSNorm}_n(x_n), & n<m\\end{cases}\\quad m=2",
+     "read": "索引器用两层前的残差，经本层 Norm"
+    },
+    "story": "如果第 n 层要等自己的输入算完才开始选块，再去显存或 SSD 取 KV，选块和读盘就全堵在关键路径上。**Indexer Lookahead** 让第 n 层的选块**提前两层**算：用第 n−2 层注意力之后、MoE 之前的残差，经过第 n 层自己的 RMSNorm，喂给第 n 层的索引器——像餐厅提前两道菜就开始备下一道的料。\n\n这换出一个 **2 个 MoE + 1 个注意力**的调度窗口，用来重叠专家并行通信和**异步预取 KV**（MFlashKV 从 SSD 读块）。主分支仍用本层输入；前 2 层不前瞻。\n\n代价是选块会轻微漂移，看 Jaccard 拐点；同卡两个计算 kernel 会抢 SM。M4 在国产超节点上把索引器**放到独立设备**，端到端时延降约 10%、吞吐降不到 2%。",
+    "remember": [
+     "**m=2**：取第 n−2 层 attention 后、MoE 前的残差，过第 n 层 RMSNorm",
+     "**换出 2 MoE + 1 Attn 窗口**：重叠 EP 通信与 KV 预取",
+     "**独立 indexer 设备**：时延降约 10%，吞吐降不到 2%",
+     "**前 2 层不前瞻**；同卡重叠会抢 SM，只有拷贝引擎是免费的"
+    ]
+   },
+   {
+    "id": "A.3.11",
+    "name": "从零稀疏预训练 vs 先 Full 再切稀疏",
+    "from": [
+     "A.3.6"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "稀疏注意力可以从预训练第一步就使用，也可以在全注意力模型上后期适配；前者避免分布切换损失，并让长上下文阶段成本可控，后者可复用已有 dense 模型但需先预热 indexer。",
+    "keypoints": [
+     "适配路线：dense warm-up indexer（KL 蒸馏）→ 切稀疏继续训练（DSA）。",
+     "原生路线：indexer 与主干从头同步学习，训推同构（NSA、MSA2）。",
+     "成本：原生稀疏让预训练与 mid-training 每 token 都更便宜，长上下文预算可闭合。",
+     "评估：最终 loss 接近不代表长程检索相同，需要专门的检索/召回评测。",
+     "风险：从零稀疏早期 indexer 随机，主干在不完整上下文上学习，需靠必选块与局部块兜底。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "推理期稀疏",
+      "rel": "起点",
+      "problem": "长上下文 decode 慢。",
+      "change": "dense 训练、推理时剪枝选页（Quest 等）。",
+      "effect": "训推不一致。",
+      "refs": [
+       "Quest (Tang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "NSA 原生稀疏",
+      "rel": "替代",
+      "problem": "训推不一致。",
+      "change": "预训练即稀疏。",
+      "effect": "质量不降反升。",
+      "refs": [
+       "NSA (2025)"
+      ],
+      "link": "A.3.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "DSA 适配路线",
+      "rel": "扩展",
+      "problem": "希望复用已训好的 dense 模型。",
+      "change": "dense warm-up indexer 后切稀疏。",
+      "effect": "V3.2-Exp 质量与 V3.1 持平。",
+      "refs": [
+       "DeepSeek-V3.2 (2025)"
+      ],
+      "link": "A.3.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 24K 从零稀疏",
+      "rel": "案例",
+      "problem": "1M 上下文的 mid-training 预算。",
+      "change": "预训练 24K 起 MSA2 从零稀疏。",
+      "effect": "避免分布适配损失，20% 预算覆盖 1M。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)",
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "F.2.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【PT-04】M4 从预训练 24K 起即从零使用稀疏注意力（而非先 full 再切稀疏），避免分布适配损失（P1.2#8）。"
+     },
+     {
+      "tag": "M4",
+      "text": "24K 时 MSA2 前向总 FLOPs 约为全注意力的 0.66（minimax-m4/02 用 00 课记账口径）。"
+     },
+     {
+      "tag": "M4",
+      "text": "只比最终 loss 会漏掉检索差异；若走「先 full 再切」路线，切换前要预热 indexer（minimax-m4/02 防坑）。"
+     },
+     {
+      "tag": "机制",
+      "text": "DSA 走的是先 dense 后切稀疏路线（A.3.4），NSA 与 MSA2 走原生稀疏。"
+     },
+     {
+      "tag": "演进",
+      "text": "后期适配 → 原生稀疏：消除 dense→sparse 分布跳变（NSA (2025)；MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "dense warm-up indexer：适配路线下先蒸馏 indexer 再切换（DeepSeek-V3.2 (2025)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "PT-04"
+      ],
+      "sec": "1/4.2",
+      "what": "预训练就在 24K 序列上从零用稀疏注意力。",
+      "why": "避免切换损失；稀疏让长上下文阶段每 token 更便宜。",
+      "vs": "DeepSeek-V3.2 先 dense 后切 DSA。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "M4 为什么说 20% 的 mid-training 预算能覆盖 1M，前提是从零稀疏？",
+      "a": "从零稀疏时预训练与 mid-training 每 token 注意力成本恒定，20% 算力约买 0.17× 预训练 token；全注意力下只能买约 0.025×。"
+     },
+     {
+      "q": "比较两条路线时只看最终 loss 有什么问题？",
+      "a": "loss 主要由局部预测决定，长程检索差异贡献很小；需单独看检索/大海捞针类召回。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.7",
+      "why": "全链路算力账"
+     },
+     {
+      "id": "A.3.4",
+      "why": "DSA 的适配路线"
+     },
+     {
+      "id": "PT.6.2",
+      "why": "长上下文继续训练"
+     },
+     {
+      "id": "A.3.8",
+      "why": "从零稀疏时 indexer 的训练"
+     }
+    ],
+    "m4": [
+     "PT-04"
+    ],
+    "courses": [
+     "minimax-m4/02",
+     "minimax-m4/00"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)",
+     "Quest (Tang 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "sparse attention from scratch pretraining",
+     "dense-to-sparse adaptation",
+     "从零稀疏",
+     "indexer warmup",
+     "native sparse pretraining"
+    ],
+    "v1": [
+     "P1.2#8"
+    ],
+    "essence": "稀疏注意力从预训练第一步就用，还是先训 dense 再切换。",
+    "key_formula": null,
+    "story": "稀疏注意力有两条上车路线。**先 dense 再切稀疏**（DeepSeek-V3.2 DSA）：在已有全注意力模型上，先预热 indexer，再切换继续训练，能复用旧模型，但有一次分布跳变。**从零稀疏**（NSA、M4 的 MSA2）：预训练第一步就稀疏，训练和推理始终同构。\n\nM4 选了后者：**24K 长度起就从零用稀疏注意力**。好处不止避开切换损失：24K 时 MSA2 前向总 FLOPs 约为全注意力的 **0.66**，长上下文阶段每 token 更便宜——这正是 mid-training 只花 20% 预算就能覆盖 1M 的前提（F.2.7）。\n\n评估时别只比最终 loss，会**漏掉检索差异**；若走切换路线，切换前一定要预热 indexer。",
+    "remember": [
+     "**M4 24K 起从零稀疏**：避免 dense→sparse 分布跳变",
+     "**24K 时前向 FLOPs ≈ 全注意力的 0.66**",
+     "**只比 loss 会漏检索差异**；切换路线要先预热 indexer"
+    ]
+   }
+  ]
+ }
+]

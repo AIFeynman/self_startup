@@ -1,0 +1,735 @@
+[
+ {
+  "id": "D.8",
+  "name": "数据治理与评估",
+  "en": "Data Governance, Tooling & Evaluation",
+  "summary": "数据来源与许可的可追溯、opt-out 与同意、数据文档化、可扩展的数据处理工具链，以及用小代理模型消融评估数据决策的方法。",
+  "lineage": "Datasheets for Datasets (2018) → Data Cards / BigScience 数据治理 (2022) → The Stack opt-out (2022) → Data Provenance Initiative (2023) → Dolma / FineWeb / DCLM 开放管线与消融 (2024) → datatrove / NeMo-Curator / Data-Juicer 工具链 (2024) → Consent in Crisis (2024)",
+  "tax": [
+   "pt_data",
+   "eval_method"
+  ],
+  "points": [
+   {
+    "id": "D.8.1",
+    "name": "许可与可传递性",
+    "from": [
+     "D.8.1"
+    ],
+    "dims": [
+     "数据",
+     "产品"
+    ],
+    "core": "训练与发布数据集/模型时，需保证各来源许可的可传递性（署名、非商业、相同方式共享等条款）；平台上的许可字段普遍不可靠，必须逐来源追溯，并按许可分层发布。",
+    "keypoints": [
+     "minimind：发布版本要满足来源协议可传递性，遵守 Apache-2.0、CC-BY-NC-2.0 等；CC-BY-NC 是非商业协议，商用前需逐个核对来源。",
+     "Data Provenance Initiative 审计 1800+ 个微调数据集：托管平台上许可遗漏率超 70%、错误标注率超 50%。",
+     "很多指令数据由 OpenAI 等模型生成，受生成模型服务条款约束，许可字段常未注明。",
+     "按许可分层发布：商用/非商用子集分开，The Stack 只收宽松许可。",
+     "Books3 因版权问题从 The Pile 下架，说明“已发布”不等于“合规”。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "只收宽松许可",
+      "rel": "起点",
+      "problem": "代码等数据许可混杂，商用风险大。",
+      "change": "The Stack 只收 MIT、Apache-2.0 等宽松许可代码。",
+      "effect": "按许可分层发布成为范例。",
+      "refs": [
+       "The Stack (Kocetkov 2022)"
+      ],
+      "link": "D.5.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "自报许可 → 逐来源审计",
+      "rel": "反思",
+      "problem": "Hugging Face 等平台上的许可字段由上传者自报，常缺失或错误。",
+      "change": "Data Provenance Initiative 逐数据集追溯原始来源许可，审计 1800+ 个微调数据集。",
+      "effect": "许可遗漏率 >70%、错误率 >50%；发布 Data Provenance Explorer 供查询。",
+      "refs": [
+       "The Data Provenance Initiative (Longpre 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "合规",
+      "text": "minimind：发布版本需满足来源协议的可传递性，遵守 Apache-2.0、CC-BY-NC-2.0 等要求；CC-BY-NC 为非商业协议，商用前需逐个核对来源（minimind/02）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Data Provenance Initiative (Longpre 2023) 审计 1800+ 个微调数据集，发现托管平台上许可遗漏率超过 70%、错误标注率超过 50%。"
+     },
+     {
+      "tag": "坑",
+      "text": "很多指令数据由 OpenAI 等模型生成，受生成模型服务条款约束，许可字段常未注明。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "The Data Provenance Initiative (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "1800+ 微调数据集逐个追溯来源与许可。",
+      "why": "模型开发者依赖平台许可字段，实际大量错误。",
+      "vs": "相对平台自报字段，审计后许可类别分布明显不同（更多非商业限制）。"
+     }
+    ],
+    "open": [
+     "合成数据的许可归属（生成模型条款 vs 原始种子数据许可）在法律上仍不明确。"
+    ],
+    "quiz": [
+     {
+      "q": "一个数据集在 HF 上标为 Apache-2.0，能直接商用吗？",
+      "a": "不一定：平台许可遗漏/错误率很高，要追溯原始来源；若由闭源模型生成，还受其服务条款约束。"
+     },
+     {
+      "q": "“可传递性”指什么？",
+      "a": "下游发布物要继承上游许可条款，如 CC-BY 要署名、CC-BY-NC 不能商用、ShareAlike 要同许可发布。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.8.2",
+      "why": "溯源元数据是许可审计的前提"
+     },
+     {
+      "id": "D.5.1",
+      "why": "代码数据的许可过滤与 opt-out"
+     },
+     {
+      "id": "D.6.3",
+      "why": "合成指令数据受生成模型条款约束"
+     },
+     {
+      "id": "D.8.3",
+      "why": "许可信息应写进 Datasheet"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/02"
+    ],
+    "papers": [
+     "The Data Provenance Initiative (Longpre 2023)",
+     "The Stack (Kocetkov 2022)"
+    ],
+    "oss": [
+     "Data-Provenance-Initiative/Data-Provenance-Collection"
+    ],
+    "kw": [
+     "dataset licensing",
+     "data provenance",
+     "license compliance",
+     "CC-BY-NC",
+     "数据许可",
+     "license audit"
+    ],
+    "v1": [],
+    "essence": "保证每个数据来源的许可能一路传递到发布物，平台标注不可信，要逐个追溯。",
+    "story": "训练数据的许可像食品配料表：最终产品要对每一种原料负责。CC-BY 要署名，CC-BY-NC **不能商用**，ShareAlike 要求同许可发布——这些条款会**一路传递**到你发布的数据集甚至模型上。\n\n麻烦在于标签不可信。2023 年 Data Provenance Initiative 逐个追溯了 1800+ 个微调数据集，发现托管平台上的许可**遗漏率超过 70%、错误率超过 50%**。还有一类隐患：大量指令数据是用 OpenAI 等闭源模型生成的，受其**服务条款**约束，许可字段却常常没写。\n\n可行的做法是逐来源审计、按许可**分层发布**（The Stack 只收宽松许可）；minimind 的经验是商用前对 CC-BY-NC 等来源逐个核对。",
+    "remember": [
+     "**平台许可不可信**：遗漏率 >70%、错误率 >50%（1800+ 数据集审计）",
+     "**条款会传递**：CC-BY-NC 来源混入，发布物就不能商用",
+     "**合成数据有隐性条款**：受生成模型服务条款约束",
+     "**按许可分层发布**：商用与非商用子集分开"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.8.2",
+    "name": "数据溯源、opt-out 与同意",
+    "from": [
+     "D.8.2"
+    ],
+    "dims": [
+     "数据",
+     "产品"
+    ],
+    "core": "记录每条数据的来源、抓取时间与处理链，并尊重 robots.txt、站点条款与作者退出请求；溯源元数据是去污染审计、版权响应与删除请求的前提，而网页同意限制正在快速收紧。",
+    "keypoints": [
+     "Consent in Crisis：一年内 robots.txt 等限制迅速增加，C4 中约 5% 的 token、以及四分之一以上最关键的高质量来源已对 AI 爬虫限制。",
+     "The Stack 提供 “Am I in The Stack” 查询与 opt-out，后续版本移除退出者代码。",
+     "溯源元数据（URL、快照 ID、处理版本）是去污染审计、版权响应与数据删除请求的前提。",
+     "训练后删除特定数据的影响（machine unlearning）尚无可靠低成本方案（SAF.4.4）。",
+     "同意收紧直接压缩可用公开网页增量（D.1.1）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "一次抓取 → 持续遵守 opt-out",
+      "rel": "起点",
+      "problem": "作者无法得知、也无法退出训练数据。",
+      "change": "StarCoder/The Stack 提供查询工具与 opt-out，退出在后续版本生效。",
+      "effect": "建立面向作者的退出机制。",
+      "refs": [
+       "StarCoder (Li 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "无元数据 → 逐条溯源字段",
+      "rel": "工程化",
+      "problem": "数据来源不可追，审计和删除无从下手。",
+      "change": "Dolma 等为每条样本保留来源 URL、快照与处理版本。",
+      "effect": "使去污染审计、版权响应可操作。",
+      "refs": [
+       "Dolma (Soldaini 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Consent in Crisis",
+      "rel": "反思",
+      "problem": "网站对 AI 爬虫的态度在快速变化。",
+      "change": "纵向审计 robots.txt 与服务条款对 AI 爬虫的限制。",
+      "effect": "一年内 C4 约 5% token、四分之一以上关键来源被限制；公开网页可用量在收缩。",
+      "refs": [
+       "Consent in Crisis (Longpre 2024)"
+      ],
+      "link": "D.1.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Consent in Crisis (Longpre 2024)：一年内 robots.txt 等限制迅速增加，C4 中约 5% 的 token、以及四分之一以上的最关键高质量来源已对 AI 爬虫限制。"
+     },
+     {
+      "tag": "机制",
+      "text": "The Stack 提供 “Am I in The Stack” 查询与 opt-out，后续版本移除退出者代码。"
+     },
+     {
+      "tag": "工程",
+      "text": "溯源元数据（URL、快照 ID、处理版本）是去污染审计、版权响应与数据删除请求的前提。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "The Stack / StarCoder (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "“Am I in The Stack” 查询 + opt-out，退出者代码在后续版本移除。",
+      "why": "给作者知情与退出的渠道。",
+      "vs": "相对一次性抓取后不再更新的数据集，退出请求能在新版本生效。"
+     }
+    ],
+    "open": [
+     "训练后删除特定数据的影响（machine unlearning）尚无可靠低成本方案。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么溯源元数据是去污染的前提？",
+      "a": "发现污染或侵权后，需要按 URL/快照定位并删除相关样本、重建数据版本；没有元数据就只能全量重跑。"
+     },
+     {
+      "q": "robots.txt 收紧对未来语料意味着什么？",
+      "a": "高质量来源被优先屏蔽，公开网页可用增量缩小，更依赖存量、授权数据与合成数据。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.4.4",
+      "why": "机器遗忘与训练后数据删除"
+     },
+     {
+      "id": "D.1.1",
+      "why": "同意收紧压缩可用网页增量"
+     },
+     {
+      "id": "D.8.1",
+      "why": "许可审计依赖溯源"
+     },
+     {
+      "id": "D.3.5",
+      "why": "污染审计需要按来源回溯"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Consent in Crisis (Longpre 2024)",
+     "StarCoder (Li 2023)",
+     "Dolma (Soldaini 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "data opt-out",
+     "robots.txt AI crawlers",
+     "data consent",
+     "provenance metadata",
+     "数据溯源"
+    ],
+    "v1": [],
+    "essence": "记录每条数据从哪来、怎么处理过，并尊重 robots.txt 与作者退出请求。",
+    "story": "数据出了问题——发现评测题泄漏、收到版权投诉、作者要求删除——第一个问题总是：**它从哪来、在哪个版本里**？没有溯源元数据，就只能全量重跑。像食品召回，没有批次号就只能整柜下架。\n\n所以 Dolma 等语料给每条样本保留**来源 URL、快照 ID、处理版本**。2023 年 StarCoder 的 The Stack 提供“Am I in The Stack”查询和 **opt-out**，退出在后续版本生效。\n\n外部环境也在变：2024 年 **Consent in Crisis** 审计发现，一年内 robots.txt 对 AI 爬虫的限制迅速增加，C4 中约 5% 的 token、**四分之一以上**最关键的高质量来源已被限制。而模型训完后再“删掉”某条数据（machine unlearning），目前仍没有可靠的低成本方案。",
+    "remember": [
+     "**溯源三字段**：来源 URL、快照 ID、处理版本",
+     "**同意在收紧**：C4 约 5% token、1/4+ 关键来源已限制 AI 爬虫",
+     "**opt-out 要持续生效**：退出请求在后续版本中移除",
+     "**训完难删**：machine unlearning 尚无可靠低成本方案"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.8.3",
+    "name": "数据文档化与透明度",
+    "from": [
+     "D.8.3"
+    ],
+    "dims": [
+     "数据",
+     "评测"
+    ],
+    "core": "以 Datasheet / Data Card 形式记录数据集的动机、组成、采集、清洗、用途与局限；开源语料的透明度标准已升级为“数据 + 管线代码 + 中间统计 + 消融”一起发布。",
+    "keypoints": [
+     "Datasheets for Datasets：约 50 个问题模板，覆盖动机、组成、采集、预处理、用途、分发、维护。",
+     "Data Cards（Google）：面向不同读者的分层透明度文档。",
+     "Dolma、FineWeb、DCLM 等同时公开处理代码、中间统计与消融结果，使数据可复现。",
+     "中间结果要落盘：试跑的筛选/抽取结果保存在带说明的目录中，便于复查阈值决策。",
+     "BigScience ROOTS 的治理文档是大规模多语言语料透明度的标杆。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "Datasheets for Datasets",
+      "rel": "起点",
+      "problem": "数据集没有标准说明，使用者不知道它的来源与局限。",
+      "change": "借鉴电子元件 datasheet，提出约 50 个问题的模板。",
+      "effect": "成为数据文档化的事实标准。",
+      "refs": [
+       "Datasheets for Datasets (Gebru 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Data Cards",
+      "rel": "改进",
+      "problem": "Datasheet 偏学术，难服务产品与不同读者。",
+      "change": "Google 提出分层、模块化的 Data Cards。",
+      "effect": "在工业界落地数据透明度。",
+      "refs": [
+       "Data Cards (Pushkarna 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "只发数据 → 发数据 + 管线 + 消融",
+      "rel": "扩展",
+      "problem": "只有文档仍无法复现数据。",
+      "change": "Dolma、FineWeb 公开完整处理代码、中间统计与每步消融。",
+      "effect": "数据完全可复现，社区可在其上迭代（D.8.4）。",
+      "refs": [
+       "Dolma (Soldaini 2024)",
+       "FineWeb (Penedo 2024)"
+      ],
+      "link": "D.8.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Datasheets for Datasets (Gebru 2018) 提出约 50 个问题模板覆盖动机、组成、采集、预处理、用途、分发、维护。"
+     },
+     {
+      "tag": "案例",
+      "text": "Dolma、FineWeb、DCLM 等开源语料同时公开处理代码、中间统计与消融结果，使数据可复现。"
+     },
+     {
+      "tag": "经验",
+      "text": "中间结果落盘：试跑的筛选/抽取结果应保存在带说明的目录中，便于复查阈值决策。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "FineWeb (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "公开 datatrove 处理代码、每步统计与 1.8B 消融结果，并配长篇技术博客。",
+      "why": "让社区能复现、质疑、改进每个处理决策。",
+      "vs": "相对多数模型只给配比数字，透明度高一个层级。"
+     }
+    ],
+    "open": [
+     "闭源模型的数据文档普遍缺失或高度概括，外部无法审计其数据组成与风险。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么只发 Datasheet 不够？",
+      "a": "文档描述“做了什么”，但不足以复现；需要处理代码、中间统计与消融，别人才能验证和改进。"
+     },
+     {
+      "q": "中间结果落盘有什么用？",
+      "a": "阈值、规则的取舍需要事后复查；保留筛选/抽取的中间产物和说明，才能回溯每个决策依据。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.8.4",
+      "why": "可复现管线依赖开源工具链"
+     },
+     {
+      "id": "D.8.1",
+      "why": "许可信息属于文档化内容"
+     },
+     {
+      "id": "D.8.5",
+      "why": "消融结果是透明度的一部分"
+     },
+     {
+      "id": "EV.7.3",
+      "why": "评测集版本化与 manifest 同理"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Datasheets for Datasets (Gebru 2018)",
+     "Data Cards (Pushkarna 2022)",
+     "Dolma (Soldaini 2024)",
+     "FineWeb (Penedo 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "datasheets for datasets",
+     "data cards",
+     "dataset documentation",
+     "数据文档",
+     "data transparency"
+    ],
+    "v1": [],
+    "essence": "用 Datasheet 记清数据来源、组成、处理与局限，并公开管线与消融。",
+    "story": "一个数据集如果没有说明书，用的人就不知道它从哪来、删过什么、适合干什么、有什么坑。2018 年 **Datasheets for Datasets** 借鉴电子元件的规格书，提出约 **50 个问题**：为什么做、里面有什么、怎么采的、怎么清洗、能用来做什么、谁维护。2022 年 Google 的 **Data Cards** 把它做成面向不同读者的分层文档。\n\n2024 年透明度标准又升了一级：Dolma、FineWeb、DCLM 不只发数据和文档，还公开**处理代码、中间统计和每一步的消融**，别人可以完整复现，也能质疑和改进每个决策——像菜谱不只列配料，还附上每一步的火候和试吃记录。\n\n落到日常的一条经验：试跑的筛选、抽取结果**落盘并写说明**，阈值是怎么定的，事后才查得清。",
+    "remember": [
+     "**Datasheet 约 50 问**：动机、组成、采集、预处理、用途、分发、维护",
+     "**新标准**：数据 + 管线代码 + 中间统计 + 消融一起公开",
+     "**中间结果落盘**：阈值决策要能回溯",
+     "**闭源模型是盲区**：数据文档缺失，外部无法审计"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.8.4",
+    "name": "数据处理工具链与可扩展管线",
+    "from": [
+     "D.8.4"
+    ],
+    "dims": [
+     "工程",
+     "数据"
+    ],
+    "core": "用可分片、可断点续跑的数据处理框架实现抽取、过滤、去重、统计，支撑 TB–PB 级语料；主流选择是 datatrove（CPU/Slurm）、NeMo-Curator（GPU）、Dolma toolkit（Rust）、Data-Juicer（算子库）。",
+    "keypoints": [
+     "datatrove（HF）：FineWeb 的处理框架，本地/Slurm 分片执行、MinHash 去重、统计收集。",
+     "NeMo-Curator（NVIDIA）：GPU 加速的模糊去重、语义去重、分类器过滤与 PII 处理。",
+     "Dolma toolkit（AI2）：Rust 实现的去重（Bloom filter）与 tagger 体系；Data-Juicer（阿里）提供大量可组合算子与可视化。",
+     "跨几十亿文档去重需签名分片与分布式 LSH 桶聚合，单机内存方案不可行。",
+     "断点续跑与逐步统计是长时间批处理的刚需：任何一步失败都不应从头重跑。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "脚本拼凑 → 管线框架",
+      "rel": "起点",
+      "problem": "每个团队写一堆一次性脚本，难复现、难续跑。",
+      "change": "datatrove、Dolma toolkit 提供统一的读取-处理-写出管线与分片执行。",
+      "effect": "FineWeb、Dolma 等开源语料都基于它们构建。",
+      "refs": [
+       "datatrove",
+       "Dolma toolkit",
+       "Dolma (Soldaini 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "可组合算子库",
+      "rel": "扩展",
+      "problem": "不同数据任务需要大量可复用算子与可视化分析。",
+      "change": "Data-Juicer 提供上百种可组合算子（未核原文具体数目）与配方系统。",
+      "effect": "数据处理“配方化”，便于实验。",
+      "refs": [
+       "Data-Juicer (Chen 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "CPU 管线 → GPU 加速",
+      "rel": "改进",
+      "problem": "嵌入、语义去重、分类器在 CPU 上太慢。",
+      "change": "NeMo-Curator 把模糊去重、语义去重、分类器过滤搬到 GPU（RAPIDS/Dask）。",
+      "effect": "十亿级语义去重变得可行（D.3.3）。",
+      "refs": [
+       "NeMo-Curator"
+      ],
+      "link": "D.3.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "工具",
+      "text": "datatrove (HF)：FineWeb 的处理框架，支持本地/Slurm 分片执行、MinHash 去重、统计收集。"
+     },
+     {
+      "tag": "工具",
+      "text": "NeMo-Curator (NVIDIA)：GPU 加速的模糊去重、语义去重、分类器过滤与 PII 处理。"
+     },
+     {
+      "tag": "工具",
+      "text": "Dolma toolkit (AI2)：Rust 实现的去重（Bloom filter）与标签器（tagger）体系；Data-Juicer (阿里) 提供大量可组合算子与可视化。"
+     },
+     {
+      "tag": "工程",
+      "text": "跨几十亿文档去重需签名分片与分布式 LSH 桶聚合，单机内存方案不可行。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "FineWeb on datatrove (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "96 个快照按快照分片在 Slurm 集群上处理，MinHash 去重分四阶段（签名 → 分桶 → 聚类 → 过滤）。",
+      "why": "分阶段落盘使每步可续跑、可统计。",
+      "vs": "相对单机脚本，扩展到 15T token 级。"
+     }
+    ],
+    "open": [
+     "各工具链的过滤/去重实现细节不同，同一配方在不同工具上结果并不完全一致，跨工具复现性缺少检验。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 MinHash 去重要拆成多个落盘阶段？",
+      "a": "签名计算、分桶、聚类、过滤的数据量与并行方式不同，分阶段落盘便于分片并行与失败续跑。"
+     },
+     {
+      "q": "什么时候值得用 GPU 数据管线？",
+      "a": "嵌入计算、语义去重、神经分类器打分这类计算密集步骤；纯规则和哈希用 CPU 分片即可。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.3.2",
+      "why": "分布式 MinHash-LSH 是工具链核心算子"
+     },
+     {
+      "id": "D.3.3",
+      "why": "语义去重依赖 GPU 管线"
+     },
+     {
+      "id": "D.8.3",
+      "why": "开源管线代码是透明度的一部分"
+     },
+     {
+      "id": "D.1.1",
+      "why": "工具链处理的主要对象是 CC 快照"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Data-Juicer (Chen 2024)",
+     "Dolma (Soldaini 2024)"
+    ],
+    "oss": [
+     "huggingface/datatrove",
+     "NVIDIA/NeMo-Curator",
+     "allenai/dolma",
+     "modelscope/data-juicer"
+    ],
+    "kw": [
+     "data processing pipeline",
+     "datatrove",
+     "NeMo Curator",
+     "Data-Juicer",
+     "distributed deduplication",
+     "数据管线工具"
+    ],
+    "v1": [],
+    "essence": "用可分片、可续跑的框架做抽取、过滤、去重和统计，撑起 TB 到 PB 级语料。",
+    "story": "处理几百 TB 网页，一次性脚本撑不住：跑到一半挂了要能**续跑**，几十台机器要能**分片**，每一步都要留**统计**供事后排查。像流水线工厂，每道工序独立、可单独重启、都有产量记录。\n\n主流工具各有侧重：datatrove（HF）是 FineWeb 背后的框架，CPU + Slurm 分片，MinHash 去重分四个落盘阶段；Dolma toolkit（AI2）用 Rust 写去重（Bloom filter）和打标签体系；Data-Juicer（阿里）是一个大型可组合算子库带可视化；NeMo-Curator（NVIDIA）把模糊去重、语义去重、分类器过滤搬到 GPU 上。\n\n一个硬约束：跨几十亿文档的去重必须**签名分片 + 分布式 LSH 分桶**，单机内存方案不可行。",
+    "remember": [
+     "**三要素**：分片执行、断点续跑、每步统计",
+     "**datatrove**：FineWeb 的框架，CPU/Slurm，MinHash 分阶段落盘",
+     "**NeMo-Curator 用 GPU**：语义去重、分类器打分最受益",
+     "**十亿级去重必须分布式**：签名分片 + LSH 桶聚合"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.8.5",
+    "name": "数据消融评估方法",
+    "from": [
+     "D.8.5"
+    ],
+    "dims": [
+     "评测",
+     "数据"
+    ],
+    "core": "用固定配方的小代理模型训练对照，挑选早期就有信号、方差低的 benchmark 评估数据处理决策；要多种子确认小差异，并验证小规模排序能否外推到大规模。",
+    "keypoints": [
+     "FineWeb 消融：1.8B 模型 × 28B token，选在小规模上信号单调、方差低的任务（HellaSwag、ARC、MMLU、CommonsenseQA 等）。",
+     "DCLM 定义 400M-1x 到 7B-2x 多个计算规模赛道，并验证小规模排序与大规模一致。",
+     "单种子噪声：小模型消融差异常在 0.5 个点量级内，需多种子或增大规模确认（M4 课程 WSD 对比允许 0.02 误差带）。",
+     "minimind：用未参与训练的文本算困惑度；拿训练文本算 PPL 会高估效果。",
+     "早期信号任务的筛选标准：随训练单调上升、种子间方差小、高于随机水平。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "小代理模型消融",
+      "rel": "起点",
+      "problem": "大模型全量对比成本不可接受。",
+      "change": "FineWeb 固定 1.8B×28B token 配方，每个数据决策做对照训练。",
+      "effect": "数据决策有了标准实验口径（D.2.1、D.3.2 的结论都由此得出）。",
+      "refs": [
+       "FineWeb (Penedo 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "早期信号任务筛选",
+      "rel": "改进",
+      "problem": "随意选的 benchmark 在小规模上全是噪声。",
+      "change": "按信噪比、单调性挑评测任务；DCLM 定义多规模赛道并核对排序一致性。",
+      "effect": "小规模消融的结论更可外推（D.4.1）。",
+      "refs": [
+       "DataComp-LM (Li 2024)"
+      ],
+      "link": "D.4.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "信噪比筛任务",
+      "tex": "\\mathrm{SNR}=\\frac{|\\bar s_{\\text{end}}-\\bar s_{\\text{early}}|}{\\sigma_{\\text{seed}}}",
+      "symbols": [
+       [
+        "s̄",
+        "多种子平均分（训练末期 / 早期）"
+       ],
+       [
+        "σ_seed",
+        "同配方不同种子的分数标准差"
+       ]
+      ],
+      "explain": "信号（训练过程中分数的变化）要远大于种子噪声，任务才适合做数据消融；MMLU 的多选格式在小模型上接近随机，FineWeb 改用 cloze 形式评估以获得早期信号。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "FineWeb 消融：1.8B 模型 × 28B token，选择在小规模上信号单调、方差低的任务（如 HellaSwag、ARC、MMLU、CommonsenseQA 等）。"
+     },
+     {
+      "tag": "机制",
+      "text": "DCLM 定义多个计算规模（400M-1x 到 7B-2x）的赛道，并验证小规模排序与大规模排序的一致性。"
+     },
+     {
+      "tag": "坑",
+      "text": "单种子噪声：小模型消融差异常在 0.5 个点量级内，需多种子或增大规模确认（M4 课程 WSD 对比允许 0.02 误差带）。"
+     },
+     {
+      "tag": "坑",
+      "text": "minimind：用未参与训练的文本算困惑度；拿训练文本算 PPL 会高估效果（minimind/05）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DCLM (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "400M-1x、1B-1x、3B-1x、7B-1x、7B-2x 多个赛道，固定训练配方只比数据。",
+      "why": "检验小规模上的数据排序能否迁移到大规模。",
+      "vs": "相对单一规模消融，可识别“小规模有效、大规模无效”的方法。"
+     }
+    ],
+    "open": [
+     "小规模消融对“长尾知识、推理、agent 能力”这类晚出现的能力几乎无信号，数据决策对这些能力的影响缺少廉价评估手段。"
+    ],
+    "quiz": [
+     {
+      "q": "两个数据方案在 1.8B 消融里差 0.3 个点，下一步该做什么？",
+      "a": "多种子重复或放大规模；小模型单种子噪声常在 0.5 点量级，0.3 点不足以下结论。"
+     },
+     {
+      "q": "为什么不能用训练文本算困惑度评估？",
+      "a": "模型见过这些文本，困惑度会被记忆拉低，高估泛化效果；要用 held-out 文本。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.4.1",
+      "why": "配比决策同样依赖小模型消融"
+     },
+     {
+      "id": "EV.2.3",
+      "why": "种子方差与聚类标准误"
+     },
+     {
+      "id": "EV.2.4",
+      "why": "最小可检测差异与题量规划"
+     },
+     {
+      "id": "D.8.3",
+      "why": "消融结果应随数据一起公开"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/05"
+    ],
+    "papers": [
+     "FineWeb (Penedo 2024)",
+     "DataComp-LM (Li 2024)"
+    ],
+    "oss": [
+     "huggingface/lighteval",
+     "mlfoundations/dclm"
+    ],
+    "kw": [
+     "data ablation",
+     "proxy model evaluation",
+     "early signal benchmarks",
+     "数据消融",
+     "held-out perplexity"
+    ],
+    "v1": [],
+    "essence": "用固定配方的小模型训对照、看早期有信号的任务，判断数据决策好坏。",
+    "story": "每个数据决策——用哪个抽取器、哪条规则、哪个阈值——都需要证据，但不可能每次都训一个大模型。办法是**小模型对照实验**：固定模型、步数和超参，只改数据。像新药先做小规模对照试验，再决定要不要上大规模。\n\nFineWeb 的标准口径是 **1.8B 模型 × 28B token**，而且只看那些**在小规模上就有信号**的 benchmark：分数随训练单调上升、种子间方差小，如 HellaSwag、ARC。DCLM 进一步定义了 400M 到 7B 的多个规模赛道，专门验证**小规模排序能否外推**。\n\n两个常见坑：小模型单种子噪声常在 **0.5 个点**量级，0.3 点的差异要多种子才能确认；评估困惑度要用**没参与训练的文本**，否则被记忆拉低、高估效果。",
+    "remember": [
+     "**FineWeb 口径**：1.8B × 28B token，只看早期有信号的任务",
+     "**噪声约 0.5 点**：小差异要多种子或更大规模确认",
+     "**排序要跨规模验**：DCLM 用 400M–7B 多赛道检查",
+     "**PPL 用 held-out**：训练文本算困惑度会高估效果"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

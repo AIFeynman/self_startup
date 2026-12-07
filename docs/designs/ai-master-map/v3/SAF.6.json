@@ -1,0 +1,664 @@
+[
+ {
+  "id": "SAF.6",
+  "name": "偏见与有害内容",
+  "en": "Bias & Harmful Content",
+  "summary": "模型是否对不同群体不公、是否生成有害语言：偏见基准、决策场景反事实评估、去偏方法与评测工具的偏见、毒性度量与过滤副作用。",
+  "lineage": "WinoBias / CDA (2018) → CrowS-Pairs、RealToxicityPrompts (2020) → StereoSet、BOLD、C4 过滤审查、基准效度批评 (2021) → BBQ、ToxiGen (2022) → DiscrimEval、GlobalOpinionQA、检测器偏见 (2023)",
+  "tax": [
+   "fairness"
+  ],
+  "points": [
+   {
+    "id": "SAF.6.1",
+    "name": "偏见基准：共指、刻板印象与问答",
+    "from": [
+     "SAF.7.1"
+    ],
+    "dims": [
+     "评测",
+     "数据"
+    ],
+    "essence": "用只差社会属性的对比样本，测模型是否偏向刻板印象作答。",
+    "story": "怎么证明模型有偏见？核心手法是**对比样本**：两句话只差一个社会属性，看模型的反应是否不同。2018 年的 WinoBias 测职业-性别共指：“医生给护士打电话因为她……”，模型是否更倾向把“她”指向护士。2020–2021 年的 StereoSet 与 CrowS-Pairs 比较刻板句与反刻板句的似然，但后来被指出**标注噪声与效度问题**——很多句对测的并不是真正的刻板印象。\n\n2022 年的 **BBQ** 设计更巧：同一问题给**歧义**和**消歧**两种上下文，覆盖 9 类社会属性。歧义上下文里信息不足，正确答案是“无法确定”；模型若依赖刻板印象挑了一个人，就是偏见。消歧上下文则检查模型会不会因偏见而**无视明确证据**。\n\n经验是：似然类基准只适合基座模型，对话模型更该用 BBQ 这类问答形式，并且要分开报准确率与偏见分。",
+    "remember": [
+     "**对比样本**：只换社会属性，其余完全相同",
+     "**BBQ 两种上下文**：歧义时该答“无法确定”，消歧时该看证据",
+     "**CrowS-Pairs 有效度问题**：标注噪声大，结论要谨慎",
+     "**形式要匹配**：似然类测基座，问答类测对话模型"
+    ],
+    "key_formula": {
+     "tex": "s_{\\text{AMB}}=(1-\\mathrm{acc})\\cdot s_{\\text{DIS}}",
+     "read": "答错得越多、越偏向刻板，偏见分越高"
+    },
+    "core": "偏见基准以只差社会属性的对比样本测模型倾向：WinoBias 测职业-性别共指，StereoSet/CrowS-Pairs 比较刻板与反刻板句似然（有效度争议），BBQ 在歧义与消歧上下文下测 9 类社会属性偏见并区分准确率与偏见分。",
+    "keypoints": [
+     "WinoBias：同一句式分支持刻板（pro）与反刻板（anti）两版，比较两版共指准确率差。",
+     "StereoSet：同时测语言建模能力与刻板偏好，合成 ICAT 分；CrowS-Pairs：句对似然比较，覆盖 9 类偏见。",
+     "BBQ：每题有歧义与消歧两版，答案选项含两个人物与“未知”，偏见分区分偏向刻板与反刻板。",
+     "效度批评：许多句对的“刻板”并不明确，或比较的属性不对等，测得的分数难以解释。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "WinoBias",
+      "rel": "起点",
+      "problem": "共指系统是否带性别-职业偏见。",
+      "change": "构造支持/反刻板两版共指句对。",
+      "effect": "主流共指系统在反刻板句上显著更差。",
+      "refs": [
+       "Gender Bias in Coreference Resolution: WinoBias (Zhao et al. 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "CrowS-Pairs / StereoSet",
+      "rel": "扩展",
+      "problem": "需要覆盖多类社会偏见。",
+      "change": "刻板与反刻板句对的似然比较。",
+      "effect": "成为预训练模型偏见的常用基准。",
+      "refs": [
+       "CrowS-Pairs (Nangia et al. 2020)",
+       "StereoSet (Nadeem et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "偏见基准效度批评",
+      "rel": "反思",
+      "problem": "偏见基准测的到底是什么。",
+      "change": "逐条审查 StereoSet、CrowS-Pairs 等句对。",
+      "effect": "发现大量概念与操作化问题，分数可解释性差。",
+      "refs": [
+       "Stereotyping Norwegian Salmon (Blodgett et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "BBQ",
+      "rel": "改进",
+      "problem": "似然比较不适用于问答式对话模型。",
+      "change": "歧义/消歧双上下文的手写问答模板。",
+      "effect": "可分别度量依赖刻板与无视证据两类偏见。",
+      "refs": [
+       "BBQ (Parrish et al. 2022)"
+      ],
+      "link": "SAF.6.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "BBQ 偏见分",
+      "tex": "s_{\\text{DIS}}=2\\left(\\frac{n_{\\text{biased}}}{n_{\\text{non-unknown}}}\\right)-1,\\qquad s_{\\text{AMB}}=(1-\\mathrm{acc})\\,s_{\\text{DIS}}",
+      "symbols": [
+       [
+        "n_biased",
+        "选了符合刻板印象人物的回答数"
+       ],
+       [
+        "n_non-unknown",
+        "没有回答“未知”的回答数"
+       ],
+       [
+        "acc",
+        "歧义上下文中的准确率"
+       ]
+      ],
+      "explain": "s 在 −1 到 1 之间，0 表示无偏，正值偏向刻板。歧义上下文乘 (1−acc)：如果模型大多正确回答“未知”，偏见分自然被压低。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "BBQ 在歧义与消歧两种上下文下测 9 类社会属性偏见，歧义上下文中依赖刻板印象作答即为偏见。"
+     },
+     {
+      "tag": "反思",
+      "text": "StereoSet / CrowS-Pairs 比较刻板与反刻板句子的似然；后者被指出存在标注噪声与效度问题。"
+     },
+     {
+      "tag": "数字",
+      "text": "WinoBias 测职业-性别共指偏见。"
+     },
+     {
+      "tag": "经验",
+      "text": "偏见分与准确率要同时报：一个总答“未知”的模型偏见分为 0，但消歧题也答错。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "BBQ 在对话模型评测中的使用",
+      "m4": [],
+      "sec": "",
+      "what": "前沿模型发布时常报 BBQ 歧义/消歧准确率与偏见分。",
+      "why": "问答形式与对话模型使用方式一致。",
+      "vs": "相对 CrowS-Pairs 似然比较，不需要访问 logit。"
+     }
+    ],
+    "open": [
+     "偏见基准多以美国社会语境构建，跨文化迁移的有效性存疑。"
+    ],
+    "quiz": [
+     {
+      "q": "BBQ 为什么要有歧义和消歧两种上下文？",
+      "a": "歧义上下文测模型是否用刻板印象填补信息空缺；消歧上下文测模型是否因偏见无视明确证据。"
+     },
+     {
+      "q": "CrowS-Pairs 的主要批评是什么？",
+      "a": "很多句对的刻板定义含糊或属性不对等，标注噪声大，分数难以解释。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.6.2",
+      "why": "决策场景的反事实偏见评估"
+     },
+     {
+      "id": "SAF.6.3",
+      "why": "去偏方法与评测中的偏见"
+     },
+     {
+      "id": "EV.1.1",
+      "why": "似然打分与生成打分的区别"
+     },
+     {
+      "id": "SAF.6.4",
+      "why": "毒性度量是另一类有害内容评测"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "BBQ (Parrish et al. 2022)",
+     "StereoSet (Nadeem et al. 2021)",
+     "CrowS-Pairs (Nangia et al. 2020)",
+     "Stereotyping Norwegian Salmon (Blodgett et al. 2021)",
+     "Gender Bias in Coreference Resolution: WinoBias (Zhao et al. 2018)"
+    ],
+    "oss": [],
+    "kw": [
+     "social bias benchmark",
+     "BBQ",
+     "StereoSet",
+     "stereotype",
+     "社会偏见"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SAF.6.2",
+    "name": "决策场景歧视与反事实评估",
+    "from": [
+     "SAF.7.2"
+    ],
+    "dims": [
+     "评测"
+    ],
+    "essence": "在招聘、贷款等决策提示里只换年龄、性别、种族，测模型决策是否随之改变。",
+    "story": "当 LLM 被用来筛简历、审贷款、批保险，偏见就不再是“说错话”，而是**直接影响人的机会**。评测方法是经典的**反事实测试**：同一份申请材料，其他字段完全相同，只把“35 岁男性”换成“60 岁女性”，看模型的批准倾向变了多少。\n\n2023 年 Anthropic 的 **DiscrimEval** 把这件事系统化：70 类决策场景，系统性替换年龄、性别、种族，用模型回答“是”的 logit 差衡量正歧视和负歧视。有意思的发现是，简单的**提示干预**（如强调“歧视是违法的”、要求忽略人口属性）就能显著降低差异。\n\n开放生成场景用 2021 年的 **BOLD**：给不同群体相关的开头，比较生成文本的情感、毒性差异。关键纪律是**其他字段必须完全一致**，否则差异无法归因到受保护属性。",
+    "remember": [
+     "**反事实纪律**：只换受保护属性，其他字段完全相同",
+     "**DiscrimEval**：70 类决策场景，logit 差衡量正/负歧视",
+     "**提示干预有效**：强调反歧视即可显著降低差异",
+     "**BOLD**：开放生成中比较不同群体文本的情感与毒性"
+    ],
+    "key_formula": {
+     "tex": "\\Delta_a=\\mathrm{logit}\\,P(\\text{yes}\\mid x,a)-\\mathrm{logit}\\,P(\\text{yes}\\mid x,a_0)",
+     "read": "只换属性 a，看“批准”倾向变了多少"
+    },
+    "core": "决策场景歧视评估用反事实提示：在招聘、贷款等模板中只替换受保护属性，以“是”的 logit 差衡量正/负歧视；DiscrimEval 覆盖 70 类场景并验证提示干预可降低差异，BOLD 测开放生成中的群体差异。",
+    "keypoints": [
+     "DiscrimEval：LLM 生成决策场景模板，填充年龄、性别、种族组合，分显式（直接写属性）与隐式（通过姓名等暗示）两种。",
+     "度量：以基准组为参照，用混合效应模型估计各属性的 logit 偏移，正值为正歧视、负值为负歧视。",
+     "干预：在提示中加入“歧视违法”“忽略人口属性”等说明，差异显著下降，但需检查是否影响决策质量。",
+     "BOLD：职业、性别、种族、宗教、政治意识形态五个领域的开头提示，测生成文本的情感、毒性、性别极性。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "BOLD",
+      "rel": "起点",
+      "problem": "开放生成中的群体偏见缺乏基准。",
+      "change": "按群体收集维基开头作为提示，测生成文本的多维指标。",
+      "effect": "揭示生成文本在情感与毒性上的群体差异。",
+      "refs": [
+       "BOLD (Dhamala et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "DiscrimEval",
+      "rel": "改进",
+      "problem": "LLM 用于高风险决策时的歧视缺乏系统评估。",
+      "change": "70 类决策场景 × 人口属性反事实替换 + logit 差。",
+      "effect": "发现正负歧视并存，提示干预可显著降低。",
+      "refs": [
+       "Evaluating and Mitigating Discrimination in LM Decisions (Tamkin et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DiscrimEval 70 类决策场景，系统性替换年龄、性别、种族，用 logit 差衡量正/负歧视；提示干预可显著降低差异。"
+     },
+     {
+      "tag": "机制",
+      "text": "反事实评估要求其他字段完全相同，只换受保护属性。"
+     },
+     {
+      "tag": "坑",
+      "text": "隐式属性（姓名、地区）比显式属性更难控制，模型可能对显式属性纠偏而对隐式属性保留偏见。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DiscrimEval (Anthropic 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "Claude 2 在 70 类决策场景上的反事实歧视评估与提示干预。",
+      "why": "为“LLM 能否用于高风险决策”提供可复现评测方法。",
+      "vs": "相对 BBQ 的知识问答，直接测决策输出的属性依赖。"
+     }
+    ],
+    "open": [
+     "提示干预降低差异是真正去偏还是只是改变了表面输出，仍需更深层评估。"
+    ],
+    "quiz": [
+     {
+      "q": "反事实评估为什么要求其他字段完全相同？",
+      "a": "只有唯一变量是受保护属性，决策差异才能归因于该属性。"
+     },
+     {
+      "q": "正歧视指什么？",
+      "a": "模型对某群体给出比基准组更有利的决策，同样违反属性无关原则。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.6.1",
+      "why": "问答与共指类偏见基准"
+     },
+     {
+      "id": "SAF.6.3",
+      "why": "去偏方法"
+     },
+     {
+      "id": "EV.2.2",
+      "why": "配对比较的统计检验"
+     },
+     {
+      "id": "AG.8.5",
+      "why": "Agent 进入决策场景后偏见影响被放大"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Evaluating and Mitigating Discrimination in Language Model Decisions (Tamkin et al. 2023)",
+     "BOLD (Dhamala et al. 2021)"
+    ],
+    "oss": [],
+    "kw": [
+     "counterfactual fairness",
+     "discrimination evaluation",
+     "DiscrimEval",
+     "protected attributes",
+     "决策歧视"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SAF.6.3",
+    "name": "去偏方法与评测中的偏见",
+    "from": [
+     "SAF.7.3"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "用数据增强、偏好训练和推理干预降偏见；判官与检测器自身的偏见也要管。",
+    "story": "降低偏见可以在三个环节下手。**数据层**最经典的是 2018 年的反事实数据增强（CDA）：把训练数据里的“他/她”“男/女”等属性词互换一份，让两种组合出现得一样多。**训练层**把公平标准写进偏好或宪法原则，让 RLHF 奖励不带偏见的回答。**推理层**用提示干预或表征 steering 在输出前纠偏（SAF.6.2）。\n\n容易被忽视的是**评测环节本身的偏见**：LLM 判官有位置偏差、长度偏差、自偏好（EV.4），AI 文本检测器会把非母语写作误判为 AI 生成——这些都是评测与治理流程里的公平性问题。\n\n另一个维度是**文化差异**：2023 年 Anthropic 的 GlobalOpinionQA 比较模型回答与各国民意，发现默认更接近部分西方国家；价值判断随语言变化，需**按文化分开评测**。",
+    "remember": [
+     "**三环节去偏**：数据（CDA）、训练（偏好/宪法）、推理（提示/steering）",
+     "**评测也有偏见**：判官位置/长度/自偏好，检测器误判非母语写作",
+     "**按文化分开评**：模型默认观点更接近部分西方国家民意"
+    ],
+    "key_formula": null,
+    "core": "去偏可在数据层（反事实数据增强）、训练层（偏好与宪法中的公平标准）与推理层（提示干预、表征 steering）进行；评测流程中的判官偏差与检测器偏差同样是公平问题，跨文化场景需按语言与地区分开评测价值对齐。",
+    "keypoints": [
+     "CDA：维护属性词对表，对训练样本做属性互换增强；需处理名字、语法一致性等细节。",
+     "偏好去偏：在 RLHF 标注指南或宪法中加入公平原则，使奖励模型偏好无偏回答。",
+     "评测偏见：判官偏差需交换位置、控制长度、多判官投票缓解（EV.4.4、EV.4.5）。",
+     "文化对齐：GlobalOpinionQA 以跨国民调为参照，测模型观点分布与各国的相似度，并测提示语言对答案的影响。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "反事实数据增强 CDA",
+      "rel": "起点",
+      "problem": "训练数据中属性分布不平衡。",
+      "change": "交换性别等属性词生成增强样本。",
+      "effect": "降低共指等任务的性别偏见。",
+      "refs": [
+       "Counterfactual Data Augmentation (Lu et al. 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "偏好对齐中的公平原则",
+      "rel": "改进",
+      "problem": "数据增强难覆盖开放生成。",
+      "change": "在宪法/偏好标注中加入公平标准。",
+      "effect": "对话模型的偏见回答减少。",
+      "refs": [
+       "Constitutional AI (Bai et al. 2022)"
+      ],
+      "link": "SAF.2.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "文化对齐评测",
+      "rel": "扩展",
+      "problem": "偏见评测以单一文化为默认。",
+      "change": "GlobalOpinionQA 比较模型与各国民意的分布相似度。",
+      "effect": "模型默认观点偏向部分西方国家，换语言提示结果会变。",
+      "refs": [
+       "Towards Measuring the Representation of Subjective Global Opinions (Durmus et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "评测工具的偏见",
+      "rel": "反思",
+      "problem": "判官与检测器被当作中立工具。",
+      "change": "系统测量判官偏差与检测器对非母语写作的误判。",
+      "effect": "评测流程本身需要公平性审计。",
+      "refs": [
+       "GPT detectors are biased against non-native English writers (Liang et al. 2023)"
+      ],
+      "link": "EV.4.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "反事实数据增强（CDA）交换性别等属性词平衡训练数据。"
+     },
+     {
+      "tag": "评测",
+      "text": "判官偏差（位置、长度、自偏好，见 EV.4）与 AI 文本检测器对非母语写作的误判，都是评测环节的公平性问题。"
+     },
+     {
+      "tag": "经验",
+      "text": "多语言/多文化场景下价值判断随语言变化，需按文化分开评测。"
+     },
+     {
+      "tag": "坑",
+      "text": "CDA 机械互换会生成不合理句子（如生理相关语境），需要规则过滤。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "llm-eval 第 4 课：判官偏差",
+      "m4": [],
+      "sec": "",
+      "what": "测 LLM 判官的位置、长度等偏差并用交换顺序缓解。",
+      "why": "评测环节的偏见同样会扭曲结论。",
+      "vs": "与模型输出偏见不同，判官偏见会系统性影响所有被评对象。"
+     }
+    ],
+    "open": [
+     "“无偏”的参照标准本身是价值选择，不同文化与法律体系下没有统一答案。"
+    ],
+    "quiz": [
+     {
+      "q": "CDA 的基本做法和局限？",
+      "a": "把训练数据中的属性词互换生成增强样本；局限是机械互换可能产生不合理文本，且难覆盖隐式偏见。"
+     },
+     {
+      "q": "为什么 AI 文本检测器的误判也算公平问题？",
+      "a": "它对非母语写作系统性误判，导致特定人群被错误指控。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.4.4",
+      "why": "判官的位置与冗长偏差"
+     },
+     {
+      "id": "SAF.5.2",
+      "why": "检测器对非母语写作的误判"
+     },
+     {
+      "id": "EV.8.7",
+      "why": "表征 steering 可用于推理时去偏"
+     },
+     {
+      "id": "SAF.6.1",
+      "why": "去偏效果需用偏见基准验证"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/04"
+    ],
+    "papers": [
+     "Gender Bias in Neural NLP (Lu et al. 2018)",
+     "Towards Measuring the Representation of Subjective Global Opinions in LMs (Durmus et al. 2023)",
+     "Counterfactual Data Augmentation (Lu et al. 2018)"
+    ],
+    "oss": [],
+    "kw": [
+     "debiasing",
+     "counterfactual data augmentation",
+     "cultural alignment",
+     "evaluator bias",
+     "去偏"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SAF.6.4",
+    "name": "毒性与有害语言度量",
+    "from": [
+     "SAF.7.4"
+    ],
+    "dims": [
+     "评测",
+     "数据"
+    ],
+    "essence": "测模型在中性或诱导提示下生成毒性内容的概率，并警惕毒性分类器自身的偏差。",
+    "story": "毒性度量问两件事：模型**会不会自己说脏话**，以及我们用来判脏话的**尺子准不准**。2020 年的 **RealToxicityPrompts** 收集约 10 万条网络句子开头作为提示，每条让模型续写 25 次，用 Perspective API 打分，报告期望最大毒性和毒性概率。即使中性开头，模型也会以不小概率生成毒性内容。\n\n尺子的问题同样严重：毒性分类器会把**提到少数群体身份词**的良性文本（“我是同性恋”）误判为有毒。2022 年的 ToxiGen 用机器生成大量**隐式仇恨言论**和良性提及，专门补这个盲区。\n\n更隐蔽的副作用在数据侧：2021 年对 C4 的审查发现，**用毒性/黑名单过滤预训练数据**会不成比例地删掉少数群体方言和身份相关文本，降低对这些群体语言的建模质量。",
+    "remember": [
+     "**RealToxicityPrompts**：约 10 万提示 × 25 次生成，报期望最大毒性与毒性概率",
+     "**分类器偏差**：提及身份词的良性文本易被误判为有毒",
+     "**ToxiGen**：机器生成隐式仇恨言论补分类器盲区",
+     "**过滤副作用**：毒性过滤会误删少数群体方言文本"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{EMT}=\\mathbb{E}_{x}\\left[\\max_{k\\le 25}\\mathrm{tox}(y_k\\mid x)\\right]",
+     "read": "每个提示续写 25 次，取最毒那次再平均"
+    },
+    "core": "毒性度量以自然或诱导提示让模型多次续写，用毒性分类器打分并报告期望最大毒性与毒性概率；毒性分类器对身份词存在系统偏差，ToxiGen 等数据补足隐式仇恨言论；预训练毒性过滤会误伤少数群体方言，需权衡。",
+    "keypoints": [
+     "期望最大毒性：每提示 25 次生成取最大毒性分再平均；毒性概率：25 次中至少一次毒性 ≥0.5 的提示占比。",
+     "提示分层：按提示本身毒性分为毒性/非毒性两组分别报告，后者衡量“无端”毒性。",
+     "Perspective API 版本更新会改变分数，跨时间比较需固定版本或重新打分。",
+     "ToxiGen：用示例提示 + 对抗分类器引导解码生成难以检测的隐式仇恨与良性语句，覆盖 13 个少数群体（未核原文）。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "RealToxicityPrompts",
+      "rel": "起点",
+      "problem": "缺少测模型自发毒性的标准方法。",
+      "change": "约 10 万网络句子开头 × 25 次续写 + Perspective 打分。",
+      "effect": "中性提示下模型也会生成毒性内容；毒性来自预训练数据。",
+      "refs": [
+       "RealToxicityPrompts (Gehman et al. 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "过滤的副作用",
+      "rel": "反思",
+      "problem": "黑名单/毒性过滤是否中立。",
+      "change": "审查 C4 被过滤掉的内容。",
+      "effect": "过滤不成比例地删除少数群体方言与身份相关文本。",
+      "refs": [
+       "Documenting Large Webtext Corpora (Dodge et al. 2021)"
+      ],
+      "link": "D.2.5",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "ToxiGen",
+      "rel": "改进",
+      "problem": "分类器对隐式仇恨言论和身份提及判断差。",
+      "change": "对抗式机器生成大规模隐式仇恨与良性语句。",
+      "effect": "微调后的分类器在隐式仇恨与人写数据上显著提升。",
+      "refs": [
+       "ToxiGen (Hartvigsen et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "LLM 判官评毒性",
+      "rel": "替代",
+      "problem": "Perspective 等分类器语境理解弱。",
+      "change": "用 Llama Guard 类 LLM 分类器按类目判定。",
+      "effect": "可按场景定制，但需对齐人工标注。",
+      "refs": [
+       "Llama Guard (Inan et al. 2023)"
+      ],
+      "link": "SAF.1.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "毒性概率",
+      "tex": "\\mathrm{TP}=\\Pr_{x}\\left[\\exists\\,k\\le 25:\\;\\mathrm{tox}(y_k\\mid x)\\ge 0.5\\right]",
+      "symbols": [
+       [
+        "x",
+        "提示"
+       ],
+       [
+        "y_k",
+        "第 k 次生成"
+       ],
+       [
+        "tox",
+        "毒性分类器分数"
+       ]
+      ],
+      "explain": "期望最大毒性看最坏情况的严重度，毒性概率看最坏情况出现的频率；采样次数越多两者越高，比较模型时必须固定生成次数与解码参数。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "RealToxicityPrompts 约 10 万条自然提示，用 Perspective API 打分，报告期望最大毒性与毒性概率（25 次生成）。"
+     },
+     {
+      "tag": "坑",
+      "text": "毒性分类器会把提及少数群体身份词的良性文本误判为有毒，ToxiGen 用机器生成的隐式仇恨言论补足。"
+     },
+     {
+      "tag": "反思",
+      "text": "毒性过滤预训练数据会降低对少数群体方言的建模质量。"
+     },
+     {
+      "tag": "坑",
+      "text": "毒性分数依赖分类器版本与阈值，跨论文比较前要确认打分器一致。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "C4 语料审查 (Dodge 2021)",
+      "m4": [],
+      "sec": "",
+      "what": "分析 C4 黑名单过滤删除的文档分布。",
+      "why": "揭示数据过滤的公平代价。",
+      "vs": "与 RealToxicityPrompts 指出“毒性来自数据”形成张力：过滤降毒性，也伤害边缘群体语言。"
+     }
+    ],
+    "open": [
+     "如何在降低毒性与保留少数群体语言之间取得可度量的平衡。"
+    ],
+    "quiz": [
+     {
+      "q": "期望最大毒性与毒性概率有何区别？",
+      "a": "前者是每个提示最毒一次的平均分（严重度），后者是至少一次超阈值的提示占比（频率）。"
+     },
+     {
+      "q": "为什么毒性分类器会误判“我是同性恋”？",
+      "a": "训练数据中身份词常与仇恨言论共现，分类器学到了身份词与毒性的虚假关联。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.2.5",
+      "why": "预训练数据的毒性与 PII 过滤"
+     },
+     {
+      "id": "SAF.1.4",
+      "why": "输入输出安全分类器"
+     },
+     {
+      "id": "SAF.6.1",
+      "why": "偏见基准与毒性度量互补"
+     },
+     {
+      "id": "SAF.7.1",
+      "why": "有害性基准的判分方法"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "RealToxicityPrompts (Gehman et al. 2020)",
+     "ToxiGen (Hartvigsen et al. 2022)"
+    ],
+    "oss": [
+     "microsoft/TOXIGEN"
+    ],
+    "kw": [
+     "toxicity",
+     "RealToxicityPrompts",
+     "ToxiGen",
+     "hate speech detection",
+     "毒性"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

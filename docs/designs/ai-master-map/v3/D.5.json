@@ -1,0 +1,863 @@
+[
+ {
+  "id": "D.5",
+  "name": "领域专项数据",
+  "en": "Domain-Specific Data: Code, Math, Multilingual, Multimodal, Long-Context",
+  "summary": "各专项能力对应语料的获取、过滤、格式与配比要点：代码（许可、仓库级组织）、数学（保留 LaTeX + 迭代召回）、多语言（逐语言阈值与审计）、多模态（交错文档与任务化视觉数据）、长上下文（真实长文与长度桶）。",
+  "lineage": "通用网页 → The Stack (2022) / OpenWebMath (2023) / ROOTS & mC4 (2021–2022) → OBELICS 交错图文 (2023) → DeepSeekMath 迭代召回 / The Stack v2 / DeepSeek-Coder 仓库级 (2024) → ProLong / 128K 数据工程 (2024) → FineWeb-2、MegaMath、MINT-1T (2024–2025) → M4 七类任务视觉数据 + 长度桶配比 (2026)",
+  "tax": [
+   "pt_data",
+   "code",
+   "multiling"
+  ],
+  "points": [
+   {
+    "id": "D.5.1",
+    "name": "代码数据",
+    "from": [
+     "D.5.1"
+    ],
+    "dims": [
+     "数据"
+    ],
+    "core": "从 GitHub / Software Heritage 收集源码，做许可过滤、近重复去重、仓库级组织与质量过滤；代码的特点是许可敏感、近重复极多、跨文件依赖强。",
+    "keypoints": [
+     "The Stack v2 基于 Software Heritage，覆盖 600+ 种编程语言；StarCoder2 训练 3.3–4.3T token。",
+     "只保留宽松许可（MIT、Apache-2.0 等），并提供 “Am I in The Stack” opt-out。",
+     "仓库级拼接（按依赖顺序拼同仓库文件）提升跨文件补全，也是长上下文数据的重要来源（DeepSeek-Coder）。",
+     "fork、vendored 依赖让代码近重复比例极高，近重复去重对代码收益远大于网页。",
+     "通用网页规则会误杀代码（C4 花括号规则），代码必须走独立管线；还要扫 secrets（D.2.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "The Stack：许可过滤 + opt-out",
+      "rel": "起点",
+      "problem": "早期代码数据许可不清、无法退出。",
+      "change": "只收宽松许可仓库，提供 “Am I in The Stack” 查询与 opt-out。",
+      "effect": "约 3TB、30 种语言（v1），确立代码数据的合规基线（D.8.2）。",
+      "refs": [
+       "The Stack (Kocetkov 2022)"
+      ],
+      "link": "D.8.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "The Stack v2 / StarCoder2",
+      "rel": "扩展",
+      "problem": "GitHub 单一来源覆盖有限。",
+      "change": "改用 Software Heritage 档案，覆盖 600+ 语言，并纳入 issue、notebook、文档等。",
+      "effect": "StarCoder2 训练 3.3–4.3T token。",
+      "refs": [
+       "StarCoder2 (Lozhkov 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "仓库级依赖排序",
+      "rel": "改进",
+      "problem": "文件级随机打乱，跨文件上下文丢失。",
+      "change": "DeepSeek-Coder 解析仓库内依赖，按拓扑序把文件拼成长序列，并做仓库级近重复去重。",
+      "effect": "提升跨文件补全；仓库拼接同时是天然的长上下文数据（D.5.5）。",
+      "refs": [
+       "DeepSeek-Coder (Guo 2024)"
+      ],
+      "link": "D.5.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "可复现代码数据管线",
+      "rel": "工程化",
+      "problem": "代码数据清洗经验多是闭源的。",
+      "change": "OpenCoder 公开完整代码数据清洗管线（规则、去重、质量分类）与消融。",
+      "effect": "代码数据处理从经验变成可复现配方。",
+      "refs": [
+       "OpenCoder (Huang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "The Stack v2 (2024) 基于 Software Heritage，覆盖 600+ 种编程语言；StarCoder2 训练 3.3–4.3T token。"
+     },
+     {
+      "tag": "合规",
+      "text": "代码数据只保留宽松许可（MIT、Apache-2.0 等）并提供 “Am I in The Stack” opt-out 机制。"
+     },
+     {
+      "tag": "机制",
+      "text": "仓库级拼接（按依赖顺序把同仓库文件拼成长序列）提升跨文件补全能力，也是长上下文数据的重要来源（DeepSeek-Coder 采用）。"
+     },
+     {
+      "tag": "经验",
+      "text": "代码近重复比例极高（fork、vendored 依赖），近重复去重对代码收益远大于网页。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-Coder (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "仓库级依赖解析 + 拓扑序拼接 + 仓库级去重，16K 窗口训练并支持 FIM。",
+      "why": "跨文件补全需要看到被依赖的文件。",
+      "vs": "相对 StarCoder 的文件级样本，仓库级组织更贴近真实开发上下文。"
+     }
+    ],
+    "open": [
+     "代码质量（是否正确、是否可运行）难以静态判定，执行验证成本高，多数管线只能用启发式和分类器近似。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么代码去重收益远大于网页？",
+      "a": "fork、vendored 依赖、复制粘贴让代码的近重复比例极高，不去重就是在同一段代码上训几十遍。"
+     },
+     {
+      "q": "仓库级拼接为什么也算长上下文数据？",
+      "a": "一个仓库按依赖拼起来常有数万到数十万 token，且有真实的跨文件依赖关系，是天然的长程依赖数据。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.5.5",
+      "why": "仓库拼接是长上下文自然数据的主要来源"
+     },
+     {
+      "id": "D.8.1",
+      "why": "代码许可的可传递性"
+     },
+     {
+      "id": "PT.1.3",
+      "why": "代码预训练常配合 FIM 目标"
+     },
+     {
+      "id": "D.2.5",
+      "why": "代码数据需扫描密钥等 secrets"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "The Stack (Kocetkov 2022)",
+     "StarCoder2 (Lozhkov 2024)",
+     "DeepSeek-Coder (Guo 2024)",
+     "OpenCoder (Huang 2024)"
+    ],
+    "oss": [
+     "bigcode-project/the-stack-v2",
+     "bigcode-project/starcoder2",
+     "OpenCoder-llm/OpenCoder-llm"
+    ],
+    "kw": [
+     "code pretraining data",
+     "The Stack v2",
+     "repository-level packing",
+     "permissive license filtering",
+     "代码语料"
+    ],
+    "v1": [],
+    "essence": "收集源码后做许可过滤、近重复去重、按仓库依赖组织，造代码预训练语料。",
+    "story": "代码数据有三个和网页不同的脾气：**许可敏感**、近重复极多、文件之间互相依赖。\n\n2022 年 **The Stack** 只收宽松许可仓库，并提供“Am I in The Stack”让作者查询和退出，定下合规基线；2024 年 v2 改用 Software Heritage 档案，覆盖 600+ 种语言，StarCoder2 训了 3.3–4.3T token。fork 和 vendored 依赖让同一段代码到处出现，**近重复去重**对代码的收益远大于网页。同年 **DeepSeek-Coder** 不再随机打乱文件，而是解析依赖、按拓扑序把**同仓库文件拼成长序列**，跨文件补全明显变好——这些长序列也顺带成了长上下文数据。\n\nOpenCoder 则把完整的代码清洗管线和消融公开，让代码数据处理可复现。",
+    "remember": [
+     "**只收宽松许可**：The Stack 定下 opt-out 与许可过滤基线",
+     "**The Stack v2**：600+ 种语言，StarCoder2 训 3.3–4.3T token",
+     "**仓库级拼接**：按依赖拓扑序拼文件，跨文件补全更好",
+     "**去重收益最大**：fork 与 vendored 依赖让近重复极多"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.5.2",
+    "name": "数学数据",
+    "from": [
+     "D.5.2"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "core": "从网页中召回数学内容（保留 LaTeX），并用迭代分类器扩大召回，构造大规模数学预训练语料；再叠加数学相关代码与合成问答。",
+    "keypoints": [
+     "OpenWebMath：定制 HTML 抽取保留 LaTeX，得约 14.7B token 数学网页。",
+     "DeepSeekMath Corpus：以 OpenWebMath 为种子训 fastText，在 CC 中迭代召回 4 轮，得约 120B token；7B 模型 MATH 51.7%（配合 GRPO）。",
+     "迭代召回的关键：每轮把新召回的高置信页面（含人工标注的数学域名）加入正例，扩大分类器视野。",
+     "Llemma 的 Proof-Pile-2 组合论文、网页数学与数学代码；FineMath、MegaMath 继续扩大规模并加入合成数据。",
+     "数学语料的上限先由抽取决定：公式丢了，召回再多也没用（D.1.2）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "OpenWebMath：保留 LaTeX 的抽取",
+      "rel": "起点",
+      "problem": "通用抽取器丢公式，数学网页在语料中几乎消失。",
+      "change": "定制抽取识别 MathJax 等写法保留 LaTeX，再用数学分类器与困惑度过滤。",
+      "effect": "约 14.7B token 高质量数学网页，成为后续数学语料的种子。",
+      "refs": [
+       "OpenWebMath (Paster 2023)"
+      ],
+      "link": "D.1.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Llemma：Proof-Pile-2",
+      "rel": "扩展",
+      "problem": "只有网页数学，缺少论文与形式化/数值代码。",
+      "change": "组合 arXiv 数学论文、OpenWebMath 与数学代码（AlgebraicStack）继续预训练 Code Llama。",
+      "effect": "开放的数学基础模型，验证了“网页+论文+代码”的组合。",
+      "refs": [
+       "Llemma (Azerbayev 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DeepSeekMath：迭代召回",
+      "rel": "改进",
+      "problem": "单轮分类器只能找到长得像种子的页面，召回不足。",
+      "change": "fastText 以 OpenWebMath 为种子在 CC 召回；把召回中数学占比高的域名人工标注后加入正例，迭代 4 轮。",
+      "effect": "约 120B token，7B 模型 MATH 51.7%（RL 后）；证明 CC 里的数学远比想象多。",
+      "refs": [
+       "DeepSeekMath (Shao 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "网页 + 代码 + 合成",
+      "rel": "扩展",
+      "problem": "网页数学仍以讲解为主，推理步骤与习题不足。",
+      "change": "MegaMath 组合数学网页、数学相关代码与合成问答；FineMath 用分类器精选。",
+      "effect": "数学语料从“找”走向“找 + 造”（D.6）。",
+      "refs": [
+       "MegaMath (Zhou 2025)"
+      ],
+      "link": "D.6.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "OpenWebMath (2023)：定制 HTML 抽取保留 LaTeX，得到约 14.7B token 数学网页。"
+     },
+     {
+      "tag": "数字",
+      "text": "DeepSeekMath Corpus：以 OpenWebMath 为种子训练 fastText，在 CC 中迭代召回 4 轮，得到约 120B token；7B 模型 MATH 达 51.7%（配合 GRPO）。"
+     },
+     {
+      "tag": "对照",
+      "text": "FineMath、MegaMath (2025) 进一步扩大数学网页与合成数学数据规模。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeekMath (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "种子 → fastText 召回 → 域名级人工标注扩正例 → 迭代 4 轮 → 约 120B token。",
+      "why": "数学页面分布在大量非数学站点，单轮召回不够。",
+      "vs": "相对 OpenWebMath 的 14.7B，规模约 8 倍，且 7B 模型 MATH 达 51.7%。"
+     }
+    ],
+    "open": [
+     "召回分类器以种子为模板，可能系统性漏掉风格不同的数学内容（如非英文、手写体扫描）。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 DeepSeekMath 要迭代召回而不是一次训好分类器？",
+      "a": "种子（OpenWebMath）风格单一，第一轮只能找到相似页面；把召回结果加入正例再训，分类器才能覆盖更多样的数学内容。"
+     },
+     {
+      "q": "数学语料的上限为什么首先取决于抽取？",
+      "a": "通用抽取器会丢 LaTeX，公式变乱码后被过滤；没保住公式，后面召回和过滤都无从谈起。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.1.2",
+      "why": "保留 LaTeX 的定制抽取是数学语料前提"
+     },
+     {
+      "id": "D.6.4",
+      "why": "蒸馏与拒绝采样合成推理数据"
+     },
+     {
+      "id": "RL.6.1",
+      "why": "数学推理能力最终靠 RL 放大"
+     },
+     {
+      "id": "D.2.3",
+      "why": "迭代召回本质是领域质量分类器"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "OpenWebMath (Paster 2023)",
+     "DeepSeekMath (Shao 2024)",
+     "Llemma (Azerbayev 2023)",
+     "MegaMath (Zhou 2025)"
+    ],
+    "oss": [
+     "keirp/OpenWebMath",
+     "deepseek-ai/DeepSeek-Math"
+    ],
+    "kw": [
+     "math pretraining corpus",
+     "OpenWebMath",
+     "DeepSeekMath corpus",
+     "iterative fastText recall",
+     "数学语料",
+     "LaTeX extraction"
+    ],
+    "v1": [],
+    "essence": "保住 LaTeX 抽取数学网页，再用迭代分类器从全网召回，造大规模数学语料。",
+    "story": "数学能力靠大量数学文本喂出来，但网页里的数学有两道坎：抽取时**公式会丢**，而且数学内容散落在无数非数学站点里。\n\n2023 年 **OpenWebMath** 专门改写抽取逻辑**保留 LaTeX**，得到约 14.7B token，成为种子。2024 年 **DeepSeekMath** 用这个种子训 fastText 去 Common Crawl 里找数学，每轮把新找到的高置信页面和人工标注的数学域名加进正例再训，**迭代 4 轮**，得到约 120B token——像先按照片认人，认出一批后再用他们的照片去认更多人。7B 模型加上 GRPO，MATH 达 51.7%。\n\n之后 Llemma 把论文和数学代码混进来，MegaMath 再加合成问答：数学语料从“找”走向“**找 + 造**”。",
+    "remember": [
+     "**OpenWebMath**：保留 LaTeX 的定制抽取，约 14.7B token",
+     "**迭代召回 4 轮**：DeepSeekMath 从 CC 挖出约 120B token",
+     "**7B MATH 51.7%**：DeepSeekMath 语料 + GRPO 的结果",
+     "**先保住公式**：抽取丢了 LaTeX，后面召回都白做"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.5.3",
+    "name": "多语言语料构建",
+    "from": [
+     "D.5.3"
+    ],
+    "dims": [
+     "数据"
+    ],
+    "core": "为大量语言构建单语网页语料与平行/翻译数据，处理脚本、LID、按语言质量阈值与人工审计；低资源语言的主要问题不是“少”，而是“错”——大量子集是错语言或垃圾。",
+    "keypoints": [
+     "规模演进：mC4 101 种语言 → ROOTS 46 种 → CulturaX 167 种 6.3T token → MADLAD-400 审计 419 种 → FineWeb-2 1000+ 种。",
+     "MADLAD-400 人工审计发现大量低资源子集几乎全是错语言或垃圾，必须逐语言审计。",
+     "FineWeb-2 按语言自动设过滤阈值，并逐语言消融验证。",
+     "机器翻译高质量英文数据可补位，但会带“翻译腔”。",
+     "多语言 tokenizer 的切分效率决定各语言的 token 成本（F.1.6）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "mC4：101 种语言",
+      "rel": "起点",
+      "problem": "多语言模型缺少大规模单语语料。",
+      "change": "用 CLD3 在 CC 上做 LID，套用接近 C4 的规则过滤。",
+      "effect": "覆盖 101 种语言；低资源语言噪声大，后被审计揭示问题。",
+      "refs": [
+       "mT5 / mC4 (Xue 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "ROOTS：社区治理的多语言语料",
+      "rel": "扩展",
+      "problem": "网页之外缺少各语言的高质量来源，治理不透明。",
+      "change": "BigScience 汇集 46 种自然语言、按语言由母语者参与选源与清洗。",
+      "effect": "BLOOM 训练语料，数据治理透明度标杆（D.8.3）。",
+      "refs": [
+       "BLOOM / ROOTS (Laurençon 2022)"
+      ],
+      "link": "D.8.3",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "逐语言审计",
+      "rel": "反思",
+      "problem": "统一阈值导致低资源子集噪声极大。",
+      "change": "MADLAD-400 对 419 种语言人工审计，删除错误语言集；CulturaX 167 种语言、6.3T token 做多级清洗。",
+      "effect": "暴露“低资源语言数据是错的而不只是少”。",
+      "refs": [
+       "MADLAD-400 (Kudugunta 2023)",
+       "CulturaX (Nguyen 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "原生 + 机器翻译高质量数据",
+      "rel": "扩展",
+      "problem": "低资源语言缺教育类、指令类高质量文本。",
+      "change": "Aya 等翻译高质量英文数据集补位。",
+      "effect": "补足高质量文本，代价是翻译腔与文化偏差。",
+      "refs": [
+       "Aya (Üstün 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "FineWeb-2：1000+ 语言自适应",
+      "rel": "改进",
+      "problem": "逐语言人工调参无法扩展到上千语言。",
+      "change": "GlotLID + 按语言统计分布自动设阈值 + 逐语言消融。",
+      "effect": "1000+ 语言统一管线（D.1.4）。",
+      "refs": [
+       "FineWeb-2 (Penedo 2025)"
+      ],
+      "link": "D.1.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "mC4 覆盖 101 种语言；ROOTS (BLOOM) 46 种自然语言；CulturaX 167 种语言 6.3T token；MADLAD-400 审计 419 种语言。"
+     },
+     {
+      "tag": "机制",
+      "text": "FineWeb-2 (2025) 覆盖 1000+ 语言，按语言自动设定过滤阈值，并用逐语言消融验证。"
+     },
+     {
+      "tag": "坑",
+      "text": "MADLAD-400 人工审计发现大量低资源语言子集几乎全是错误语言或垃圾文本，需逐语言审计。"
+     },
+     {
+      "tag": "坑",
+      "text": "翻译数据：可用机器翻译把高质量英文数据转成目标语言补位，但会引入“翻译腔”。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MADLAD-400 (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "419 种语言，逐语言人工抽检，剔除错误语言与垃圾子集。",
+      "why": "自动指标无法发现“整个子集是错语言”这类问题。",
+      "vs": "相对 mC4 的纯自动管线，低资源语言质量显著提升。"
+     }
+    ],
+    "open": [
+     "母语者审计成本高、难以覆盖上千语言，如何自动发现“整个子集是错的”仍无可靠方法。"
+    ],
+    "quiz": [
+     {
+      "q": "低资源语言数据最主要的问题是什么？",
+      "a": "不是量少，而是错：LID 误判、伪语言垃圾页让很多子集几乎全是错误语言或乱码（MADLAD-400 审计）。"
+     },
+     {
+      "q": "用机器翻译补低资源语言的利弊？",
+      "a": "利：快速获得教育/指令类高质量内容；弊：翻译腔、文化语境缺失，可能让模型说“翻译体”。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.1.4",
+      "why": "LID 是多语言语料的第一道闸"
+     },
+     {
+      "id": "D.4.5",
+      "why": "多语言配比与温度采样"
+     },
+     {
+      "id": "F.1.6",
+      "why": "多语言切分效率影响 token 成本"
+     },
+     {
+      "id": "PT.7.5",
+      "why": "语言扩展的持续预训练与扩词表"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "mT5 / mC4 (Xue 2021)",
+     "BLOOM / ROOTS (Laurençon 2022)",
+     "CulturaX (Nguyen 2023)",
+     "MADLAD-400 (Kudugunta 2023)",
+     "FineWeb-2 (Penedo 2025)",
+     "Aya (Üstün 2024)"
+    ],
+    "oss": [
+     "huggingface/fineweb-2"
+    ],
+    "kw": [
+     "multilingual pretraining corpus",
+     "FineWeb-2",
+     "low-resource languages",
+     "CulturaX",
+     "MADLAD-400",
+     "多语言语料"
+    ],
+    "v1": [],
+    "essence": "为上百到上千种语言造单语语料，核心是逐语言阈值和人工审计，防“数据是错的”。",
+    "story": "多语言语料最反直觉的教训是：低资源语言的问题**不是少，而是错**。2023 年 MADLAD-400 请人逐个审计 419 种语言，发现大量子集几乎全是错语言或垃圾——LID 把相近语言、乱码、伪语言页都收了进来。像按标签分拣的旧书，小语种那几箱打开一看，大半贴错了标签。\n\n规模一路扩：2021 年 mC4 覆盖 101 种语言，2022 年 BLOOM 的 **ROOTS** 用社区治理做 46 种，CulturaX 做到 167 种 6.3T token，2025 年 **FineWeb-2** 用 GlotLID 和**按语言自动定阈值**覆盖 1000+ 种，并逐语言消融。\n\n原生语料不够时，可以**机器翻译**高质量英文数据补位（Aya 等），代价是翻译腔。",
+    "remember": [
+     "**低资源数据是“错”不是“少”**：MADLAD-400 审计出大量错语言子集",
+     "**规模**：mC4 101 → CulturaX 167 → FineWeb-2 1000+ 种语言",
+     "**按语言定阈值**：统一阈值在低资源语言上失效",
+     "**翻译补位有翻译腔**：快速补高质量内容，但带文化偏差"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.5.4",
+    "name": "多模态交错与任务/领域视觉数据",
+    "from": [
+     "D.5.4"
+    ],
+    "dims": [
+     "数据"
+    ],
+    "core": "构造图文交错网页文档与按任务组织的视觉数据，供原生多模态预训练使用；M4 构建七类任务/领域视觉数据，同一张图配不同的“要模型做什么”和输出结构。",
+    "keypoints": [
+     "M4 七类：alt-text 生成、image captioning、visual grounding、OCR、视频理解、GUI 交互、visual coding。",
+     "七类共同点：图片不变，变的是任务与输出结构（自由文本、坐标框、逐字转写、点击动作、HTML 代码）。",
+     "交错文档保留网页原生“文-图-文”结构：OBELICS 141M 文档、353M 图；MINT-1T 1T token，含 PDF 与 ArXiv。",
+     "原始 alt-text 质量低，用 VLM 重写稠密 caption（ShareGPT4V）。",
+     "课程统一成交错序列：<|image|>/<|video|> 占位，坐标归一化到 0–1000（课程约定，报告未给 M4 格式）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "图文对",
+      "rel": "起点",
+      "problem": "视觉语言预训练需要图文对齐数据。",
+      "change": "LAION、CC12M 等从网页 alt-text 抽图文对。",
+      "effect": "规模大但描述短、噪声多，只学到短描述能力。",
+      "refs": [
+       "LAION-5B (Schuhmann 2022)"
+      ],
+      "link": "MM.2.6",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "交错文档",
+      "rel": "改进",
+      "problem": "图文对丢掉了网页的上下文与多图关系。",
+      "change": "OBELICS 保留网页原生交错结构（141M 文档、353M 图）。",
+      "effect": "支持 in-context 多图理解与图文混合生成；IDEFICS 等基于它训练。",
+      "refs": [
+       "OBELICS (Laurençon 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "稠密重写 caption",
+      "rel": "改进",
+      "problem": "原始 alt-text 短、错、与图不符。",
+      "change": "ShareGPT4V 用 GPT-4V 生成稠密描述再训练 captioner 扩到百万级。",
+      "effect": "caption 信息量大增，VLM 细粒度理解提升。",
+      "refs": [
+       "ShareGPT4V (Chen 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "万亿级交错 + PDF",
+      "rel": "扩展",
+      "problem": "交错数据规模与来源（仅 HTML）有限。",
+      "change": "MINT-1T 扩到 1T token，并加入 PDF 与 ArXiv。",
+      "effect": "开源交错数据规模提升一个量级。",
+      "refs": [
+       "MINT-1T (Awadalla 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：七类任务化视觉数据",
+      "rel": "案例",
+      "problem": "通用 caption 难以训练定位、OCR、GUI 操作、视觉编码等能力。",
+      "change": "按任务构造结构化输出的视觉数据，与文本、代码、交错序列从预训练第一步联合训练。",
+      "effect": "给后续 GUI/CUA agent 与 visual coding 打下原生基础。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "MM.7.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【PT-02】M4 构建七类任务/领域视觉数据：alt-text 生成、image captioning、visual grounding、OCR、视频理解、GUI 交互、visual coding。"
+     },
+     {
+      "tag": "机制",
+      "text": "七类数据共同点：图片本身不变，变的是“要模型对图做什么”与输出结构（自由文本、坐标框、逐字转写、点击动作、HTML 代码）。"
+     },
+     {
+      "tag": "格式",
+      "text": "本课统一为交错序列：<|image|>/<|video|> 占位，坐标按图像宽高归一化到 0–1000（该坐标约定为课程设定，报告未给出 M4 具体格式）。"
+     },
+     {
+      "tag": "数字",
+      "text": "OBELICS (2023) 141M 网页文档、353M 图片；MINT-1T (2024) 1T token 交错数据，含 PDF 与 ArXiv。"
+     },
+     {
+      "tag": "注意",
+      "text": "课程中七类各取 1 条公开真实样例统一成交错序列；视频只取了文本和时间戳（minimax-m4/11）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "PT-02"
+      ],
+      "sec": "4.1",
+      "what": "§4.1：large-scale, task- and domain-specific visual datasets covering alt-text、captioning、grounding、OCR、video、GUI、visual coding。",
+      "why": "原生多模态要从预训练起就会“对图做事”，而不只是描述图。",
+      "vs": "LLaVA 式晚融合在 SFT 阶段才引入任务数据；M4 在预训练就混入。"
+     }
+    ],
+    "open": [
+     "七类任务的配比与各自对下游的贡献未公开，任务化视觉数据之间的迁移与冲突缺少系统研究。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么同一张图可以产出多条不同的训练样本？",
+      "a": "任务不同输出结构就不同：同一张截图可以做 caption（文本）、grounding（坐标框）、OCR（逐字转写）、GUI（点击动作）、visual coding（HTML）。"
+     },
+     {
+      "q": "交错文档比图文对多学到什么？",
+      "a": "多图之间、图与前后文之间的关系，以及“看图后继续写”的能力，支持 in-context 多模态学习。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.1.7",
+      "why": "进入任务数据前的图像感知清洗"
+     },
+     {
+      "id": "MM.4.5",
+      "why": "工业多阶段多模态训练配方与数据"
+     },
+     {
+      "id": "MM.7.1",
+      "why": "OCR、图表问答与视觉定位任务"
+     },
+     {
+      "id": "AG.8.4",
+      "why": "GUI 交互数据服务于 computer-use agent"
+     }
+    ],
+    "m4": [
+     "PT-02"
+    ],
+    "courses": [
+     "minimax-m4/11",
+     "multimodal/05"
+    ],
+    "papers": [
+     "OBELICS (Laurençon 2023)",
+     "MINT-1T (Awadalla 2024)",
+     "ShareGPT4V (Chen 2023)",
+     "MiniMax-M4 (2026)",
+     "LAION-5B (Schuhmann 2022)"
+    ],
+    "oss": [
+     "huggingface/OBELICS",
+     "mlfoundations/MINT-1T"
+    ],
+    "kw": [
+     "interleaved image-text data",
+     "visual grounding data",
+     "GUI interaction data",
+     "OCR data",
+     "visual coding data",
+     "任务视觉数据"
+    ],
+    "v1": [
+     "P2.1#2"
+    ],
+    "essence": "用图文交错文档和按任务组织的视觉数据，让模型从预训练起就会“对图做事”。",
+    "story": "早期多模态数据是图文对，一图配一句 alt-text，模型只会写短描述；要真正“用”图，数据得升级两次。\n\n第一次是**交错文档**，2023 年 OBELICS 保留网页原生的“文-图-文”顺序（141M 文档、353M 图），2024 年 MINT-1T 扩到 1T token 并加入 PDF；同期 ShareGPT4V 用强 VLM **重写稠密 caption**，替换掉又短又错的 alt-text。第二次是**任务化**：同一张图，可以让模型描述、框出物体、逐字转写、点击按钮或写出 HTML——图不变，变的是要做什么和输出格式。\n\nM4 构建了**七类任务视觉数据**：alt-text、caption、grounding、OCR、视频、GUI 交互、visual coding，从**预训练第一步**就和文本、代码一起训。",
+    "remember": [
+     "**M4 七类**：alt-text、caption、定位、OCR、视频、GUI、visual coding",
+     "**图不变、任务变**：输出可以是文本、坐标、转写、动作或代码",
+     "**交错规模**：OBELICS 141M 文档；MINT-1T 1T token 含 PDF",
+     "**坐标 0–1000 是课程约定**：M4 报告未给具体格式"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.5.5",
+    "name": "长上下文自然数据",
+    "from": [
+     "D.5.5"
+    ],
+    "dims": [
+     "数据"
+    ],
+    "core": "为长上下文继续训练准备真实长文本：书籍、长论文、代码仓库拼接、长对话，并按长度桶控制分布；长数据必须与高质量短数据混合，否则损伤短上下文能力。",
+    "keypoints": [
+     "ProLong：代码仓库与书籍是最有效的长数据来源；只训长数据会损伤短上下文能力。",
+     "Fu 2024：保持领域配比不变、在每个领域内上采样长序列，少量（十亿 token 量级）继续预训练即可解锁 128K。",
+     "M4 Stage1 自然长文占大头（长程依赖 + 回放防遗忘）；Stage2 重调长度分布让 1M 区间有足够 token。",
+     "每阶段按长度桶调采样比，让新解锁的长度区间贡献足够 token，同时保留短样本（MID-07）。",
+     "随手出的长文问答多数只需读一小段，相当于在长窗口里训短能力——要靠合成长任务补（D.6.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "长度上采样的数据工程",
+      "rel": "起点",
+      "problem": "直接用长文本集合（如只用书）会改变领域分布，损伤通用能力。",
+      "change": "Fu 2024：保持领域比例、在各领域内上采样长文档，约十亿 token 量级继续预训练。",
+      "effect": "7B 模型达到 128K 检索能力，且不明显伤短任务。",
+      "refs": [
+       "Data Engineering for Scaling Language Models to 128K Context (Fu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "ProLong：长短混合",
+      "rel": "改进",
+      "problem": "纯长数据损伤短任务；哪些来源最有效不清楚。",
+      "change": "系统消融：代码仓库与书籍最有效，长数据要与高质量短数据混合，评估要用下游长任务而非困惑度。",
+      "effect": "给出长上下文继续训练的数据配方。",
+      "refs": [
+       "ProLong / How to Train Long-Context Language Models (Effectively) (Gao 2024)",
+       "ProLong (Gao 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：按长度桶上采样",
+      "rel": "案例",
+      "problem": "自然分布中超长样本极少，扩到 1M 时新区间 token 不足。",
+      "change": "每阶段重调各长度桶采样比；Stage1 自然数据占大头，Stage2 为 1M 目标重调长度分布。",
+      "effect": "新解锁区间有足够 token，短样本仍留在混合中（PT.6.3）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "PT.6.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "经验",
+      "text": "ProLong (Gao 2024)：代码仓库与书籍是最有效的长数据来源；长数据需与高质量短数据混合，只训长数据会损伤短上下文能力。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 Stage1 中自然长文占大头，提供真实长程依赖并兼做回放防遗忘；Stage2 重调长度分布让 1M 区间有足够 token（MID-07）。"
+     },
+     {
+      "tag": "坑",
+      "text": "随手出的长文问答多数只需读一小段，相当于在长窗口里训练短上下文能力（合成长任务见 D.6.5）。"
+     },
+     {
+      "tag": "经验",
+      "text": "minimind 作者经验：更长上下文只需少量长样本增量训练，推理时再用 YaRN 外推（minimind/02）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 每阶段开始重新初始化优化器状态；YaRN 缩放因子相对原始 24K 设定而非逐阶段复合（minimax-m4/10）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-07"
+      ],
+      "sec": "5.2",
+      "what": "§5.2：tune the sampling ratio of each length bucket so that samples in the newly unlocked length range contribute sufficient training tokens, while shorter samples remain in the mixture。",
+      "why": "自然长度分布里百万 token 级样本极稀少，不上采样就学不到新长度。",
+      "vs": "Fu 2024 在领域内上采样长文档；M4 显式按长度桶分阶段调。"
+     }
+    ],
+    "open": [
+     "长度桶的最优采样比与“需要多少超长样本才够”缺少规律，主要靠经验与长任务评测反复调。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么不能只用长数据做长上下文继续训练？",
+      "a": "会改变领域分布并损伤短上下文能力；ProLong 显示需与高质量短数据混合。"
+     },
+     {
+      "q": "为什么长文问答数据不一定能训出长上下文能力？",
+      "a": "大多数问题只需读一小段即可回答，模型学到的仍是短距离检索；需要证据分散在全文的合成任务（D.6.5）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.6.3",
+      "why": "阶段切换时的优化器重置与长度桶采样"
+     },
+     {
+      "id": "D.6.5",
+      "why": "程序化合成长上下文多跳任务"
+     },
+     {
+      "id": "D.5.1",
+      "why": "代码仓库拼接是最有效的长数据之一"
+     },
+     {
+      "id": "A.5.5",
+      "why": "YaRN 等位置外推方法配合长数据"
+     }
+    ],
+    "m4": [
+     "MID-07"
+    ],
+    "courses": [
+     "minimind/02",
+     "minimax-m4/10"
+    ],
+    "papers": [
+     "Data Engineering for Scaling Language Models to 128K Context (Fu 2024)",
+     "ProLong / How to Train Long-Context Language Models (Effectively) (Gao 2024)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [
+     "princeton-nlp/ProLong"
+    ],
+    "kw": [
+     "long-context data",
+     "length bucket sampling",
+     "book and code repository data",
+     "long-short data mixture",
+     "长文本数据"
+    ],
+    "v1": [],
+    "essence": "用书、代码仓库等真实长文训长上下文，按长度桶上采样并混入短数据防退化。",
+    "story": "把窗口从 4K 扩到 128K 甚至 1M，光改位置编码不够，还得喂真正长的文本。可是自然语料里超长样本极少，而且只喂长数据，短任务就会变差——像专练马拉松，短跑速度会掉。\n\n2024 年 Fu 等人的做法是**不改领域配比、在每个领域内上采样长文档**，十亿 token 量级的继续训练就能解锁 128K。同年 **ProLong** 系统消融：**代码仓库和书籍**是最有效的长数据，必须与高质量短数据混合。\n\nM4 把这件事做成**按长度桶调采样比**：每个阶段让新解锁的长度区间（192K、1M）贡献足够 token，同时保留短样本；Stage1 自然长文占大头，兼做回放防遗忘。另一个坑是普通长文问答多半只读一小段就能答，真正逼模型跨全文取证要靠**合成长任务**。",
+    "remember": [
+     "**最有效来源**：代码仓库和书籍（ProLong）",
+     "**长短必须混合**：只训长数据会损伤短上下文能力",
+     "**按长度桶上采样**：M4 每阶段让新长度区间有足够 token",
+     "**普通长文问答不够长**：多数只需读一小段，要靠合成补"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

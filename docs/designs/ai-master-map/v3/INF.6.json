@@ -1,0 +1,772 @@
+[
+ {
+  "id": "INF.6",
+  "name": "分离式推理架构",
+  "en": "Disaggregated Inference Architecture",
+  "summary": "把饱和特性不同的计算拆到不同的硬件池：先按阶段拆 prefill 与 decode（PD 分离），再在 MoE decode 内部按模块拆 attention 与 FFN（AFD），用 token 汇聚抬高专家负载；问题族包括配比、流水稳态、通信精度与 EP 宽度选择。集合通信与 EP 通信库归 SYS.4。",
+  "lineage": "混部 + chunked prefill (Sarathi 2024) → DistServe/Splitwise PD 分离 (2024) → Mooncake KV 中心化 (2024) → Dynamo/llm-d PD 编排 (2025) → MegaScale-Infer / Step-3 AFD (2025) → M4 饱和曲线驱动的 AFD：n_{1/2} 解析配比 + 跨微批共享专家融合 + INT8 combine + EP16 (2026)",
+  "tax": [
+   "serving",
+   "moe"
+  ],
+  "points": [
+   {
+    "id": "INF.6.1",
+    "name": "Prefill/Decode 分离（PD Disaggregation）",
+    "from": [
+     "INF.5.4"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "core": "把计算密集的 prefill 与带宽密集的 decode 放到不同节点，各自选并行策略、独立扩缩；prefill 算完的 KV 经 RDMA/NVLink 传给 decode 节点。目标是在 TTFT 与 TPOT 两个 SLO 下最大化 goodput。",
+    "keypoints": [
+     "混部的根本矛盾：prefill 抢算力拉高 TPOT，decode 占位拉高 TTFT；chunked prefill 只能缓解，高并发下仍互相干扰。",
+     "P/D 比例由负载决定：8 卡、QPS=12、Prefill 4K、Decode 256 时，2P6D TTFT 爆、4P4D TPOT 涨、3P5D 双双达标；长输入短输出（RAG 16K 入 128 出）应上调 P 比例。",
+     "代价是 KV 传输：每个请求的全部 prompt KV 要跨机搬运，KV 越紧凑（GQA/MLA）PD 分离越划算。",
+     "Mooncake 以 KV 为中心，用分布式 CPU/SSD 池存放 KV 并做 KV 感知调度；再往下拆就是 decode 内部的 AF 分离（INF.6.2）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "混部 → PD 分离",
+      "rel": "起点",
+      "problem": "prefill 与 decode 互相干扰。",
+      "change": "物理拆分，P、D 各自搜索并行配置，以 goodput 为目标。",
+      "effect": "同 SLO 下可服务请求率显著提升。",
+      "refs": [
+       "DistServe (Zhong 2024)",
+       "Splitwise (Patel 2024)"
+      ],
+      "link": "INF.4.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "PD 分离 → KV 中心化",
+      "rel": "改进",
+      "problem": "KV 传输与复用成瓶颈。",
+      "change": "分布式 KV 池 + KV 感知调度与早拒绝。",
+      "effect": "长上下文线上吞吐大增。",
+      "refs": [
+       "Mooncake (Qin 2024)"
+      ],
+      "link": "INF.5.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "PD 编排框架",
+      "rel": "工程化",
+      "problem": "PD 分离需要跨引擎的路由、KV 传输与扩缩。",
+      "change": "Dynamo、llm-d 等提供 KV 感知路由与 NIXL 等传输库。",
+      "effect": "PD 分离进入开源生产栈。",
+      "refs": [
+       "ai-dynamo/dynamo"
+      ],
+      "link": "INF.4.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "PD 分离 → AF 分离",
+      "rel": "扩展",
+      "problem": "decode 内部 attention 与 FFN 饱和特性不同。",
+      "change": "再拆出 FFN 池汇聚 token（INF.6.2）。",
+      "effect": "MoE decode 吞吐进一步提升。",
+      "refs": [
+       "MegaScale-Infer (2025)",
+       "Step-3 (2025)"
+      ],
+      "link": "INF.6.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "RL rollout 中的预测式 P/D",
+      "rel": "扩展",
+      "problem": "RL rollout 的 P/D 需求随迭代阶段剧烈变化。",
+      "change": "预测未来负载、5–10 s 原地热切换 P/D 角色。",
+      "effect": "有效 rollout 吞吐比固定 P/D 高 51%。",
+      "refs": [
+       "MiniMax-M4 §6.4 (2026)"
+      ],
+      "link": "SYS.8.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "实践",
+      "text": "EPT-17：8 卡、QPS=12、Prefill 4K、Decode 256 负载下，2P6D TTFT 爆、4P4D TPOT 涨、3P5D 双双达标；业务转为长输入短输出(RAG 16K 入 128 出)时 P 比例应上调。"
+     },
+     {
+      "tag": "机制",
+      "text": "DistServe 以 goodput（满足 SLO 的请求率）为优化目标，分别搜索 P、D 的并行配置。"
+     },
+     {
+      "tag": "对照",
+      "text": "Mooncake 以 KV cache 为中心，用分布式 CPU/SSD 池存放 KV 并做 KV 感知调度。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.4#4】PD 分离是高并发生产服务的标配；1–4 卡小规模先用 chunked prefill。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT-17 P/D 配比实验",
+      "m4": [],
+      "sec": "",
+      "what": "8 卡分别配 2P6D、3P5D、4P4D，测 TTFT/TPOT 达标情况。",
+      "why": "P 少则 prefill 排队 TTFT 爆，D 少则 decode batch 过大 TPOT 涨。",
+      "vs": "负载变成长输入短输出时最优点向 P 侧移动。"
+     },
+     {
+      "model": "Forge 预测式 P/D (M4 RL)",
+      "m4": [],
+      "sec": "6.4",
+      "what": "RL rollout 中按 AFlow 预测的剩余轮数与输出长度提前调整 P/D，原地热切换 5–10 s。",
+      "why": "RL 是封闭系统，未来负载可预测，不必像在线服务那样被动扩缩。",
+      "vs": "相对固定 P/D 与滞后切换：有效 rollout 吞吐分别高 51% 与 13%。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "长输入短输出的 RAG 业务，P/D 比例该往哪调？为什么？",
+      "a": "上调 P：prefill 量大、decode 步数少，P 侧成为瓶颈，TTFT 先爆。"
+     },
+     {
+      "q": "什么样的模型做 PD 分离最划算？",
+      "a": "KV 紧凑（GQA/MLA/Shared-KV）的模型：每请求要跨机传的 KV 少，传输开销小。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.4.3",
+      "why": "小规模用 chunked prefill 缓解混部干扰"
+     },
+     {
+      "id": "INF.4.5",
+      "why": "PD 分离以 goodput 为优化目标"
+     },
+     {
+      "id": "INF.6.2",
+      "why": "decode 内部继续拆 attention 与 FFN"
+     },
+     {
+      "id": "SYS.8.4",
+      "why": "RL rollout 中的预测式 P/D 调度与热切换"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/17"
+    ],
+    "papers": [
+     "DistServe (Zhong 2024)",
+     "Splitwise (Patel 2024)",
+     "Mooncake (Qin 2024)",
+     "MegaScale-Infer (2025)",
+     "Step-3 (2025)"
+    ],
+    "oss": [
+     "kvcache-ai/Mooncake",
+     "ai-dynamo/dynamo",
+     "LMCache/LMCache"
+    ],
+    "kw": [
+     "prefill decode disaggregation",
+     "PD separation",
+     "DistServe",
+     "Splitwise",
+     "Mooncake",
+     "PD 分离"
+    ],
+    "v1": [
+     "P6.4#4"
+    ],
+    "essence": "prefill 与 decode 分到不同节点各自扩缩，KV 跨机传递。",
+    "story": "prefill 一次处理整段 prompt，**吃算力**；decode 每步只出一个字，**吃带宽**。两者混在一张卡上，就像**快餐店让备菜和出餐挤同一个灶台**：备大单时出餐全停，TPOT 卡顿；出餐太多时新单排队，TTFT 变长。\n\n2024 年 DistServe 和 Splitwise 把两者物理拆开：prefill 算完把 KV 经 RDMA 传给 decode 节点，各自选并行策略、各自扩缩，以 **goodput** 为目标。比例按负载调：EPT-17 里 8 卡、QPS=12、4K 入 256 出时，2P6D TTFT 爆、4P4D TPOT 涨、**3P5D 双达标**；RAG 长输入短输出就该多给 P。\n\n再往下拆，就是 MoE decode 内部的 **AF 分离**。",
+    "remember": [
+     "**prefill 吃算力、decode 吃带宽**：混部互相拖累",
+     "**比例跟负载走**：4K 入 256 出时 3P5D 达标，长输入要多给 P",
+     "**KV 越紧凑越划算**：每请求的 prompt KV 要跨机传输"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.6.2",
+    "name": "AFD 饱和不对称与 token 汇聚",
+    "from": [
+     "INF.7.1"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "MoE decode 时每个专家分到的 token 数 n_e 很少，FFN 被权重读取主导、处于时延平坦区——多处理 token 几乎不增时间；attention 却随请求数线性变贵。AFD（Attention-FFN 分离）把多个 attention rank 的 token 汇聚到一个固定宽度的 FFN 组，抬高 n_e，白拿 FFN 算力。",
+    "keypoints": [
+     "FFN 算术强度随 n_e 饱和：I_FFN(n_e)=I_max·n_e/(n_e+n_{1/2})；n_e≪n_{1/2} 时时间≈读权重时间，几乎与 n_e 无关。",
+     "课中假设 β₄=4.25/8（推算）：n_{1/2}≈2,480，I_max≈9,337 FLOP/B；n_e 从 16 加到 256，FLOPs 翻 16 倍，字节只从 58.87 MB 涨到 64.53 MB（+9.6%）。",
+     "共置解码每专家负载 n_e^co=sKDB_co/E（K=4、E=384）：要增负载只能加 batch（受 SLO 约束）或加 EP 宽度（通信扇出）。",
+     "AFD 下 n_e^AFD≈bR_A/(12g)：b=16、每组配 192 个 attention rank 时 n_e=256，而每个 attention rank 仍只有 16 个请求。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "共置 EP → PD 分离",
+      "rel": "起点",
+      "problem": "prefill/decode 互扰。",
+      "change": "按阶段拆分（INF.6.1）。",
+      "effect": "decode 独立，但内部 attention 与 FFN 仍共置。",
+      "refs": [
+       "DistServe (Zhong 2024)"
+      ],
+      "link": "INF.6.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "decode 内 Attention/FFN 分离",
+      "rel": "改进",
+      "problem": "MoE decode 每专家 token 太少、FFN 访存受限。",
+      "change": "拆出 FFN 池汇聚多个 attention 实例的 token，ping-pong 流水。",
+      "effect": "大 MoE decode 吞吐与 GPU 利用率显著提升。",
+      "refs": [
+       "MegaScale-Infer (Zhu 2025)",
+       "Step-3 (StepFun 2025)",
+       "Step-3 is Large yet Affordable (StepFun 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "饱和曲线驱动配比 (M4)",
+      "rel": "改进",
+      "problem": "AF 配比与 EP 宽度靠经验调。",
+      "change": "用 n_{1/2} 解析决定 AF 配比与 EP 宽度。",
+      "effect": "配比有了可计算的依据，非超节点设备上提升并发 decode 吞吐。",
+      "refs": [
+       "MiniMax-M4 §3.3.3 (2026)"
+      ],
+      "link": "INF.6.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "FFN 算术强度饱和曲线",
+      "tex": "I_{\\mathrm{FFN}}(n_e)=\\frac{6hf\\,n_e}{3\\beta_4hf+c\\,n_e}=\\frac{I_{\\max}\\,n_e}{n_e+n_{1/2}},\\quad n_{1/2}=\\frac{3\\beta_4hf}{c},\\quad c=\\beta_4h+2\\beta_4f+2h",
+      "symbols": [
+       [
+        "n_e",
+        "每专家 token 数"
+       ],
+       [
+        "h,f",
+        "hidden 与专家中间维"
+       ],
+       [
+        "β_4",
+        "FP4 每元素字节（含缩放元数据）"
+       ],
+       [
+        "c",
+        "每 token 激活字节"
+       ]
+      ],
+      "explain": "分子是 FLOPs，分母是字节：权重 3β₄hf 只读一次，激活 c·n_e 随 token 增长。n_e 远小于 n_{1/2} 时分母几乎是常数，时间由读权重决定，多加 token 近乎免费——这就是 AFD 汇聚 token 的收益来源。"
+     },
+     {
+      "title": "共置 vs AFD 的每专家负载",
+      "tex": "n_e^{\\mathrm{co}}=\\frac{sKDB_{\\mathrm{co}}}{E},\\qquad n_e^{\\mathrm{AFD}}=\\frac{sKb\\,(R_A/g)}{E}\\approx\\frac{b\\,R_A}{12g}",
+      "symbols": [
+       [
+        "K=4,E=384",
+        "每 token 激活专家数与专家总数"
+       ],
+       [
+        "D",
+        "EP 宽度"
+       ],
+       [
+        "B_co,b",
+        "共置/AFD 每 attention rank 的 batch"
+       ],
+       [
+        "R_A/g",
+        "每个 FFN 组挂的 attention rank 数"
+       ]
+      ],
+      "explain": "共置时要把 n_e 提上去只能加 batch（TPOT 超 SLO）或加 EP 宽度（all-to-all 扇出变大）；AFD 改成加挂 attention rank，每个 rank 的 batch 不变，FFN 组看到的 token 却成倍增加。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【INF-07】I_FFN(n_e)=6hf·n_e/(3β₄hf+c·n_e)=I_max·n_e/(n_e+n_{1/2})，c=β₄h+2β₄f+2h；n_e≪n_{1/2} 时时延平坦。课中 24 专家分组 GEMM 实测拟合 a+bn。"
+     },
+     {
+      "tag": "机制",
+      "text": "【INF-08】共置解码每专家负载 n_e^co=sKDB_co/E（K=4、E=384）；三条增负载途径：加 B_co 受 SLO 约束、加 EP 宽度 D 增加通信扇出；AFD 下 n_e^AFD=sKb(R_A/g)/E≈bR_A/(12g)。"
+     },
+     {
+      "tag": "数字",
+      "text": "课中小算例（β₄ 原文未给，取 4.25/8 假设）：共置 D=16、B_co=32 时 n_e≈42.7，I/I_max≈1.7%；AFD b=16、R_A/g=192 时 n_e=256，约 9.4%。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.2#4】利用 FFN 饱和不对称（n_e≪n_{1/2} 时访存受限时延平坦），汇聚多 attention rank token 到固定 FFN 组。"
+     },
+     {
+      "tag": "坑",
+      "text": "n_{1/2} 是字节意义的半饱和点；真卡上先撞的是屋脊点 n_knee，所以“免费”区比 n_{1/2} 小。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "INF-07",
+       "INF-08"
+      ],
+      "sec": "3.3.3",
+      "what": "用式 (19) 的饱和曲线分析 FFN 平坦区，按 n_e^AFD 公式决定 attention/FFN 配比。",
+      "why": "M4 每 token 激活 4/384 个专家，共置 decode 时每专家 token 极少，FFN 几乎全在读权重。",
+      "vs": "相对 MegaScale-Infer/Step-3：同样拆 AF，但配比由解析模型给出。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么共置时不能简单加 batch 抬高 n_e？",
+      "a": "attention 时间随 batch 线性增长，TPOT 超 SLO；而 FFN 那边多加的 token 本来几乎免费，浪费在 attention 侧。"
+     },
+     {
+      "q": "n_e 从 16 到 256，FFN 时间大约怎么变？",
+      "a": "课中假设下字节只增 9.6%，访存受限区内时间近似跟字节走，只慢约一成，FLOPs 却多了 16 倍。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.5",
+      "why": "算术强度与 Roofline 是饱和曲线的基础"
+     },
+     {
+      "id": "A.6.5",
+      "why": "细粒度专家让每专家 token 更少"
+     },
+     {
+      "id": "INF.6.3",
+      "why": "AFD 的流水稳态与均衡"
+     },
+     {
+      "id": "SYS.4.7",
+      "why": "dispatch/combine 的 EP 通信"
+     }
+    ],
+    "m4": [
+     "INF-07",
+     "INF-08"
+    ],
+    "courses": [
+     "minimax-m4/15"
+    ],
+    "papers": [
+     "MegaScale-Infer (Zhu 2025)",
+     "Step-3 is Large yet Affordable (StepFun 2025)",
+     "MiniMax-M4 §3.3.3 (2026)",
+     "DistServe (Zhong 2024)"
+    ],
+    "oss": [
+     "deepseek-ai/DeepEP"
+    ],
+    "kw": [
+     "attention-FFN disaggregation",
+     "AFD",
+     "MoE decode expert load",
+     "arithmetic intensity saturation",
+     "n_1/2 half-saturation"
+    ],
+    "v1": [
+     "P6.2#4"
+    ],
+    "essence": "多路 attention 的 token 汇到 FFN 组，白用其时延平坦区。",
+    "story": "MoE decode 有个不对称：每个专家只分到几十个 token，FFN 时间几乎全花在**读权重**上，多给 token **几乎不增时延**；attention 却随请求数线性变贵。像**大巴每趟只拉几个人**。\n\nM4 用饱和曲线量化它：课中假设下 n_{1/2}≈2,480，n_e 从 16 加到 256，FLOPs 翻 16 倍，字节只涨 9.6%。\n\n共置时想抬高 n_e，加 batch 会拖垮 TPOT，加宽 EP 会放大通信。2025 年 MegaScale-Infer、Step-3 提出 **AFD**：attention 与 FFN 分池，**多个 attention rank 的 token 汇聚到固定宽度的 FFN 组**：每 rank 只处理 16 个请求，FFN 却看到 256 个 token。",
+    "remember": [
+     "**FFN 在平坦区**：n_e≪n_{1/2} 时多处理 token 几乎不增时延",
+     "**共置增负载两难**：加 batch 超 SLO，加 EP 增通信扇出",
+     "**AFD 汇聚 token**：n_e≈bR_A/(12g)，attention 侧 batch 不变"
+    ],
+    "key_formula": {
+     "tex": "I_{\\mathrm{FFN}}(n_e)=\\frac{I_{\\max}\\,n_e}{n_e+n_{1/2}}",
+     "read": "token 少时强度近线性涨，时延几乎不变"
+    }
+   },
+   {
+    "id": "INF.6.3",
+    "name": "AFD 流水稳态、融合与两级均衡",
+    "from": [
+     "INF.7.2"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "AFD 让 micro-batch 在 attention 池、通信、FFN 池之间流水，稳态吞吐由最慢一级 max(T_A,T_F,T_C) 决定；配套优化包括跨 micro-batch 融合共享专家 GEMM、INT8 combine 减半通信，以及“粗配比 + 运行时调微批”的两级均衡。",
+    "keypoints": [
+     "单个 micro-batch 时各级串行；m 个 micro-batch 流水后，一轮时长 = max(m·最慢级, 单程)。",
+     "GPU-direct dispatch/combine 与本地 kernel 抢算力和带宽，T_C 不能只按链路带宽估。",
+     "共享专家输出要等 routed combine 完才用，所以可把多个 micro-batch 的 shared 输入拼成一个 GEMM，摊薄权重读取。",
+     "attention 池用为小 batch 调优的 MSA2 kernel；combine 用 INT8 传输，流量相对 16 位减半（课中字节比 <0.51）。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "单 micro-batch → 多 micro-batch ping-pong",
+      "rel": "起点",
+      "problem": "通信不可重叠。",
+      "change": "attention 与 FFN 之间多微批 ping-pong 流水。",
+      "effect": "通信被计算掩盖。",
+      "refs": [
+       "MegaScale-Infer (Zhu 2025)"
+      ],
+      "link": "SYS.4.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "BF16 combine → INT8 combine",
+      "rel": "改进",
+      "problem": "combine 带宽瓶颈。",
+      "change": "低精度传输 combine 结果。",
+      "effect": "流量减半，课中 n_e=64 时 25 GB/s 链路上 0.88→0.44 ms。",
+      "refs": [
+       "MiniMax-M4 §3.3.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "分开 shared GEMM → 跨微批融合",
+      "rel": "改进",
+      "problem": "小 batch 权重读取主导。",
+      "change": "拼接多个微批的 shared expert 输入成一个 GEMM。",
+      "effect": "权重只读一遍：4 微批×64 token 时省约 0.22 ms（课中 A100 估算）。",
+      "refs": [
+       "MiniMax-M4 §3.3.3 (2026)"
+      ],
+      "link": "A.6.5",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "两级均衡",
+      "rel": "工程化",
+      "problem": "静态配比无法跟随负载波动。",
+      "change": "粗粒度配比匹配 A/F 能力 + 运行时在 FFN 平坦区调 micro-batch 数 m 与大小 b。",
+      "effect": "稳态吞吐贴近最慢级上限。",
+      "refs": [
+       "MiniMax-M4 §3.3.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "流水稳态",
+      "tex": "\\text{吞吐}=\\frac{m\\,b}{\\max\\big(m\\cdot\\max(T_A,T_F,T_C),\\;T_A+T_D+T_F+T_C\\big)}",
+      "symbols": [
+       [
+        "m",
+        "在飞 micro-batch 数"
+       ],
+       [
+        "b",
+        "每个 micro-batch 的请求数"
+       ],
+       [
+        "T_A,T_F,T_C,T_D",
+        "attention、FFN、combine、dispatch 时间"
+       ]
+      ],
+      "explain": "课中例：T_A=1、T_F=3、T_D=T_C=0.5 ms，单程 5 ms。m=2 时一轮 6 ms 出两个，吞吐 +67%；m=3 时一轮 9 ms，吞吐不再增加，FFN 成瓶颈、attention 池 2/3 时间闲着——此时应给每个 FFN 组多挂 attention rank。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【INF-09】稳态吞吐由 max(T_A,T_F,T_C) 决定；GPU-direct dispatch/combine 与本地 kernel 抢算力与带宽。课中用实测参数驱动流水仿真验证。"
+     },
+     {
+      "tag": "机制",
+      "text": "【INF-10】跨 micro-batch 共享专家融合：shared expert 输出要到 routed combine 完才用，故把多个 micro-batch 的 shared 输入拼成一个 GEMM 摊薄权重读取。"
+     },
+     {
+      "tag": "数字",
+      "text": "【INF-11】attention 池用为小 batch 调优的 MSA2 kernel；INT8 combine 相对 16 位传输流量减半（课中字节比 <0.51）。"
+     },
+     {
+      "tag": "机制",
+      "text": "【INF-12】两级均衡：粗粒度配置匹配 attention 与 FFN 处理能力；运行时在 FFN 平坦的访存受限区内调 micro-batch 数 m 与大小 b（课中 (m,b) 网格搜索 vs m=1 基线）。"
+     },
+     {
+      "tag": "数字",
+      "text": "课中小算例：4 个微批各 64 token，分开算读 4 遍 110 MB 权重，拼接只读 1 遍，A100 1.5 TB/s 下省约 0.22 ms；combine n_e=64 时 BF16 22.0 MB、INT8 11.0 MB。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.2#4】稳态 max(T_A,T_F,T_C)；跨 micro-batch 融合 shared expert GEMM；INT8 combine 减半流量；两级均衡。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "INF-09",
+       "INF-10",
+       "INF-11",
+       "INF-12"
+      ],
+      "sec": "3.3.3",
+      "what": "AFD 流水 + 跨微批共享专家融合 + 小 batch MSA2 kernel + INT8 combine + 两级均衡。",
+      "why": "小 batch decode 下每一处权重读取与通信都要摊薄或减半。",
+      "vs": "相对 MegaScale-Infer：多了 shared expert 跨微批融合与 INT8 combine。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "m 从 2 加到 3 吞吐不再涨，说明什么？该怎么调？",
+      "a": "流水已被最慢级（FFN）卡住；FFN 处于平坦区，应给每个 FFN 组多挂 attention rank 抬高 n_e，而不是继续加微批。"
+     },
+     {
+      "q": "为什么共享专家可以跨微批拼 GEMM 而 routed 专家不行？",
+      "a": "共享专家输出要等 routed combine 结束才用，时间上有余量把多个微批攒起来；routed 专家在关键路径上，等不起。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.6.2",
+      "why": "饱和不对称是 AFD 的动机"
+     },
+     {
+      "id": "INF.6.4",
+      "why": "EP 宽度决定 FFN 与 combine 谁先成瓶颈"
+     },
+     {
+      "id": "SYS.3.4",
+      "why": "MSA2 小 batch decode kernel"
+     },
+     {
+      "id": "SYS.4.7",
+      "why": "dispatch/combine 通信与重叠"
+     }
+    ],
+    "m4": [
+     "INF-09",
+     "INF-10",
+     "INF-11",
+     "INF-12"
+    ],
+    "courses": [
+     "minimax-m4/15"
+    ],
+    "papers": [
+     "MegaScale-Infer (Zhu 2025)",
+     "MiniMax-M4 §3.3.3 (2026)"
+    ],
+    "oss": [
+     "deepseek-ai/DeepEP"
+    ],
+    "kw": [
+     "AFD pipeline steady state",
+     "micro-batch ping-pong",
+     "INT8 combine",
+     "shared expert fusion",
+     "two-level load balance"
+    ],
+    "v1": [
+     "P6.2#4"
+    ],
+    "essence": "AFD 流水吞吐由最慢一级决定，靠融合、INT8 通信和两级均衡拉齐。",
+    "story": "AF 分离后，micro-batch 依次走 attention、dispatch、FFN、combine，像**四道工序的流水线**：只发一批，其他工位都在等；多批同时在飞，吞吐就由**最慢那道工序** max(T_A,T_F,T_C) 决定。课中例子：m=2 吞吐涨 67%，m=3 不再涨，因为 FFN 卡住了。\n\nM4 在每道工序上抠细节：共享专家的输出要等 combine 完才用，于是把**多个微批的 shared 输入拼成一个 GEMM**，权重只读一遍；combine 改用 **INT8 传输**，流量减半；attention 池用为小 batch 调优的 MSA2 kernel。\n\n最后是**两级均衡**：先按处理能力粗配 attention 与 FFN 的比例，运行时再在 FFN 平坦区里调微批数和大小。",
+    "remember": [
+     "**稳态看最慢级**：吞吐由 max(T_A,T_F,T_C) 决定",
+     "**共享专家跨微批拼 GEMM**：输出晚用，权重只读一遍",
+     "**INT8 combine 减半流量**：课中字节比 <0.51"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.6.4",
+    "name": "FFN 组 EP 宽度选择：为什么是 EP16",
+    "from": [
+     "INF.7.3"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "core": "FFN 组的专家并行（EP）宽度同时决定两件事：每卡要读多少专家权重（越窄越多），以及 FFN 与 combine 谁先成瓶颈（越宽 combine 越早撞墙）。M4 用解析模型找交叉点，选 EP16。",
+    "keypoints": [
+     "EP8：每卡专家数翻倍，权重读取时间翻倍。",
+     "相关配置下 combine 先于 FFN 达到计算上限、成为瓶颈：交叉点 n_e* 以下 FFN 主导，以上 combine 主导。",
+     "EP32：不增加有用的每专家 token 上限，却把 FFN–combine 交叉时间约减半，要求 attention 侧更小 micro-batch，掉利用率。",
+     "课中小算例（β₄、带宽为假设）：n_e*≈138、FFN 算力拐点≈233，combine 先到；T* EP8≈1.9 ms、EP16≈0.95 ms、EP32≈0.48 ms。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "大 EP（DeepSeek EP320）",
+      "rel": "起点",
+      "problem": "极宽 EP 摊薄每卡权重。",
+      "change": "decode 用超大 EP，每卡只放少数专家，依赖高效 all-to-all。",
+      "effect": "每卡权重读取极小，但通信扇出巨大、对互联要求高。",
+      "refs": [
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "SYS.4.7",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "越宽越好 → 交叉点分析",
+      "rel": "改进",
+      "problem": "EP 过宽通信扇出、过窄权重读重。",
+      "change": "找 FFN 时间与 combine 时间的交叉点，解析选择宽度。",
+      "effect": "选 EP16：避开 EP8 权重读翻倍与 EP32 交叉时间减半。",
+      "refs": [
+       "MiniMax-M4 §3.3.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "FFN 与 combine 时间及交叉点",
+      "tex": "T_F(x)=\\max\\!\\Big(\\tfrac{\\frac{E}{D_F}3\\beta_4hf+c\\,x}{\\beta_{\\mathrm{HBM}}},\\tfrac{6hf\\,x}{P}\\Big),\\quad T_C(x)=\\tfrac{x\\,(qh+4)}{\\beta_{\\mathrm{link}}},\\quad n_e^*=\\tfrac{3\\beta_4hf/\\beta_{\\mathrm{HBM}}}{(qh+4)/\\beta_{\\mathrm{link}}-c/\\beta_{\\mathrm{HBM}}}",
+      "symbols": [
+       [
+        "D_F",
+        "FFN 组 EP 宽度"
+       ],
+       [
+        "x",
+        "每卡 token-路由数"
+       ],
+       [
+        "q",
+        "combine 每元素字节"
+       ],
+       [
+        "β_HBM,β_link",
+        "显存与链路带宽"
+       ],
+       [
+        "P",
+        "FFN 组算力"
+       ]
+      ],
+      "explain": "T_F 的常数项是每卡读 E/D_F 个专家的权重，D_F 翻倍它减半；T_C 随 token 线性增长。交叉时间 T* 正比于 E/D_F：EP8 翻倍、EP32 减半。EP32 的交叉点更早，attention 侧必须用更小的微批才能不撞 combine 墙，利用率下降。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【INF-13】EP8 权重读时间翻倍；相关配置下 combine 先于 FFN 达到计算上限成为瓶颈；EP32 不增加有用的每专家 token 上限，却把 FFN–combine 交叉时间约减半，要求 attention 侧更小 micro-batch 而掉利用率。"
+     },
+     {
+      "tag": "实践",
+      "text": "课中用式 (19) + combine 带宽模型验证 EP8/EP16 权重读比约 2、EP32/EP16 交叉时间比约 0.5。"
+     },
+     {
+      "tag": "数字",
+      "text": "课中小算例（β₄=0.53125、β_HBM=1,555 GB/s、β_link=25 GB/s 为假设）：n_e*≈138，FFN 算力拐点≈233；T* EP16≈0.95 ms、EP32≈0.48 ms、EP8≈1.9 ms。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.2#4】选 EP16 避开 EP8 权重读翻倍与 EP32 combine 交叉减半。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "INF-13"
+      ],
+      "sec": "3.3.3",
+      "what": "AFD 的 FFN 组选 EP16。",
+      "why": "在非超节点设备上互联有限，combine 比 FFN 先撞墙，EP 不能无限加宽。",
+      "vs": "相对 DeepSeek-V3 的 EP320：后者依赖高带宽互联与大规模部署，M4 面向更普通的集群。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "EP 从 16 加到 32，每卡权重读取减半，为什么反而不选？",
+      "a": "combine 已先于 FFN 成瓶颈；加宽不增加有用的每专家 token 上限，却让交叉时间减半，attention 侧要用更小微批，利用率下降。"
+     },
+     {
+      "q": "链路带宽翻倍，最优 EP 宽度会怎么变？",
+      "a": "combine 变快、交叉点后移，combine 不再先撞墙，可以考虑更宽的 EP 来摊薄权重读取。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.6.2",
+      "why": "饱和曲线给出 FFN 时间模型"
+     },
+     {
+      "id": "INF.6.3",
+      "why": "EP 宽度决定流水中谁是最慢级"
+     },
+     {
+      "id": "SYS.4.7",
+      "why": "专家并行与 MoE 通信"
+     },
+     {
+      "id": "SYS.4.2",
+      "why": "互联带宽决定 combine 何时撞墙"
+     }
+    ],
+    "m4": [
+     "INF-13"
+    ],
+    "courses": [
+     "minimax-m4/15"
+    ],
+    "papers": [
+     "MiniMax-M4 §3.3.3 (2026)",
+     "DeepSeek-V3 (2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "expert parallelism width",
+     "EP16",
+     "combine bottleneck",
+     "MoE inference EP sizing",
+     "专家并行宽度"
+    ],
+    "v1": [
+     "P6.2#4"
+    ],
+    "essence": "EP 太窄权重读得多、太宽 combine 先撞墙，M4 找交叉点选 EP16。",
+    "story": "FFN 组用多宽的专家并行，是一道**两头堵**的题。太窄，比如 EP8，每张卡要放两倍的专家，**读权重时间翻倍**；太宽，比如 EP32，每卡权重是少了，但 combine 通信的扇出变大，FFN 与 combine 的**交叉时间约减半**，attention 侧只能用更小的微批去迁就，利用率掉下来。\n\n2024 年 DeepSeek-V3 在高带宽互联上用超宽 EP；M4 面向更普通的集群，算了一笔账：FFN 时间里有一项是读 E/D_F 个专家的权重，combine 时间随 token 线性增长，两条线的交点决定谁先成瓶颈。课中假设下 combine 先于 FFN 撞墙，EP16 的交叉时间约 0.95 ms，**EP16 恰好避开两头**。就像**选车道数**：太少堵车，太多汇入口又挤。",
+    "remember": [
+     "**EP8 权重读翻倍**：每卡专家数加倍",
+     "**EP32 交叉时间减半**：combine 先撞墙，attention 微批被迫变小",
+     "**看交叉点选宽度**：互联越快，可选的 EP 越宽"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

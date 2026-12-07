@@ -1,0 +1,598 @@
+[
+ {
+  "id": "AG.1",
+  "name": "Agent 架构与核心循环",
+  "en": "Agent Architecture & Core Loop",
+  "summary": "单 Agent 的骨架：模型↔工具的 turn/step 循环、终止原因、Harness 外壳的价值、运行中纠偏与多模型热切，以及“极简微内核 vs 厚内置 Harness”两条架构路线；提示与规划归 AG.2，工具协议归 AG.3。",
+  "lineage": "ReAct 交替循环 (2023) → LangGraph 图化循环 + checkpointer (2024) → 生产 Harness 的 turn/step 事件循环与终止原因 (Claude Code / DeepSeek Harness 2025) → 极简 4 工具内核 + steering/follow-up 双队列 (Pi 2026)",
+  "tax": [
+   "planning",
+   "tool_use",
+   "coding_agent"
+  ],
+  "points": [
+   {
+    "id": "AG.1.1",
+    "name": "Agent 核心循环：turn / step 与终止原因",
+    "from": [
+     "AG.1.1"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "所有 coding agent 的骨架是同一个循环：请求模型 → 模型回答或发工具调用 → 执行并回填结果 → 再请求，直到模型不再调工具；harness 把它拆成 turn（一次用户输入到交还控制权）和 step（一次模型请求+工具执行）两层。",
+    "keypoints": [
+     "循环四步：请求模型 → 读输出 → 有 tool_use 就执行并回填 → 再请求；无 tool_use 即本轮结束。",
+     "turn（用户输入到交还控制权）与 step（一次模型请求 + 工具执行）两层边界，钩子、压缩、审批、插话都挂在 step 边界。",
+     "turn/end 的 reason 决定上层动作：completed → 验收；over-budget → 保留现场；aborted/error/max-steps → 诊断后再决定是否重试。",
+     "recursion_limit / max-steps 只是防死循环的兜底，真正的终止判断应来自外部验证器。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "ReAct：推理与行动交替",
+      "rel": "起点",
+      "problem": "纯 CoT 不接触环境会幻觉，纯行动缺少推理。",
+      "change": "纯 CoT 不接触环境会幻觉、纯行动缺推理；交替 Thought/Action/Observation，成为所有工具循环的模板",
+      "effect": "Thought/Action/Observation 交替成为所有工具循环的模板。",
+      "refs": [
+       "ReAct (Yao et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "图化循环（StateGraph + checkpointer）",
+      "rel": "扩展",
+      "problem": "循环状态只在内存里，中断后无法续跑或分叉。",
+      "change": "循环表示为图节点+回边，状态每超步快照，天然支持续跑/中断/分叉；代价是框架抽象重",
+      "effect": "StateGraph 每超步快照，天然支持续跑、中断与分叉；框架抽象较重。",
+      "refs": [
+       "LangGraph (2024)"
+      ],
+      "link": "AG.7.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "事件化循环 + 原子 step 边界",
+      "rel": "工程化",
+      "problem": "单一循环里钩子、压缩、审批、插话没有统一挂点。",
+      "change": "把循环拆成 turn/step 并发事件流，让钩子、压缩、审批、插话都有清晰挂点；代价是实现复杂度",
+      "effect": "turn/step 事件流让每个扩展点都有清晰边界，代价是实现复杂度上升。",
+      "refs": [
+       "DeepSeek Harness (2025)",
+       "Claude Code (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "双层循环 + 双队列（Pi）",
+      "rel": "扩展",
+      "problem": "单层循环只能事后纠偏，插话会破坏 tool_call/tool_result 配对。",
+      "change": "内层工具循环 + 外层 follow-up 循环，支持运行中 steer 纠偏而不破坏 tool_call/tool_result 配对",
+      "effect": "内层工具循环 + 外层 follow-up 循环，支持运行中 steer。",
+      "refs": [
+       "earendil-works/pi (2026)"
+      ],
+      "link": "AG.1.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "learn-claude-code s01 的 30 行循环：while True: resp=llm(...); if no tool_use: break; run tools; append results；事件对应 request/header、assistant/message、tool/call/tool/result、turn/end。"
+     },
+     {
+      "tag": "机制",
+      "text": "dsh 的 ReactLoopAgent（packages/core/agent-loop/src/agent.ts）：kick() 反复调 turn()，turn 内反复调 step()；step = 准备请求 → 流式读输出 → 工具执行器 → 回填。"
+     },
+     {
+      "tag": "机制",
+      "text": "step 是记账、压缩检查、中途插话拼接的最小安全边界；turn/end 的 reason 有 completed / over-budget / aborted|cancelled / error|max-steps，上层编排对应：completed 先进验收（测试/Stop 钩子）而不是信口头汇报；over-budget 保留现场禁止盲目重试。"
+     },
+     {
+      "tag": "机制",
+      "text": "LangGraph 版：StateGraph 两个节点（model、tools）一条回边；MessagesState 用 add_messages reducer 追加而非覆盖；tools_condition 有工具调用转 tools 否则 END；recursion_limit=30 防死循环，但一个超步可含多条并发工具调用，成本应按模型调用次数+真实 usage 记账。"
+     },
+     {
+      "tag": "数字",
+      "text": "单 Agent 的第一个问题是上下文随步数线性增长（minishop：4 模块、10 条用例 7 条失败的诊断任务实测），这是后续压缩、子 Agent、多 Agent 设计要解决的起点。"
+     },
+     {
+      "tag": "坑",
+      "text": "坑：dsh SDK 通知字段是 .method/.payload；usage 里 inputTokens 不含缓存命中部分；SDK 无取消接口，只能关 harness 中止。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "何时由模型自主宣告完成、何时必须由外部验证器决定终止，仍靠经验设定"
+    ],
+    "quiz": [
+     {
+      "q": "模型返回 turn/end reason=completed，编排器下一步该做什么？",
+      "a": "先进验收（跑测试 / Stop 钩子），通过才算完成；completed 只表示模型不再调工具。"
+     },
+     {
+      "q": "LangGraph 的 recursion_limit=30 为什么不能当成本上限？",
+      "a": "一个超步可以包含多条并发工具调用，token 消耗与步数不成正比；成本要按模型调用次数和真实 usage 记账。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.1.3",
+      "why": "运行中插话与 steering 都拼接在 step 边界"
+     },
+     {
+      "id": "AG.4.4",
+      "why": "上下文随步数线性增长，靠压缩缓解"
+     },
+     {
+      "id": "AG.2.3",
+      "why": "completed 之后的 Stop 闸门把“收工”交给外部验证"
+     },
+     {
+      "id": "RL.8.1",
+      "why": "多轮 agent loop 是 Agentic RL 的 rollout 单位"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/01",
+     "agent-teams/01",
+     "agent-harness/00"
+    ],
+    "papers": [
+     "ReAct (Yao et al. 2023)",
+     "Anthropic Building Effective Agents (2024)"
+    ],
+    "oss": [
+     "shareAI-lab/learn-claude-code",
+     "langchain-ai/langgraph",
+     "anthropics/claude-code"
+    ],
+    "kw": [
+     "agent loop",
+     "ReAct",
+     "turn step",
+     "tool_call tool_result",
+     "termination reason",
+     "智能体循环",
+     "recursion_limit"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "请求模型→执行工具→回填结果→再请求，直到模型不再调工具。",
+    "story": "所有 coding agent 的骨架都是**同一个循环**：把对话发给模型，模型要么直接回答，要么发出工具调用；harness 执行工具、把结果回填，再请求一次，直到模型不再调工具为止。30 行 while 循环就能实现，模板是 2023 年的 **ReAct**。\n\n生产 harness 把循环拆成两层：**turn** 是一次用户输入到交还控制权，**step** 是一次模型请求加工具执行。step 是记账、压缩、插话的最小安全边界；turn 结束必须带**终止原因**（completed / over-budget / aborted / error / max-steps），上层按原因处理：completed 先验收，over-budget 保留现场、不盲目重试。",
+    "remember": [
+     "**完成≠做对**：completed 只是模型不再调工具，必须先过测试或 Stop 钩子再算数",
+     "**成本按模型调用记**：一个超步可含多条并发工具调用，按调用次数+真实 usage 记账",
+     "**上下文随步数线性涨**：这是压缩、子 Agent、多 Agent 设计要解决的起点",
+     "**usage 坑**：dsh 的 inputTokens 不含缓存命中部分，算成本要补上"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.1.2",
+    "name": "Harness 外壳的价值：最小 vs 完整 profile",
+    "from": [
+     "AG.1.2"
+    ],
+    "dims": [
+     "架构",
+     "评测"
+    ],
+    "core": "同一模型套不同外壳表现差异很大；harness 决定模型每步能看到什么、能做什么、做错谁拦、做完谁判。用最小 profile 与完整 profile 同题对照量出外壳的价值与成本。",
+    "keypoints": [
+     "harness 的四件事：看什么（上下文）、做什么（工具）、谁来拦（权限/钩子）、谁来判（验收）。",
+     "用 minimal vs full profile 同题对照，才能把外壳收益和模型能力分开。",
+     "30 行循环无防护会死循环烧预算，所以循环、工具、压缩、权限、记忆、子 Agent 要拆成可替换、可单测的插件。",
+     "外壳价值随模型代际变化，没有一次定终身的最优配置。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "从 30 行循环到插件化 harness",
+      "rel": "工程化",
+      "problem": "最小循环无防护，会死循环烧预算。",
+      "change": "最小循环无防护会死循环烧预算；把循环、工具、压缩、权限、记忆、子 Agent 拆成可替换插件，逐层可测",
+      "effect": "循环、工具、压缩、权限、记忆、子 Agent 拆成可替换插件，逐层可测。",
+      "refs": [
+       "DeepSeek Harness (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Bitter Lesson 式做减法",
+      "rel": "反思",
+      "problem": "模型变强后过细脚手架反而限制发挥。",
+      "change": "模型变强后过细脚手架反而限制发挥，换基座时用消融删掉不再有正收益的规则",
+      "effect": "换基座时做消融，删掉不再有正收益的规则。",
+      "refs": [
+       "agent-harness 16 课"
+      ],
+      "link": "AG.12.7",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "dsh 两个 profile：sdk-minimal 只有文件+shell 工具与基础压缩、纯 .jsonl 日志；sdk 是完整组合（30+ 工具、AGENTS.md、Skill、Spill、Plan/Goal/Todo/Subagent/Workflow、审批/沙箱、zstd 存储+SQLite/OTel）。"
+     },
+     {
+      "tag": "数字",
+      "text": "外壳的价值不在 1 行 bug 上省钱，而在多步、易跑偏任务里提高一次做对的概率；简单题上完整外壳是“杀鸡用牛刀”，系统提示与工具 schema 更贵。"
+     },
+     {
+      "tag": "数字",
+      "text": "预算熔断必须写进 harness：课程以 deepseek-v4-flash 真实 usage 记账，单格 >2 元、整门课 >60 元自动中止（价格按命中 0.014 / 未命中 0.44 / 输出 1.32 美元每百万 token，汇率 7.2）。"
+     },
+     {
+      "tag": "坑",
+      "text": "坑：不同 profile 会话格式不同（.jsonl vs zstd），同一 DSH_HOME 混用报错；用户全局 AGENTS.md 与 ~/.agents/skills 会混入实验，需把 DSH_AGENTS_HOME 指向空目录；会话 id 不能重复。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "外壳价值随模型能力如何变化，缺少跨模型代际的系统测量"
+    ],
+    "quiz": [
+     {
+      "q": "为什么在 1 行 bug 修复任务上测不出外壳的价值？",
+      "a": "简单题模型裸跑就能做对，完整外壳只增加系统提示和工具 schema 成本；外壳收益体现在多步、易跑偏的长任务上。"
+     },
+     {
+      "q": "做 profile 对照实验时，为什么要把 DSH_AGENTS_HOME 指向空目录？",
+      "a": "否则用户全局 AGENTS.md 与 ~/.agents/skills 会混入两组实验，污染对照。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.1.4",
+      "why": "极简内核与厚 Harness 是外壳设计的两个极端"
+     },
+     {
+      "id": "AG.11.3",
+      "why": "外壳对照需要噪声线和配对比较才能下结论"
+     },
+     {
+      "id": "AG.11.2",
+      "why": "预算熔断依赖真实 usage 记账"
+     },
+     {
+      "id": "EV.2.6",
+      "why": "harness 差异本身会改变基准分数"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/00"
+    ],
+    "papers": [
+     "Anthropic Building Effective Agents (2024)"
+    ],
+    "oss": [
+     "deepseek-ai/deepseek-harness",
+     "shareAI-lab/learn-claude-code"
+    ],
+    "kw": [
+     "agent harness",
+     "scaffold",
+     "harness engineering",
+     "外壳",
+     "profile ablation",
+     "budget circuit breaker"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "同一模型套不同外壳差异很大；harness 决定模型看什么、能做什么、谁来拦。",
+    "story": "同一个模型，套上不同的**外壳（harness）**，表现可以差很多：外壳决定模型每一步能看到什么、能做什么、做错了谁拦、做完了谁判。\n\n量化外壳价值的办法是**同题对照两个 profile**：dsh 的 sdk-minimal 只有文件和 shell 工具，完整 sdk 带 30+ 工具、AGENTS.md、Skill、子 Agent、审批沙箱和 OTel。结论是外壳的价值**不在一行 bug 上省钱**，而在多步、易跑偏的任务里提高一次做对的概率；简单题上完整外壳反而更贵。\n\n反方向的经验是 **Bitter Lesson 式做减法**：模型变强后过细的脚手架会限制发挥，换基座时用消融删掉不再有正收益的规则。预算熔断则必须写进 harness 本身。",
+    "remember": [
+     "**外壳价值看长任务**：简单题上完整 profile 只是更贵，多步易跑偏任务才见差距",
+     "**熔断写进 harness**：课程按真实 usage 记账，单格 >2 元、整门课 >60 元自动中止",
+     "**做减法**：换基座时用消融删掉不再有正收益的规则，别只加不减",
+     "**隔离实验**：DSH_AGENTS_HOME 指向空目录，防全局 AGENTS.md 和 skills 混入"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.1.3",
+    "name": "运行中控制：中途插话、steering/follow-up 队列与多模型热切",
+    "from": [
+     "AG.1.6"
+    ],
+    "dims": [
+     "工程",
+     "产品"
+    ],
+    "core": "Agent 运行中人或调度器要能纠偏、排队追加指令、硬中止、按阶段换模型，且不能破坏 tool_call↔tool_result 配对或打穿缓存。",
+    "keypoints": [
+     "插话必须拼在 step 边界，不能插在 tool_call 和 tool_result 之间。",
+     "steering（立刻、在工具结果后）和 follow-up（等本轮收敛）解决“立刻刹车”和“不打断原子改造”两种需求。",
+     "steering 也是外层熔断器的控制口；abort 是唯一能打断正在执行的工具的手段。",
+     "跨厂商热切要统一消息层：tool_use/tool_calls 格式、thinking 签名、tool_call_id 长度与字符集都不同。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "固定单模型 → 跨厂商统一消息层热切",
+      "rel": "扩展",
+      "problem": "全程最贵模型太贵，全程便宜模型漏边界。",
+      "change": "全程最贵模型太贵、全程便宜模型漏边界 → 统一 provider 抽象中途切换",
+      "effect": "统一 provider 抽象后可中途换模型，按阶段分配算力。",
+      "refs": [
+       "pi-ai (2026)",
+       "LiteLLM (2023)"
+      ],
+      "link": "AG.4.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "强杀进程 → 安全边界插话",
+      "rel": "改进",
+      "problem": "Ctrl+C 强杀进程会丢掉全部上下文。",
+      "change": "Ctrl+C 丢全部上下文 → 在 step 边界拼接插话",
+      "effect": "在 step 边界拼接插话，现场保留。",
+      "refs": [
+       "DeepSeek Harness (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单队列 → steering/follow-up 双队列",
+      "rel": "改进",
+      "problem": "一律立刻打断会中断原子改造，一律等整轮又来不及刹车。",
+      "change": "一律立刻打断会中断原子改造、一律等整轮又来不及刹车 → 分两种时机",
+      "effect": "steering / follow-up 两种时机分队列处理。",
+      "refs": [
+       "earendil-works/pi (2026)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "dsh inbox：step 2 写文件时插话“顺便加个 lower”，先暂存，等 step 2 落盘后在 step 3 开头拼进上下文（agent/inbox/spliced）；插话越晚已落盘副作用越多，边界点控制优于事后纠偏。"
+     },
+     {
+      "tag": "机制",
+      "text": "Pi 三个控制原语：steering 在当前工具 toolResult 落盘后立刻生效（不破坏配对，也是外层熔断器控制口）；follow-up 在内层循环收敛后于外层循环开头生效；abort 直接发 AbortSignal。"
+     },
+     {
+      "tag": "数字",
+      "text": "steering 救不了卡死 10 分钟的 bash，必须配工具 timeout/abort；前一轮已失败时盲目执行 follow-up 会叠加错误，编排器应先查退出状态再决定 clear_queue。"
+     },
+     {
+      "tag": "机制",
+      "text": "pi-ai 同会话热切模型（deepseek-flash → deepseek-v4-pro）需解决：各家 tool_use/tool_calls 消息格式不同、thinking 签名不可跨厂商（转发 400）、tool_call_id 长度/字符集限制。"
+     },
+     {
+      "tag": "数字",
+      "text": "按阶段切换（摸底→设计→实施）性价比可提升 3–5 倍；每步来回横跳会反复打穿前缀缓存。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "跨厂商切换时 thinking 内容丢失对后续推理质量的影响缺少量化"
+    ],
+    "quiz": [
+     {
+      "q": "用户在 Agent 正写文件时插话“顺便加个 lower”，dsh 怎么处理？",
+      "a": "先暂存到 inbox，等当前 step 落盘后在下一 step 开头拼进上下文（agent/inbox/spliced）。"
+     },
+     {
+      "q": "同会话把 deepseek-flash 换成另一家模型，最容易踩的坑是什么？",
+      "a": "上一家的 thinking 签名不可跨厂商转发（会 400），tool_call 格式和 tool_call_id 规则也要转换。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.1.1",
+      "why": "插话与 steering 都依赖 step 这一原子边界"
+     },
+     {
+      "id": "AG.4.6",
+      "why": "多模型分派与容灾的路由层"
+     },
+     {
+      "id": "AG.4.1",
+      "why": "频繁换模型会打穿前缀缓存"
+     },
+     {
+      "id": "AG.6.2",
+      "why": "人在回路的 interrupt 是同一控制面的另一端"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "agent-harness/01",
+     "pi-agent/02"
+    ],
+    "papers": [],
+    "oss": [
+     "earendil-works/pi",
+     "BerriAI/litellm"
+    ],
+    "kw": [
+     "steering queue",
+     "follow-up queue",
+     "mid-run interruption",
+     "model hot swap",
+     "运行中纠偏",
+     "AbortSignal"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "运行中能纠偏、排队追加、硬中止和换模型，且不破坏工具配对与缓存。",
+    "story": "Agent 跑长任务时，人经常想**中途插一句**：方向不对、顺便加个功能、或者干脆停下。Ctrl+C 会丢掉全部上下文；在工具调用一半时插话又会破坏 tool_call↔tool_result 配对。\n\n解法是**只在安全边界插话**：dsh 把插话先暂存，等当前 step 落盘后在下一步开头拼进上下文。Pi 进一步分出三个原语：**steering** 在当前工具结果落盘后立刻生效，**follow-up** 等内层循环收敛后在外层开头生效，**abort** 直接发 AbortSignal。插话越晚，已落盘的副作用越多，所以边界点控制优于事后纠偏。\n\n同一思路还能**按阶段热切模型**：摸底用便宜模型、设计和实施换强模型，性价比可提升 3–5 倍。",
+    "remember": [
+     "**steering 救不了卡死**：卡 10 分钟的 bash 必须配工具 timeout 或 abort",
+     "**follow-up 先查状态**：前一轮已失败时盲目执行会叠加错误，先决定是否清队列",
+     "**按阶段切模型**：摸底→设计→实施分段换模型，性价比提升 3–5 倍",
+     "**别来回横跳**：每步换模型会反复打穿前缀缓存；thinking 签名跨厂商转发报 400"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "AG.1.4",
+    "name": "内核设计哲学：极简微内核 vs 厚内置 Harness",
+    "from": [
+     "AG.1.7"
+    ],
+    "dims": [
+     "架构",
+     "产品"
+    ],
+    "core": "Pi 只给 read/bash/edit/write 4 个正交工具和极短提示，高阶能力全由外部扩展装配；DeepSeek Harness / Claude Code 内置几十工具、Plan、子 Agent、权限。两条路线在上下文税、可嵌入性与开箱治理上互补。",
+    "keypoints": [
+     "重型路线三问题：上下文税、工具语义重叠导致决策犹豫、内核被特定工作流绑死。",
+     "Pi 4 工具职责：read 带 offset/limit 与 2000 行 / 50KB 截断保护；edit 精确替换支持多处 edits[]；write 整文件写并建父目录；bash 兜底。",
+     "选型：微内核 = UNIX + 管道；完备 Harness = 全功能 IDE；多 Agent 编排（LangGraph/Paperclip）= 跨角色组织工作流图。",
+     "极简内核把治理成本转嫁给装配者，团队需要标准化外围装配（AG.9.3）。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "全量注入 → 延迟加载",
+      "rel": "改进",
+      "problem": "厚内核首步上下文税太高。",
+      "change": "厚内核用 Tool Search/Skill 渐进披露缓解上下文税",
+      "effect": "Tool Search / Skill 渐进披露，只在需要时加载工具定义。",
+      "refs": [
+       "Claude Code Tool Search (2025)"
+      ],
+      "link": "AG.3.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "功能堆叠 → 微内核 + 扩展",
+      "rel": "替代",
+      "problem": "工具越多越脆，内核被特定工作流绑死。",
+      "change": "工具越多越脆 → 核心只留正交原语，能力按需装配",
+      "effect": "核心只留正交原语，能力按需装配。",
+      "refs": [
+       "earendil-works/pi (2026)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "重型路线三问题：上下文税（35 工具 schema+8000 字规则吃 12k–18k tokens）、工具语义重叠导致决策犹豫（bash/grep_code/search_symbol/find_files 并存）、内核被特定工作流绑死。"
+     },
+     {
+      "tag": "数字",
+      "text": "4 工具职责：read 支持 offset/limit、图片、2000 行或 50KB 截断保护；edit 精确文本替换支持一次多处非重叠 edits[]；write 整文件写并自动建父目录；bash 兜底一切。"
+     },
+     {
+      "tag": "数字",
+      "text": "Pi 首步约 1.5k tokens、高缓存命中，适合高频循环与嵌入；短板是默认无权限墙、无子 Agent 编排、无运维熔断，工具与扩展共享宿主 OS 权限，无人值守必须外挂沙箱。"
+     },
+     {
+      "tag": "对照",
+      "text": "选型总表：Pi 路线 = UNIX 微内核+管道（内核做薄、外围做硬）；完备 Harness = 全功能 IDE（零装配、默认安全基线好）；多 Agent 编排（LangGraph/Paperclip）= 组织工作流图，适合跨角色长流程。"
+     },
+     {
+      "tag": "数字",
+      "text": "生态印证：Pi（125k★）成为 OpenClaw（395k★）、oh-my-pi（40k★）、pi-autoresearch（8.5k★）的共同底座；Python 对照 huggingface/tau。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Pi (earendil-works/pi)",
+      "m4": [],
+      "sec": "",
+      "what": "4 工具 + 分节系统提示 + 扩展机制；成为 OpenClaw（395k★）、oh-my-pi（40k★）、pi-autoresearch（8.5k★）的共同底座，自身 125k★。",
+      "why": "证明薄内核易嵌入、易复用，生态在外围长出来。",
+      "vs": "对照 Claude Code：开箱治理强但上下文税高；Python 对照实现是 huggingface/tau。"
+     }
+    ],
+    "open": [
+     "极简内核把治理成本转嫁给装配者，团队如何标准化外围装配（见 AG.9.3）"
+    ],
+    "quiz": [
+     {
+      "q": "团队要做一个嵌入 IM 的高频小助手，选 Pi 还是厚 Harness？要补什么？",
+      "a": "选 Pi：首步约 1.5k tokens、缓存命中高、易嵌入；但必须外挂沙箱、权限墙和预算熔断。"
+     },
+     {
+      "q": "厚内核如何在不删功能的前提下降低上下文税？",
+      "a": "用 Tool Search / Skill 渐进披露，把工具定义和 SOP 改为按需加载。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.1.2",
+      "why": "外壳最小 vs 完整 profile 的量化对照"
+     },
+     {
+      "id": "AG.3.5",
+      "why": "渐进披露是厚内核减上下文税的手段"
+     },
+     {
+      "id": "AG.6.4",
+      "why": "Pi 的能力靠 Extension 装配，信任边界要单独治理"
+     },
+     {
+      "id": "AG.9.3",
+      "why": "薄内核的外围装配需要团队打包标准化"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "pi-agent/01",
+     "pi-agent/14"
+    ],
+    "papers": [],
+    "oss": [
+     "earendil-works/pi",
+     "huggingface/tau",
+     "anthropics/claude-code"
+    ],
+    "kw": [
+     "minimal agent core",
+     "four tools",
+     "context tax",
+     "microkernel harness",
+     "极简内核",
+     "sectioned system prompt"
+    ],
+    "v1": [
+     "P7.3#1"
+    ],
+    "essence": "Agent 内核做薄还是做厚：4 个正交工具 + 外部扩展，对比几十个内置功能。",
+    "story": "Agent 内核有两条路线。**厚内置 Harness**（Claude Code、DeepSeek Harness）开箱就有几十个工具、Plan、子 Agent 和权限墙，像全功能 IDE、零装配，但要交**上下文税**：35 个工具 schema 加 8000 字规则，首步就吃掉 12k–18k tokens。\n\n**极简微内核**（Pi，2026）只给 read / bash / edit / write **4 个正交工具**和极短提示，首步约 1.5k tokens、缓存命中高，高阶能力全靠外部扩展装配：内核做薄、外围做硬；代价是默认没有权限墙，无人值守必须外挂沙箱。\n\n两条路线在互相靠拢：厚内核用 Tool Search、Skill **延迟加载**减税；Pi 则成了 OpenClaw 等产品的共同底座。",
+    "remember": [
+     "**上下文税**：35 个工具 schema + 8000 字规则，首步吃 12k–18k tokens",
+     "**Pi 首步约 1.5k tokens**：4 个正交工具，高缓存命中，适合高频循环与嵌入",
+     "**薄内核要外挂沙箱**：工具与扩展共享宿主 OS 权限，默认无权限墙",
+     "**工具重叠伤决策**：bash/grep_code/search_symbol 并存会让模型犹豫"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

@@ -1,0 +1,1627 @@
+[
+ {
+  "id": "RL.2",
+  "name": "LLM 策略优化算法",
+  "en": "LLM Policy Optimization Algorithms",
+  "summary": "从 PPO-RLHF 四模型回路到 Critic-free 组基线，再到 Dr.GRPO/DAPO/VAPO/GSPO/CISPO/SAPO 的裁剪与聚合演进；所有算法都是 Σ 权重×∇log π，差别在权重怎么算、怎么归一。",
+  "lineage": "PPO-RLHF (InstructGPT 2022) → ReMax (2023) → GRPO / RLOO (2024) → REINFORCE++ / Dr.GRPO / DAPO / VAPO / GSPO / CISPO (2025) → SAPO (2025) → M4 CISPO + FP4 (2026)",
+  "tax": [
+   "reason_rl"
+  ],
+  "points": [
+   {
+    "id": "RL.2.1",
+    "name": "LLM RL 建模与 PPO-RLHF 四模型范式",
+    "from": [
+     "RL.2.1"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "Actor、Critic、参考模型、奖励模型跑 PPO，奖励扣 KL 防跑偏。",
+    "story": "SFT 只会模仿，想按“人更喜欢”的方向改进，就得让模型自己生成、被打分、再更新。InstructGPT（2022）定下标准形态：**Actor、Critic、冻结的 Reference、Reward Model 四模型**跑 PPO，奖励写成 r−β·KL，像给风筝拴根线，防止为刷分跑太远。\n\n之后两条演进：**RLHF → RLVR**，把会被 hack 的 RM 换成程序判分；**去 Critic**，GRPO/RLOO 用组内统计省掉一个模型。工程上 rollout 交给 vLLM/SGLang，训练交给 FSDP/Megatron。\n\n当前主流（含 M4）是 **Critic-free + 可验证奖励**；监控方法沿用：**RL 的 loss 不单调下降**，要看奖励方差、ClipFrac、KL 与原文抽检。",
+    "remember": [
+     "**四模型同驻显存**：Actor/Critic/Ref/RM，PPO-RLHF 的最大工程负担",
+     "**前期涨分多是学格式**：GSM8K PPO 前 30 步 1%→46%，大头是学会“####”",
+     "**不看 loss 看指标**：Var(r)、ClipFrac、Reward、KL_ref 与生成抽检",
+     "**PPO vs DPO**：PPO 在线采样有探索；DPO 用静态好坏对最省但无探索"
+    ],
+    "key_formula": {
+     "tex": "\\max_\\pi\\ \\mathbb{E}\\left[r(x,y)\\right]-\\beta\\,\\mathrm{KL}\\left(\\pi\\,\\|\\,\\pi_{\\mathrm{ref}}\\right)",
+     "read": "多拿奖励，但别离参考模型太远"
+    },
+    "core": "以 SFT 模型为 Actor、同源 Critic、冻结的 Reference 与 Reward Model 组成 PPO 回路，奖励里减 KL 到参考，是 RLHF 与早期 RLVR 的标准形态。",
+    "keypoints": [
+     "InstructGPT 目标 r(x,y)−β·KL(π‖π_ref)，KL 逐 token 放进奖励；四模型同驻显存。",
+     "verl HybridFlow：单控制器 + 多组 worker，3D-HybridEngine 让训练与推理共卡并在两种切分间重排权重。",
+     "RLHF → RLVR：学习型 RM 换成程序化可验证奖励，去掉 RM 被 hack 的风险。",
+     "RL 曲线的 loss 不单调，诊断靠 Var(r)、ClipFrac、Reward、KL_ref 与原文抽检。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "InstructGPT：PPO-RLHF",
+      "rel": "起点",
+      "problem": "SFT 只模仿示范，无法按人类偏好优化。",
+      "change": "偏好对训 BT 奖励模型，PPO 优化 r−β·KL，四模型回路。",
+      "effect": "1.3B 对齐模型被偏好超过 175B GPT-3（未核原文）；成为 RLHF 标准形态。",
+      "refs": [
+       "InstructGPT (Ouyang 2022)"
+      ],
+      "link": "RL.5.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "RLHF → RLVR",
+      "rel": "替代",
+      "problem": "学习型 RM 分布外泛化差、易被 hack。",
+      "change": "用答案匹配、单测等程序化可验证奖励替代 RM。",
+      "effect": "Tülu 3 提出 RLVR，R1 用规则奖励大规模 RL。",
+      "refs": [
+       "Tülu 3 RLVR (Lambert 2024)",
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "RL.5.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "去 Critic",
+      "rel": "改进",
+      "problem": "Critic 显存/算力近翻倍且冷启动不准。",
+      "change": "GRPO/RLOO 用组内统计替代价值网络。",
+      "effect": "省一个模型，成为推理 RL 主流。",
+      "refs": [
+       "DeepSeekMath GRPO (Shao 2024)"
+      ],
+      "link": "RL.2.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "训推分离引擎",
+      "rel": "工程化",
+      "problem": "HF generate 采样太慢，rollout 占大头。",
+      "change": "rollout 交给 vLLM/SGLang，训练交给 FSDP/Megatron；HybridFlow 单控制器编排。",
+      "effect": "verl、OpenRLHF 成为开源主力框架。",
+      "refs": [
+       "HybridFlow / verl (Sheng 2024)",
+       "OpenRLHF (Hu 2024)"
+      ],
+      "link": "SYS.8.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "RLHF 目标与逐 token KL 奖励",
+      "tex": "r_t=\\mathbb{1}[t=T]\\,r_\\phi(x,y)-\\beta\\log\\frac{\\pi_\\theta(y_t\\mid x,y_{<t})}{\\pi_{\\mathrm{ref}}(y_t\\mid x,y_{<t})}",
+      "symbols": [
+       [
+        "r_φ",
+        "奖励模型给的终局分"
+       ],
+       [
+        "β",
+        "KL 系数，verl 示例 kl_coef=0.001"
+       ],
+       [
+        "π_ref",
+        "冻结的 SFT 参考模型"
+       ]
+      ],
+      "explain": "KL 被拆成逐 token 惩罚加进奖励，再由 GAE 计算优势。β 太小策略会钻 RM 漏洞，太大学不动；KL 放奖励还是放损失见 RL.3.3。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "InstructGPT 目标：r(x,y)−β·KL(π‖π_ref)，KL 逐 token 放进奖励；Actor/Critic/Ref/RM 四模型同驻显存（minimind/11）。"
+     },
+     {
+      "tag": "机制",
+      "text": "verl HybridFlow：单控制器（driver）+ 多组 worker（actor/rollout/ref/critic/reward），3D-HybridEngine 让训练与推理共卡并在两种切分间重排权重（verl-rl/00、07）。"
+     },
+     {
+      "tag": "数字",
+      "text": "verl-rl/08 官方 435 步 PPO 日志：GSM8K 前 30 步从 1% 涨到 46%，大头是学会 “####” 格式；熵从 0.53 塌到 0.06；奖励里 kl_coef=0.001 时 critic/kl 涨到约 0.2。"
+     },
+     {
+      "tag": "坑",
+      "text": "minimind/11 防坑：RL 的 loss 不单调下降，应监控 Var(r)、ClipFrac、Reward、KL_ref 与生成抽检，而不是 loss。"
+     },
+     {
+      "tag": "对照",
+      "text": "PPO vs DPO：PPO 在线采样有探索，DPO 用静态好坏对最省但无探索（minimind/11–12）。"
+     },
+     {
+      "tag": "对照",
+      "text": "RLHF → RLVR：把学到的 RM 换成程序化可验证奖励（答案匹配/单测），去掉 RM 被 hack 的风险（Tülu 3；DeepSeek-R1）。"
+     },
+     {
+      "tag": "对照",
+      "text": "去 Critic：GRPO/RLOO 用组内统计替代价值网络，省一个模型（DeepSeekMath）。"
+     },
+     {
+      "tag": "工程",
+      "text": "训推分离引擎：rollout 交给 vLLM/SGLang，训练交给 FSDP/Megatron（HybridFlow/verl；OpenRLHF）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "InstructGPT (2022)",
+      "m4": [],
+      "sec": "",
+      "what": "SFT → RM → PPO 三阶段，PPO 中奖励减逐 token KL，并混入预训练梯度（PPO-ptx）。",
+      "why": "让模型按人类偏好改进，同时用 KL 与 ptx 压住对齐税。",
+      "vs": "相对纯 SFT：多了在线探索与偏好信号；代价是四模型与 RM hack 风险。"
+     },
+     {
+      "model": "verl 官方 GSM8K PPO",
+      "m4": [],
+      "sec": "",
+      "what": "435 步日志：准确率 1%→46%（前 30 步）、熵 0.53→0.06。",
+      "why": "展示 PPO 回路各指标的真实量级。",
+      "vs": "前期涨分主要来自格式，诊断时要对照 strict/flexible 判分基线（RL.3.8）。"
+     }
+    ],
+    "open": [
+     "RLHF 的学习型 RM 在开放任务上仍不可替代，如何在保留探索的同时控制 RM 被利用（见 RL.5.7）仍是核心难题。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 RLHF 要在奖励里减 KL 到参考模型？",
+      "a": "RM 只在训练分布附近可靠，策略跑远后会钻 RM 漏洞；KL 把策略拴在 SFT 附近，也减缓通用能力退化。"
+     },
+     {
+      "q": "GSM8K PPO 前 30 步从 1% 涨到 46%，能说明推理能力暴涨吗？",
+      "a": "不能，大头是学会 “####” 答案格式；应对照 flexible 判分基线区分格式与能力。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.1.4",
+      "why": "PPO-clip 是这个回路的优化器"
+     },
+     {
+      "id": "RL.2.2",
+      "why": "Critic-free 方法去掉四模型中的 Critic"
+     },
+     {
+      "id": "RL.5.2",
+      "why": "Bradley-Terry 奖励模型是 RLHF 的奖励来源"
+     },
+     {
+      "id": "RL.3.3",
+      "why": "KL 放奖励还是放损失、用哪个估计器"
+     },
+     {
+      "id": "SYS.8.1",
+      "why": "verl / OpenRLHF 等 RL 框架谱系"
+     },
+     {
+      "id": "PO.5.2",
+      "why": "DPO 从同一 RLHF 目标推出离线分类损失"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/11",
+     "verl-rl/00",
+     "verl-rl/08",
+     "verl-rl/07",
+     "minimind/12"
+    ],
+    "papers": [
+     "InstructGPT (Ouyang 2022)",
+     "HybridFlow (Sheng 2024)",
+     "Tülu 3 (Lambert 2024)",
+     "OpenRLHF (Hu 2024)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "OpenRLHF/OpenRLHF",
+     "huggingface/trl",
+     "jingyaogong/minimind"
+    ],
+    "kw": [
+     "RLHF PPO",
+     "actor critic reference reward model",
+     "HybridFlow",
+     "KL penalty in reward",
+     "RLVR",
+     "基于人类反馈的强化学习"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.2.2",
+    "name": "Critic-free 基线族：RLOO / ReMax / GRPO / REINFORCE++",
+    "from": [
+     "RL.2.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "同题采多条回答，用组内统计当基线，省掉 Critic。",
+    "story": "Critic 又贵又难训，能不能不要？思路是同一道题采 n 条回答、**互相当参照**：比同伴好就加分，比同伴差就减分，像按班级平均分评卷。\n\n四种基线各有取舍：**GRPO**（DeepSeekMath 2024）用组均值并除以组 std；**RLOO** 用其余 n−1 条的均值，严格无偏；ReMax 用同题贪心解码的分数，只多一次生成；**REINFORCE++** 不分组、按整个 batch 白化，支持 n=1，但把题目难易混进信号。共同的坑是**全对或全错的组优势为 0**，这批 rollout 白跑。\n\n选型本质是一笔账：**Critic 开销 vs 每题 n≥4 条 rollout 的开销**。R1、Qwen、M4 都走 Critic-free 路线，M4 在组相对优势上再用 CISPO 做更新。",
+    "remember": [
+     "**退化组白跑**：全对/全错组优势为 0，GRPO 至少要 n≥4",
+     "**lr 是生死线**：手写 GRPO 用 lr=1e-5 12 轮即崩，1e-6 稳但慢",
+     "**工业量级**：train_batch_size 256~1024、lr 5e-7~1e-6",
+     "**信用分配粗**：整条回答所有 token 共享一个标量优势"
+    ],
+    "key_formula": {
+     "tex": "\\hat A_i=\\frac{r_i-\\mathrm{mean}(r_{1..n})}{\\mathrm{std}(r_{1..n})}",
+     "read": "比同组平均好多少（再按波动缩放）"
+    },
+    "core": "同一 prompt 采 n 条回答，用组内统计量（均值、留一均值、贪心分数或全 batch 白化）作为基线替代 Critic。",
+    "keypoints": [
+     "GRPO：Â_i=(r_i−mean)/std，整条回答共享优势；退化组优势为 0。",
+     "RLOO：基线为其余 n−1 条均值，严格无偏、不放大少数派；n=2 时方差偏大。",
+     "ReMax：基线=同题贪心解码分数，二值奖励下优势只取 {−1,0,+1}，显存省约一半。",
+     "REINFORCE++：全 batch 白化 + token 级 KL，支持 n=1，退化组优势非 0 但混入题目难度。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "ReMax",
+      "rel": "起点",
+      "problem": "PPO 的 Critic 占显存、难训。",
+      "change": "用同题贪心解码的奖励作基线。",
+      "effect": "去掉 Critic，显存省约一半。",
+      "refs": [
+       "ReMax (Li 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "GRPO",
+      "rel": "替代",
+      "problem": "需要一个无 Critic 且尺度稳定的基线。",
+      "change": "组均值减基线、组 std 归一化。",
+      "effect": "DeepSeekMath 与 R1 采用，成为推理 RL 默认。",
+      "refs": [
+       "DeepSeekMath (Shao 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "RLOO",
+      "rel": "改进",
+      "problem": "GRPO 基线含自身，略有偏。",
+      "change": "留一均值作基线。",
+      "effect": "严格无偏，论文报告在 RLHF 中优于 PPO（未核原文）。",
+      "refs": [
+       "Back to Basics (Ahmadian 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "REINFORCE++",
+      "rel": "改进",
+      "problem": "小组统计噪声大，n=1 时无法分组。",
+      "change": "全局 batch 白化 + token 级 KL。",
+      "effect": "支持 n=1；但题目难易被当成信号。",
+      "refs": [
+       "REINFORCE++ (Hu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Dr.GRPO 去偏",
+      "rel": "反思",
+      "problem": "GRPO 除 std 与按长度平均引入偏差。",
+      "change": "去掉 std 与长度归一。",
+      "effect": "见 RL.2.3。",
+      "refs": [
+       "Dr.GRPO (Liu 2025)"
+      ],
+      "link": "RL.2.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "四种基线",
+      "tex": "b^{\\mathrm{GRPO}}=\\frac{1}{n}\\sum_{j}r_j,\\quad b_i^{\\mathrm{RLOO}}=\\frac{1}{n-1}\\sum_{j\\ne i}r_j,\\quad b^{\\mathrm{ReMax}}=r(x,\\hat y_{\\mathrm{greedy}}),\\quad A^{++}=\\frac{r-\\mu_{\\mathrm{batch}}}{\\sigma_{\\mathrm{batch}}}",
+      "symbols": [
+       [
+        "n",
+        "每题采样数 rollout.n"
+       ],
+       [
+        "ŷ_greedy",
+        "贪心解码回答"
+       ],
+       [
+        "μ_batch, σ_batch",
+        "全 batch 统计"
+       ]
+      ],
+      "explain": "分组方法在退化组上优势为 0；RLOO 留一后基线与自身独立；REINFORCE++ 不分组，退化组也有梯度，但简单题天然正优势、难题天然负优势。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "GRPO：Â_i=(r_i−mean(r))/std(r)，整条回答所有 token 共享同一优势；需 n≥4，全对/全错的退化组优势为 0（verl-rl/03）。"
+     },
+     {
+      "tag": "机制",
+      "text": "RLOO：基线为其余 n−1 个均值，严格无偏、不放大少数派；n=2 时方差偏大。ReMax：基线=同题贪心解码分数，多一次贪心生成，二值奖励下优势只取 {−1,0,+1}。"
+     },
+     {
+      "tag": "机制",
+      "text": "REINFORCE++：不分组，按整个 batch 白化，支持 n=1；退化组优势非 0，但把题目难易混进信号。"
+     },
+     {
+      "tag": "经验",
+      "text": "verl-rl/08：PPO 的代价是 Critic 训练，GRPO 的代价是每题 n≥4 条 rollout；算力受限时比较的是『Critic 开销 vs 多倍 rollout 开销』。"
+     },
+     {
+      "tag": "数字",
+      "text": "minimind/12：在 20 以内加法上采一组看组内优势，手写 GRPO/CISPO 循环本机约 2–4 分钟；thinking_ratio 控制多大比例 prompt 打开思考。"
+     },
+     {
+      "tag": "坑",
+      "text": "verl-rl/06：手写完整 GRPO 循环，lr=1e-5 12 轮即崩（KL 暴涨、熵升、截断、准确率→0），lr=1e-6 稳但慢；工业常用 train_batch_size 256~1024、lr 5e-7~1e-6。"
+     },
+     {
+      "tag": "对照",
+      "text": "ReMax：贪心基线替代 Critic，显存省约一半（Li 2023）；GRPO：组均值/标准差归一化，DeepSeekMath 与 R1 采用；RLOO：留一基线无偏；REINFORCE++：全局 batch 白化 + token 级 KL，避免小组统计噪声。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-R1-Zero",
+      "m4": [],
+      "sec": "",
+      "what": "基座上直接 GRPO + 规则奖励，组内 16 条采样（未核原文）。",
+      "why": "省掉 Critic，算力集中到 rollout。",
+      "vs": "相比 PPO：不需价值模型，但每题要多条 rollout。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-02",
+       "RL-06"
+      ],
+      "sec": "6.2.2 / 6.2.3",
+      "what": "组相对优势 + CISPO 更新；带推理力度时按 (x,b) 子组算组相对优势。",
+      "why": "28 个专家赛道全部 Critic-free，避免在 2.74T 模型上再训价值网络。",
+      "vs": "与 GRPO 的差别在更新规则（截断 IS 权重），不在基线。"
+     }
+    ],
+    "open": [
+     "GRPO 系列整条回答共享一个标量优势，信用分配过粗；如何在不训 Critic 的前提下获得 token 级信号（PRM、OPD、树采样）仍在探索。"
+    ],
+    "quiz": [
+     {
+      "q": "通过率 p=0.5 的题，n=4 时退化组概率多少？n=16 呢？",
+      "a": "p^n+(1−p)^n：n=4 为 0.125，n=16 约 3×10⁻⁵。"
+     },
+     {
+      "q": "REINFORCE++ 在全对组上为什么还有梯度？代价是什么？",
+      "a": "它用全 batch 均值作基线，简单题整体高于均值得正优势；代价是把“题目简单”当成了“回答好”。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.1.2",
+      "why": "这些都是 REINFORCE 的基线选择"
+     },
+     {
+      "id": "RL.2.3",
+      "why": "GRPO 的 std 归一与长度归一带来偏差"
+     },
+     {
+      "id": "RL.3.1",
+      "why": "六种优势估计的系统对照"
+     },
+     {
+      "id": "RL.3.2",
+      "why": "采样数 n 与温度决定退化组比例"
+     },
+     {
+      "id": "RL.6.2",
+      "why": "课程与优先采样减少零梯度组"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/03",
+     "verl-rl/06",
+     "verl-rl/08",
+     "minimind/12"
+    ],
+    "papers": [
+     "DeepSeekMath (Shao 2024)",
+     "ReMax (Li 2023)",
+     "RLOO (Ahmadian 2024)",
+     "REINFORCE++ (Hu 2025)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "huggingface/trl",
+     "OpenRLHF/OpenRLHF"
+    ],
+    "kw": [
+     "GRPO group relative",
+     "RLOO leave-one-out",
+     "ReMax greedy baseline",
+     "REINFORCE++",
+     "critic-free",
+     "组相对策略优化"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.2.3",
+    "name": "Dr.GRPO 去偏与损失聚合方式",
+    "from": [
+     "RL.2.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "GRPO 的除 std 和按长度平均会带偏；聚合方式决定长短回答谁说了算。",
+    "story": "GRPO 有两处看似无害的归一化。**除以组内 std** 会放大“几乎全对/几乎全错”组里少数派的优势；**按每条回答自身长度平均**会把长回答的每个 token 摊薄，于是**长而错的回答罚得轻**，错误回答越写越长。\n\nDr.GRPO（2025）两者都去掉：不除 std，长度归一改为除固定常数 L_max。DAPO 用 **token-mean**，全 batch 所有 token 平权。verl 用 loss_agg_mode 切换这几种口径。\n\nM4 的 CISPO 按**全 batch token 总数**归一化，与 token-mean 同口径；代价是**极长回答会主导 batch**，要配合长度控制。",
+    "remember": [
+     "**除 std 放大少数派**：1/6 对时少数派 |优势| 2.04，不除 std 为 0.83",
+     "**序列内平均摊薄长回答**：长而错的回答罚得轻，错误回答越写越长",
+     "**三种聚合**：token 平权、每条回答平权（原 GRPO）、除固定常数（Dr.GRPO）",
+     "**token-mean 的代价**：极长回答在 batch 里占比过高"
+    ],
+    "key_formula": {
+     "tex": "\\frac{1}{G}\\sum_i\\frac{1}{|y_i|}\\sum_t \\ell_{i,t}\\ \\ \\text{vs}\\ \\ \\frac{1}{\\sum_i|y_i|}\\sum_i\\sum_t\\ell_{i,t}",
+     "read": "每条等权 vs 每个 token 等权"
+    },
+    "core": "GRPO 的『除以组内 std』与『按各自序列长度平均』分别引入难度偏差与长度偏差，Dr.GRPO 去掉两者；loss_agg_mode 决定长短回答的权重。",
+    "keypoints": [
+     "除 std 放大“几乎全对/几乎全错”组的少数派：1/6 对时 |优势| 2.04→不除 std 0.83。",
+     "序列级聚合 (1/G)Σ(1/|y_i|)Σ_t：长回答 token 被摊薄，长而错的回答惩罚偏轻。",
+     "Dr.GRPO 改除固定常数 L_max；DAPO/CISPO 用全局 token-mean。",
+     "token 级聚合下极长回答会主导 batch。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "原 GRPO 聚合",
+      "rel": "起点",
+      "problem": "需要把组内多条回答的 token 损失合成一个标量。",
+      "change": "先在每条回答内按长度平均，再在组内平均；优势除组 std。",
+      "effect": "实现简单，但引入难度与长度两种偏差。",
+      "refs": [
+       "DeepSeekMath (Shao 2024)"
+      ],
+      "link": "RL.2.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "DAPO token-mean",
+      "rel": "改进",
+      "problem": "序列内平均让长的错回答惩罚偏轻。",
+      "change": "全 batch 所有 token 平均。",
+      "effect": "长的错回答单 token 惩罚变重。",
+      "refs": [
+       "DAPO (Yu 2025)"
+      ],
+      "link": "RL.2.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Dr.GRPO",
+      "rel": "改进",
+      "problem": "R1-Zero 式训练中回答长度无谓增长。",
+      "change": "去 std 归一、长度归一改为除固定常数。",
+      "effect": "回答长度不再无谓增长，token 效率提升。",
+      "refs": [
+       "Understanding R1-Zero-Like Training (Liu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 CISPO 按总 token 数归一",
+      "rel": "案例",
+      "problem": "28 个赛道轨迹长度差异极大。",
+      "change": "除以 Σ_i|y_i|，让不同长度轨迹的 token 等权。",
+      "effect": "与 token-mean 同口径。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "RL.2.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "三种 loss_agg_mode",
+      "tex": "\\underbrace{\\frac{\\sum_{i,t}\\ell_{i,t}}{\\sum_i|y_i|}}_{\\text{token-mean}},\\quad \\underbrace{\\frac{1}{G}\\sum_i\\frac{1}{|y_i|}\\sum_t\\ell_{i,t}}_{\\text{seq-mean-token-mean}},\\quad \\underbrace{\\frac{1}{G}\\sum_i\\frac{1}{L_{\\max}}\\sum_t\\ell_{i,t}}_{\\text{seq-mean-token-sum-norm}}",
+      "symbols": [
+       [
+        "ℓ_{i,t}",
+        "第 i 条回答第 t 个 token 的损失"
+       ],
+       [
+        "G",
+        "组大小"
+       ],
+       [
+        "L_max",
+        "固定常数（最大长度）"
+       ]
+      ],
+      "explain": "中间一种（原 GRPO）让每条回答等权，长回答单 token 权重小；右边 Dr.GRPO 让 token 权重与长度无关但按组平均；左边 token-mean 全局平权。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "除 std 放大『几乎全对/几乎全错』组的少数派：1/6 对时少数派 |优势| 2.04→不除 std 后 0.83（verl-rl/03 norm_adv_by_std_in_grpo）。"
+     },
+     {
+      "tag": "机制",
+      "text": "序列级聚合 (1/G)Σ(1/|y_i|)Σ_t：长回答每个 token 被摊薄，长而错的回答惩罚偏轻→错误回答越写越长；Dr.GRPO 改除固定常数 L_max（seq-mean-token-sum-norm）。"
+     },
+     {
+      "tag": "工程",
+      "text": "verl loss_agg_mode：token-mean（DAPO/CISPO，单 token 平权）、seq-mean-token-mean（原 GRPO，每条回答等权）、seq-mean-token-sum-norm（Dr.GRPO）。"
+     },
+     {
+      "tag": "坑",
+      "text": "token 级聚合下极长回答会主导 batch（minimax-m4/18 防坑）。"
+     },
+     {
+      "tag": "对照",
+      "text": "Dr.GRPO：去 std、去长度归一，回答长度不再无谓增长（Liu 2025）；token-mean 聚合：DAPO 改为全局 token 平均（Yu 2025）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Dr.GRPO (Qwen2.5-Math-7B)",
+      "m4": [],
+      "sec": "",
+      "what": "去掉 std 与长度归一后做 R1-Zero 式训练。",
+      "why": "证明 GRPO 的回答变长部分来自长度偏差而非“学会思考”。",
+      "vs": "与原 GRPO 准确率相当，输出 token 更少。"
+     }
+    ],
+    "open": [
+     "token-mean 与固定常数归一各有长尾问题，长度差异极大的 agent 轨迹中哪种聚合更合理缺少系统比较。"
+    ],
+    "quiz": [
+     {
+      "q": "一组 6 条只有 1 条对，除 std 与不除 std 时对的那条优势各多少？",
+      "a": "均值 1/6，std≈0.408：除 std 时 (1−1/6)/0.408≈2.04；不除时 0.83。"
+     },
+     {
+      "q": "为什么序列内平均会让错误回答越写越长？",
+      "a": "负优势平摊到更多 token 上，每个 token 惩罚变小，写长的错回答“更便宜”。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.2.2",
+      "why": "GRPO 的基线与归一化来源"
+     },
+     {
+      "id": "RL.2.4",
+      "why": "DAPO 采用 token-mean"
+     },
+     {
+      "id": "RL.2.7",
+      "why": "CISPO 按全 batch token 总数归一"
+     },
+     {
+      "id": "RL.6.8",
+      "why": "长度偏差是过度思考的诱因之一"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/03",
+     "verl-rl/04",
+     "verl-rl/09",
+     "efficient-post-training/09",
+     "minimax-m4/18"
+    ],
+    "papers": [
+     "Dr.GRPO (Liu 2025)",
+     "DAPO (Yu 2025)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "sail-sg/understand-r1-zero"
+    ],
+    "kw": [
+     "Dr. GRPO",
+     "length bias",
+     "std normalization difficulty bias",
+     "loss aggregation token-mean",
+     "长度偏差"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.2.4",
+    "name": "DAPO 四件套：Clip-Higher、动态采样、token 损失、超长惩罚",
+    "from": [
+     "RL.2.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "针对长 CoT 的熵坍缩、零梯度、长度偏差、截断噪声各给一个补丁。",
+    "story": "直接拿 GRPO 训长思维链会碰到四个病：熵很快塌掉、大量组全对全错没梯度、长的错回答罚得轻、被长度截断的回答拿“白给的 0 分”。DAPO（2025）一病一药：**Clip-Higher** 只放宽正优势上界（ε_high=0.28），让低概率的“顿悟 token”能多涨；**动态采样**丢掉 std=0 的组再补采直到 batch 填满；**token-level 损失**让长的错回答罚得更重；**超长软惩罚**在接近长度上限时线性扣分。\n\nDAPO 还**关掉了 KL**，允许长推理远离初始模型，在 Qwen2.5-32B 上 AIME24 拿到 50 分，只用 R1-Zero-Qwen-32B 一半步数。\n\n这四件套成了后续算法的默认底座；M4 的 CISPO 也延续了 token 级归一化与保护低概率 token 的思路。",
+    "remember": [
+     "**Clip-Higher**：ε_low=0.2、ε_high=0.28，只放宽 A>0 一侧上界",
+     "**动态采样有成本**：补采让生成耗时上升，看 filter_groups 指标",
+     "**DAPO 关 KL**：use_kl_loss=False，允许长推理远离初始模型",
+     "**AIME24 50 分**：Qwen2.5-32B，R1-Zero-Qwen-32B 一半步数"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{clip}\\left(r_{i,t},\\,1-\\epsilon_{\\mathrm{low}},\\,1+\\epsilon_{\\mathrm{high}}\\right),\\ \\epsilon_{\\mathrm{high}}>\\epsilon_{\\mathrm{low}}",
+     "read": "上界放宽，给低概率好 token 留空间"
+    },
+    "core": "针对 GRPO 长 CoT 训练的熵坍缩、零梯度组、长度偏差与截断噪声，分别给出 Clip-Higher、动态采样、token 级损失、超长惩罚四个改动。",
+    "keypoints": [
+     "Clip-Higher：ε_low=0.2、ε_high=0.28，低概率顿悟 token 能涨更多，缓解熵坍缩。",
+     "动态采样：丢弃 std=0 的组并补采直到 batch 填满；代价是生成耗时上升。",
+     "超长惩罚：长度超过 max_resp_len−overlong_buffer.len 开始线性扣分；组内都写满时无信号。",
+     "DAPO 关闭 KL，Qwen2.5-32B 上 AIME24 50 分，用 R1-Zero-Qwen-32B 一半步数。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "GRPO 长 CoT 训练",
+      "rel": "起点",
+      "problem": "长思维链 RL 出现熵坍缩、零梯度组、长度偏差、截断噪声。",
+      "change": "原始 GRPO：对称 0.2/0.2 裁剪 + seq-mean-token-mean + KL loss。",
+      "effect": "复现 R1-Zero 时效率与稳定性不足。",
+      "refs": [
+       "DeepSeekMath (Shao 2024)"
+      ],
+      "link": "RL.2.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "DAPO 四件套",
+      "rel": "改进",
+      "problem": "同上四个病。",
+      "change": "Clip-Higher + 动态采样 + token-mean + 超长软惩罚，去 KL。",
+      "effect": "AIME24 50 分，步数减半；成为开源推理 RL 默认配方。",
+      "refs": [
+       "DAPO (Yu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "在线过滤的成本优化",
+      "rel": "改进",
+      "problem": "动态采样补采开销大。",
+      "change": "按历史通过率预筛 prompt、优先采中等难度。",
+      "effect": "减少补采开销（见 RL.6.2）。",
+      "refs": [
+       "Kimi k1.5 (2025)"
+      ],
+      "link": "RL.6.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "CISPO：截断而非清零",
+      "rel": "替代",
+      "problem": "Clip-Higher 仍会清零越界 token 梯度。",
+      "change": "截断 IS 权重并 stop-gradient，不丢梯度。",
+      "effect": "MiniMax-M1 报告相对 DAPO 约 2× 训练加速。",
+      "refs": [
+       "MiniMax-M1 / CISPO (2025)"
+      ],
+      "link": "RL.2.7",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "DAPO 目标（含动态采样约束）",
+      "tex": "J=\\mathbb{E}\\left[\\frac{1}{\\sum_i|y_i|}\\sum_{i}\\sum_{t}\\min\\left(r_{i,t}\\hat A_{i},\\ \\mathrm{clip}(r_{i,t},1-\\epsilon_{\\mathrm{low}},1+\\epsilon_{\\mathrm{high}})\\hat A_{i}\\right)\\right]\\ \\ \\text{s.t.}\\ 0<\\left|\\{y_i:\\mathrm{correct}\\}\\right|<G",
+      "symbols": [
+       [
+        "ε_low / ε_high",
+        "0.2 / 0.28"
+       ],
+       [
+        "G",
+        "组大小"
+       ],
+       [
+        "Σ|y_i|",
+        "token 级归一化"
+       ]
+      ],
+      "explain": "约束条件就是动态采样：只保留组内既有对又有错的题。token 级归一化让长回答不再被摊薄；超长惩罚另作为奖励项加入。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Clip-Higher：ε_low=0.2、ε_high=0.28，只放宽 A>0 一侧上界，低概率『顿悟 token』能涨更多，缓解熵坍缩。"
+     },
+     {
+      "tag": "机制",
+      "text": "动态采样：丢弃 std=0 的全对/全错组并补采，直到 batch 填满；代价是生成耗时上升（filter_groups/evicted_samples>0）。"
+     },
+     {
+      "tag": "机制",
+      "text": "token-level 损失：长的错回答单 token 惩罚变重。超长惩罚：长度超过 max_resp_len−overlong_buffer.len 开始线性扣分（verl DAPORewardManager），组内都写满时无信号。"
+     },
+     {
+      "tag": "数字",
+      "text": "DAPO 关闭 KL（use_kl_loss=False），允许长推理远离初始模型；Qwen2.5-32B 上 AIME24 50 分，用 DeepSeek-R1-Zero-Qwen-32B 一半步数。"
+     },
+     {
+      "tag": "对照",
+      "text": "verl-rl/09 对照表：原始 GRPO 对称 0.2/0.2+seq-mean-token-mean+use_kl_loss，Dr.GRPO 不除 std，DAPO 非对称+token-mean+动态采样+超长软惩罚。"
+     },
+     {
+      "tag": "对照",
+      "text": "在线过滤的成本优化：按历史通过率预筛 prompt，减少补采开销（见 RL.6.2 优先采样，Kimi k1.5）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DAPO (Qwen2.5-32B)",
+      "m4": [],
+      "sec": "",
+      "what": "四件套 + 去 KL，训练 AIME24 达 50 分。",
+      "why": "针对长 CoT 的四个具体病灶逐一修复。",
+      "vs": "对比 DeepSeek-R1-Zero-Qwen-32B（47 分，未核原文）：分数更高、步数减半。"
+     }
+    ],
+    "open": [
+     "动态采样的补采成本随模型变强（简单题变多）而上升，如何以最小 rollout 开销维持有效 batch 仍在优化。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么只放宽上界而不放宽下界？",
+      "a": "上界限制的是正优势 token 的上涨，放宽能让低概率好 token 被提升、保住探索；放宽下界会让负优势 token 被压得更狠，加速熵坍缩。"
+     },
+     {
+      "q": "超长软惩罚在什么情况下失效？",
+      "a": "组内所有回答都写满长度时惩罚相同，组内无差异，优势为 0。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.1.4",
+      "why": "Clip-Higher 修改的是 PPO-clip 的上界"
+     },
+     {
+      "id": "RL.2.3",
+      "why": "token-mean 聚合的来龙去脉"
+     },
+     {
+      "id": "RL.3.4",
+      "why": "Clip-Higher 是熵坍缩的主流治理手段"
+     },
+     {
+      "id": "RL.6.2",
+      "why": "动态采样的成本优化：优先采样与课程"
+     },
+     {
+      "id": "RL.2.7",
+      "why": "CISPO 把裁剪改为截断不丢梯度"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/09",
+     "efficient-post-training/09",
+     "minimax-m4/18"
+    ],
+    "papers": [
+     "DAPO (Yu 2025)",
+     "Kimi k1.5 (2025)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "BytedTsinghua-SIA/DAPO"
+    ],
+    "kw": [
+     "DAPO",
+     "clip-higher",
+     "dynamic sampling",
+     "overlong reward shaping",
+     "token-level policy gradient loss",
+     "解耦裁剪"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.2.5",
+    "name": "Value-based 回归：VC-PPO 与 VAPO",
+    "from": [
+     "RL.2.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "把价值模型修好再用回来，换取长 CoT 的 token 级信用分配。",
+    "story": "Critic-free 方法让整条回答共享一个分数，几千 token 里哪步对哪步错分不清。能否把 Critic 修好再用？症结是**价值模型由奖励模型初始化**，在 EOS 前产生系统偏差。\n\nVC-PPO（2025）先用固定策略的蒙特卡洛回报**预训练价值模型**，再**解耦 GAE**：critic 用 λ=1 求无偏，actor 用小 λ 降方差。VAPO 让 actor 的 λ **随回答长度自适应**，再叠加 DAPO 的技巧，Qwen2.5-32B 上 AIME24 报告 60.4。\n\n它证明价值模型仍有用，但工业主流（R1、Qwen、M4）仍选 Critic-free：**训 Critic 的成本 vs 多倍 rollout 的成本**，在 agent 长轨迹上尚无定论。",
+    "remember": [
+     "**价值偏差来源**：用 RM 初始化价值模型，在 EOS 前系统性偏差",
+     "**解耦 GAE**：critic λ=1 求无偏，actor 用较小 λ 降方差",
+     "**长度自适应 λ**：λ=1−1/(α·l)，回答越长 λ 越接近 1",
+     "**VAPO 成绩**：Qwen2.5-32B，AIME24 60.4"
+    ],
+    "key_formula": {
+     "tex": "\\lambda_{\\mathrm{actor}}=1-\\frac{1}{\\alpha\\,l}",
+     "read": "回答越长，优势往前传得越远"
+    },
+    "core": "在长 CoT 推理中重新引入价值模型，用价值预训练、解耦 GAE 与长度自适应 λ 修复 Critic 偏差，换取 token 级信用分配。",
+    "keypoints": [
+     "价值模型由 RM 初始化会在 EOS 前产生系统偏差；VC-PPO 先用固定策略的 MC 回报预训练价值模型。",
+     "解耦 GAE：critic 用 λ=1（无偏），actor 用较小 λ。",
+     "VAPO：actor 的 λ 随长度自适应，叠加 Clip-Higher、token 级损失、正样本 LM loss、组采样。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "PPO + GAE",
+      "rel": "起点",
+      "problem": "需要 token 级优势。",
+      "change": "Critic 估 V，GAE 计算优势。",
+      "effect": "RLHF 标准；但长 CoT 中价值偏差严重。",
+      "refs": [
+       "PPO (Schulman 2017)",
+       "GAE (Schulman 2016)"
+      ],
+      "link": "RL.1.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "VC-PPO",
+      "rel": "改进",
+      "problem": "长 CoT 中价值模型初始化偏差导致 PPO 失败。",
+      "change": "价值预训练 + 解耦 GAE。",
+      "effect": "PPO 在长 CoT 上恢复可用。",
+      "refs": [
+       "VC-PPO (Yuan 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "VAPO",
+      "rel": "改进",
+      "problem": "VC-PPO 仍有长度异质性问题。",
+      "change": "长度自适应 GAE + DAPO 技巧合成。",
+      "effect": "Qwen2.5-32B AIME24 60.4，超过同期 Critic-free 方法。",
+      "refs": [
+       "VAPO (Yue 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "解耦 GAE 与长度自适应 λ",
+      "tex": "\\hat A^{\\mathrm{critic}}_t=\\mathrm{GAE}(\\gamma,\\lambda{=}1),\\qquad \\hat A^{\\mathrm{actor}}_t=\\mathrm{GAE}\\left(\\gamma,\\lambda_{\\mathrm{actor}}\\right),\\quad \\lambda_{\\mathrm{actor}}=1-\\frac{1}{\\alpha\\,l}",
+      "symbols": [
+       [
+        "l",
+        "回答长度"
+       ],
+       [
+        "α",
+        "超参，控制 λ 随长度变化的速度"
+       ]
+      ],
+      "explain": "critic 的回归目标要无偏，所以 λ=1；actor 的优势要低方差，所以用小 λ。长回答若用固定小 λ，终局信号传不到开头，所以让 λ 随长度趋近 1。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "长 CoT 中价值模型由奖励模型初始化会在 EOS 前产生系统偏差；VC-PPO 先用固定策略的蒙特卡洛回报预训练价值模型。"
+     },
+     {
+      "tag": "机制",
+      "text": "解耦 GAE：critic 用 λ=1（无偏），actor 用较小 λ；VAPO 进一步让 actor 的 λ 随回答长度自适应 λ=1−1/(α·l)。"
+     },
+     {
+      "tag": "数字",
+      "text": "VAPO 叠加 Clip-Higher、token-level loss、正样本 LM loss、组采样，在 Qwen2.5-32B 上 AIME24 报告 60.4。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "VAPO (Qwen2.5-32B)",
+      "m4": [],
+      "sec": "",
+      "what": "价值预训练 + 解耦/长度自适应 GAE + DAPO 技巧。",
+      "why": "在长 CoT 中拿回 token 级信用分配。",
+      "vs": "相对 DAPO（50 分）报告 60.4，代价是多训一个价值模型。"
+     }
+    ],
+    "open": [
+     "价值模型训练成本与 Critic-free 方法的多倍 rollout 成本之间的权衡在 agent 长轨迹上尚无共识。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 critic 要用 λ=1 而 actor 不用？",
+      "a": "critic 学的是回报的期望，需要无偏目标；actor 只需要方向正确的低方差优势，小 λ 更稳。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.1.3",
+      "why": "GAE 与 Actor-Critic 基础"
+     },
+     {
+      "id": "RL.2.4",
+      "why": "VAPO 叠加了 DAPO 的技巧"
+     },
+     {
+      "id": "RL.8.6",
+      "why": "长视界信用分配的其他路线"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/03"
+    ],
+    "papers": [
+     "VC-PPO (Yuan 2025)",
+     "VAPO (Yue 2025)"
+    ],
+    "oss": [
+     "volcengine/verl"
+    ],
+    "kw": [
+     "VAPO",
+     "VC-PPO",
+     "value pretraining",
+     "decoupled GAE",
+     "length-adaptive GAE",
+     "价值模型"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.2.6",
+    "name": "GSPO：序列级几何平均比率与 MoE 稳定",
+    "from": [
+     "RL.2.6"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "把重要性比率和裁剪从 token 级提到序列级，免疫 MoE 路由抖动。",
+    "story": "MoE 里训练和推理对同一 token 激活的专家常稍有不同，token 级概率比因此**剧烈抖动**，裁剪被噪声频繁触发，训练不稳。\n\nGSPO（Qwen 2025）换个尺度：用整条回答的**几何平均概率比**做重要性权重和裁剪，单 token 抖动被平均掉，比率接近 1，clipfrac 下降。裁剪变成**整条进出**。Qwen3 的 MoE RL 采用了它。\n\n风险在 Dense 长链：少数关键 token 偏移 10 倍时，**几何平均会把信号摊平**。经验是 **MoE 用 GSPO 或 SAPO，别用纯 token 硬裁剪**，并配 TIS 与 Routing Replay；M4 走另一条路：CISPO + 系统侧训推逐位对齐。",
+    "remember": [
+     "**序列比率**：s_i=exp(平均 log r_{i,t})，单 token 抖动被平均掉",
+     "**整条进出**：裁剪对象是整条回答，不是单个 token",
+     "**Dense 长链风险**：少数关键 token 偏移 10× 时信号被摊平",
+     "**MoE 选型**：GSPO 或 SAPO + TIS + Routing Replay，忌纯 token 硬裁剪"
+    ],
+    "key_formula": {
+     "tex": "s_i(\\theta)=\\exp\\left(\\frac{1}{|y_i|}\\sum_t\\log\\frac{\\pi_\\theta(y_{i,t})}{\\pi_{\\mathrm{old}}(y_{i,t})}\\right)",
+     "read": "整条回答的平均概率比"
+    },
+    "core": "用整条回答的几何平均概率比 s_i=exp((1/|y_i|)Σ log r_{i,t}) 做序列级裁剪，免疫单 token 路由抖动导致的比率震荡。",
+    "keypoints": [
+     "MoE 训推激活的专家稍有漂移，token 级 ratio 剧烈震荡；GSPO 序列比率接近 1，pg_clipfrac 下降。",
+     "裁剪整条进出：要么整条回答保留梯度，要么整条被裁掉。",
+     "GSPO-token：允许 token 级优势但保持序列级比率。",
+     "风险：Dense 长链里少数关键 token 偏移 10× 时几何平均把信号摊平。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "GRPO token 级比率",
+      "rel": "起点",
+      "problem": "每个 token 独立计算 IS 比率并裁剪。",
+      "change": "r_{i,t}=π_θ/π_old 逐 token 裁剪。",
+      "effect": "Dense 模型可用；MoE 中路由抖动让比率震荡。",
+      "refs": [
+       "DeepSeekMath (Shao 2024)"
+      ],
+      "link": "RL.2.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "GSPO",
+      "rel": "改进",
+      "problem": "MoE RL 中 token 级比率噪声导致崩溃。",
+      "change": "序列级几何平均比率 + 序列级裁剪。",
+      "effect": "Qwen3 MoE RL 采用，训练稳定性显著改善。",
+      "refs": [
+       "GSPO (Zheng 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "GSPO-token",
+      "rel": "扩展",
+      "problem": "序列级优势无法做 token 级信用分配。",
+      "change": "保持序列级比率，允许 token 级优势。",
+      "effect": "可与多轮/过程奖励结合。",
+      "refs": [
+       "GSPO (Zheng 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "SAPO 软门控",
+      "rel": "替代",
+      "problem": "序列级硬裁剪仍有梯度断崖。",
+      "change": "连续可微的 sigmoid 门控。",
+      "effect": "见 RL.2.8。",
+      "refs": [
+       "SAPO (Qwen 2025)"
+      ],
+      "link": "RL.2.8",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "GSPO 目标",
+      "tex": "J=\\mathbb{E}\\left[\\frac{1}{G}\\sum_i\\min\\left(s_i(\\theta)\\hat A_i,\\ \\mathrm{clip}\\left(s_i(\\theta),1-\\epsilon,1+\\epsilon\\right)\\hat A_i\\right)\\right]",
+      "symbols": [
+       [
+        "s_i",
+        "序列级几何平均比率"
+       ],
+       [
+        "Â_i",
+        "组相对优势"
+       ]
+      ],
+      "explain": "比率与优势都在序列粒度，裁剪粒度和奖励粒度一致。几何平均对单个 token 的极端比率不敏感，适合 MoE；但关键 token 的大偏移也被稀释。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "MoE 中训练与推理激活的专家稍有漂移，token 级 ratio 剧烈震荡；GSPO 序列比率接近 1，pg_clipfrac 通常下降（verl loss_mode=gspo）。"
+     },
+     {
+      "tag": "机制",
+      "text": "裁剪是整条进出：要么整条回答保留梯度，要么整条被裁掉。"
+     },
+     {
+      "tag": "坑",
+      "text": "风险：Dense 模型长链里少数关键 token 偏移 10x 时，几何平均会把信号摊平（efficient-post-training/09 思考题）。"
+     },
+     {
+      "tag": "经验",
+      "text": "efficient-post-training/09 选型：MoE 用 GSPO 或 SAPO，切忌纯 token 硬裁剪，并搭配 TIS 与 Routing Replay。"
+     },
+     {
+      "tag": "对照",
+      "text": "GRPO → GSPO：把 IS 比率与裁剪从 token 级提升到序列级，Qwen3 MoE RL 采用；GSPO-token 允许 token 级优势但保持序列级比率（Zheng 2025）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Qwen3 MoE",
+      "m4": [],
+      "sec": "",
+      "what": "RL 阶段用 GSPO 替代 GRPO。",
+      "why": "MoE 路由在训推两侧不一致，token 级比率噪声大。",
+      "vs": "相对 GRPO 不再需要 Routing Replay 即可稳定（论文口径，未核原文）。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-02"
+      ],
+      "sec": "6.2.2",
+      "what": "不用 GSPO，用 token 级 CISPO + 训推逐位对齐。",
+      "why": "系统侧把失配从源头压到很小，算法侧保留 token 级粒度。",
+      "vs": "GSPO 用平均吸收噪声；M4 用对齐消灭噪声。"
+     }
+    ],
+    "open": [
+     "序列级比率在 agent 多轮长轨迹（数万 token）中稀释效应更强，是否仍优于 token 级截断缺少公开对比。"
+    ],
+    "quiz": [
+     {
+      "q": "一条 1000 token 的回答中只有 1 个 token 比率为 10，其余为 1，序列比率是多少？",
+      "a": "exp(ln10/1000)≈1.0023，几乎为 1——抗噪声，也意味着这个关键 token 的偏移几乎被忽略。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.2.7",
+      "why": "CISPO 是另一种处理越界 token 的方法"
+     },
+     {
+      "id": "RL.2.8",
+      "why": "SAPO 与六代裁剪的选型"
+     },
+     {
+      "id": "RL.3.6",
+      "why": "TIS 与 Routing Replay 处理训推不一致"
+     },
+     {
+      "id": "A.6.1",
+      "why": "MoE 路由是比率抖动的来源"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "verl-rl/04",
+     "efficient-post-training/09"
+    ],
+    "papers": [
+     "GSPO (Zheng 2025)"
+    ],
+    "oss": [
+     "volcengine/verl"
+    ],
+    "kw": [
+     "GSPO",
+     "sequence-level importance ratio",
+     "geometric mean ratio",
+     "MoE RL stability",
+     "序列级裁剪"
+    ],
+    "v1": [
+     "P4.1#2"
+    ]
+   },
+   {
+    "id": "RL.2.7",
+    "name": "CISPO：截断 IS 权重 + stop-gradient + token 级归一化",
+    "from": [
+     "RL.2.7"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "越界 token 不丢梯度，只把重要性权重截到上界并停止求导。",
+    "story": "PPO/GRPO/DAPO 的硬裁剪有个副作用：A>0 且比率超过 1+ε 时，这个 token 的**梯度被直接清零**。而推理里最关键的常是低概率的**分叉 token**（如 “wait”），它们最容易越界，恰恰学不到。\n\nCISPO（MiniMax-M1 2025）换思路：不屏蔽 token，而是**把 IS 权重截到上界 c 并 stop-gradient**，用它缩放 REINFORCE 的 log π 梯度，再按全 batch token 总数归一化。所有 token 都有梯度，大失配 token 又不会主导；M1 报告比 DAPO 快约 2×。\n\n**M4 把 CISPO 作为 28 个领域专家的基础算法**，并在 FP4 下训练与 rollout，截断权重顺带吸收量化失配。原文没给 c 的值。",
+    "remember": [
+     "**只缩放不屏蔽**：CISPO 梯度清零 0%，PPO/GRPO 在低概率桶清零更多",
+     "**c 不等于 1+ε**：截断无下界，统计时“清零”与“截断”分开记",
+     "**漏写 .detach()**：损失值不变，但梯度多出 log π·∇r 项",
+     "**原文未公布 c**：课程取 c=1.28，M1 报告比 DAPO 快约 2×"
+    ],
+    "key_formula": {
+     "tex": "J=\\mathbb{E}\\left[\\frac{1}{\\sum_i|y_i|}\\sum_{i,t}\\mathrm{sg}\\left(\\min(r_{i,t},c)\\right)A_{i,t}\\log\\pi_\\theta(y_{i,t})\\right]",
+     "read": "截断后的权重乘 REINFORCE 梯度"
+    },
+    "core": "不再丢弃越界 token 的梯度，而是把重要性权重截到上界 c 并停止求导，用它缩放 log π 的 REINFORCE 梯度；按全 batch token 总数归一化。",
+    "keypoints": [
+     "【RL-02】r=π_θ/π_roll；按总 token 数归一化让不同长度轨迹的 token 等权。",
+     "截断 IS 权重缩放梯度但不被求导，防止大失配 token 主导；单侧上界截断保留低概率分叉 token 的梯度。",
+     "GRPO 与 CISPO 唯一区别是“被裁剪后还有没有梯度”；CISPO 在训推分离/异步更新时更稳。",
+     "M4 在 FP4 训练/rollout 下沿用 CISPO，截断吸收训推量化失配。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "PPO 硬裁剪",
+      "rel": "起点",
+      "problem": "限制更新幅度。",
+      "change": "越界 token 梯度清零。",
+      "effect": "稳定，但清零了分叉 token 的学习信号。",
+      "refs": [
+       "PPO (Schulman 2017)"
+      ],
+      "link": "RL.1.4",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "V-trace 截断 IS",
+      "rel": "起点",
+      "problem": "分布式 RL 的离策略修正。",
+      "change": "截断重要性权重。",
+      "effect": "CISPO 的思想来源之一。",
+      "refs": [
+       "IMPALA (Espeholt 2018)"
+      ],
+      "link": "RL.1.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "CISPO（MiniMax-M1）",
+      "rel": "替代",
+      "problem": "硬裁剪让低概率分叉 token 学不到，off-policy 数据利用率低。",
+      "change": "截断 IS 权重 + stop-gradient + token 级归一化。",
+      "effect": "M1 报告相对 DAPO 约 2× 训练加速。",
+      "refs": [
+       "MiniMax-M1 (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 CISPO + FP4",
+      "rel": "案例",
+      "problem": "2.74T 模型、28 个赛道、FP4 rollout 带来训推失配。",
+      "change": "沿用 CISPO，RL 训练与 rollout 都在 FP4。",
+      "effect": "截断权重吸收量化失配；所有专家赛道的基础算法。",
+      "refs": [
+       "MiniMax-M4 §6.2.2 (2026)"
+      ],
+      "link": "RL.4.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "CISPO 目标（M4 式 21）",
+      "tex": "J_{\\mathrm{CISPO}}(\\theta)=\\mathbb{E}_{x,\\{y_i\\}\\sim\\pi_{\\mathrm{roll}}}\\left[\\frac{1}{\\sum_{i=1}^{G}|y_i|}\\sum_{i=1}^{G}\\sum_{t=1}^{|y_i|}\\mathrm{sg}\\left[\\min\\left(r_{i,t}(\\theta),c\\right)\\right]A_{i,t}\\log\\pi_\\theta\\left(y_{i,t}\\mid x,y_{i,<t}\\right)\\right]",
+      "symbols": [
+       [
+        "r_{i,t}",
+        "π_θ/π_roll 重要性比"
+       ],
+       [
+        "c",
+        "权重上界（原文未给值）"
+       ],
+       [
+        "sg",
+        "stop-gradient"
+       ]
+      ],
+      "explain": "梯度只来自 log π 项，权重 min(r,c) 当常数缩放。与 PPO 的区别：PPO 在越界时梯度为 0；CISPO 在越界时梯度仍在，只是权重被封顶为 c。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【RL-02】J=E[1/Σ_i|y_i| Σ_i Σ_t sg(min(r_{i,t}, c))·A_{i,t}·log π_θ(y_{i,t})]，r=π_θ/π_roll；按总 token 数归一化让不同长度轨迹的 token 等权。"
+     },
+     {
+      "tag": "机制",
+      "text": "截断的 IS 权重缩放梯度但不被求导，防止大失配 token 主导；单侧上界截断，保留低概率分叉推理 token（如 “wait”）的梯度——PPO/GRPO/DAPO 在 A>0、r>1+ε 时会把它们清零。"
+     },
+     {
+      "tag": "坑",
+      "text": "minimax-m4/18 防坑：CISPO 截断只缩放不屏蔽且没有下界，不要把 c 直接换算成 1+ε；统计时『清零』与『截断』分开记；漏写 .detach() 损失值不变但梯度多出 log π·∇r 项。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4 §6.2.2 未公布 c、ε 数值与消融；本课取 c=1.28，实测 CISPO 梯度清零 0%，PPO/GRPO 在低概率桶清零更多，单 token 最大梯度占比受 c 限制。"
+     },
+     {
+      "tag": "对照",
+      "text": "minimind/12：GRPO 与 CISPO 唯一区别是『被裁剪后还有没有梯度』，官方 train_grpo.py 可 --loss_type grpo|cispo；CISPO 在训推分离/异步更新时更稳。"
+     },
+     {
+      "tag": "工程",
+      "text": "verl loss_mode=cispo 时梯度为 0 的 token 比例→0。"
+     },
+     {
+      "tag": "对照",
+      "text": "PPO 硬裁剪 → CISPO：裁剪权重而非丢梯度，提升 off-policy 数据利用率，MiniMax-M1 报告相对 DAPO 约 2× 训练加速。"
+     },
+     {
+      "tag": "对照",
+      "text": "M4 CISPO + FP4：在 FP4 训练/rollout 下沿用 CISPO，截断吸收训推量化失配（M4 §6.2.2）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M1 (2025)",
+      "m4": [],
+      "sec": "",
+      "what": "首次提出 CISPO，用于 456B MoE 的推理 RL。",
+      "why": "保留分叉 token 梯度、提高数据利用率。",
+      "vs": "对比 DAPO：报告约 2× 训练加速。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-02",
+       "RL-03"
+      ],
+      "sec": "6.2.2",
+      "what": "28 个领域专家都以 CISPO 为基础算法，并在 FP4 下训练与 rollout。",
+      "why": "FP4 训推失配会让更多 token 越界，硬裁剪会丢大量梯度。",
+      "vs": "与 GSPO 的序列级平均不同，CISPO 保持 token 粒度。"
+     }
+    ],
+    "open": [
+     "c 的取值与 FP4 失配幅度、异步陈旧度的关系没有公开消融。"
+    ],
+    "quiz": [
+     {
+      "q": "A>0、r=1.5、c=1.28 时，PPO（ε=0.2）与 CISPO 各给多大梯度？",
+      "a": "PPO：越界且有利，梯度为 0；CISPO：权重 1.28 × A × ∇log π，梯度仍在。"
+     },
+     {
+      "q": "漏写 detach 会怎样？",
+      "a": "损失前向值不变，但反向时权重 r 也被求导，多出 log π·∇r 项，改变更新方向。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.1.4",
+      "why": "PPO 硬裁剪是 CISPO 要改的对象"
+     },
+     {
+      "id": "RL.2.8",
+      "why": "六代裁剪全景中的位置"
+     },
+     {
+      "id": "RL.3.4",
+      "why": "保留分叉 token 梯度与熵的关系"
+     },
+     {
+      "id": "RL.3.6",
+      "why": "截断 IS 也是训推不一致的算法补偿"
+     },
+     {
+      "id": "RL.4.1",
+      "why": "M4 在 FP4 下运行 CISPO"
+     },
+     {
+      "id": "PO.7.8",
+      "why": "MOPD 基础配方同样用 CISPO"
+     }
+    ],
+    "m4": [
+     "RL-02"
+    ],
+    "courses": [
+     "minimax-m4/18",
+     "minimind/12",
+     "verl-rl/04",
+     "efficient-post-training/09"
+    ],
+    "papers": [
+     "MiniMax-M1 / CISPO (2025)",
+     "MiniMax-M4 Tech Report (2026)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "jingyaogong/minimind"
+    ],
+    "kw": [
+     "CISPO",
+     "clipped importance sampling weight",
+     "stop-gradient IS weight",
+     "token-level normalization",
+     "forking tokens",
+     "截断重要性权重"
+    ],
+    "v1": [
+     "P4.1#1"
+    ]
+   },
+   {
+    "id": "RL.2.8",
+    "name": "SAPO 软门控与 2026 裁剪全景选型",
+    "from": [
+     "RL.2.8"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "用连续可微的 sigmoid 门控替代硬裁剪，并给出六代目标函数的选型表。",
+    "story": "硬裁剪在边界处是一道**梯度断崖**：差一点满梯度，越过一点就归零，离群 token 来回穿越时更新忽大忽小。SAPO（Qwen 2025）改用 **sigmoid 软门控**：比率离 1 越远权重平滑衰减，且**负优势用更高温度衰减更快**，压住导致崩盘的负向离群 token。\n\n串起来是一条线：GRPO → Dr.GRPO（去偏）→ DAPO（Clip-Higher）→ GSPO（序列级）→ CISPO（截断不丢梯度）→ SAPO（软门控）。\n\n**选型按场景**：Dense 推理用 SAPO 或 DAPO；MoE 用 GSPO 或 SAPO；异步步差≥2 用 CISPO 或 SAPO+TIS，此时硬裁剪会切死超 40% 的 token。M4（MoE+FP4+异步）选了 **CISPO**。",
+    "remember": [
+     "**SAPO 温度**：τ+≈1.0、τ−≈2.0~4.0，负优势离群 token 衰减更快",
+     "**异步步差≥2**：token 硬裁剪切死 >40% token，换 CISPO 或 SAPO+TIS",
+     "**小实验看不出差异**：0.5B 10 步差异温和，千步长跑才决定是否 NaN 崩盘",
+     "**选型**：Dense 用 SAPO/DAPO，MoE 用 GSPO/SAPO"
+    ],
+    "key_formula": {
+     "tex": "f(r)=\\frac{4}{\\tau}\\,\\sigma\\left(\\tau(r-1)\\right)",
+     "read": "比率偏离越多，权重平滑变小"
+    },
+    "core": "用连续可微、正负优势温度不同的 Sigmoid 门控代替硬裁剪，消除梯度断崖；并给出 GRPO→SAPO 六代目标函数的选型规则。",
+    "keypoints": [
+     "SAPO 门控 f(r)=(4/τ)·σ(τ(r−1))，τ+≈1.0、τ−≈2.0~4.0；τ−>τ+ 让负优势离群 token 衰减更快。",
+     "六代全景：GRPO → Dr.GRPO → DAPO → GSPO → CISPO → SAPO。",
+     "选型：Dense 推理 RLVR 用 SAPO 或 DAPO；MoE 用 GSPO 或 SAPO；高 off-policy 用 CISPO 或 SAPO+TIS。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "GRPO 硬裁剪",
+      "rel": "起点",
+      "problem": "限制更新幅度。",
+      "change": "对称硬裁剪 + 序列内平均 + 除 std。",
+      "effect": "有梯度断崖与长度/方差偏置。",
+      "refs": [
+       "DeepSeekMath (Shao 2024)"
+      ],
+      "link": "RL.2.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Dr.GRPO / DAPO",
+      "rel": "改进",
+      "problem": "偏置与熵坍缩。",
+      "change": "去偏；Clip-Higher + 动态采样。",
+      "effect": "见 RL.2.3、RL.2.4。",
+      "refs": [
+       "Dr.GRPO (Liu 2025)",
+       "DAPO (Yu 2025)"
+      ],
+      "link": "RL.2.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "GSPO / CISPO",
+      "rel": "改进",
+      "problem": "MoE 比率抖动；越界 token 丢梯度。",
+      "change": "序列级几何裁剪；截断不丢梯度。",
+      "effect": "见 RL.2.6、RL.2.7。",
+      "refs": [
+       "GSPO (Zheng 2025)",
+       "MiniMax-M1 / CISPO (2025)"
+      ],
+      "link": "RL.2.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "SAPO 软门控",
+      "rel": "改进",
+      "problem": "硬裁剪边界处梯度不连续。",
+      "change": "sigmoid 软门控 + 正负非对称温度。",
+      "effect": "去掉断崖，负优势离群 token 被更快抑制。",
+      "refs": [
+       "SAPO (Qwen 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "SAPO 软门控",
+      "tex": "f_{\\tau}(r)=\\frac{4}{\\tau}\\,\\sigma\\left(\\tau\\,(r-1)\\right),\\qquad \\tau=\\begin{cases}\\tau_{+} & A>0\\\\ \\tau_{-} & A<0\\end{cases}",
+      "symbols": [
+       [
+        "σ",
+        "sigmoid"
+       ],
+       [
+        "τ+ / τ−",
+        "正/负优势温度，约 1.0 / 2.0~4.0"
+       ]
+      ],
+      "explain": "在 r=1 处门控导数为 1，和普通策略梯度一致；r 偏离越远权重平滑衰减，没有断点。τ 越大衰减越快，所以负优势那侧更保守。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "2026 裁剪全景：GRPO（硬裁剪断崖+长度/方差偏置）→ Dr.GRPO（去偏）→ DAPO（Clip-Higher+动态采样）→ GSPO（序列级几何裁剪治 MoE）→ CISPO（截断不丢梯度）→ SAPO（连续可微非对称温度 τ+/τ− Sigmoid 软门控）。"
+     },
+     {
+      "tag": "机制",
+      "text": "SAPO 门控 f(r)=(4/τ)·σ(τ(r−1))，τ+≈1.0、τ−≈2.0~4.0；τ−>τ+ 让负优势离群 token 比正优势衰减更快。"
+     },
+     {
+      "tag": "数字",
+      "text": "efficient-post-training/09 在 Qwen2.5-0.5B-Instruct 真实 logprobs 上加 15% token 路由抖动，比较 6 路损失的有效梯度保留率与梯度范数跳变倍率。"
+     },
+     {
+      "tag": "经验",
+      "text": "选型：Dense 推理 RLVR 用 SAPO 或 DAPO；MoE 用 GSPO 或 SAPO；异步/高 off-policy 步差用 CISPO 或 SAPO+TIS（步差≥2 时硬裁剪会切死 >40% token）。"
+     },
+     {
+      "tag": "坑",
+      "text": "0.5B 小实验 10 步差异温和；千步长跑中负优势离群词的软抑制决定是否中途 NaN 崩盘。"
+     },
+     {
+      "tag": "对照",
+      "text": "硬裁剪 → 软门控：去掉 clip 边界处的梯度不连续；非对称温度：负优势 token 衰减更快以防崩溃（SAPO, Qwen 2025）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 的选择",
+      "m4": [
+       "RL-02"
+      ],
+      "sec": "6.2.2",
+      "what": "MoE + FP4 + 异步 rollout 场景下选 CISPO。",
+      "why": "高失配、高陈旧度时保留全部 token 梯度最重要。",
+      "vs": "按本选型表，SAPO+TIS 也是候选；M4 未报告与 SAPO 的对比。"
+     }
+    ],
+    "open": [
+     "六种目标函数在 agent 长轨迹、千步以上训练中的公开对照仍很少，选型多依赖小规模实验与经验。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 τ− 要大于 τ+？",
+      "a": "负优势且比率很大的 token 会被持续压低概率，容易引发数值崩溃；更大的温度让它们的权重更快衰减。"
+     },
+     {
+      "q": "异步训练步差为 2 时为什么不建议 token 硬裁剪？",
+      "a": "陈旧策略使大量 token 比率越界，硬裁剪会清零超过 40% 的 token，有效 batch 大幅缩水。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.2.6",
+      "why": "GSPO 序列级裁剪"
+     },
+     {
+      "id": "RL.2.7",
+      "why": "CISPO 截断不丢梯度"
+     },
+     {
+      "id": "RL.3.6",
+      "why": "TIS 搭配软门控处理训推失配"
+     },
+     {
+      "id": "RL.3.7",
+      "why": "异步陈旧度决定选型"
+     },
+     {
+      "id": "RL.4.5",
+      "why": "预算有限推荐 rsLoRA + SAPO + GDPO"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/09",
+     "minimax-m4/18"
+    ],
+    "papers": [
+     "SAPO (Qwen 2025)",
+     "GSPO (Zheng 2025)",
+     "DAPO (Yu 2025)"
+    ],
+    "oss": [
+     "volcengine/verl"
+    ],
+    "kw": [
+     "SAPO soft adaptive policy optimization",
+     "sigmoid soft gate",
+     "asymmetric temperature",
+     "clipping landscape",
+     "软门控"
+    ],
+    "v1": [
+     "P4.1#2"
+    ]
+   }
+  ]
+ }
+]

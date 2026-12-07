@@ -1,0 +1,961 @@
+[
+ {
+  "id": "D.2",
+  "name": "质量过滤与数据选择",
+  "en": "Quality Filtering & Data Selection",
+  "summary": "决定“哪些文档值得训”：从可解释的启发式规则、参考模型困惑度，到 LLM 标注蒸馏的质量分类器，再到目标导向的数据选择与价值估计，外加毒性/NSFW/PII 的安全合规过滤。",
+  "lineage": "C4 / Gopher 启发式规则 (2019–2021) → CCNet KenLM 困惑度 (2019) → GPT-3 相似度分类器 (2020) → DSIR 重要性重采样 (2023) → FineWeb-Edu LLM 标注蒸馏 / DCLM fastText 指令正例 / QuRating (2024) → Nemotron-CC 多分类器分桶 + 改写回收 (2024) → WebOrganizer 主题×格式组织 (2025)",
+  "tax": [
+   "pt_data",
+   "privacy"
+  ],
+  "points": [
+   {
+    "id": "D.2.1",
+    "name": "启发式规则过滤",
+    "from": [
+     "D.2.1"
+    ],
+    "dims": [
+     "数据"
+    ],
+    "core": "用可解释的统计规则剔除低质文档：长度、符号比、重复行、停用词、标点结尾等；便宜、透明，但每条规则和阈值都要用小模型消融确认，对“格式正常但内容空洞”的文本无能为力。",
+    "keypoints": [
+     "C4 规则偏“行级”：只留以终止标点结尾的行、丢少于 3 词的行和少于 5 句的页。",
+     "Gopher 规则偏“文档级统计”：词数、平均词长、符号/词比、项目符号行比例、字母词比例、停用词数。",
+     "重复类规则（重复行、重复段落、top n-gram 占比）专门清模板页和刷屏页。",
+     "FineWeb 每条新规则都用 1.8B 模型消融确认收益后才保留。",
+     "英文阈值不适用其他语言：FineWeb-2 按语言统计分布自动设阈值。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "C4 行级规则",
+      "rel": "起点",
+      "problem": "CC 网页里大量菜单、按钮、代码片段和占位文本。",
+      "change": "只保留以终止标点结尾的行，丢弃少于 3 个词的行、少于 5 句的页，剔除含 lorem ipsum、花括号、脏词的页面。",
+      "effect": "得到 C4，简单有效；但花括号规则误杀全部代码页。",
+      "refs": [
+       "C4 / T5 (Raffel 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "Gopher 文档级规则",
+      "rel": "改进",
+      "problem": "行级规则管不住整体统计异常的文档（全是列表、符号、重复）。",
+      "change": "一组文档统计规则（长度、词长、符号比、项目符号、停用词）+ 重复规则。",
+      "effect": "成为后续 RefinedWeb、FineWeb、Dolma 的规则基线。",
+      "refs": [
+       "Gopher (Rae 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "逐条消融定规则",
+      "rel": "改进",
+      "problem": "规则阈值凭经验定，是否有益不清楚。",
+      "change": "FineWeb 在 C4/Gopher 基础上逐条用 1.8B 小模型消融，新增 3 条规则。",
+      "effect": "规则从“经验”变成“有消融证据的配置”（D.8.5）。",
+      "refs": [
+       "FineWeb (Penedo 2024)"
+      ],
+      "link": "D.8.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "多语言自适应阈值",
+      "rel": "扩展",
+      "problem": "英文阈值（如停用词、词长）不适用其他语言。",
+      "change": "FineWeb-2 按每种语言的统计分布自动设阈值。",
+      "effect": "规则过滤扩展到 1000+ 语言。",
+      "refs": [
+       "FineWeb-2 (Penedo 2025)"
+      ],
+      "link": "D.5.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "C4 规则：只保留以终止标点结尾的行，丢弃少于 3 个词的行和少于 5 句的页面，剔除含“lorem ipsum”、花括号 { 与脏词表的页面。"
+     },
+     {
+      "tag": "数字",
+      "text": "Gopher 规则：文档 50–100,000 词；平均词长 3–10；符号/词比 < 0.1；>90% 行以项目符号开头则丢弃；≥80% 词含字母；至少含 2 个英文停用词。"
+     },
+     {
+      "tag": "机制",
+      "text": "Gopher 重复规则：重复行占比、重复段落占比、top n-gram 字符占比超阈值即丢弃，用于去掉模板页。"
+     },
+     {
+      "tag": "数字",
+      "text": "FineWeb 在 C4/Gopher 基础上消融新增 3 条规则（如行末标点比例、短行比例、重复行字符比例），每条都用 1.8B 模型消融确认收益。"
+     },
+     {
+      "tag": "坑",
+      "text": "C4 的花括号规则会把含代码的页面整页删掉——通用规则对专项语料（代码、数学）往往是误杀，专项数据要走单独管线（D.5）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "FineWeb (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "C4 + Gopher 规则 + 3 条新规则，每条都经 1.8B×28B token 消融。",
+      "why": "证明规则仍有增量，但必须逐条验证；C4 的“行末标点”规则整体用会删太多，FineWeb 只取部分。",
+      "vs": "相对 C4/Gopher 一次性定死的规则集，可证据化地增删。"
+     }
+    ],
+    "open": [
+     "规则对“格式正常但内容空洞”的 SEO 文本无能为力，需模型过滤补位。"
+    ],
+    "quiz": [
+     {
+      "q": "C4 的花括号规则对代码数据有什么副作用？",
+      "a": "含 { 的页面整页删除，几乎所有代码页都被误杀，所以代码数据必须另建管线。"
+     },
+     {
+      "q": "为什么规则过滤之后还需要分类器过滤？",
+      "a": "规则只看表面统计，SEO 拼凑文、空洞营销文格式完全正常，只有学过“有用性”的模型能识别。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.2.3",
+      "why": "规则之后由质量分类器补位识别内容空洞文本"
+     },
+     {
+      "id": "D.8.5",
+      "why": "每条规则都需小模型消融确认"
+     },
+     {
+      "id": "D.1.4",
+      "why": "规则阈值按语言定，前提是先做 LID"
+     },
+     {
+      "id": "D.3.1",
+      "why": "重复行规则与行级精确去重目标相近"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/05"
+    ],
+    "papers": [
+     "C4 / T5 (Raffel 2020)",
+     "Gopher (Rae 2021)",
+     "FineWeb (Penedo 2024)",
+     "FineWeb-2 (Penedo 2025)"
+    ],
+    "oss": [
+     "huggingface/datatrove",
+     "allenai/dolma"
+    ],
+    "kw": [
+     "heuristic filtering",
+     "Gopher rules",
+     "C4 filter",
+     "repetition filter",
+     "quality heuristics",
+     "规则过滤"
+    ],
+    "v1": [],
+    "essence": "用长度、符号比、重复率等统计规则便宜地剔除明显垃圾，每条规则都要消融。",
+    "story": "网页里大量垃圾一眼就能认出来：只有几个词的按钮行、满屏符号、反复刷的同一句话、全是项目符号的导航页。用几条统计规则就能便宜地清掉，像筛面粉先过一遍粗筛。\n\n2019 年 **C4** 定了行级规则：只留以句号等结尾的行、少于 5 句的页丢掉；它的花括号规则顺手把代码页全删了。2021 年 **Gopher** 换成文档级统计：词数 50–100,000、平均词长 3–10、符号/词比 < 0.1、至少 2 个停用词，外加重复行/段落规则。2024 年 FineWeb 的做法是**每条规则都用 1.8B 小模型消融**，有用才留，新增了 3 条。\n\n规则的天花板是**格式正常但内容空洞**的 SEO 文，这得交给质量分类器；而多语言时阈值要按语言重设。",
+    "remember": [
+     "**Gopher 核心阈值**：50–100,000 词、词长 3–10、符号/词比 < 0.1",
+     "**C4 花括号规则误杀代码**：通用规则会删光专项语料",
+     "**每条规则都要消融**：FineWeb 用 1.8B 模型逐条验证",
+     "**天花板**：管不住格式正常的空洞 SEO 文，要靠分类器"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.2.2",
+    "name": "困惑度过滤",
+    "from": [
+     "D.2.2"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "core": "用在高质量参考语料（如 Wikipedia）上训练的小语言模型给文档打困惑度，低困惑度视为更像参考分布；简单有效，但会把数据推向参考语料的文风、损失多样性。",
+    "keypoints": [
+     "CCNet 用 Wikipedia 上训练的 KenLM 5-gram 给每篇文档打困惑度，按语言切 head/middle/tail 三档。",
+     "困惑度过滤偏百科文风：口语、论坛、对话等有价值的多样文本会被打成高困惑度。",
+     "直接只取 head 档会降多样性；常见做法是丢 tail、保留 head+middle。",
+     "minimind 经验：去重 + 困惑度过滤这类数据质量工作，往往比调超参收益更大。",
+     "更新的思路不是“越低越好”，而是选与下游 benchmark 相关性高的域/文档（Perplexity Correlations）。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "CCNet：KenLM 困惑度分档",
+      "rel": "起点",
+      "problem": "多语言网页质量参差，缺少可扩展的质量信号。",
+      "change": "在各语言 Wikipedia 上训练 KenLM 5-gram，按困惑度把文档切成 head/middle/tail。",
+      "effect": "成为多语言语料（CCNet、后续 mC4 类管线）的标准质量信号。",
+      "refs": [
+       "CCNet (Wenzek 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "小 Transformer 参考模型",
+      "rel": "改进",
+      "problem": "n-gram 只看局部，抓不到篇章级质量。",
+      "change": "用小 Transformer 参考模型的困惑度做剪枝；Ankner 2024 显示小参考模型（百 M 级）剪出的数据能提升大得多的模型的下游表现。",
+      "effect": "困惑度剪枝从 n-gram 升级为神经参考模型。",
+      "refs": [
+       "Perplexed by Perplexity (Ankner 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "困惑度–下游相关性选择",
+      "rel": "反思",
+      "problem": "“像 Wikipedia”不等于“对下游有用”。",
+      "change": "不直接取低困惑度，而是用一批公开模型的困惑度与其 benchmark 分数的相关性来选域/文档。",
+      "effect": "无需训练任何模型即可做数据选择，指向“目标导向”而非“风格导向”（D.2.4）。",
+      "refs": [
+       "Improving Pretraining Data Using Perplexity Correlations (Thrush 2024)",
+       "Perplexity Correlations (Thrush 2024)"
+      ],
+      "link": "D.2.4",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "文档困惑度",
+      "tex": "\\mathrm{PPL}(x)=\\exp\\Big(-\\frac{1}{|x|}\\sum_{t=1}^{|x|}\\log p_{\\mathrm{ref}}(x_t\\mid x_{<t})\\Big)",
+      "symbols": [
+       [
+        "p_ref",
+        "参考语料上训练的语言模型"
+       ],
+       [
+        "|x|",
+        "文档长度（token 或词）"
+       ]
+      ],
+      "explain": "PPL 低说明文档“像”参考语料。CCNet 用 KenLM 5-gram 当 p_ref，按 PPL 分位切三档。选什么当参考语料，就等于选了过滤后的文风。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "CCNet 用 Wikipedia 上训练的 KenLM 5-gram 对每篇文档打困惑度，按语言切 head/middle/tail 三档。"
+     },
+     {
+      "tag": "经验",
+      "text": "minimind 防坑：数据质量过滤（去重 + 困惑度过滤）往往比调超参收益更大（minimind/05）。"
+     },
+     {
+      "tag": "坑",
+      "text": "困惑度过滤偏向百科文风，会丢掉口语、论坛等有价值的多样文本；直接取 head 档会降低多样性。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "CCNet (2019)",
+      "m4": [],
+      "sec": "",
+      "what": "段落去重 → fastText LID → 逐语言 KenLM 困惑度 → head/middle/tail 三档。",
+      "why": "便宜（n-gram 模型可 CPU 并行）且对所有语言统一可用。",
+      "vs": "相对 C4 的英文规则，扩展到上百种语言。"
+     }
+    ],
+    "open": [
+     "参考语料选择本身就是一种隐含偏好：选 Wikipedia 就偏百科、选教科书就偏教育，如何选参考分布缺乏原则。"
+    ],
+    "quiz": [
+     {
+      "q": "只保留 head 档有什么副作用？",
+      "a": "文风向参考语料（百科）塌缩，口语、论坛、对话类多样文本被丢，模型在这些分布上变差。"
+     },
+     {
+      "q": "困惑度过滤和分类器过滤的本质区别？",
+      "a": "困惑度只问“像不像参考分布”（单侧生成模型）；分类器用正负例直接学“好 vs 差”的判别边界，能定义更具体的目标（如教育价值）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.2.3",
+      "why": "分类器过滤是困惑度过滤的判别式替代"
+     },
+     {
+      "id": "D.2.4",
+      "why": "Perplexity Correlations 把困惑度用于目标导向选择"
+     },
+     {
+      "id": "D.1.4",
+      "why": "CCNet 先 LID 再逐语言困惑度"
+     },
+     {
+      "id": "D.8.5",
+      "why": "用 held-out 文本算困惑度评估数据决策"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/05"
+    ],
+    "papers": [
+     "CCNet (Wenzek 2019)",
+     "Perplexed by Perplexity (Ankner 2024)",
+     "Improving Pretraining Data Using Perplexity Correlations (Thrush 2024)"
+    ],
+    "oss": [
+     "facebookresearch/cc_net",
+     "kpu/kenlm"
+    ],
+    "kw": [
+     "perplexity filtering",
+     "KenLM",
+     "CCNet",
+     "reference model perplexity",
+     "困惑度过滤"
+    ],
+    "v1": [],
+    "essence": "用参考语料训的小 LM 给文档打困惑度，越像参考分布越留，代价是文风变窄。",
+    "story": "怎么自动判断一篇网页“写得像样”？一个便宜的办法：在 Wikipedia 上训一个小语言模型，让它读每篇文档，读得越顺（**困惑度越低**）就越像好文本。像请一位只读过百科的老师批卷，文风规范的得高分。\n\n2019 年 **CCNet** 用 KenLM 5-gram 给每种语言打困惑度，切成 head/middle/tail 三档，成为多语言语料的标准做法。问题也在这位老师身上：它只认百科文风，口语、论坛、对话都会被打低分，只取 head 档会**让数据变窄**。\n\n2024 年的改进：参考模型从 n-gram 换成小 Transformer；Perplexity Correlations 更进一步，不再问“像不像百科”，而是挑**与下游分数相关**的数据。minimind 的经验是，这类数据质量工作的收益常常**大于调超参**。",
+    "remember": [
+     "**CCNet 三档**：KenLM 5-gram 按困惑度切 head/middle/tail",
+     "**只取 head 会变窄**：口语、论坛等多样文本被误杀",
+     "**参考语料 = 隐含偏好**：选什么当参考，就过滤成什么文风",
+     "**数据质量 > 调超参**：minimind 实践中去重+困惑度过滤收益更大"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{PPL}(x)=\\exp\\big(-\\tfrac{1}{|x|}\\textstyle\\sum_t\\log p_{\\mathrm{ref}}(x_t\\mid x_{<t})\\big)",
+     "read": "参考模型读得越顺，困惑度越低，越像好文本"
+    }
+   },
+   {
+    "id": "D.2.3",
+    "name": "分类器质量打分：FineWeb-Edu 与 DCLM",
+    "from": [
+     "D.2.3"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "core": "用正负样本训练轻量分类器给每篇文档打“教育价值/有用性”分，按分数阈值或比例保留，是 2024 年后最有效的单项数据提升手段；关键在正例怎么定义，以及如何避免只取高分导致主题塌缩。",
+    "keypoints": [
+     "FineWeb-Edu：LLM 给约 45 万篇网页打 0–5 分教育价值，蒸馏成嵌入回归分类器跑全量；阈值 3 得约 1.3T token。",
+     "DCLM：fastText 二分类，正例是 OpenHermes-2.5 指令数据 + ELI5 高赞回答，保留前约 10%，7B 模型 MMLU 约 64%。",
+     "DCLM 的发现：分类器“用什么当正例”比模型复杂度更重要。",
+     "只取最高分会让主题塌缩（偏教育、偏科普）；Nemotron-CC 用 3 分类器集成分 20 档，低档改写回收。",
+     "正例选择是“隐含评测偏好”，有对特定 benchmark 过拟合的风险。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "GPT-3 相似度分类器",
+      "rel": "起点",
+      "problem": "CC 质量差，需要自动挑出“像高质量参考”的文档。",
+      "change": "用 WebText/书籍为正例、CC 为负例训练线性分类器，按分数概率采样。",
+      "effect": "开启模型过滤；PaLM 等沿用，但正例偏窄（偏 Reddit 高赞外链风格）。",
+      "refs": [
+       "GPT-3 (Brown 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FineWeb-Edu：LLM 标注 + 蒸馏",
+      "rel": "替代",
+      "problem": "人工规则定义不了“有教育价值”。",
+      "change": "Llama-3-70B-Instruct 给约 45 万篇网页打 0–5 分，再在嵌入模型上训回归分类器跑全量。",
+      "effect": "阈值 3 得约 1.3T token，MMLU/ARC 显著优于 FineWeb；“LLM 标少量 + 便宜分类器跑全量”成为范式。",
+      "refs": [
+       "FineWeb-Edu (Penedo 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DCLM：指令风格正例",
+      "rel": "改进",
+      "problem": "什么样的正例能训出最有用的分类器不清楚。",
+      "change": "系统比较后选 fastText 二分类器，正例为 OpenHermes-2.5 + ELI5 高赞回答，负例为随机网页，保留前约 10%。",
+      "effect": "DCLM-Baseline 约 4T token，7B×2.6T token MMLU 约 64%；结论是正例选择 > 模型复杂度。",
+      "refs": [
+       "DataComp-LM (Li 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "多维成对打分",
+      "rel": "扩展",
+      "problem": "绝对分不稳定，单一“质量”维度太粗。",
+      "change": "QuRating 让 LLM 两两比较写作、专业度、事实性、教育价值四维，训练打分器（D.2.4）。",
+      "effect": "可按维度组合选择数据。",
+      "refs": [
+       "QuRating (Wettig 2024)"
+      ],
+      "link": "D.2.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Nemotron-CC：多分类器分桶 + 改写回收",
+      "rel": "改进",
+      "problem": "只取顶部丢掉大量 token，长训练（15T 级）不够用。",
+      "change": "集成 3 个分类器，按分数分 20 档；高档保留并做多样化合成，低档用 LLM 改写回收。",
+      "effect": "得到 6.3T token（含约 1.9T 合成），兼顾质量与数量（D.6.1）。",
+      "refs": [
+       "Nemotron-CC (Su 2024)"
+      ],
+      "link": "D.6.1",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "质量 + 主题 + 格式多维组织",
+      "rel": "扩展",
+      "problem": "单维质量分无法控制领域配比，高分集中在少数主题。",
+      "change": "WebOrganizer 按主题与格式二维分类，再按类配比。",
+      "effect": "把质量过滤和配比（D.4）打通。",
+      "refs": [
+       "WebOrganizer (Wettig 2025)"
+      ],
+      "link": "D.4.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：图文质量打分",
+      "rel": "案例",
+      "problem": "图文交错数据也需要“质量分”。",
+      "change": "M4 在全部文本管线中加入基于模型的图文质量打分（D.1.7）。",
+      "effect": "分类器打分从纯文本扩展到图文对。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "D.1.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "FineWeb-Edu：用 Llama-3-70B-Instruct 给约 45 万篇网页打 0–5 分教育价值，再在嵌入模型上训练回归分类器；阈值 3 得约 1.3T token，在 MMLU/ARC 上显著优于 FineWeb。"
+     },
+     {
+      "tag": "数字",
+      "text": "DCLM-Baseline：fastText 二分类器，正例为 OpenHermes-2.5 指令数据 + ELI5 高赞回答，负例为随机网页；保留得分前约 10%，得约 4T token，7B 模型 2.6T token 训练 MMLU 约 64%。"
+     },
+     {
+      "tag": "历史",
+      "text": "GPT-3 / PaLM 早期即用“与 WebText/书籍相似度”的线性分类器做过滤，但正例选择偏窄。"
+     },
+     {
+      "tag": "坑",
+      "text": "分类器过滤与多样性冲突：只取最高分会让主题分布塌缩（偏教育、偏科普），需要与配比/多分类器集成配合。"
+     },
+     {
+      "tag": "数字",
+      "text": "Nemotron-CC 集成 3 个分类器分 20 档，低档用合成改写回收，得到 6.3T token。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "FineWeb-Edu (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "LLM 标注 → 嵌入回归分类器 → 阈值 3 → 约 1.3T token。",
+      "why": "教育价值是 MMLU/ARC 这类知识推理任务的强相关信号。",
+      "vs": "相对 FineWeb 全量，知识类 benchmark 大幅提升，但总量只剩约十分之一。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "PT-01"
+      ],
+      "sec": "4.1",
+      "what": "§4.1：基于模型的图文质量打分是图像感知管线第四步。",
+      "why": "图文交错训练需要对图片本身的质量把关。",
+      "vs": "文本分类器只看文字；M4 用 CLIP 反义提示词给图打质量分。"
+     }
+    ],
+    "open": [
+     "分类器正例的选择本身是“隐含评测集偏好”，存在对特定 benchmark 过拟合的风险。"
+    ],
+    "quiz": [
+     {
+      "q": "DCLM 用指令数据当正例，为什么会比用 Wikipedia 当正例好？",
+      "a": "指令/问答文本与下游评测的“问答、解释”形态更接近；分类器挑出的网页也更像“回答问题”的内容。这同时是对评测的隐含偏好。"
+     },
+     {
+      "q": "FineWeb-Edu 阈值 3 只剩约 1.3T token，长训练不够用怎么办？",
+      "a": "多 epoch 重复（D.3.4）、降低阈值分档使用，或像 Nemotron-CC 那样对低档改写回收、高档做合成扩增。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.2.2",
+      "why": "困惑度过滤是分类器过滤的前身"
+     },
+     {
+      "id": "D.6.1",
+      "why": "Nemotron-CC 对低质档用改写回收 token"
+     },
+     {
+      "id": "D.4.3",
+      "why": "质量分与主题/格式组织后再配比"
+     },
+     {
+      "id": "D.3.4",
+      "why": "高质量子集不足时靠多 epoch 重复"
+     }
+    ],
+    "m4": [
+     "PT-01"
+    ],
+    "courses": [
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "FineWeb-Edu (Penedo 2024)",
+     "DataComp-LM (Li 2024)",
+     "Nemotron-CC (Su 2024)",
+     "QuRating (Wettig 2024)",
+     "GPT-3 (Brown 2020)",
+     "WebOrganizer (Wettig 2025)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [
+     "huggingface/fineweb-2",
+     "mlfoundations/dclm",
+     "NVIDIA/NeMo-Curator"
+    ],
+    "kw": [
+     "FineWeb-Edu classifier",
+     "DCLM fastText classifier",
+     "educational quality score",
+     "model-based quality filtering",
+     "质量分类器",
+     "Nemotron-CC"
+    ],
+    "v1": [
+     "P2.1#3"
+    ],
+    "essence": "用 LLM 标少量样本、蒸馏成便宜分类器给全量网页打分，按分挑数据。",
+    "story": "规则能挡垃圾，但分不出“有用”和“无用”。2024 年最有效的单项提升是**质量分类器**：先让大模型给几十万篇网页打分，再把它的判断蒸馏进一个便宜的小分类器，去给几十亿篇文档打分——像请专家批一小摞样卷，再培训一批阅卷员批全部。\n\n**FineWeb-Edu** 用 Llama-3-70B 打 0–5 分教育价值，阈值 3 得约 1.3T token，MMLU/ARC 明显提升。**DCLM** 用 fastText，正例是指令数据和 ELI5 高赞回答，只留前 10%，7B 模型 MMLU 约 64%；它的结论是**正例怎么选比模型多复杂更重要**。\n\n代价是**主题塌缩**和 token 不够：只取高分会偏科普。Nemotron-CC 用 3 个分类器分 20 档、低档改写回收，得到 6.3T token。",
+    "remember": [
+     "**FineWeb-Edu**：LLM 标 0–5 分，阈值 3 剩约 1.3T token",
+     "**DCLM**：fastText + 指令/ELI5 正例，留前 10%，7B MMLU 约 64%",
+     "**正例选择 > 模型复杂度**：正例本身就是对评测的隐含偏好",
+     "**只取顶部会塌缩**：Nemotron-CC 分 20 档并改写回收，得 6.3T"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "D.2.4",
+    "name": "数据选择与价值估计方法",
+    "from": [
+     "D.2.4"
+    ],
+    "dims": [
+     "数据",
+     "算法"
+    ],
+    "core": "比阈值过滤更“目标导向”的选择：按与目标分布的重要性（DSIR）、成对比较的多维质量（QuRating）、对当前模型的影响（MATES、影响函数）来挑数据；共同思想是“数据的价值取决于目标与训练阶段”。",
+    "keypoints": [
+     "DSIR 在 hashed n-gram 特征上估计目标/原始分布，按重要性权重重采样，使选出的数据贴近目标分布。",
+     "QuRating 用 LLM 成对比较写作、专业度、事实性、教育价值四维，训练 Bradley-Terry 打分器，比绝对打分稳定。",
+     "MATES 用小型数据影响模型在训练中周期性重估每条数据的价值——数据价值随阶段变化。",
+     "SFT 阶段的 IFD、LESS 属于 PO 支柱，与预训练选择共享“影响函数 / 梯度相似度”思想。",
+     "影响函数类方法在百亿 token 尺度上的计算代价仍很高。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "DSIR：重要性重采样",
+      "rel": "起点",
+      "problem": "阈值过滤不保证选出的数据分布贴近目标。",
+      "change": "在 hashed n-gram 特征上拟合目标与原始分布，按 p_target/p_raw 重要性权重重采样。",
+      "effect": "便宜、可扩展到数亿文档，选出数据下游接近人工精选。",
+      "refs": [
+       "DSIR (Xie 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LESS：梯度相似度选 SFT 数据",
+      "rel": "扩展",
+      "problem": "指令数据选择需要贴近具体目标任务。",
+      "change": "用 LoRA 梯度特征与目标任务梯度的相似度选数据；只用约 5% 的选中数据常能达到或超过全量训练。",
+      "effect": "把影响函数思想用到 SFT 选择（PO.2.4）。",
+      "refs": [
+       "LESS (Xia 2024)"
+      ],
+      "link": "PO.2.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "QuRating：成对比较多维打分",
+      "rel": "改进",
+      "problem": "LLM 绝对打分不稳定、不同维度混在一起。",
+      "change": "LLM 对两段文本按四个维度做成对比较，训练 Bradley-Terry 打分器。",
+      "effect": "可按维度采样（带温度），兼顾质量与多样性。",
+      "refs": [
+       "QuRating (Wettig 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MATES：模型感知的动态选择",
+      "rel": "改进",
+      "problem": "静态打分忽略“数据价值随训练阶段变化”。",
+      "change": "训练一个小的数据影响模型，周期性用当前主模型的影响估计重选数据。",
+      "effect": "在同等算力下提升下游表现；代价是额外的影响估计开销。",
+      "refs": [
+       "MATES (Yu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "DSIR 重要性权重",
+      "tex": "w(x)=\\frac{\\hat p_{\\mathrm{target}}(z(x))}{\\hat p_{\\mathrm{raw}}(z(x))}",
+      "symbols": [
+       [
+        "z(x)",
+        "文档的 hashed n-gram 特征"
+       ],
+       [
+        "p̂",
+        "在特征空间拟合的分布（bag-of-ngrams）"
+       ]
+      ],
+      "explain": "目标分布里常见、原始池里少见的文档权重大。按 w 做无放回重采样，选出的数据就近似服从目标分布。"
+     },
+     {
+      "title": "QuRating 的 Bradley-Terry",
+      "tex": "P(a\\succ b)=\\sigma\\big(s(a)-s(b)\\big)",
+      "symbols": [
+       [
+        "s(·)",
+        "待学的质量打分器"
+       ],
+       [
+        "σ",
+        "sigmoid"
+       ]
+      ],
+      "explain": "只需要 LLM 判断“哪段更好”，比让它给绝对分更稳定；学到的 s 可以给全量文档打分。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "DSIR (Xie 2023) 在 hashed n-gram 特征上做重要性重采样，使选出数据贴近目标分布。"
+     },
+     {
+      "tag": "机制",
+      "text": "QuRating (Wettig 2024) 让 LLM 两两比较文本的写作、专业度、事实性、教育价值四个维度，再训练打分器。"
+     },
+     {
+      "tag": "机制",
+      "text": "MATES (Yu 2024) 用小型数据影响模型在训练过程中动态估计每条数据对当前模型的价值。"
+     },
+     {
+      "tag": "边界",
+      "text": "SFT 阶段的 IFD、LESS 等指令数据选择方法属于后训练支柱（PO），预训练选择方法与其共享“影响函数/梯度相似度”思想（efficient-post-training/02）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "QuRating (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "四维成对比较 → BT 打分器 → 按分数带温度采样 30B token 训练 1.3B 模型。",
+      "why": "只取最高分会损多样性，带温度采样比硬阈值更好。",
+      "vs": "相对 FineWeb-Edu 的单维绝对分，可组合多个维度。"
+     }
+    ],
+    "open": [
+     "影响函数类方法在百亿 token 尺度上的计算代价仍然很高。"
+    ],
+    "quiz": [
+     {
+      "q": "DSIR 和分类器过滤有什么不同？",
+      "a": "分类器只给“好/坏”分并按阈值取；DSIR 是按目标分布重采样，选出的数据分布与目标匹配，而不只是集中在高分区。"
+     },
+     {
+      "q": "为什么 QuRating 用成对比较而不是绝对打分？",
+      "a": "LLM 的绝对分在不同批次、不同提示下漂移大；“A 比 B 好吗”更一致，BT 模型可把成对判断转成全局分数。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.2.3",
+      "why": "阈值式质量分类器是数据选择的最简形态"
+     },
+     {
+      "id": "PO.2.4",
+      "why": "SFT 阶段的 LIMA、IFD、LESS 数据选择"
+     },
+     {
+      "id": "D.4.2",
+      "why": "领域级权重优化是“粗粒度”的数据选择"
+     },
+     {
+      "id": "D.2.2",
+      "why": "Perplexity Correlations 也是目标导向选择"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/02"
+    ],
+    "papers": [
+     "DSIR (Xie 2023)",
+     "QuRating (Wettig 2024)",
+     "MATES (Yu 2024)",
+     "LESS (Xia 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "data selection",
+     "importance resampling DSIR",
+     "data influence",
+     "QuRating",
+     "data valuation",
+     "数据选择"
+    ],
+    "v1": [],
+    "essence": "按目标分布、成对质量或对当前模型的影响来挑数据，而不只是卡阈值。",
+    "story": "阈值过滤只问“这篇好不好”，数据选择要问的是“这篇对**我的目标**有没有用”。像备考：同样是好题，冲刺数学就该多挑数学题，而且复习到后期该做的题也不一样。\n\n2023 年 **DSIR** 用 n-gram 特征估计目标分布和原始池分布，按两者之比**重要性重采样**，让选出的数据长得像目标。2024 年 **QuRating** 让 LLM 做“这两段哪个更好”的成对比较，在写作、专业度、事实性、教育价值四维上训 Bradley-Terry 打分器，比绝对打分稳。MATES 更进一步：数据价值**随训练阶段变化**，训练中周期性重估。\n\nSFT 阶段的 LESS、IFD 用梯度相似度挑指令数据，思想相通；瓶颈是影响函数在百亿 token 上**太贵**。",
+    "remember": [
+     "**DSIR**：按 p_target/p_raw 重要性重采样，选出数据贴近目标分布",
+     "**成对比绝对稳**：QuRating 四维成对比较 + Bradley-Terry",
+     "**价值随阶段变**：MATES 在训练中周期性重估数据价值",
+     "**瓶颈是算力**：影响函数类方法在百亿 token 上仍很贵"
+    ],
+    "key_formula": {
+     "tex": "w(x)=\\hat p_{\\mathrm{target}}(z(x))\\,/\\,\\hat p_{\\mathrm{raw}}(z(x))",
+     "read": "目标里常见、原始池里少见的文档多选"
+    }
+   },
+   {
+    "id": "D.2.5",
+    "name": "毒性、NSFW 与 PII 处理",
+    "from": [
+     "D.2.5"
+    ],
+    "dims": [
+     "数据"
+    ],
+    "core": "过滤或改写有害内容、成人内容，以及去除个人身份信息（邮箱、电话、IP、证件号、密钥），兼顾安全与合规；原则是“密钥整条丢、个人信息占位替换、毒性按分数过滤但别过度”。",
+    "keypoints": [
+     "Dolma：Jigsaw 训练的 fastText 毒性分类器过滤；正则识别邮箱、电话、IP 并替换为占位符。",
+     "M4 轨迹管线：命中密钥/私钥整条丢；邮箱替换 <EMAIL> 不丢样本；agent 自己说出的粗话按有毒处理。",
+     "过度毒性过滤会删掉少数群体方言与相关讨论，并降低模型识别毒性的能力（Longpre 2023）。",
+     "代码数据要额外扫 API key、私钥、密码（StarCoder 用专门的 PII 检测模型 StarPII）。",
+     "多语言毒性与 PII 检测器覆盖不足，非英文语料安全过滤显著弱于英文。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "脏词表过滤",
+      "rel": "起点",
+      "problem": "网页含大量成人和仇恨内容。",
+      "change": "C4 用脏词表整页删除。",
+      "effect": "误杀多，且会系统性删掉少数群体相关讨论。",
+      "refs": [
+       "C4 / T5 (Raffel 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "删除 → 占位替换",
+      "rel": "改进",
+      "problem": "含 PII 的样本直接删会损失上下文（尤其代码）。",
+      "change": "StarCoder 训练 StarPII 检测邮箱、IP、密钥等并替换为 <EMAIL>/<IP>/<KEY> 等占位符。",
+      "effect": "保留结构与上下文，合规风险降低。",
+      "refs": [
+       "StarCoder (Li 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "过滤 → 保留并打标签",
+      "rel": "反思",
+      "problem": "完全剔除让模型不认识有害内容。",
+      "change": "在预训练中用条件化训练：给有害片段加控制 token，推理时以“好”token 为条件生成。",
+      "effect": "Korbak 2023 显示条件化训练能大幅降低有害输出且基本不伤能力；Longpre 2023 显示过度毒性过滤会削弱毒性识别。",
+      "refs": [
+       "Pretraining Language Models with Human Preferences (Korbak 2023)",
+       "A Pretrainer's Guide to Training Data (Longpre 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "词表 → 分类器过滤",
+      "rel": "改进",
+      "problem": "脏词表误杀多、漏网多。",
+      "change": "Dolma 用 Jigsaw 数据训练 fastText 毒性/仇恨分类器按分数过滤，配合正则 PII 掩码。",
+      "effect": "可调阈值，误杀可控。",
+      "refs": [
+       "Dolma (Soldaini 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：轨迹数据的分级处理",
+      "rel": "案例",
+      "problem": "agent 轨迹里会出现密钥、作者邮箱、粗话。",
+      "change": "密钥/私钥整条丢；邮箱替换 <EMAIL>；agent 自己的粗话按有毒过滤。",
+      "effect": "课程实测：邮箱多来自 git log 与 setup.py 作者信息，脱敏而不丢样本。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "D.7.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Dolma 用在 Jigsaw 毒性数据上训练的 fastText 分类器剔除毒性/仇恨内容，用正则识别邮箱、电话、IP 并替换为占位符。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 轨迹管线：命中密钥/私钥整条丢弃；邮箱属个人信息，替换为 <EMAIL> 而不丢样本；agent 自身说出的粗话按有毒处理（MID-01，minimax-m4/11）。"
+     },
+     {
+      "tag": "坑",
+      "text": "过度毒性过滤会删掉少数群体方言与相关讨论，降低模型识别毒性的能力（Longpre 2023 “A Pretrainer’s Guide” 发现毒性过滤降低毒性识别能力）。"
+     },
+     {
+      "tag": "机制",
+      "text": "代码数据需额外扫描 API key、私钥、密码等 secrets（StarCoder 使用专门的 PII 检测模型 StarPII）。"
+     },
+     {
+      "tag": "数字",
+      "text": "课程实测：敏感/有毒规则在代码轨迹上命中很少，邮箱却频繁出现，大多来自 git log 和 setup.py 里的作者信息。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MID-01"
+      ],
+      "sec": "5.1",
+      "what": "§5.1：filter out sensitive or toxic content, and low-quality samples。",
+      "why": "轨迹来自真实仓库和终端，密钥、作者邮箱、粗话都会出现，需要分级处理而不是一刀切。",
+      "vs": "网页语料多是整页过滤；轨迹样本贵，个人信息用占位替换保留样本。"
+     }
+    ],
+    "open": [
+     "多语言毒性与 PII 检测器覆盖不足，非英文语料的安全过滤显著弱于英文。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么密钥整条丢、邮箱只替换？",
+      "a": "密钥是可直接滥用的凭据，残留一点都危险，且难确保替换干净；邮箱是个人信息，替换为 <EMAIL> 即可消除风险，保留样本的训练价值。"
+     },
+     {
+      "q": "毒性过滤阈值调得过严会有什么后果？",
+      "a": "删掉少数群体方言和相关讨论，带来偏见；模型没见过有害内容，识别毒性的能力下降（Longpre 2023）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.7.1",
+      "why": "M4 轨迹管线第①步的敏感/有毒/低质过滤"
+     },
+     {
+      "id": "SAF.4.2",
+      "why": "PII 残留会被训练数据提取攻击挖出"
+     },
+     {
+      "id": "SAF.6.4",
+      "why": "毒性度量方法与分类器"
+     },
+     {
+      "id": "D.1.5",
+      "why": "URL 级屏蔽是毒性/NSFW 过滤的前一层"
+     }
+    ],
+    "m4": [
+     "MID-01"
+    ],
+    "courses": [
+     "minimax-m4/11"
+    ],
+    "papers": [
+     "A Pretrainer's Guide to Training Data (Longpre 2023)",
+     "Dolma (Soldaini 2024)",
+     "StarCoder (Li 2023)",
+     "Pretraining Language Models with Human Preferences (Korbak 2023)",
+     "MiniMax-M4 (2026)"
+    ],
+    "oss": [
+     "allenai/dolma",
+     "microsoft/presidio",
+     "NVIDIA/NeMo-Curator"
+    ],
+    "kw": [
+     "toxicity filtering",
+     "PII redaction",
+     "NSFW filter",
+     "secrets detection",
+     "个人信息脱敏",
+     "Jigsaw toxicity classifier"
+    ],
+    "v1": [
+     "P2.4#1"
+    ],
+    "essence": "剔除有害/成人内容、脱敏个人信息和密钥，在安全合规与不过度删除间权衡。",
+    "story": "语料里藏着三类雷：毒性和成人内容、个人信息（邮箱、电话、证件号）、密钥。处理原则不是一刀切，而是**按危害分级**：像处理快递里的违禁品，枪支直接没收，写着地址的面单涂掉就行。\n\n早期 C4 用脏词表整页删，误杀多。2023 年 StarCoder 训练 StarPII，把邮箱、IP、密钥换成**占位符**而不删样本；Dolma 用 Jigsaw 训练的 fastText 毒性分类器按分数过滤。同年 Longpre 发现**过度毒性过滤**会删掉少数群体讨论，还让模型更不会识别毒性；Korbak 则提出保留并打标签的条件化训练。\n\nM4 的轨迹管线是分级的样板：**密钥整条丢、邮箱换 <EMAIL>**、agent 自己说粗话按有毒处理。",
+    "remember": [
+     "**分级处理**：密钥整条丢，邮箱换 <EMAIL>，粗话按有毒过滤（M4）",
+     "**别过度过滤毒性**：会删少数群体讨论、削弱毒性识别能力",
+     "**代码要扫 secrets**：StarCoder 专门训了 StarPII 检测模型",
+     "**非英文是短板**：多语言毒性/PII 检测器覆盖明显不足"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

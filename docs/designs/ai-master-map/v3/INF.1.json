@@ -1,0 +1,1421 @@
+[
+ {
+  "id": "INF.1",
+  "name": "训练后量化 PTQ",
+  "en": "Post-Training Quantization",
+  "summary": "不改训练、只用少量校准数据把训好的模型压到 W8A8/W4A16/W4A4/FP8 并量化 KV cache：核心矛盾是激活离群值，主线是误差补偿（GPTQ）、难度迁移（SmoothQuant）、正交旋转（QuaRot）三种消化离群的办法，外加评测放行与部署格式。数值格式本身归 F.4，训练期量化归 INF.2。",
+  "lineage": "LLM.int8() 混合精度分解 (2022) → GPTQ 二阶补偿 / SmoothQuant 难度迁移 (2022) → AWQ 激活感知 (2023) → AQLM/QuIP# 码本 2-bit (2024) → QuaRot/SpinQuant 旋转 W4A4 (2024) → KIVI/KVQuant KV 2-bit (2024) → FP8/NVFP4 生产 PTQ 与 CoT 同分布校准 (2025–2026)",
+  "tax": [
+   "quant"
+  ],
+  "points": [
+   {
+    "id": "INF.1.1",
+    "name": "旋转预处理：Hadamard / QuaRot / SpinQuant",
+    "from": [
+     "INF.1.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "利用 xWᵀ=(xR)(WR)ᵀ 的正交等价，在量化前给激活和权重同乘一个正交矩阵 R，把集中在少数通道的尖刺离群值摊平成近高斯分布，再做低比特量化；R 多数可离线并入相邻线性层，数学上不改模型输出。",
+    "keypoints": [
+     "等价性来自 RRᵀ=I：激活右乘 R、权重右乘 R，矩阵乘结果不变，量化误差却因分布变平而大幅下降。",
+     "QuaRot 用随机 Hadamard R=DH/√n（D 为随机 ±1 对角阵），大部分可并入前后层；SwiGLU 后的 down_proj 输入必须在线做快速 Walsh-Hadamard 变换（O(n log n)）。",
+     "SpinQuant 不用随机旋转，而在正交矩阵流形上用 Cayley 优化学习 R，W4A4KV4 下比随机旋转更稳、方差更小。",
+     "旋转的收益与块大小强相关：块越小（NVFP4 的 16），块缩放本身已隔离离群值，旋转边际收益越小，甚至有害。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "QuIP：不相干处理",
+      "rel": "起点",
+      "problem": "2-bit 权重量化误差大，权重与 Hessian 的“尖峰”方向让舍入误差集中。",
+      "change": "用随机正交矩阵对权重与 Hessian 做不相干（incoherence）预处理再量化。",
+      "effect": "首次让 LLM 权重 2-bit PTQ 可用，奠定“先旋转再量化”的思路。",
+      "refs": [
+       "QuIP (Chee 2023)"
+      ],
+      "link": "INF.1.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "随机 Hadamard (QuaRot)",
+      "rel": "改进",
+      "problem": "离群值使 INT4 激活不可量化。",
+      "change": "随机 Hadamard 旋转激活、权重与 KV，可离线并入相邻层，down_proj 在线 FWHT。",
+      "effect": "实现端到端 W4A4KV4，激活离群被抹平。",
+      "refs": [
+       "QuaRot (Ashkboos 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "学习旋转 (SpinQuant)",
+      "rel": "改进",
+      "problem": "随机旋转方差大，不同随机种子结果差异明显。",
+      "change": "在 Stiefel 流形上用 Cayley 优化学习旋转矩阵。",
+      "effect": "W4A4KV4 下比随机旋转更稳、掉点更小。",
+      "refs": [
+       "SpinQuant (Liu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "QuIP#：Hadamard + E8 格点",
+      "rel": "扩展",
+      "problem": "不相干处理用的一般正交矩阵计算贵。",
+      "change": "改用随机 Hadamard 并配 E8 格点码本。",
+      "effect": "2-bit 权重量化质量进一步提升，旋转与码本结合。",
+      "refs": [
+       "QuIP# (Tseng 2024)"
+      ],
+      "link": "INF.1.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "块级 Hadamard 配 MXFP4",
+      "rel": "反思",
+      "problem": "微缩放 FP4 自带块缩放，旋转是否仍必要？",
+      "change": "对比块大小：大块(32)+2 的幂 scale 下旋转仍有效；小块 NVFP4 下收益缩小。",
+      "effect": "M4 的 routed expert 用 1D-16 块 FP4，不用随机 Hadamard。",
+      "refs": [
+       "MiniMax-M4 §2.4.2 (2026)"
+      ],
+      "link": "INF.2.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "正交旋转等价",
+      "tex": "y=xW^\\top=(xR)(WR)^\\top,\\qquad RR^\\top=I,\\qquad R=\\frac{1}{\\sqrt n}DH_n",
+      "symbols": [
+       [
+        "R",
+        "正交矩阵"
+       ],
+       [
+        "H_n",
+        "n 阶 Hadamard 矩阵（元素 ±1）"
+       ],
+       [
+        "D",
+        "随机 ±1 对角阵"
+       ]
+      ],
+      "explain": "旋转后每个新通道是原来所有通道的 ±1 加权和，单个离群值被平均分到 n 个通道，幅值降到约 1/√n，分布接近高斯，量化 scale 不再被一个尖刺拉大。Hadamard 的好处是有 O(n log n) 快速算法（FWHT），在线做也便宜。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "QuaRot 用随机 Hadamard R=DH/√n（D 为随机 ±1 对角阵），可离线并入相邻线性层；SwiGLU 后的 down_proj 需在线做快速 Walsh-Hadamard 变换（O(n log n)）。"
+     },
+     {
+      "tag": "对照",
+      "text": "SpinQuant 用 Cayley 优化学习旋转矩阵，W4A4KV4 下比随机旋转更稳。"
+     },
+     {
+      "tag": "实践",
+      "text": "EPT-15：在 Qwen2.5-0.5B layers.23.mlp.down_proj 上扫 Hadamard 块大小 64/128，MXFP4 MSE 随块增大下降（efficient-post-training/15）。"
+     },
+     {
+      "tag": "坑",
+      "text": "M4 结论：1D-16 块下 Hadamard 边际收益很小；旋转组(64)比块(16)大时一个离群值被摊进 4 个块，反而抬高每块 scale——会打乱 1D 块已隔离的局部结构（minimax-m4/08）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "QuaRot (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "LLaMA-2 全模型 W4A4KV4：残差流与注意力前后都插 Hadamard，绝大部分离线吸收进权重。",
+      "why": "端到端 4-bit 需要激活也能量化，旋转是不改模型、零训练的消离群手段。",
+      "vs": "相对 SmoothQuant 的通道缩放：旋转把离群“摊平”而不是“搬走”，4-bit 下更有效。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "QAT-02"
+      ],
+      "sec": "2.4.2",
+      "what": "routed expert 线性层用 1D 块缩放 FP4，明确不用随机 Hadamard。",
+      "why": "16 元素小块已把离群值关在本块里；更大的旋转组反而把一个离群值摊进 4 个块，抬高每块 scale。",
+      "vs": "QuaRot 面向 per-channel/per-token 粗粒度；块越细，旋转越多余（INF.2.2）。"
+     }
+    ],
+    "open": [
+     "旋转与细粒度块缩放、QAT 叠加时的最优组合（旋转组大小 vs 块大小）缺少统一规律。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么旋转不改变模型输出却能降低量化误差？",
+      "a": "xWᵀ=(xR)(WR)ᵀ 数学等价；但旋转后的激活/权重分布更平，量化 scale 不再被少数离群值撑大，相同比特下误差更小。"
+     },
+     {
+      "q": "NVFP4 块大小 16、旋转组 64 时为什么可能变差？",
+      "a": "一个离群值被旋转摊到 64 个元素、即 4 个块里，原本只有 1 块的 scale 被抬高，现在 4 块都被抬高，局部隔离被破坏。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.4.3",
+      "why": "MXFP4/NVFP4 的块缩放与旋转是两种隔离离群的手段，块越小旋转越多余"
+     },
+     {
+      "id": "INF.1.5",
+      "why": "SmoothQuant 搬运离群、旋转摊平离群，是 W4A4 的两条路"
+     },
+     {
+      "id": "INF.2.2",
+      "why": "M4 选 1D 块 FP4 而不用 Hadamard 的量化分区"
+     },
+     {
+      "id": "INF.1.2",
+      "why": "QuIP# 把 Hadamard 不相干处理与格点码本结合到 2-bit"
+     }
+    ],
+    "m4": [
+     "QAT-02"
+    ],
+    "courses": [
+     "efficient-post-training/15",
+     "minimax-m4/08"
+    ],
+    "papers": [
+     "QuaRot (Ashkboos 2024)",
+     "SpinQuant (Liu 2024)",
+     "QuIP# (Tseng 2024)",
+     "QuIP (Chee 2023)"
+    ],
+    "oss": [
+     "spcl/QuaRot",
+     "facebookresearch/SpinQuant"
+    ],
+    "kw": [
+     "Hadamard rotation",
+     "QuaRot",
+     "SpinQuant",
+     "outlier smoothing rotation",
+     "FWHT",
+     "旋转量化"
+    ],
+    "v1": [],
+    "essence": "给激活和权重同乘正交矩阵，把离群值摊平再量化，输出不变。",
+    "story": "4-bit 量化最怕**离群值**：一个通道幅值是别人的上百倍，scale 被它撑大，其余数值全挤在零附近。旋转的思路像把一碗里的一块盐**搅匀**：给激活和权重同乘一个正交矩阵 R，矩阵乘结果完全不变，但离群值被平均摊到所有通道，分布变得接近高斯。\n\n2023 年 QuIP 先用随机正交做不相干处理；2024 年 **QuaRot** 换成随机 Hadamard，大部分并进相邻层，只有 down_proj 要在线做快速变换，首次实现 W4A4KV4；SpinQuant 再把旋转矩阵学出来，更稳。\n\n但旋转不是越多越好。块缩放越细，离群值本来就被关在本块里；M4 的专家用 **16 元素一块的 FP4**，评估后**不用 Hadamard**——旋转组比块大时，一个离群值反而被摊进 4 个块。",
+    "remember": [
+     "**等价变换**：xWᵀ=(xR)(WR)ᵀ，输出不变，只改变待量化数值的分布",
+     "**在线开销**：QuaRot 多数旋转离线吸收，只有 down_proj 需在线 FWHT",
+     "**块越小越不需要旋转**：NVFP4 16 块下 Hadamard 收益很小，组大于块还会变差"
+    ],
+    "key_formula": {
+     "tex": "xW^\\top=(xR)(WR)^\\top,\\quad RR^\\top=I",
+     "read": "同乘正交阵，结果不变、离群被摊平"
+    }
+   },
+   {
+    "id": "INF.1.2",
+    "name": "极低比特与码本量化（≤3 bit / 三值）",
+    "from": [
+     "INF.1.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "当每个权重只剩 2–3 bit，标量格点太稀，误差爆炸；出路有两条：用向量码本或格点码本把几个权重一起编码（AQLM、QuIP#），或干脆从头训练三值权重 {-1,0,1}（BitNet b1.58，约 1.58 bit）。",
+    "keypoints": [
+     "标量 2-bit 只有 4 个格点，任何分布都拟合不好；向量量化把 8 个权重当一个点，在码本里找最近码字，等效比特数不变但误差小得多。",
+     "QuIP# 用 E8 格点做码本（8 维最密堆积），配合 Hadamard 不相干处理；AQLM 用多个可学习加性码本。",
+     "1.58 bit 三值权重走 PTQ 掉点严重，BitNet b1.58 必须从头训练；乘法退化成加减，硬件收益大但需要专用 kernel。",
+     "端侧主流是 llama.cpp 的 K-quants / i-quants：超块+子块两级 scale，Q2_K…IQ2_XXS 面向 CPU/Metal。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "llama.cpp K-quants",
+      "rel": "起点",
+      "problem": "端侧 CPU/Metal 上需要 2–6 bit 的通用格式。",
+      "change": "超块 + 子块两级 scale/min，按层混合不同比特（Q2_K…Q6_K），后续加入 i-quants（IQ2_XXS 等）。",
+      "effect": "成为本地推理事实标准，配合 GGUF 分发。",
+      "refs": [
+       "ggml-org/llama.cpp (2023)"
+      ],
+      "link": "INF.1.8",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "标量 → 向量码本",
+      "rel": "改进",
+      "problem": "2-bit 标量格点误差过大。",
+      "change": "多维码本 (AQLM) / E8 格点 (QuIP#) 联合编码一组权重。",
+      "effect": "2-bit 权重 PTQ 的 PPL 大幅接近 FP16。",
+      "refs": [
+       "AQLM (Egiazarian 2024)",
+       "QuIP# (Tseng 2024)"
+      ],
+      "link": "INF.1.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "PTQ → 原生三值训练",
+      "rel": "替代",
+      "problem": "后量化到 1.58 bit 掉点严重。",
+      "change": "从头训练三值权重 {-1,0,1}，激活 8-bit。",
+      "effect": "同规模下接近 FP16 基线，矩阵乘退化为加减。",
+      "refs": [
+       "BitNet b1.58 (Ma 2024)"
+      ],
+      "link": "INF.2.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "向量码本量化",
+      "tex": "\\hat w_{g}=\\arg\\min_{c\\in\\mathcal C}\\lVert w_g-c\\rVert^2,\\qquad \\text{bits/weight}=\\frac{\\log_2|\\mathcal C|}{d}",
+      "symbols": [
+       [
+        "w_g",
+        "一组 d 个权重"
+       ],
+       [
+        "\\mathcal C",
+        "码本"
+       ],
+       [
+        "d",
+        "每组维度"
+       ]
+      ],
+      "explain": "8 维一组、码本 2^16 个码字，每个权重仍只花 2 bit，但能在 8 维空间里挑最近点，比每维独立取 4 个格点灵活得多。E8 格点是 8 维最密堆积，等比特下量化噪声最小。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "BitNet b1.58 权重取 {-1,0,1}，需要从头训练；PTQ 路线的 2-bit 依赖向量量化码本（AQLM、QuIP#）。"
+     },
+     {
+      "tag": "实践",
+      "text": "llama.cpp 的 K-quants / i-quants（Q2_K…IQ2_XXS）用超块+子块两级 scale，面向 CPU/Metal 端侧（minimind/15 演示 Q8_0 转换）。"
+     },
+     {
+      "tag": "坑",
+      "text": "码本解码需要查表，GPU 上 kernel 效率远不如规则 INT4；2-bit 主要省显存，速度不一定快。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "BitNet b1.58 (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "从头训练的三值权重模型，权重 {-1,0,1}、激活 8-bit。",
+      "why": "PTQ 到 1.58 bit 掉点严重，只能让模型在训练时适应三值格点。",
+      "vs": "相对 AQLM/QuIP# 的 PTQ 2-bit：省掉码本查表，但要求重训。"
+     }
+    ],
+    "open": [
+     "2-bit 以下在长 CoT 推理任务上的掉点规律尚无系统结论"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 2-bit 向量码本比 2-bit 标量量化准？",
+      "a": "标量每维只有 4 个值；向量码本用同样比特在高维空间放码字，可以贴合权重的联合分布，量化噪声更小。"
+     },
+     {
+      "q": "BitNet b1.58 为什么不能后量化得到？",
+      "a": "三值格点极稀，已训好的权重分布与 {-1,0,1} 差距太大，只能在训练中让权重适应格点。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.1.1",
+      "why": "QuIP# 的 Hadamard 不相干处理是旋转预处理的一支"
+     },
+     {
+      "id": "INF.2.1",
+      "why": "三值/低比特从头训练属于 QAT 的极端形态"
+     },
+     {
+      "id": "INF.1.8",
+      "why": "K-quants/i-quants 以 GGUF 格式落地端侧"
+     },
+     {
+      "id": "F.4.1",
+      "why": "标量整数量化的格点与 scale 基础"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/15"
+    ],
+    "papers": [
+     "BitNet b1.58 (Ma 2024)",
+     "AQLM (Egiazarian 2024)",
+     "QuIP# (Tseng 2024)"
+    ],
+    "oss": [
+     "microsoft/BitNet",
+     "ggml-org/llama.cpp"
+    ],
+    "kw": [
+     "2-bit quantization",
+     "AQLM",
+     "QuIP#",
+     "BitNet b1.58",
+     "ternary weights",
+     "GGUF K-quants"
+    ],
+    "v1": [],
+    "essence": "2–3 bit 下用码本联合编码权重，或从头训三值权重。",
+    "story": "比特压到 2–3 位，每个权重只剩 4–8 个可选值，好比用**四档刻度的尺子**量身高，怎么都量不准。2023 年 llama.cpp 的 K-quants 用超块加子块两级 scale 尽量补救，成了端侧标配。\n\n2024 年的突破是**向量码本**：不再一个个量，而是把 8 个权重当成一个点，在码本里找最近的码字，平均每个权重仍只花 2 bit。AQLM 用多个可学习码本，QuIP# 用 **E8 格点**并先做 Hadamard 旋转。另一条路是 **BitNet b1.58**：权重只取 -1、0、1，乘法变加减，但必须**从头训练**，后量化做不到。2-bit 以下在长链推理上掉多少，目前还没有系统结论。",
+    "remember": [
+     "**向量码本**：多个权重联合编码，同比特下误差远小于标量 2-bit",
+     "**三值权重**：BitNet b1.58 必须从头训，PTQ 到 1.58 bit 会崩",
+     "**省显存不等于提速**：码本查表让 GPU kernel 不如规则 INT4 快"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.1.3",
+    "name": "离群值问题与 LLM.int8() 混合精度分解",
+    "from": [
+     "INF.2.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "约 6.7B 以上的模型激活里出现少数幅值极大的系统性离群特征维，一个 per-tensor scale 被它们撑大后其余值全被量化成 0，INT8 直接崩；LLM.int8() 把离群维拆出来走 FP16，其余走 INT8，是后来所有激活量化方法要解决的核心问题。",
+    "keypoints": [
+     "离群是“系统性”的：固定在少数特征维、跨 token 一致出现，规模越大越明显，约 6.7B 起性能随直接 INT8 断崖下跌。",
+     "LLM.int8() 以幅值 >6 为阈值，约 0.1% 维度走 FP16 矩阵乘，其余向量级 INT8，即可零掉点。",
+     "代价：分解后 kernel 不规则，速度反而慢于 FP16，催生了 SmoothQuant、旋转等“消掉离群而不是绕开离群”的方法。",
+     "SwiGLU 的 down_proj 输入是离群重灾区；激活离群通常远比权重离群严重。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "混合精度分解",
+      "rel": "起点",
+      "problem": "6.7B 以上模型激活出现系统性离群特征，INT8 量化后性能崩溃。",
+      "change": "幅值 >6 的激活维度用 FP16 矩阵乘，其余用向量级 INT8。",
+      "effect": "精度保住、零掉点，但 kernel 不规则、速度慢。",
+      "refs": [
+       "LLM.int8() (Dettmers 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022–2024",
+      "title": "难度迁移/旋转替代分解",
+      "rel": "替代",
+      "problem": "分解 kernel 慢，无法真正提速。",
+      "change": "用等价变换消除离群值（按通道缩放或正交旋转），保持规则 INT8/INT4 kernel。",
+      "effect": "W8A8 乃至 W4A4 可用规则 GEMM 加速。",
+      "refs": [
+       "SmoothQuant (Xiao 2022)",
+       "QuaRot (Ashkboos 2024)"
+      ],
+      "link": "INF.1.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "大激活与 attention sink",
+      "rel": "扩展",
+      "problem": "离群从哪来？",
+      "change": "发现少数“massive activations”充当类似偏置的作用，与 attention sink 相关。",
+      "effect": "解释了离群的系统性，门控注意力等结构改动可从源头减少。",
+      "refs": [
+       "Massive Activations in LLMs (Sun 2024)"
+      ],
+      "link": "A.3.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "混合精度分解",
+      "tex": "XW=\\sum_{j\\in O}X_{:,j}W_{j,:}\\;(\\text{FP16})+\\sum_{j\\notin O}X_{:,j}W_{j,:}\\;(\\text{INT8}),\\quad O=\\{j:\\max_i|X_{ij}|>6\\}",
+      "symbols": [
+       [
+        "O",
+        "离群特征维集合"
+       ],
+       [
+        "X",
+        "激活 (token×特征)"
+       ],
+       [
+        "W",
+        "权重"
+       ]
+      ],
+      "explain": "矩阵乘可按内积维拆成两部分相加。离群维很少（约 0.1%），走 FP16 保精度；其余维走 INT8 拿带宽收益。问题是两段 GEMM 加 gather/scatter，实际吞吐不如纯 FP16。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "LLM.int8()：幅值 >6 的激活维度用 FP16 矩阵乘，其余用向量级 INT8，约 0.1% 维度走 FP16 即可零掉点。"
+     },
+     {
+      "tag": "数字",
+      "text": "离群特征在 6.7B 左右规模系统性出现，直接 INT8 量化性能断崖下跌。"
+     },
+     {
+      "tag": "坑",
+      "text": "SwiGLU 的 down_proj 是离群值重灾区，激活离群通常比权重离群严重得多（minimax-m4/08、EPT-15）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "bitsandbytes (2022–)",
+      "m4": [],
+      "sec": "",
+      "what": "实现 LLM.int8() 与 4-bit NF4，HF transformers 一行 load_in_8bit 即用。",
+      "why": "让消费级显卡能装下大模型推理与 QLoRA 微调。",
+      "vs": "省显存为主，吞吐不如 SmoothQuant/FP8 的规则 kernel。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 per-tensor INT8 遇到一个离群维就崩？",
+      "a": "scale 由最大绝对值决定，离群维把 scale 撑大上百倍，其余正常值除以 scale 后小于半个格，全被舍成 0。"
+     },
+     {
+      "q": "LLM.int8() 精度好却很少用于生产加速，原因？",
+      "a": "分解成 FP16 + INT8 两段 GEMM 加索引操作，kernel 不规则，速度不如纯 FP16，只省显存不提速。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.1.5",
+      "why": "SmoothQuant 把离群搬到权重，替代分解"
+     },
+     {
+      "id": "INF.1.1",
+      "why": "旋转把离群摊平，是 W4A4 的主流方案"
+     },
+     {
+      "id": "A.3.2",
+      "why": "attention sink 与大激活是离群的结构性来源之一"
+     },
+     {
+      "id": "F.4.1",
+      "why": "per-tensor/per-channel scale 粒度决定离群的破坏力"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/15"
+    ],
+    "papers": [
+     "LLM.int8() (Dettmers 2022)",
+     "Massive Activations in LLMs (Sun 2024)"
+    ],
+    "oss": [
+     "bitsandbytes-foundation/bitsandbytes"
+    ],
+    "kw": [
+     "LLM.int8()",
+     "outlier features",
+     "mixed-precision decomposition",
+     "activation outliers",
+     "激活离群值"
+    ],
+    "v1": [],
+    "essence": "大模型激活有少数巨幅离群维，LLM.int8() 把它们拆出走 FP16。",
+    "story": "模型变大后，激活里会冒出少数**系统性离群维**：固定那几个通道，幅值比别人大上百倍。量化时 scale 由最大值决定，就像**按姚明的身高刻尺子**，普通人都挤在第一格，正常数值全被舍成 0——约 6.7B 起直接 INT8 就崩。\n\n2022 年 **LLM.int8()** 的办法是绕开：幅值超过 6 的维度单独走 FP16，其余走 INT8，约 0.1% 维度特殊处理就零掉点。代价是 kernel 不规则，**只省显存不提速**。于是后来的方法都改成**消掉离群**：SmoothQuant 把离群搬给权重，QuaRot 用旋转摊平。实践中 SwiGLU 的 **down_proj** 输入最难量化，几乎所有方法都在它身上栽过跟头。",
+    "remember": [
+     "**离群是系统性的**：固定少数维度，约 6.7B 起直接 INT8 崩",
+     "**LLM.int8()**：阈值 6、约 0.1% 维度走 FP16，零掉点但不提速",
+     "**down_proj 最难量化**：激活离群远比权重离群严重"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.1.4",
+    "name": "权重量化：GPTQ 与 AWQ",
+    "from": [
+     "INF.2.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "W4A16（权重 4-bit、激活保持 16-bit）是 decode 省带宽最直接的方案，两条主流路线：GPTQ 逐列量化并用 Hessian 逆把误差推给尚未量化的列；AWQ 不求逆，按激活幅值找出约 1% 显著通道，用等价缩放保护它们。",
+    "keypoints": [
+     "decode 是带宽受限，权重读取量减到 1/4 几乎就等于提速；激活保持 16-bit 避开了激活离群问题。",
+     "GPTQ 源自 OBQ：H=2XXᵀ，量化一列后用 H⁻¹ 的对应列把误差补偿到后面的列；固定列顺序 + 惰性批更新 + Cholesky，175B 约 4 GPU 小时。",
+     "AWQ 只搜每通道缩放 s 使 Q(w·s)·x/s 误差最小，不反传、不求逆，对校准集分布更不敏感，适合指令/多模态模型。",
+     "后续：OmniQuant 可微地学 clipping 与等价变换；AutoRound/SignRound 学舍入偏移；产物由 llm-compressor / AutoAWQ / GPTQModel 输出，vLLM、SGLang 直接加载。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "OBQ → GPTQ",
+      "rel": "起点",
+      "problem": "逐权重 OBS 误差补偿太慢，无法用于百亿模型。",
+      "change": "固定列顺序 + 惰性批更新 + Cholesky 分解求 H⁻¹。",
+      "effect": "175B 模型约 4 GPU 小时完成 3–4 bit 量化，PPL 损失很小。",
+      "refs": [
+       "GPTQ (Frantar 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "激活感知缩放 AWQ",
+      "rel": "改进",
+      "problem": "GPTQ 对校准集过拟合，换领域掉点。",
+      "change": "用激活幅值决定约 1% 显著通道，按通道等价缩放保护。",
+      "effect": "免反传、泛化更好，指令/多模态模型更稳，MLSys 2024 最佳论文。",
+      "refs": [
+       "AWQ (Lin 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "可学习裁剪/等价变换",
+      "rel": "改进",
+      "problem": "手工缩放与 clipping 不最优。",
+      "change": "可微地学 clipping 与等价变换参数。",
+      "effect": "W4A16 与 W4A4 都有提升。",
+      "refs": [
+       "OmniQuant (Shao 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "符号梯度舍入",
+      "rel": "改进",
+      "problem": "RTN 就近舍入次优。",
+      "change": "SignRound 用符号梯度学习每个权重的舍入偏移。",
+      "effect": "低成本进一步降误差，Intel auto-round 工具化。",
+      "refs": [
+       "AutoRound / SignRound (Cheng 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "GPTQ 逐列误差补偿",
+      "tex": "\\delta_{F}=-\\frac{w_q-\\mathrm{quant}(w_q)}{[H_F^{-1}]_{qq}}\\,(H_F^{-1})_{:,q},\\qquad H=2XX^\\top",
+      "symbols": [
+       [
+        "w_q",
+        "当前要量化的列"
+       ],
+       [
+        "F",
+        "尚未量化的列集合"
+       ],
+       [
+        "H",
+        "层输入的二阶统计（Hessian）"
+       ]
+      ],
+      "explain": "目标是最小化层输出误差 ‖WX−ŴX‖²。量化第 q 列产生误差后，按 Hessian 逆把它最优地分摊给还没量化的列去抵消。H 只依赖校准输入 X，所以校准集分布直接决定补偿方向——这也是 GPTQ 容易对校准集过拟合的原因。"
+     },
+     {
+      "title": "AWQ 通道缩放",
+      "tex": "s^*=\\arg\\min_{s}\\big\\lVert Q(W\\,\\mathrm{diag}(s))\\,(\\mathrm{diag}(s)^{-1}X)-WX\\big\\rVert,\\quad s=s_X^{\\alpha}",
+      "symbols": [
+       [
+        "s",
+        "每输入通道缩放"
+       ],
+       [
+        "s_X",
+        "激活平均幅值"
+       ],
+       [
+        "α",
+        "网格搜索的指数"
+       ]
+      ],
+      "explain": "放大显著通道的权重，相对量化误差就变小；激活侧除回去保持等价。只需在 [0,1] 上搜 α，不需要反传。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "GPTQ 基于 OBQ，按列量化并用 H=2XXᵀ 的逆把误差推给未量化列，175B 模型约 4 GPU 小时完成。"
+     },
+     {
+      "tag": "对照",
+      "text": "AWQ 不反传、只搜每通道缩放 s 使 Q(w·s)·x/s 误差最小，对校准集分布更不敏感，适合指令/多模态模型。"
+     },
+     {
+      "tag": "实践",
+      "text": "llm-compressor / AutoAWQ / GPTQModel 产出的权重可直接被 vLLM、SGLang 加载。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.1#7】推理模型做 W4A16 后若 Pass@1 暴跌，先换同分布 CoT 校准集（INF.1.7），再考虑 QAT-OPD 救场（INF.2.5）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "vLLM / SGLang 线上 W4A16",
+      "m4": [],
+      "sec": "",
+      "what": "GPTQ/AWQ 权重 + Marlin 等 W4A16 kernel 服务小 batch。",
+      "why": "decode 读权重是主要开销，4-bit 权重直接减少约 3/4 权重流量。",
+      "vs": "大 batch 计算受限时 W4A16 要反量化，收益缩小，此时 FP8 W8A8 更合适。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "W4A16 在大 batch 下为什么收益缩小？",
+      "a": "大 batch 时 GEMM 变计算受限，权重流量不再是瓶颈，而 4-bit 权重还要在 kernel 里反量化成 16-bit 再算，多出开销。"
+     },
+     {
+      "q": "GPTQ 与 AWQ 谁更依赖校准集？为什么？",
+      "a": "GPTQ：补偿方向由校准输入的 Hessian 决定，会拟合校准分布；AWQ 只用激活幅值决定保护哪些通道，更鲁棒。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.1.7",
+      "why": "校准集选错，GPTQ 补偿方向就错"
+     },
+     {
+      "id": "F.2.5",
+      "why": "decode 带宽受限是 W4A16 提速的根本原因"
+     },
+     {
+      "id": "INF.1.8",
+      "why": "量化产物要落成 compressed-tensors/GGUF 等引擎格式"
+     },
+     {
+      "id": "INF.2.5",
+      "why": "PTQ 掉点后的轻量 QAT-OPD 救场"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/15"
+    ],
+    "papers": [
+     "GPTQ (Frantar 2022)",
+     "AWQ (Lin 2023)",
+     "OmniQuant (Shao 2023)"
+    ],
+    "oss": [
+     "IST-DASLab/gptq",
+     "mit-han-lab/llm-awq",
+     "ModelCloud/GPTQModel",
+     "vllm-project/llm-compressor",
+     "intel/auto-round"
+    ],
+    "kw": [
+     "GPTQ",
+     "AWQ",
+     "weight-only quantization",
+     "Hessian-based error compensation",
+     "W4A16",
+     "activation-aware"
+    ],
+    "v1": [
+     "P6.1#7"
+    ],
+    "essence": "只量化权重到 4-bit：GPTQ 用二阶补偿，AWQ 保护显著通道。",
+    "story": "decode 时 GPU 大部分时间在**搬权重**，权重从 16 位压到 4 位，搬运量少四分之三，几乎等于提速；激活保持 16 位，正好躲开激活离群。这就是 **W4A16**。\n\n2022 年 **GPTQ** 一列一列地量化，每量化一列就用 Hessian 逆把误差“转嫁”给还没量化的列去抵消，像**分账时把零头摊给后面的人**，175B 模型约 4 GPU 小时完成。2023 年 **AWQ** 换个思路：激活大的约 1% 通道最重要，先把这些通道的权重放大、激活缩回，等价但量化误差小，不用反传，对校准集也不挑。\n\n经验：大 batch 时计算成瓶颈，W4A16 还要反量化，收益缩小；GPTQ 依赖校准数据，**校准集要和业务同分布**。",
+    "remember": [
+     "**W4A16 省的是带宽**：小 batch decode 收益大，大 batch 收益缩小",
+     "**GPTQ**：H=2XXᵀ 逆补偿误差，175B 约 4 GPU 小时",
+     "**AWQ**：保护约 1% 激活显著通道，不反传、对校准集不敏感"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.1.5",
+    "name": "权重-激活联合量化：SmoothQuant 与 W8A8/W4A4",
+    "from": [
+     "INF.2.3"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "要让大 batch 的 GEMM 也用低比特 Tensor Core，激活也得量化。SmoothQuant 把激活难量化的离群幅度按通道“搬”给权重（x·diag(s)⁻¹，diag(s)·W），让 W8A8 两侧都好量化；更激进的 W4A4 需要旋转消离群加在线激活量化。",
+    "keypoints": [
+     "权重好量化、激活难量化：迁移强度 α 在两者之间分配难度，s_j = max|X_j|^α / max|W_j|^{1-α}，α 通常 0.5。",
+     "缩放可离线融进前面的 LayerNorm/RMSNorm 权重，推理零额外开销。",
+     "W4A4 只靠迁移不够，需要 QuaRot/SpinQuant 旋转；Atom/QServe 用混合精度与 W4A8KV4 平衡精度与 kernel 效率。",
+     "生产上 Hopper 之后 FP8 W8A8 基本取代 INT8 W8A8：动态范围大、几乎不需要平滑。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "SmoothQuant 难度迁移",
+      "rel": "起点",
+      "problem": "激活离群使 W8A8 不可行。",
+      "change": "按通道把激活幅度迁移到权重，缩放离线融入 LayerNorm。",
+      "effect": "OPT-175B 等 W8A8 近无损，吞吐约 1.5×、显存减半。",
+      "refs": [
+       "SmoothQuant (Xiao 2022)"
+      ],
+      "link": "INF.1.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "旋转 W4A4",
+      "rel": "改进",
+      "problem": "迁移在 4-bit 不够。",
+      "change": "正交旋转消除离群，再做在线激活量化。",
+      "effect": "端到端 W4A4KV4 可用。",
+      "refs": [
+       "QuaRot (Ashkboos 2024)",
+       "SpinQuant (Liu 2024)"
+      ],
+      "link": "INF.1.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "系统协同 W4A8KV4",
+      "rel": "工程化",
+      "problem": "W4A4 kernel 反量化开销大，实际提速不及预期。",
+      "change": "渐进分组量化 + 系统协同（QServe），权重 4-bit、激活 8-bit、KV 4-bit。",
+      "effect": "在 A100/L40S 上吞吐超过 TensorRT-LLM 的 W8A8/W4A16 配置。",
+      "refs": [
+       "QServe (Lin 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2025",
+      "title": "FP8 W8A8 成主流",
+      "rel": "替代",
+      "problem": "INT8 动态范围小，仍需平滑与校准。",
+      "change": "Hopper/Blackwell 原生 FP8 E4M3，按块或 per-token 缩放。",
+      "effect": "生产部署多直接 FP8，INT8 SmoothQuant 退居旧卡。",
+      "refs": [
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "F.4.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "SmoothQuant 难度迁移",
+      "tex": "Y=\\big(X\\,\\mathrm{diag}(s)^{-1}\\big)\\big(\\mathrm{diag}(s)\\,W\\big),\\qquad s_j=\\frac{\\max|X_j|^{\\alpha}}{\\max|W_j|^{1-\\alpha}}",
+      "symbols": [
+       [
+        "s_j",
+        "第 j 个输入通道的缩放"
+       ],
+       [
+        "α",
+        "迁移强度，常取 0.5"
+       ],
+       [
+        "X_j,W_j",
+        "第 j 通道的激活列与权重行"
+       ]
+      ],
+      "explain": "α=1 把难度全给权重，α=0 全留给激活；0.5 让两侧最大值相当。离群通道 s_j 大，激活被压下来，权重相应放大——权重本来分布均匀，吃得下。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "SmoothQuant 迁移强度 α 通常 0.5，s_j = max|X_j|^α / max|W_j|^{1-α}，可离线融入 LayerNorm。"
+     },
+     {
+      "tag": "对照",
+      "text": "W4A4 需要旋转消离群（QuaRot/SpinQuant）+ 激活在线量化；Atom/QServe 用混合精度与 W4A8KV4 平衡精度与 kernel 效率。"
+     },
+     {
+      "tag": "经验",
+      "text": "Hopper 之后线上多直接用 FP8 W8A8（1×128 块或 per-token scale），INT8 SmoothQuant 主要用于不支持 FP8 的旧卡。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "QServe (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "W4A8KV4：权重 4-bit、激活 8-bit、KV 4-bit，配套 OmniServe 系统。",
+      "why": "W4A4 的反量化开销吃掉理论收益，W4A8 用 INT8 Tensor Core 更实际。",
+      "vs": "相对 TensorRT-LLM 的 W8A8/W4A16：精度相近、吞吐更高。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 SmoothQuant 的缩放可以零开销？",
+      "a": "激活侧的 diag(s)⁻¹ 可以融进前一层 LayerNorm 的 γ，权重侧的 diag(s) 离线乘进 W，推理图不多一个算子。"
+     },
+     {
+      "q": "α 取 1 会怎样？",
+      "a": "全部难度给权重，激活被压平但权重出现离群，权重量化误差变大；α≈0.5 让两侧最大值平衡。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.1.3",
+      "why": "离群值是激活量化的根本难点"
+     },
+     {
+      "id": "INF.1.1",
+      "why": "4-bit 激活需要旋转消离群"
+     },
+     {
+      "id": "F.4.2",
+      "why": "FP8 E4M3 的动态范围让 W8A8 几乎不再需要平滑"
+     },
+     {
+      "id": "INF.1.6",
+      "why": "W4A8KV4 中 KV 量化是第三个维度"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/15"
+    ],
+    "papers": [
+     "SmoothQuant (Xiao 2022)",
+     "QServe (Lin 2024)"
+    ],
+    "oss": [
+     "mit-han-lab/smoothquant",
+     "mit-han-lab/omniserve"
+    ],
+    "kw": [
+     "SmoothQuant",
+     "W8A8",
+     "W4A4",
+     "activation quantization",
+     "migration strength alpha",
+     "QServe"
+    ],
+    "v1": [],
+    "essence": "把激活的离群幅度按通道搬给权重，让权重和激活都能低比特。",
+    "story": "只量化权重省的是带宽，**大 batch 时瓶颈在算力**，必须让激活也低比特才能用上 INT8/FP8 Tensor Core。难点是激活有离群、权重却很平。2022 年 **SmoothQuant** 的思路是**挑担子换肩**：离群通道的激活除以 s、对应权重乘以 s，结果不变，难度从激活挪到权重，α=0.5 时两边各扛一半；缩放还能融进 LayerNorm，零开销。\n\n到 4-bit 激活，搬运不够了，要靠 QuaRot 的**旋转**把离群摊平；QServe 折中成 **W4A8KV4**，在实际 kernel 上更快。Hopper 之后，**FP8 W8A8** 动态范围大、几乎不用平滑，成为线上默认，INT8 SmoothQuant 主要留给旧卡。",
+    "remember": [
+     "**迁移强度 α≈0.5**：s_j=max|X_j|^α/max|W_j|^(1−α)，可融进 LayerNorm",
+     "**W4A4 要旋转**：只做通道迁移在 4-bit 激活上不够",
+     "**FP8 W8A8 是现役默认**：Hopper 后 INT8 平滑主要用于旧卡"
+    ],
+    "key_formula": {
+     "tex": "Y=(X\\,\\mathrm{diag}(s)^{-1})(\\mathrm{diag}(s)\\,W)",
+     "read": "激活除以 s、权重乘以 s，结果不变"
+    }
+   },
+   {
+    "id": "INF.1.6",
+    "name": "KV Cache 量化",
+    "from": [
+     "INF.2.4"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "把 KV cache 存成 FP8/INT4/INT2，长上下文 decode 的显存和访存直接减半或更多，换来更高并发与更长上下文；关键是 Key 有固定离群通道，要按通道量化，Value 按 token 量化。",
+    "keypoints": [
+     "长上下文时 KV 读取量超过权重，KV 量化比权重量化更能提速；并发会话数随 KV 字节成反比上升。",
+     "KIVI：Key 按通道（通道维有离群）、Value 按 token 量化，2-bit 近乎无损，免调参。",
+     "KVQuant：在 RoPE 之前量化 Key（RoPE 会搅乱通道结构）+ 敏感度加权非均匀量化，支持 10M 上下文。",
+     "H100/H200 上线推荐 1×128 块 FP8 权重 + FP8 KV cache；KV 量化前必须实测长文大海捞针。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "per-token → per-channel Key",
+      "rel": "起点",
+      "problem": "Key 有固定离群通道，per-token 量化误差大。",
+      "change": "Key 按通道、Value 按 token 分组量化，近期 token 保留全精度残差窗口。",
+      "effect": "2-bit KV 近乎无损，峰值显存降约 2.6×。",
+      "refs": [
+       "KIVI (Liu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "预 RoPE 量化 + 非均匀",
+      "rel": "改进",
+      "problem": "RoPE 后分布难量化。",
+      "change": "RoPE 之前量化 Key，敏感度加权非均匀量化，稀疏保留离群。",
+      "effect": "3-bit 近无损，单卡 A100 支持 1M、8 卡支持 10M 上下文。",
+      "refs": [
+       "KVQuant (Hooper 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "FP8 KV 进主流引擎",
+      "rel": "工程化",
+      "problem": "整数 KV 需要专门 kernel。",
+      "change": "vLLM/SGLang/TRT-LLM 提供 FP8 E4M3 KV cache，注意力 kernel 直接读 FP8。",
+      "effect": "成为 H100/H200 默认可开选项。",
+      "refs": [
+       "vllm-project/vllm"
+      ],
+      "link": "SYS.3.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "训练期即低精度 KV",
+      "rel": "改进",
+      "problem": "后量化与训练数值不一致。",
+      "change": "训练时 qkv 就用 FP8 E4M3（无块缩放），KV 写入量化融进 QK GEMM epilogue。",
+      "effect": "推理 KV 精度与训练一致，无额外 PTQ 损失。",
+      "refs": [
+       "MiniMax-M4 §2.4.2 (2026)"
+      ],
+      "link": "INF.2.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "KV 字节账本",
+      "tex": "\\mathrm{Bytes}_{KV}=L\\cdot N\\cdot e_{KV}\\cdot \\frac{b}{8}",
+      "symbols": [
+       [
+        "L",
+        "层数"
+       ],
+       [
+        "N",
+        "上下文长度"
+       ],
+       [
+        "e_KV",
+        "每 token 每层缓存元素数"
+       ],
+       [
+        "b",
+        "每元素比特数"
+       ]
+      ],
+      "explain": "b 从 16 降到 8 或 2，KV 线性缩小 2× 或 8×；同一显存预算下可并发的会话数同比上升。decode 每步读全部 KV，访存时间也同比下降。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "KIVI：Key 按通道量化（通道维有离群）、Value 按 token 量化，2-bit 近乎无损。"
+     },
+     {
+      "tag": "实践",
+      "text": "H100/H200 上线推荐 1×128 块 FP8 + FP8 KV cache；KV 量化前必须实测长文大海捞针（EPT-15 速查）。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4 注意力 qkv 训练期即用 FP8 E4M3（无块缩放），KV 写入 FP8 量化被融合进 QK GEMM epilogue（见 SYS.4.9）；MFlashKV 的 KV 块是 16 token × 256 维 × int8 = 4 KiB（minimax-m4/14）。"
+     },
+     {
+      "tag": "坑",
+      "text": "KV 量化误差在短任务上看不出来，长上下文多针检索才暴露，评测必须覆盖长文（EV.1.6）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "QAT-06"
+      ],
+      "sec": "2.4.2",
+      "what": "稀疏注意力 qkv 训练期就用 FP8 E4M3、不做块缩放；部署 KV 以 int8 存储，16 token 一块正好 4 KiB。",
+      "why": "QK-Norm 把幅值约束住，FP8 不需要块缩放；训练即低精度，推理无额外量化损失。",
+      "vs": "相对 KIVI 等推理期后量化：训推一致，但需要训练时就设计好。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 Key 要按通道量化而 Value 按 token？",
+      "a": "Key 的离群集中在固定通道（跨 token 一致），按通道分组能把离群隔离；Value 没有这种通道结构，按 token 分组更自然也便于流式追加。"
+     },
+     {
+      "q": "为什么 KVQuant 要在 RoPE 之前量化 Key？",
+      "a": "RoPE 按位置旋转成对通道，把原本固定通道的离群搅到不同通道，破坏按通道量化的前提。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.4",
+      "why": "KV 字节账本决定量化能换来多少并发"
+     },
+     {
+      "id": "INF.5.1",
+      "why": "KV cache 原理与容量"
+     },
+     {
+      "id": "INF.2.4",
+      "why": "M4 把 FP8 qkv 放进训练，训推一致"
+     },
+     {
+      "id": "EV.1.6",
+      "why": "KV 量化必须用长上下文检索评测放行"
+     }
+    ],
+    "m4": [
+     "QAT-06"
+    ],
+    "courses": [
+     "efficient-post-training/15",
+     "minimax-m4/14"
+    ],
+    "papers": [
+     "KIVI (Liu 2024)",
+     "KVQuant (Hooper 2024)"
+    ],
+    "oss": [
+     "jy-yuan/KIVI",
+     "vllm-project/vllm"
+    ],
+    "kw": [
+     "KV cache quantization",
+     "KIVI",
+     "KVQuant",
+     "FP8 KV cache",
+     "2-bit KV",
+     "KV 量化"
+    ],
+    "v1": [],
+    "essence": "把 KV cache 存成低比特，直接省长上下文显存与访存。",
+    "story": "上下文一长，每生成一个词要读的 **KV cache 比权重还多**，并发会话数也被 KV 占满。把 KV 从 16 位压到 8 位或 2 位，显存和读取量同比下降，是长上下文最划算的量化。\n\n难点在 Key：它的离群固定在少数通道。2024 年 **KIVI** 让 Key 按通道、Value 按 token 分组量化，2-bit 近乎无损；**KVQuant** 进一步在 RoPE 之前量化 Key，因为 RoPE 会把通道搅乱，做到 10M 上下文。工程上，H100/H200 直接开 **FP8 KV cache** 最省事。\n\nM4 训练时 qkv 就用 FP8，部署 KV 以 int8 存储，**16 token 一块正好 4 KiB**。经验：KV 量化**必须用长文大海捞针放行**，短任务看不出问题。",
+    "remember": [
+     "**Key 按通道、Value 按 token**：KIVI 2-bit KV 近乎无损",
+     "**Key 要在 RoPE 前量化**：RoPE 会把固定离群通道搅乱",
+     "**放行看长文检索**：KV 量化误差在短任务上看不出来"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.1.7",
+    "name": "校准集与量化评测：PPL 无损 ≠ 推理无损",
+    "from": [
+     "INF.2.5"
+    ],
+    "dims": [
+     "评测",
+     "数据"
+    ],
+    "core": "推理模型量化最大的坑是用通用 PPL 放行：WikiText PPL 只涨 0.08，数学/代码 Pass@1 却可能暴跌 10 点；校准集与评测集都必须用业务同分布的 CoT。",
+    "keypoints": [
+     "两大原因：SwiGLU 的极端离群点让 4-bit 误差集中；长 CoT 误差雪崩——每步 0.5% 的 logits 误差在上千 token 里级联放大。",
+     "通用新闻/WikiText 校准甚至越校越差：补偿方向按错的分布拟合；应用模型自己生成的同分布 CoT 轨迹校准。",
+     "放行看真实业务 Pass@1、长文检索、JSON 合法率，不只看 PPL；4-bit 后推理掉点 >2 分就触发救场。",
+     "层级诊断用 SQNR：逐层看量化信噪比，定位哪层（常是 down_proj）拖后腿。"
+    ],
+    "timeline": [
+     {
+      "year": "2022–2023",
+      "title": "PPL 作为量化金标准",
+      "rel": "起点",
+      "problem": "需要便宜的量化质量指标。",
+      "change": "GPTQ/AWQ 等普遍用 WikiText/C4 PPL 与少量零样本任务报告。",
+      "effect": "短文本任务基本无损，掩盖了长推理退化。",
+      "refs": [
+       "GPTQ (Frantar 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "PPL → 任务级量化评测",
+      "rel": "反思",
+      "problem": "PPL 不反映长链推理。",
+      "change": "系统评测量化推理模型：用 Pass@1、长文检索、结构化合法率评估。",
+      "effect": "发现 4-bit 及以下在难数学/长 CoT 上掉点明显，且难度越高越严重。",
+      "refs": [
+       "Quantization Hurts Reasoning? (Liu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "通用校准 → 同分布 CoT 校准",
+      "rel": "改进",
+      "problem": "新闻/WikiText 校准甚至越校越差。",
+      "change": "用模型自己生成的同分布 CoT 轨迹作校准集。",
+      "effect": "同比特下推理任务掉点显著缩小。",
+      "refs": [
+       "EPT-15 (2026)"
+      ],
+      "link": "INF.2.5",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "量化信噪比 SQNR",
+      "tex": "\\mathrm{SQNR}=10\\log_{10}\\frac{\\lVert Y\\rVert^2}{\\lVert Y-\\hat Y\\rVert^2}\\ \\text{dB}",
+      "symbols": [
+       [
+        "Y",
+        "全精度层输出"
+       ],
+       [
+        "\\hat Y",
+        "量化后层输出"
+       ]
+      ],
+      "explain": "逐层计算，数值越高误差越小；每差约 6 dB 相当于少 1 bit 精度。用来定位哪一层最拖后腿，但它和 PPL 一样是局部指标，不能代替任务级评测。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "两大原因：SwiGLU 极端离群点；长 CoT 误差雪崩（每步 0.5% logits 误差在上千 token 中级联放大）。"
+     },
+     {
+      "tag": "实践",
+      "text": "EPT-15 在 Qwen2.5-0.5B 后 8 层 MLP 上做 7 路格式横评，同屏比 SQNR、GSM8K 推理 PPL 与通用护栏 PPL 的相对涨幅。"
+     },
+     {
+      "tag": "经验",
+      "text": "放行标准：看真实业务 Pass@1 与 JSON 合法率，不只看 WikiText PPL；4-bit 后推理掉点 >2 分即触发救场（INF.2.5）。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.1#7】业务量化救场：Reasoning 模型 PPL 无损但 Pass@1 暴跌 → 同分布 CoT 校准集 + 50–300 步轻量 QAT-OPD。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT-15 量化横评",
+      "m4": [],
+      "sec": "",
+      "what": "Qwen2.5-0.5B 后 8 层 MLP，7 种格式同屏对比 SQNR、推理 PPL、护栏 PPL。",
+      "why": "让学员看到“护栏 PPL 几乎不动、推理 PPL 明显上涨”的分叉。",
+      "vs": "相对论文只报 WikiText PPL：多了推理分布与护栏分布两把尺子。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "WikiText PPL 只涨 0.08，为什么 Pass@1 能掉 10 点？",
+      "a": "PPL 是短文本平均的单步误差；长 CoT 上千步里每步小误差会改变后续 token、级联放大，一步走偏整题就错。"
+     },
+     {
+      "q": "为什么用通用语料校准可能越校越差？",
+      "a": "GPTQ 类方法按校准输入的统计补偿误差，分布不对时补偿方向偏向通用文本，反而放大推理分布上的误差。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.2.5",
+      "why": "掉点超过阈值后的 QAT-OPD 救场"
+     },
+     {
+      "id": "INF.1.4",
+      "why": "GPTQ 的 Hessian 由校准集决定"
+     },
+     {
+      "id": "EV.2.6",
+      "why": "采样协议与可复现报告影响量化前后对比"
+     },
+     {
+      "id": "EV.1.4",
+      "why": "数学基准是推理量化最敏感的放行集"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/15"
+    ],
+    "papers": [
+     "Quantization Hurts Reasoning? (Liu 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "quantization calibration set",
+     "quantized reasoning model",
+     "Pass@1 drop after quantization",
+     "SQNR",
+     "量化评测",
+     "CoT 校准"
+    ],
+    "v1": [
+     "P6.1#7"
+    ],
+    "essence": "推理模型量化不能拿 PPL 放行：要同分布 CoT 校准、任务级评测。",
+    "story": "量化后最常见的事故是：WikiText **PPL 只涨 0.08**，大家放心上线，结果数学和代码的 **Pass@1 掉了 10 点**。原因有两个：SwiGLU 的极端离群让 4-bit 误差集中在少数层；更要命的是**长 CoT 误差雪崩**——每步 0.5% 的 logits 偏差，在上千 token 里像传话游戏一样越传越歪。\n\n校准集也会坑人：GPTQ 按校准数据补偿误差，拿新闻和百科去校，补偿方向偏向通用文本，推理反而**越校越差**。正确做法是用模型自己生成的**同分布 CoT 轨迹**校准，放行看业务 Pass@1、长文检索和 JSON 合法率；4-bit 后掉点超过 2 分，就上 50–300 步的 QAT-OPD 救场。",
+    "remember": [
+     "**PPL 无损≠推理无损**：PPL 涨 0.08，Pass@1 可能掉 10 点",
+     "**校准集要同分布**：用模型自生成的 CoT，通用语料可能越校越差",
+     "**掉点 >2 分就救场**：同分布校准 + 50–300 步 QAT-OPD"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.1.8",
+    "name": "量化部署格式与工具链",
+    "from": [
+     "INF.2.6"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "量化结果要落成引擎能直接加载的格式才算交付：safetensors+compressed-tensors（vLLM）、ModelOpt 的 FP8/NVFP4 checkpoint（TensorRT-LLM）、GGUF（llama.cpp/Ollama）；格式里要带齐量化方案、scale、分词器与对话模板。",
+    "keypoints": [
+     "compressed-tensors 用 safetensors 扩展统一描述量化方案（比特、粒度、对称性），GPTQ/AWQ/FP8/2:4 都能表达，vLLM 原生识别。",
+     "GGUF 是自描述单文件，含权重、量化类型、分词器与 chat 模板，替代早期缺元数据的 GGML。",
+     "MiniMind 转 GGUF：convert_hf_to_gguf.py 生成 GGUF、llama-quantize 转 Q8_0；自定义分词器需在 get_vocab_base_pre 末尾临时复用 qwen2 才能被识别。",
+     "Ollama 用 Modelfile 封装 GGUF：stop 词、temperature、top_p、num_ctx 等默认参数随模型分发。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "GGML → GGUF",
+      "rel": "替代",
+      "problem": "旧格式缺元数据，换分词器/模板就要改代码。",
+      "change": "自描述单文件，含分词器、模板与量化类型。",
+      "effect": "成为 llama.cpp/Ollama/LM Studio 的通用分发格式。",
+      "refs": [
+       "ggml-org/llama.cpp (2023)"
+      ],
+      "link": "INF.4.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "各家私有格式 → compressed-tensors",
+      "rel": "工程化",
+      "problem": "AutoGPTQ、AutoAWQ 等格式互不兼容。",
+      "change": "统一描述量化方案的 safetensors 扩展，配 llm-compressor 一站式产出。",
+      "effect": "vLLM 用一套加载逻辑覆盖多种量化。",
+      "refs": [
+       "vllm-project/llm-compressor"
+      ],
+      "link": "INF.4.1",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "ModelOpt FP8/NVFP4 checkpoint",
+      "rel": "工程化",
+      "problem": "Hopper/Blackwell 新格式需要官方工具链。",
+      "change": "TensorRT Model Optimizer 做 PTQ/QAT 并导出 TRT-LLM、vLLM 可读的 checkpoint。",
+      "effect": "NVFP4 等新格式可直接上线。",
+      "refs": [
+       "NVIDIA/TensorRT-Model-Optimizer"
+      ],
+      "link": "F.4.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "实践",
+      "text": "minimind/15：convert_hf_to_gguf.py 生成 GGUF，llama-quantize 转 Q8_0；MiniMind 分词器需在 get_vocab_base_pre 末尾临时复用 qwen2 才能被 llama.cpp 识别。"
+     },
+     {
+      "tag": "实践",
+      "text": "Ollama 用 Modelfile 封装 GGUF（stop \"<|im_end|>\"、temperature 0.9、top_p 0.9、num_ctx 8192）。"
+     },
+     {
+      "tag": "坑",
+      "text": "GGUF 漏写 stop 词或 chat 模板，模型会一直生成到上限或把模板标记吐出来——转换后先跑一轮多轮对话检查。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMind 本地部署 (minimind/15)",
+      "m4": [],
+      "sec": "",
+      "what": "PyTorch 权重 → HF 结构 → GGUF → Q8_0 → Ollama Modelfile。",
+      "why": "演示自研小模型进入本地推理生态的最短路径。",
+      "vs": "相对直接 vllm serve：端侧零依赖，但需处理分词器识别与模板。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 GGUF 要内置分词器和模板？",
+      "a": "端侧运行时只拿到一个文件，若分词或对话模板与训练不一致，输出会错乱或停不下来；自描述避免外部配置漂移。"
+     },
+     {
+      "q": "compressed-tensors 解决了什么问题？",
+      "a": "不同量化工具各写各的格式，引擎要逐一适配；统一用元数据描述量化方案后，一套加载逻辑覆盖多种方法。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.4.7",
+      "why": "格式转换与 OpenAI 兼容接口是部署的另一半"
+     },
+     {
+      "id": "INF.4.6",
+      "why": "llama.cpp/Ollama 是 GGUF 的主要消费方"
+     },
+     {
+      "id": "INF.1.4",
+      "why": "GPTQ/AWQ 产物经 llm-compressor 落成 compressed-tensors"
+     },
+     {
+      "id": "F.4.3",
+      "why": "NVFP4 checkpoint 的格式基础"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/15",
+     "efficient-post-training/15"
+    ],
+    "papers": [],
+    "oss": [
+     "ggml-org/llama.cpp",
+     "ollama/ollama",
+     "NVIDIA/TensorRT-Model-Optimizer",
+     "vllm-project/llm-compressor"
+    ],
+    "kw": [
+     "GGUF",
+     "compressed-tensors",
+     "llama-quantize",
+     "TensorRT Model Optimizer",
+     "量化格式转换"
+    ],
+    "v1": [],
+    "essence": "把量化结果落成引擎可直接加载、自带元数据的格式。",
+    "story": "量化做完只是一半，另一半是**交付格式**：量化方案、scale、分词器、对话模板缺一样，就像**快递少了说明书**，引擎装不起来。\n\nvLLM 读 safetensors 加 **compressed-tensors**，用元数据统一描述 GPTQ、AWQ、FP8 等方案；TensorRT-LLM 读 ModelOpt 导出的 FP8/NVFP4 checkpoint；端侧用 **GGUF**，单文件自带分词器和模板，2023 年取代 GGML。\n\nMiniMind 的实操：convert_hf_to_gguf.py 转 GGUF、llama-quantize 转 Q8_0，自定义分词器要临时**借用 qwen2 的识别名**；再写 Modelfile，把 **stop 词**和采样参数打包。",
+    "remember": [
+     "**格式随引擎走**：vLLM 读 compressed-tensors，TRT-LLM 读 ModelOpt",
+     "**GGUF 自描述**：权重、分词器、chat 模板在一个文件里",
+     "**转完先测多轮对话**：漏 stop 词或模板会停不下来"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

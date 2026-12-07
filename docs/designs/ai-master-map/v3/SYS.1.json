@@ -1,0 +1,888 @@
+[
+ {
+  "id": "SYS.1",
+  "name": "GPU 硬件、功耗与性能剖析",
+  "en": "GPU Hardware, Power & Profiling",
+  "summary": "从 SM / Tensor Core / HBM-SRAM 层次出发，判断一个负载卡在算力、带宽、SFU 还是功耗上，并用 profiler 与能耗视角的基准定位；Roofline 与 MFU 记账归 F.2。",
+  "lineage": "Volta Tensor Core (2017) → A100 TF32/稀疏 (2020) → H100 FP8/TMA/WGMMA (2022) → FA3 exp-MMA 重叠 (2024) → B200/SM100 FP4 + TMEM (2024) → M4 head_dim=256 摊薄 SFU + 功耗外部性与能耗中心调优 (2026)",
+  "tax": [
+   "accel",
+   "arch"
+  ],
+  "points": [
+   {
+    "id": "SYS.1.1",
+    "name": "GPU 执行与存储层次：SM、warp、HBM / L2 / SMEM / 寄存器",
+    "from": [
+     "SYS.1.1"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "GPU = 上百个 SM 并行算；快慢存储分层，性能取决于数据在片上复用几次。",
+    "story": "GPU 像一座有上百个车间（**SM**）的工厂，工人以 32 人一组（**warp**）同步干活；原料放在远处的大仓库 HBM，车间里只有很小但极快的货架（共享内存 / 寄存器）。从仓库搬一趟货很贵，所以**性能的第一性约束是“搬进来的数据在片上被复用多少次”**。\n\n优化 kernel 基本都在做同一件事：把数据分块（tile）搬进 SRAM，算够了再写回。tile 越大复用越多，但每个 SM 能同时驻留的 warp（occupancy）越少，需要权衡。Hopper 加了 TMA 异步搬运，Blackwell 加了 TMEM 专放累加器。\n\nM4 的稀疏注意力内核面向 SM100，head_dim=256 的选择就同时受**反向片上 buffer 容量**约束：dQ 片上累加和 dK/dV buffer 都得放得下。",
+    "remember": [
+     "**H100 SXM**：132 SM、HBM3 约 3.35 TB/s、SMEM 228 KB/SM",
+     "**片上快一个量级**：SRAM 带宽比 HBM 高 10× 以上，优化 = 减少 HBM 往返",
+     "**大 tile 不是越大越好**：复用上去、occupancy 下来，要实测权衡",
+     "**SM100 TMEM**：累加器移出寄存器，给更大 tile 腾出空间"
+    ],
+    "key_formula": null,
+    "core": "GPU 由数十到上百个 SM 组成，线程以 32 线程 warp 为调度单位；数据从 HBM 经 L2 进入每个 SM 的共享内存/寄存器。kernel 性能的第一性约束是让数据在片上被复用足够多次，tile 尺寸在“复用”与“occupancy”之间取舍。",
+    "keypoints": [
+     "存储层次：寄存器 > 共享内存/L1（每 SM）> L2（全卡共享）> HBM，容量递增、带宽递减。",
+     "warp 是 SIMT 调度单位，32 线程同指令；分支发散会串行化两条路径。",
+     "occupancy 受每线程寄存器数、每 block 共享内存量限制；它只是掩盖延迟的手段，不是目标本身。",
+     "Hopper 的 TMA + 线程块簇、Blackwell 的 TMEM + 2-CTA MMA 都在减少“搬数据”的指令与同步开销。"
+    ],
+    "timeline": [
+     {
+      "year": "2007",
+      "title": "CUDA 与 SM/warp 模型",
+      "rel": "起点",
+      "problem": "通用计算只能借图形 API。",
+      "change": "把 GPU 抽象为 SM 阵列 + SIMT warp，程序员直接写 kernel。",
+      "effect": "GPU 成为通用并行处理器，后续全部优化都在这个层次结构上做。",
+      "refs": [
+       "NVIDIA CUDA (2007)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Hopper TMA + 线程块簇",
+      "rel": "改进",
+      "problem": "大 tile 的地址计算与同步占用大量线程指令。",
+      "change": "Tensor Memory Accelerator 异步搬运 tile；thread block cluster 共享 distributed SMEM。",
+      "effect": "搬运与计算解耦，FA3 一类 warp 专用化成为可能。",
+      "refs": [
+       "NVIDIA H100 Whitepaper (2022)"
+      ],
+      "link": "SYS.3.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Blackwell TMEM 与 2-CTA MMA",
+      "rel": "改进",
+      "problem": "累加器占满寄存器，限制 tile 尺寸。",
+      "change": "SM100 增加 Tensor Memory 存放累加器，配合 tcgen05 指令与 2-CTA MMA。",
+      "effect": "释放寄存器压力；MSA 开源内核即面向 SM100。",
+      "refs": [
+       "NVIDIA Blackwell Architecture (2024)",
+       "MiniMax-AI/MSA (2026)"
+      ],
+      "link": "SYS.2.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Hopper 微基准剖析",
+      "rel": "反思",
+      "problem": "官方白皮书不给延迟、带宽细节。",
+      "change": "用微基准测各级存储延迟与 Tensor Core 行为。",
+      "effect": "为 kernel 调优提供实测参数。",
+      "refs": [
+       "Dissecting the NVIDIA Hopper GPU Architecture (Luo 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "看 nvidia-smi 的“GPU 利用率”只代表有 kernel 在跑，不代表 SM 被喂饱；判断要看 SM 吞吐与内存吞吐（SYS.1.3）。"
+     },
+     {
+      "tag": "数字",
+      "text": "H100 SXM：132 个 SM，80 GB HBM3 约 3.35 TB/s，L2 50 MB，每 SM 共享内存最多 228 KB；A100：108 SM，40/80 GB HBM2e 约 1.5–2.0 TB/s。"
+     },
+     {
+      "tag": "机制",
+      "text": "片上 SRAM 带宽比 HBM 高一个数量级以上，FlashAttention 一类优化本质是把 HBM 往返改为 SRAM 内分块复用。"
+     },
+     {
+      "tag": "机制",
+      "text": "occupancy（每 SM 活跃 warp 数）受寄存器与共享内存用量限制，大 tile 提高复用但降低 occupancy，需要权衡。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4 稀疏注意力反向的 head_dim 选择同时受“反向片上 SRAM buffer 容量”约束：dQ 片上累加 + dK/dV buffer 都要放得下（见 SYS.3.5）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MSA2",
+      "m4": [],
+      "sec": "3.1",
+      "what": "稀疏注意力内核面向 SM100，head_dim=256、G=128 打包。",
+      "why": "反向需要 dQ 片上累加 + dK/dV buffer 同时驻留，片上容量给 head_dim 设了上限。",
+      "vs": "传统 FA 主要受前向 tile 与 occupancy 约束；M4 把反向 buffer 也纳入维度选择。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么增大 tile 能提速，却又可能变慢？",
+      "a": "大 tile 让每字节 HBM 数据被复用更多次；但它占更多寄存器/SMEM，occupancy 下降，延迟掩盖不足时反而变慢。"
+     },
+     {
+      "q": "FlashAttention 的“IO 感知”针对存储层次的哪一层？",
+      "a": "把 HBM 读写换成 SRAM 内分块复用，score 矩阵只在片上存在。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.5",
+      "why": "用 Roofline 判断 kernel 卡在带宽还是算力"
+     },
+     {
+      "id": "SYS.2.1",
+      "why": "CUDA 编程模型是对这套层次的直接编程"
+     },
+     {
+      "id": "SYS.3.1",
+      "why": "FlashAttention 是“用 SRAM 换 HBM 往返”的范例"
+     },
+     {
+      "id": "SYS.3.5",
+      "why": "M4 稀疏反向的片上 buffer 约束"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/04"
+    ],
+    "papers": [
+     "Dissecting the NVIDIA Hopper GPU Architecture (Luo 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "streaming multiprocessor",
+     "HBM bandwidth",
+     "shared memory SRAM",
+     "warp occupancy",
+     "TMA",
+     "TMEM",
+     "显存层次"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SYS.1.2",
+    "name": "Tensor Core、精度吞吐与 SFU 指数瓶颈",
+    "from": [
+     "SYS.1.2"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "矩阵乘越降精度越快，softmax 的 exp 跟不上，反成瓶颈。",
+    "story": "矩阵乘交给专用的 **Tensor Core**，每降一档精度吞吐就翻倍：H100 BF16 约 989、FP8 约 1979 TFLOPS。但 softmax 里的 exp 走的是另一条小通道——特殊函数单元 **SFU**，它的吞吐增长远慢于 MMA。像主机提速而贴标签工位没换，**低精度下注意力反而卡在 exp 上**。\n\n解法有三：FA3（2024）让两组 warpgroup 乒乓交替，一组算 GEMM 时另一组算 softmax；FA4（2025）在 Blackwell 上用 FMA 多项式近似部分替代 SFU；第三条是改模型形状。\n\nM4 走第三条：**head_dim 取 256**，让每次 exp 摊到 2(d_k+d_v) 个 MMA FLOPs；再大就放不进反向片上 buffer，256 是前反向折中。",
+    "remember": [
+     "**H100 稠密**：BF16 约 989 TFLOPS，FP8 约 1979 TFLOPS，SFU 远跟不上",
+     "**摊薄比**：F_MMA/N_exp = 2(d_k+d_v)，head_dim 越大 exp 越不显眼",
+     "**MMA 有最小形状**：Hopper WGMMA M=64，query 少时要打包行维凑形状",
+     "**256 是上限折中**：再大反向片上 buffer 放不下"
+    ],
+    "key_formula": {
+     "tex": "\\frac{F_{\\mathrm{MMA}}}{N_{\\exp}}=2\\,(d_k+d_v)",
+     "read": "每做一次 exp 能配多少矩阵乘"
+    },
+    "core": "矩阵乘由 Tensor Core（MMA 指令）完成，吞吐随精度降低成倍增长；softmax 的 exp 走 SFU，其吞吐增长慢于 MMA，低精度下 softmax 反成瓶颈。缓解手段：exp 与 MMA 重叠（FA3）、软件近似 exp（FA4）、增大 head_dim 摊薄（M4）。",
+    "keypoints": [
+     "Tensor Core 吞吐按精度翻倍：BF16 → FP8 → FP4；SFU 吞吐每 SM 每周期只有十几次量级。",
+     "注意力每个 score 需要 1 次 exp，而对应的 MMA 量是 2(d_k+d_v)；head_dim 小则 exp 占比高。",
+     "MMA 有最小 M 维要求（WGMMA M=64），MQA/小 batch 场景要把多个 query head 沿行维打包。",
+     "head_dim 上限来自反向 kernel 片上 buffer，而非前向。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "Volta Tensor Core",
+      "rel": "起点",
+      "problem": "FP32 CUDA core 做矩阵乘太慢。",
+      "change": "专用 4×4 矩阵乘累加单元，FP16 输入。",
+      "effect": "深度学习训练吞吐数量级提升，此后每代都加低精度格式。",
+      "refs": [
+       "NVIDIA Volta (2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FA3 exp 与 MMA 乒乓重叠",
+      "rel": "改进",
+      "problem": "softmax 的 exp 在 GEMM 之间串行，Tensor Core 空转。",
+      "change": "两组 warpgroup 交替做 GEMM 与 softmax，SFU 与 Tensor Core 并行。",
+      "effect": "掩盖 exp 延迟，H100 BF16 达约 75% 利用率。",
+      "refs": [
+       "FlashAttention-3 (Shah 2024)"
+      ],
+      "link": "SYS.3.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "FA4 软件 exp2 多项式近似",
+      "rel": "改进",
+      "problem": "Blackwell MMA 再翻倍，SFU 更成瓶颈。",
+      "change": "用 FMA 单元的多项式近似部分替代 SFU exp。",
+      "effect": "把 exp 分摊到两类硬件单元，缓解指数瓶颈。",
+      "refs": [
+       "FlashAttention-4 (Dao-AILab 2025)"
+      ],
+      "link": "SYS.3.2",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：加大 head_dim 摊薄 exp",
+      "rel": "案例",
+      "problem": "低精度 MMA 下 softmax 瓶颈更突出。",
+      "change": "MSA2 选择 d=256，让每次 exp 对应 2(d_k+d_v) 个 MMA FLOPs；同时受反向片上 buffer 约束。",
+      "effect": "从模型形状层面缓解 SFU 瓶颈。",
+      "refs": [
+       "MiniMax-M4 §3.1 (2026)"
+      ],
+      "link": "SYS.3.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MMA 与 exp 次数之比",
+      "tex": "N_{\\exp}=H_q\\,N\\,k\\,B_k,\\qquad \\frac{F_{\\mathrm{MMA}}}{N_{\\exp}}=2\\,(d_k+d_v)",
+      "symbols": [
+       [
+        "H_q",
+        "query 头数"
+       ],
+       [
+        "N",
+        "query token 数"
+       ],
+       [
+        "k·B_k",
+        "每个 query 读的 KV token 数（选块数 × 块大小）"
+       ],
+       [
+        "d_k, d_v",
+        "key/value 维度"
+       ]
+      ],
+      "explain": "每个 score 要做一次 exp，同时伴随 QKᵀ 的 2d_k 与 PV 的 2d_v 次乘加。d_k=d_v=256 时每次 exp 配 1024 FLOPs，是 d=64 时的 4 倍。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "H100 SXM 稠密 BF16 约 989 TFLOPS、FP8 约 1979 TFLOPS，而 SFU 的 exp 吞吐只有每 SM 每周期十几次量级。"
+     },
+     {
+      "tag": "M4",
+      "text": "【SYS-02】M4 把注意力的 MMA 与 exp 次数之比写成 N_exp = H_q·N·k·B_k，F_MMA/N_exp = 2(d_k+d_v)；head_dim 取 256 可摊薄 SFU exp 开销，低精度 MMA 下更关键。"
+     },
+     {
+      "tag": "M4",
+      "text": "【SYS-02】head_dim 不能无限增大：反向 kernel 的片上 buffer（寄存器/SMEM）放不下更大 tile，256 是兼顾前反向的折中。"
+     },
+     {
+      "tag": "数字",
+      "text": "MMA 有最小形状要求（如 Hopper WGMMA M=64），小 batch / 少 query head 时需要打包行维度凑形状（见 SYS.3.4 的 G=128 打包）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MSA2",
+      "m4": [
+       "SYS-02"
+      ],
+      "sec": "3.1",
+      "what": "head_dim=256、G=128。",
+      "why": "低精度 MMA 下用大 head_dim 摊薄 exp；更大则反向放不下。",
+      "vs": "FA3/FA4 从 kernel 调度缓解，M4 从模型形状缓解，两者可叠加。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "head_dim 从 128 增到 256，exp 次数与 MMA 量各怎么变？",
+      "a": "exp 次数不变（每个 score 一次），MMA 量翻倍，exp 占比减半。"
+     },
+     {
+      "q": "为什么低精度训练更容易被 softmax 卡住？",
+      "a": "FP8/FP4 让 MMA 吞吐翻倍，SFU 不变，exp 的相对占比上升。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.3.4",
+      "why": "MSA2 前向的 G=128 打包与 d=256 在此落地"
+     },
+     {
+      "id": "SYS.3.2",
+      "why": "FA3/FA4 从调度和软件近似缓解 exp"
+     },
+     {
+      "id": "A.2.1",
+      "why": "架构侧 d_h 选择的 kernel 理由"
+     },
+     {
+      "id": "PT.4.3",
+      "why": "FP8 训练放大了 SFU 相对瓶颈"
+     }
+    ],
+    "m4": [
+     "SYS-02"
+    ],
+    "courses": [
+     "minimax-m4/04"
+    ],
+    "papers": [
+     "FlashAttention-3 (Shah 2024)"
+    ],
+    "oss": [
+     "Dao-AILab/flash-attention"
+    ],
+    "kw": [
+     "Tensor Core MMA",
+     "SFU exponential bottleneck",
+     "softmax exp throughput",
+     "head dim 256",
+     "WGMMA",
+     "指数瓶颈"
+    ],
+    "v1": [
+     "P5.1#2"
+    ]
+   },
+   {
+    "id": "SYS.1.3",
+    "name": "性能剖析工具链：torch.profiler、Nsight、kernel 空隙定位",
+    "from": [
+     "SYS.1.5"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "用时间线看 kernel、通信、CPU 发射如何重叠，找空隙和暴露的通信。",
+    "story": "nvidia-smi 显示 100% 利用率只说明“有 kernel 在跑”，不说明 SM 被喂饱。剖析要看**时间线**：kernel 怎么排、通信是否被计算盖住、中间有没有空隙——像看监控录像，而不是只看灯亮着。\n\n**torch.profiler** 与 Nsight Systems 看时间线和 NCCL 重叠，Nsight Compute 看单 kernel 在 Roofline 上的位置。kernel 间出现等宽小空隙多半是 **CPU launch-bound**，用 CUDA Graph 消掉；多 rank 用 HTA 聚合，hang 了用 Flight Recorder 回溯。\n\nM4 把这套思路扩到万卡：应用层遥测在**全局对齐时钟**下记录每 rank 每个流水线操作耗时。",
+    "remember": [
+     "**别只看 nvidia-smi**：利用率 100% 也可能 SM 半空",
+     "**等宽空隙 = launch-bound**：上 CUDA Graph 或 reduce-overhead",
+     "**两级工具**：Nsight Systems 看时间线，Nsight Compute 看单 kernel",
+     "**hang 先看 Flight Recorder**：查哪个 rank 卡在哪个 collective"
+    ],
+    "key_formula": null,
+    "core": "用时间线 profiler 看 CUDA kernel、通信 stream 与 CPU launch 的重叠关系，定位 kernel 空隙、同步点与通信暴露，而不是只看平均利用率；单 kernel 再用 Nsight Compute 看其在 Roofline 上的位置。",
+    "keypoints": [
+     "三类常见病：CPU launch-bound（kernel 间等宽空隙）、通信暴露（NCCL 没被计算盖住）、同步点（.item()、cudaDeviceSynchronize）。",
+     "Nsight Systems：跨 stream 时间线；Nsight Compute：单 kernel 的 SM/内存吞吐与 roofline。",
+     "多 rank 聚合用 HTA；hang 回溯用 PyTorch Flight Recorder 的 collective 环形 buffer。",
+     "万卡规模要把 profiler 变成常驻遥测（SYS.7.2）。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "CUDA Graph 捕获",
+      "rel": "工程化",
+      "problem": "小 kernel 多时 Python/launch 开销占满时间线。",
+      "change": "一次性捕获整段 kernel 序列重放。",
+      "effect": "消除 launch 开销，是 launch-bound 的标准药方。",
+      "refs": [
+       "CUDA Graphs (NVIDIA 2019)"
+      ],
+      "link": "SYS.2.6",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "HTA 全局 trace 分析",
+      "rel": "扩展",
+      "problem": "单卡 trace 看不出多 rank 的通信/计算重叠问题。",
+      "change": "Holistic Trace Analysis 聚合多 rank trace，自动统计重叠与空闲。",
+      "effect": "把剖析从单卡扩到集群。",
+      "refs": [
+       "facebookresearch/HolisticTraceAnalysis"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "PyTorch Flight Recorder",
+      "rel": "扩展",
+      "problem": "NCCL hang 时不知道是哪个 rank、哪个 collective。",
+      "change": "记录最近 collective 的环形 buffer。",
+      "effect": "hang 时可回溯卡住位置，成为 M4 中间件层遥测一员。",
+      "refs": [
+       "PyTorch 2.x (2024)"
+      ],
+      "link": "SYS.7.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "实验",
+      "text": "efficient-post-training/13：生产中必须用 torch.profiler 看 CUDA kernel 空隙而非只看 nvidia-smi。"
+     },
+     {
+      "tag": "机制",
+      "text": "Nsight Systems 看跨 stream 时间线与 NCCL 重叠，Nsight Compute 看单 kernel 的 SM 吞吐、内存吞吐与 roofline 位置。"
+     },
+     {
+      "tag": "机制",
+      "text": "CPU launch-bound 的征兆是 kernel 之间等宽空隙，可用 CUDA Graph 或 torch.compile mode=reduce-overhead 缓解。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4 训练栈的应用层遥测用全局对齐时钟记录每 rank 每个流水线操作耗时，把 profiler 思路扩展到万卡（见 SYS.7.2）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 训练栈",
+      "m4": [],
+      "sec": "3.2.4",
+      "what": "应用层遥测用全局对齐时钟记录每 rank 每个流水线操作耗时。",
+      "why": "万卡下需要常驻、可跨 rank 对齐的时间线，才能做依赖图分析。",
+      "vs": "单次 profiler 是“拍照”，M4 遥测是“全程录像”。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "时间线上 kernel 之间是均匀的小空隙，最可能的原因和处理？",
+      "a": "CPU 发射跟不上（launch-bound）；用 CUDA Graph 或 torch.compile mode=reduce-overhead。"
+     },
+     {
+      "q": "NCCL kernel 在时间线上和计算 kernel 串行排列说明什么？",
+      "a": "通信没有被重叠，暴露在关键路径上，需要调整 bucket 或流水调度。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.5",
+      "why": "Nsight Compute 的 roofline 视图基于算术强度"
+     },
+     {
+      "id": "SYS.2.6",
+      "why": "CUDA Graph / torch.compile 是 launch-bound 的药方"
+     },
+     {
+      "id": "SYS.7.2",
+      "why": "万卡规模的三层遥测"
+     },
+     {
+      "id": "SYS.7.4",
+      "why": "MGraph 把多 rank 时间线建成依赖图"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/13"
+    ],
+    "papers": [],
+    "oss": [
+     "pytorch/kineto",
+     "facebookresearch/HolisticTraceAnalysis"
+    ],
+    "kw": [
+     "torch.profiler",
+     "Nsight Systems",
+     "Nsight Compute",
+     "kernel launch overhead",
+     "CUDA Graph",
+     "Flight Recorder",
+     "性能剖析"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SYS.1.4",
+    "name": "功耗墙、频率与硬件代际：性能数字为什么会变",
+    "from": [
+     "SYS.1.6",
+     "INF.7.6"
+    ],
+    "dims": [
+     "工程",
+     "评测"
+    ],
+    "essence": "持续高负载先撞功耗墙降频，且全卡共享频率，一个 kernel 降频拖慢下游。",
+    "story": "同一 kernel 在 A100、H800、SM100 上排序可能不同；同一张卡跑一分钟和跑一小时数字也不同——满载会撞**功耗墙**降频。论文里的“快 N 倍”必须注明硬件、精度与稳态。H800 算力同 H100 但 NVLink 降到 400 GB/s，DeepSeek-V3 的 DualPipe、DeepEP 为此而设计。\n\nM4 在推理 prefill 里发现更隐蔽的一层：**频率是全卡共享的**。高功耗的投影 GEMM 从第一层就把频率拉低，中等强度的 MSA2 和 MoE 也跟着逐层变慢——这叫**功耗外部性**，像一户开大功率电器拉低全楼电压。\n\n直觉做法是锁频、限 SM 躲开降频，结果受约束 kernel 慢 60–150%。M4 选择**接受降频**：功耗随频率超线性增长，降频更省能，预算让给下游。",
+    "remember": [
+     "**报数字要带条件**：硬件代际、精度、稳态还是峰值",
+     "**H800**：算力同 H100，NVLink 只有 400 GB/s，影响 TP/EP 布局",
+     "**锁频/限 SM 会反噬**：受约束 kernel 自身慢 60–150%",
+     "**占位实验**：投影换成等时低功耗占位，下游快约 10%，优于直接跳过"
+    ],
+    "key_formula": {
+     "tex": "P_{\\mathrm{dyn}}\\propto f^{\\kappa},\\quad E_{\\mathrm{op}}\\propto f^{\\kappa-1}\\;(\\kappa>2)",
+     "read": "频率越高，每次运算越费电"
+    },
+    "core": "同一 kernel 在不同 GPU 代际与功耗状态下相对排序可能变化，吞吐倍数需注明硬件与精度。持续 prefill 先撞功耗上限而非算力上限；频率状态全卡共享，高功耗投影 GEMM 降频会拖累下游 MSA2/MoE（功耗外部性）。M4 选择接受降频而非锁频躲避。",
+    "keypoints": [
+     "功耗管理有两个时间尺度：快保护（瞬时限流）+ 慢自适应（稳态频率）。",
+     "功耗外部性：频率是共享资源，一个高功耗 kernel 让后继 kernel 都在低频下跑。",
+     "P_dyn∝f^κ（κ>2）意味着 E_op∝f^{κ−1}，降频省能，所以“躲避降频”往往得不偿失。",
+     "拟合 κ 至少要两个撞墙点；锁频在 Colab 上通常不可测；功耗上限大的卡或规模太小测不到外部性。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "H800 带宽阉割",
+      "rel": "起点",
+      "problem": "出口管制版 H800 NVLink 只有 400 GB/s。",
+      "change": "同样的并行策略通信占比上升。",
+      "effect": "并行方案必须按硬件代际重设。",
+      "refs": [
+       "DeepSeek-V3 Technical Report (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "按硬件代际重设并行策略",
+      "rel": "改进",
+      "problem": "带宽受限卡上 TP 通信成为瓶颈。",
+      "change": "减少 TP、加大 EP，并做通信计算重叠（DualPipe/DeepEP）。",
+      "effect": "DeepSeek-V3 在 H800 上高效训练 671B MoE。",
+      "refs": [
+       "DeepSeek-V3 Technical Report (2024)"
+      ],
+      "link": "SYS.4.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "集群级功耗调度",
+      "rel": "扩展",
+      "problem": "数据中心总功耗受限。",
+      "change": "按负载动态调频与调度推理请求。",
+      "effect": "把功耗当一等资源管理。",
+      "refs": [
+       "DynamoLLM (Stojkovic 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "锁频 / 限 SM 的反例",
+      "rel": "反思",
+      "problem": "想避免投影 GEMM 降频拖累下游。",
+      "change": "锁频、限制计算资源或串行化流水。",
+      "effect": "受约束 kernel 自身时延增加 60–150%，得不偿失。",
+      "refs": [
+       "MiniMax-M4 §3.3.4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "接受降频 + 降能耗",
+      "rel": "案例",
+      "problem": "功耗外部性拖慢 MSA2/MoE。",
+      "change": "κ>2 时降频更省能，把省出的功耗预算让给下游。",
+      "effect": "配合能耗中心调优（SYS.1.5），多层 prefill 提速。",
+      "refs": [
+       "MiniMax-M4 §3.3.4 (2026)"
+      ],
+      "link": "SYS.1.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "动态功耗与每操作能耗",
+      "tex": "P_{\\mathrm{dyn}}\\propto f^{\\kappa},\\qquad E_{\\mathrm{op}}=\\frac{P_{\\mathrm{dyn}}}{f}\\propto f^{\\kappa-1},\\qquad \\kappa>2",
+      "symbols": [
+       [
+        "f",
+        "核心频率"
+       ],
+       [
+        "κ",
+        "功耗-频率指数（电压随频率升高）"
+       ],
+       [
+        "E_op",
+        "每次操作的能耗"
+       ]
+      ],
+      "explain": "电压随频率上升，P∝CV²f 使 κ 通常大于 2。于是频率降 10%，每次操作能耗降约 10%·(κ−1) 以上，功耗墙下用更低频率做同样的活反而能腾出预算。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "实验",
+      "text": "minimax-m4/04：本课在 A100 上复测 SYS-07，A100 无 FP8 MMA，只能比方向与排序，绝对倍数不可测。"
+     },
+     {
+      "tag": "数字",
+      "text": "H800 与 H100 算力相同但 NVLink 带宽降到 400 GB/s，影响 TP/EP 通信占比，DeepSeek-V3 的 DualPipe 与 DeepEP 正针对此设计。"
+     },
+     {
+      "tag": "机制",
+      "text": "满载 GPU 会因功耗墙降频，长时间基准需看稳态而非峰值（推理侧功耗墙细节归 INF 支柱）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INF-14】投影 GEMM 从第一层就降频，中等强度的 MSA2 与 MoE 分组 GEMM 逐层变慢；功耗管理有两个时间尺度（快保护 + 慢自适应）；用等时低功耗占位替换投影，未改动的下游快约 10%，且优于直接跳过。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INF-15】接受硬件降频而非躲避：P_dyn∝f^κ（κ>2），E_op∝f^{κ−1}；锁频、限制计算资源或串行化流水会使受约束 kernel 自身时延增加 60–150%。"
+     },
+     {
+      "tag": "实验",
+      "text": "课中需 ≥2 个撞墙点才能拟合 κ；锁频在 Colab 上通常不可测；大功耗上限的卡或规模太小时测不到外部性。"
+     },
+     {
+      "tag": "M4",
+      "text": "【v1 P6.3#1】【v1 P6.3#2】功耗外部性与接受降频。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 prefill",
+      "m4": [
+       "INF-14",
+       "INF-15"
+      ],
+      "sec": "3.3.4",
+      "what": "投影 GEMM 从第一层降频，中等强度 MSA2 与 MoE 逐层变慢；用等时低功耗占位替换投影，下游快约 10%。",
+      "why": "证明拖慢来自功耗外部性而非计算本身。",
+      "vs": "传统只看单 kernel 计时，看不到对下游的影响。"
+     },
+     {
+      "model": "DeepSeek-V3",
+      "m4": [],
+      "sec": "",
+      "what": "H800 上减少 TP、加大 EP，DualPipe + DeepEP 重叠通信。",
+      "why": "NVLink 400 GB/s 让 TP 通信占比过高。",
+      "vs": "同一模型在 H100 上可能选更大 TP。"
+     }
+    ],
+    "open": [
+     "功耗外部性的解析模型依赖具体卡的功耗管理固件，跨硬件迁移性未知"
+    ],
+    "quiz": [
+     {
+      "q": "κ=3 时频率降到 0.8，每操作能耗降到多少？",
+      "a": "E_op∝f²，约 0.64，降 36%。"
+     },
+     {
+      "q": "为什么锁频避免降频反而更慢？",
+      "a": "功耗上限不变，锁频只能靠限资源或串行化压功耗，受约束 kernel 自身变慢 60–150%。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.1.5",
+      "why": "能耗中心调优与 ABBA 基准是接受降频后的配套方法"
+     },
+     {
+      "id": "SYS.4.2",
+      "why": "H800 带宽决定了并行布局"
+     },
+     {
+      "id": "F.2.5",
+      "why": "Roofline 假设峰值固定，功耗墙会让屋顶下移"
+     },
+     {
+      "id": "INF.6.2",
+      "why": "超节点推理架构中的 prefill 负载"
+     }
+    ],
+    "m4": [
+     "INF-14",
+     "INF-15"
+    ],
+    "courses": [
+     "minimax-m4/04",
+     "minimax-m4/16"
+    ],
+    "papers": [
+     "DeepSeek-V3 Technical Report (2024)",
+     "DynamoLLM (Stojkovic 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "GPU power wall",
+     "power externality",
+     "frequency throttling",
+     "DVFS kappa",
+     "H800 NVLink bandwidth",
+     "benchmark reproducibility",
+     "功耗墙"
+    ],
+    "v1": [
+     "P6.3#1",
+     "P6.3#2"
+    ]
+   },
+   {
+    "id": "SYS.1.5",
+    "name": "以能耗为中心的 kernel 调优与 ABBA 基准",
+    "from": [
+     "INF.7.7"
+    ],
+    "dims": [
+     "工程",
+     "评测"
+    ],
+    "essence": "功耗受限时优化目标从“更快”换成“更省电”，并用 ABBA 交错测整段。",
+    "story": "撞上功耗墙后，“让这个 kernel 跑更快”不再是好目标：它更快往往意味着更费电，把共享频率拉得更低，下游一起变慢。M4 换了目标——对**频率不敏感、受功耗约束**的投影 GEMM，在算量不变的前提下**降低每操作能耗 E_op**：调 tile 顺序、做数据布局变换、协作复用，减少片外流量和 cache 访问。省下的功耗预算让后面的 MSA2/MoE 提频。\n\n评测也得跟着变。单独计时看不到对下游的影响，所以要**整阶段或端到端**测；而 GPU 热状态有记忆，先测 A 再测 B 会系统性偏向一方，要按 **ABBA 交错**抵消漂移，并对照实测频率。判定规则很反直觉：局部持平甚至略慢，只要下游提频就采用。\n\n结果：多层 prefill 时延近 −6%，一半以上来自下游。",
+    "remember": [
+     "**目标换成 E_op**：算量不变，少搬片外数据就省电",
+     "**−6% 一半在下游**：收益主要来自让后续 kernel 提频",
+     "**ABBA 而非 AB**：热与频率历史会让顺序测量产生系统偏差",
+     "**通信在关键路径时**：主动降低并发计算流利用率来保频"
+    ],
+    "key_formula": null,
+    "core": "对频率不敏感、受功耗约束的 kernel，以降每操作能耗 E_op 为目标调 tile 顺序与数据布局；用整阶段 ABBA 交错基准评估，局部持平或略慢但能让下游提频即采用。",
+    "keypoints": [
+     "降 E_op 的手段：tile 遍历顺序提高 L2 命中、布局变换减少片外流量、协作复用。",
+     "流水级功耗预算：通信在关键路径时降低并发计算流利用率，保住频率。",
+     "评测粒度：整阶段或端到端，并记录实测频率。",
+     "A/A 检验：ABBA 的偏差应明显小于 AB 顺序。"
+    ],
+    "timeline": [
+     {
+      "year": "—",
+      "title": "孤立 kernel 计时",
+      "rel": "起点",
+      "problem": "传统按单算子时延挑实现。",
+      "change": "microbenchmark 单独测每个 kernel。",
+      "effect": "看不到功耗外部性，可能选出让下游降频的实现。",
+      "refs": [
+       "MiniMax-M4 §3.3.4 (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "孤立计时 → 整阶段评测",
+      "rel": "改进",
+      "problem": "单算子快但让下游降频。",
+      "change": "候选 kernel 放进整阶段或端到端评测。",
+      "effect": "按全局时延选实现。",
+      "refs": [
+       "MiniMax-M4 §3.3.4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "AB 顺序 → ABBA 交错",
+      "rel": "改进",
+      "problem": "热历史漂移造成系统偏差。",
+      "change": "A B B A 交错运行并对照实测频率。",
+      "effect": "抵消顺序偏差，小幅差异也能分辨。",
+      "refs": [
+       "MiniMax-M4 §3.3.4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "能耗调优的收益在小规模或功耗上限宽松的卡上测不到——没撞墙就没有外部性。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INF-16】在固定算量下通过 tile 顺序、数据布局变换、协作复用减少片外流量与 cache 访问降 E_op，把省下的功耗预算让给后续 MSA2/MoE 提频；多层 prefill 时延近 −6%，一半以上来自下游。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INF-17】流水级功耗预算：通信在关键路径时主动降低并发计算流利用率保频；候选 kernel 在整阶段或端到端评测，按 ABBA 交错消除热与频率历史漂移并对照实测频率；局部持平或略慢但能让下游提频就采用。"
+     },
+     {
+      "tag": "实验",
+      "text": "课中 A/A 检验：ABBA 偏差应明显小于 AB 顺序。"
+     },
+     {
+      "tag": "M4",
+      "text": "【v1 P6.3#3】以能耗为中心调优 kernel（多层 prefill 时延 −6%）；整阶段 ABBA 交错基准消除热/频率历史漂移。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 prefill",
+      "m4": [
+       "INF-16",
+       "INF-17"
+      ],
+      "sec": "3.3.4",
+      "what": "投影 GEMM 降 E_op，把功耗预算让给 MSA2/MoE；多层 prefill 时延近 −6%，一半以上来自下游。",
+      "why": "投影对频率不敏感，下游对频率敏感，预算挪过去收益更大。",
+      "vs": "传统 kernel 调优只追单 kernel 吞吐。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "一个新 kernel 单测慢 2%，整阶段快 3%，该不该用？",
+      "a": "该用：它降低功耗让下游提频，M4 的判定规则就是看整阶段。"
+     },
+     {
+      "q": "为什么 ABBA 能消除热漂移？",
+      "a": "漂移近似单调，A、B 各占前后位置一次，线性漂移项相互抵消。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.1.4",
+      "why": "功耗外部性是能耗调优的前提"
+     },
+     {
+      "id": "SYS.1.3",
+      "why": "剖析需要同时记录频率"
+     },
+     {
+      "id": "EV.2.2",
+      "why": "配对比较的统计思想与 ABBA 同源"
+     }
+    ],
+    "m4": [
+     "INF-16",
+     "INF-17"
+    ],
+    "courses": [
+     "minimax-m4/16"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "energy-aware kernel tuning",
+     "ABBA benchmark",
+     "off-chip traffic reduction",
+     "thermal drift benchmarking",
+     "power budget",
+     "能耗调优"
+    ],
+    "v1": [
+     "P6.3#3"
+    ]
+   }
+  ]
+ }
+]

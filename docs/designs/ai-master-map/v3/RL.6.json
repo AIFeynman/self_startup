@@ -1,0 +1,1435 @@
+[
+ {
+  "id": "RL.6",
+  "name": "推理 RL",
+  "en": "Reasoning RL",
+  "summary": "o1/R1 范式下推理能力的习得与成本控制：长 CoT 的涌现、难度课程与零梯度治理、零奖励难题破局、推理力度档位、token+turn 联合惩罚与排序保持、行为惩罚，以及过度思考压缩与思考预算。",
+  "lineage": "STaR (2022) → o1 (2024) → DeepSeek-R1 / Kimi k1.5 (2025) → DAPO 动态采样 / 优先采样 (2025) → s1 budget forcing / L1 / Qwen3 思考开关 (2025) → LUFFY / SRPO / POPE (2025–2026) → DeepSeek-V4.1-Flash 力度惩罚 → M4 token+turn 联合惩罚、分位基线、C_max 排序保持 (2026)",
+  "tax": [
+   "reasoning",
+   "reason_rl"
+  ],
+  "points": [
+   {
+    "id": "RL.6.1",
+    "name": "o1/R1 范式：RL 习得长思维链",
+    "from": [
+     "RL.6.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "用可验证结果奖励大规模 RL，让模型自己学会想得更久、会反思。",
+    "story": "o1（2024）展示：RL 训练后模型会**自发延长思考、回头检查**，训练算力和测试时思考长度都带来对数线性收益。DeepSeek-R1（2025）公开了做法：**R1-Zero 直接在基座上做 GRPO + 规则奖励**，回答越来越长，出现“wait”式反思的“aha moment”。\n\n纯 RL 的输出可读性差、语言混杂，所以 R1 用四阶段：**数千条冷启动长 CoT SFT → 推理 RL → 拒绝采样 SFT → 全场景 RL**。冷启动能把难题通过率从 0 抬起来，但 SFT 太多会压低熵、缩窄探索。\n\n争议仍在：大 k 时**基座的 pass@k 可追平 RL 模型**，RL 也许主要是提高采样效率；ProRL 用更长时间 RL 试图证明能扩展边界。M4 的 RL 只用了**预训练算力的 21%**，指标仍未饱和。",
+    "remember": [
+     "**两个缩放维度**：RL 训练算力与测试时思考长度都呈对数线性收益",
+     "**R1 四阶段**：冷启动 SFT → 推理 RL → 拒绝采样 SFT → 全场景 RL",
+     "**冷启动有代价**：SFT 太多会压低熵、缩窄探索空间",
+     "**M4 算力账**：RL 占预训练算力 21%，未见饱和"
+    ],
+    "key_formula": null,
+    "core": "用结果可验证奖励大规模 RL，让模型自发延长思考、出现反思与验证（“aha”），并以测试时思考长度换性能。",
+    "keypoints": [
+     "R1-Zero 在基座上做 GRPO + 规则奖励，回答长度随训练增长，出现反思。",
+     "R1 先用数千条冷启动长 CoT SFT 改善可读性与语言一致，再 RL、拒绝采样 SFT、全场景 RL。",
+     "o1：RL 训练计算与测试时思考计算两个维度都呈对数线性收益。",
+     "能力边界之争：大 k 时 pass@k 基座可追平 RL 模型。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "STaR 自举",
+      "rel": "起点",
+      "problem": "缺少推理链标注数据。",
+      "change": "用自己生成且答对的推理迭代 SFT。",
+      "effect": "推理能力自举提升，是“用结果筛推理”的早期形态。",
+      "refs": [
+       "STaR (Zelikman 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "OpenAI o1",
+      "rel": "起点",
+      "problem": "推理能力随预训练扩展放缓。",
+      "change": "大规模 RL 训练长思维链。",
+      "effect": "RL 算力与测试时算力两个维度对数线性收益。",
+      "refs": [
+       "OpenAI o1 System Card (2024)"
+      ],
+      "link": "F.3.8",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "R1-Zero 纯 RL",
+      "rel": "改进",
+      "problem": "o1 做法未公开。",
+      "change": "基座上直接 GRPO + 规则奖励，无 SFT。",
+      "effect": "涌现长 CoT 与反思，AIME24 pass@1 从 15.6% 升到 71.0%（未核原文）。",
+      "refs": [
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "RL.2.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "R1 四阶段 / Kimi k1.5",
+      "rel": "工程化",
+      "problem": "R1-Zero 可读性差、语言混杂。",
+      "change": "冷启动 SFT + RL + 拒绝采样 + 全场景 RL；k1.5 用长上下文 RL 与 Long2Short。",
+      "effect": "可用的推理模型发布。",
+      "refs": [
+       "DeepSeek-R1 (2025)",
+       "Kimi k1.5 (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "能力边界之争",
+      "rel": "反思",
+      "problem": "RL 是否真正扩展了能力。",
+      "change": "比较大 k 下基座与 RL 模型的 pass@k。",
+      "effect": "基座在大 k 时可追平，RL 主要提升采样效率。",
+      "refs": [
+       "Does RL Really Incentivize Reasoning Capacity Beyond the Base Model? (Yue 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "长时间 RL",
+      "rel": "改进",
+      "problem": "RL 早期饱和。",
+      "change": "KL + 参考重置，把 RL 延长到数千步。",
+      "effect": "ProRL 报告能扩展边界。",
+      "refs": [
+       "ProRL (NVIDIA 2025)"
+      ],
+      "link": "RL.3.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "DeepSeek-R1-Zero 直接在基座上做 GRPO+规则奖励，回答长度随训练增长，出现 “wait” 式反思；R1 先用数千条冷启动长 CoT SFT 改善可读性与语言一致，再 RL、拒绝采样 SFT、全场景 RL 四阶段。"
+     },
+     {
+      "tag": "数字",
+      "text": "o1 报告 RL 训练计算与测试时思考计算两个维度都呈对数线性收益。"
+     },
+     {
+      "tag": "坑",
+      "text": "verl-rl/02：DeepSeek-R1 的冷启动做法可把 p 抬到 >0，但 SFT 过多会压低熵、缩窄探索空间。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4 算力分配：RL 消耗 21% 预训练算力且未饱和（ARCH-02，minimax-m4/17 引用）。"
+     },
+     {
+      "tag": "对照",
+      "text": "RL 是否真正扩展能力边界存在争议：pass@k 在大 k 时基座可追平 RL 模型（Yue 2025）；ProRL 用 KL+参考重置延长 RL 到数千步扩展边界。"
+     },
+     {
+      "tag": "对照",
+      "text": "STaR 自举：用自己正确的推理迭代 SFT（Zelikman 2022）；R1-Zero 纯 RL：无 SFT 也能涌现长 CoT。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DeepSeek-R1 (2025)",
+      "m4": [],
+      "sec": "",
+      "what": "R1-Zero 纯 RL 涌现长 CoT；R1 四阶段得到可用模型。",
+      "why": "规则奖励 + GRPO 让大规模推理 RL 可复现。",
+      "vs": "对比 o1：方法与权重开源。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "ARCH-02"
+      ],
+      "sec": "1 / 6",
+      "what": "RL（28 个专家 + MOPD）消耗预训练算力的 21%，核心 agent 指标仍在上升。",
+      "why": "把 RL scaling 扩展到 agent 多领域。",
+      "vs": "对比 R1：重心从数学推理转向长视界 agent。"
+     }
+    ],
+    "open": [
+     "RL 是扩展能力还是只重加权已有路径，仍有争议。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 R1 不直接发布 R1-Zero？",
+      "a": "R1-Zero 可读性差、语言混杂；冷启动 SFT 与后续阶段修正了这些问题。"
+     },
+     {
+      "q": "“大 k 时基座 pass@k 追平 RL 模型”说明什么？",
+      "a": "RL 可能主要把已有正确路径的概率推高（采样效率），而非创造新能力；但仍有长时间 RL 的反例在争论。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.2.2",
+      "why": "GRPO 是 R1 的算法"
+     },
+     {
+      "id": "RL.5.1",
+      "why": "规则可验证奖励"
+     },
+     {
+      "id": "RL.6.8",
+      "why": "长 CoT 的副作用：过度思考"
+     },
+     {
+      "id": "F.3.8",
+      "why": "后训练与测试时算力 scaling"
+     },
+     {
+      "id": "PO.7.3",
+      "why": "推理蒸馏把长 CoT 下放小模型"
+     }
+    ],
+    "m4": [
+     "ARCH-02"
+    ],
+    "courses": [
+     "verl-rl/00",
+     "verl-rl/02",
+     "minimind/12",
+     "minimax-m4/17"
+    ],
+    "papers": [
+     "OpenAI o1 System Card (2024)",
+     "DeepSeek-R1 (2025)",
+     "Kimi k1.5 (2025)",
+     "STaR (Zelikman 2022)",
+     "ProRL (NVIDIA 2025)",
+     "Does RL Really Incentivize Reasoning Capacity Beyond the Base Model? (Yue 2025)"
+    ],
+    "oss": [
+     "volcengine/verl",
+     "huggingface/open-r1",
+     "Open-Reasoner-Zero/Open-Reasoner-Zero"
+    ],
+    "kw": [
+     "long chain-of-thought RL",
+     "R1-Zero",
+     "aha moment",
+     "test-time compute scaling",
+     "reasoning model",
+     "长思维链"
+    ],
+    "v1": []
+   },
+   {
+    "id": "RL.6.2",
+    "name": "难度课程与优先采样（消灭零梯度空转）",
+    "from": [
+     "RL.6.2"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "按题目当前通过率调度训练数据，少喂全对和全错题，减少零梯度 rollout。",
+    "story": "组相对方法只从“有对有错”的题里学东西。均匀采样时，早期约 30% 的题太简单（几乎全对）、30% 太难（几乎全错），**超过一半的 rollout GPU 时间在算零梯度**。\n\n于是数据调度成了算法的一部分：DAPO 的**动态过滤**丢掉全对/全错组；Kimi k1.5 的**优先采样**按 (1−s_i)^γ 加权，多采没学会的题；GLM 系列用**难度递增课程**加在线过滤。γ 别太大，否则过度聚焦极难题，零梯度反而增加。\n\n生产上有个关键细节：通过率要用 **EMA 在线维护**，并定期重采样被过滤掉的冷题，否则难度池会僵化——模型变强后旧难题可能已经能做了。M4 在训练中**周期性调整任务配比**。",
+    "remember": [
+     "**均匀采样的浪费**：早期超一半 rollout GPU 时间算零梯度",
+     "**优先采样权重**：∝(1−s_i)^γ，γ∈[1.0,2.0]，过大反推高零梯度",
+     "**EMA 维护通过率**：定期重采被过滤的冷题，防难度池僵化",
+     "**动态过滤有成本**：在线过采样增加 rollout 耗时"
+    ],
+    "key_formula": {
+     "tex": "p_i\\propto(1-s_i)^\\gamma",
+     "read": "越没学会的题，采得越多"
+    },
+    "core": "按题目当前通过率调度训练数据：过滤全对/全错题、优先采中等难度题、难度递增课程，以减少零优势 rollout。",
+    "keypoints": [
+     "均匀采样时早期约 30% 简单题 s≈1、30% 超难题 s≈0，超一半 rollout 算零梯度。",
+     "Kimi 优先采样 ∝(1−s_i)^γ；GLM：难度递增课程 + 动态过滤 s_i∈{0,1}。",
+     "生产用 EMA 在线维护通过率并定期重采冷题。",
+     "M4 §6.2.5 训练中周期性调整任务配比。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "均匀 → 动态过滤",
+      "rel": "起点",
+      "problem": "退化组浪费 batch。",
+      "change": "丢弃全对/全错组并补采。",
+      "effect": "有效 batch 稳定，但补采增加耗时。",
+      "refs": [
+       "DAPO (Yu 2025)"
+      ],
+      "link": "RL.2.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "动态过滤 → 优先采样",
+      "rel": "改进",
+      "problem": "补采浪费、难度分布不可控。",
+      "change": "按 (1−s_i)^γ 加权采样。",
+      "effect": "把预算集中到未掌握的题。",
+      "refs": [
+       "Kimi k1.5 (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "离线课程 → 在线自适应课程",
+      "rel": "改进",
+      "problem": "固定课程跟不上模型进步。",
+      "change": "按实时通过率调难度。",
+      "effect": "GLM-4.5/GLM-5 采用。",
+      "refs": [
+       "GLM-4.5 (Zhipu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 周期性调整配比",
+      "rel": "案例",
+      "problem": "28 个赛道能力进展不一。",
+      "change": "训练中周期性调整任务配比与优化策略。",
+      "effect": "性能持续上升。",
+      "refs": [
+       "MiniMax-M4 §6.2.5 (2026)"
+      ],
+      "link": "RL.6.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "均匀采样时早期约 30% 简单题 s_i≈1、30% 超难题 s_i≈0，超过一半 rollout GPU 时间算零梯度（efficient-post-training/10 仿真 120 题三档难度）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Kimi 优先采样：权重 ∝(1−s_i)^γ，γ∈[1.0,2.0]，γ 过大过度聚焦极难题反推高零梯度步占比；GLM-5：难度递增课程+动态过滤 s_i∈{0,1}。"
+     },
+     {
+      "tag": "经验",
+      "text": "生产必须用 EMA 在线维护通过率并定期重采样被过滤的冷题，防难度池僵化；对应 v1 P4.3#6『2026 四大厂互补配方』。"
+     },
+     {
+      "tag": "对照",
+      "text": "verl-rl/02：课程分桶与在线动态采样（DAPO）最稳妥，但在线过采样增加 rollout 耗时。"
+     },
+     {
+      "tag": "案例",
+      "text": "M4 §6.2.5 训练中周期性调整任务配比（RL-16，见 RL.6.7）。"
+     },
+     {
+      "tag": "对照",
+      "text": "均匀 → 动态过滤（DAPO）；动态过滤 → 优先采样（Kimi k1.5）；离线课程 → 在线自适应课程（GLM-4.5）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Kimi k1.5",
+      "m4": [],
+      "sec": "",
+      "what": "按历史通过率优先采样 + 课程。",
+      "why": "减少零梯度 rollout。",
+      "vs": "对比 DAPO 动态采样：事前加权，不需补采。"
+     }
+    ],
+    "open": [
+     "难度估计依赖历史通过率，对新题和分布变化反应慢；如何结合模型自评或题目特征预估难度仍在探索。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 γ 不能太大？",
+      "a": "权重过度集中到极难题，这些题大多全错，零梯度占比反而上升。"
+     },
+     {
+      "q": "为什么被过滤的冷题要定期重采？",
+      "a": "模型变强后，以前全错的题可能已能做出部分，长期不重采会错过有效信号。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.3.2",
+      "why": "退化组概率与采样数 n"
+     },
+     {
+      "id": "RL.2.4",
+      "why": "DAPO 动态采样"
+     },
+     {
+      "id": "RL.6.3",
+      "why": "通过率为 0 的难题破局"
+     },
+     {
+      "id": "D.4.5",
+      "why": "数据配比与课程"
+     },
+     {
+      "id": "RL.7.8",
+      "why": "程序化环境可精确控制难度"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/10",
+     "verl-rl/02",
+     "verl-rl/09"
+    ],
+    "papers": [
+     "Kimi k1.5 (2025)",
+     "DAPO (Yu 2025)",
+     "GLM-4.5 (Zhipu 2025)"
+    ],
+    "oss": [
+     "volcengine/verl"
+    ],
+    "kw": [
+     "curriculum learning RL",
+     "prioritized sampling pass rate",
+     "difficulty scheduling",
+     "online filtering",
+     "zero-advantage prompts",
+     "课程学习"
+    ],
+    "v1": [
+     "P4.3#6"
+    ]
+   },
+   {
+    "id": "RL.6.3",
+    "name": "零奖励难题破局：SRPO / POPE / 引导式采样",
+    "from": [
+     "RL.6.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "组内全错的难题没有梯度；用特权上下文、提示或示范注入非零信号。",
+    "story": "通过率为 0 的难题最值得学，却最学不到：一组全错，优势全 0，rollout **100% 空转**。课程只能绕开它们，要真正啃下来得想办法“递个梯子”。\n\n三条路线：混入外部示范（LUFFY 等），把强模型轨迹放进组里并做策略塑形，属于 off-policy，要做重要性采样修正；**POPE** 在 prompt 里注入前 1–2 句特权 hint 拿到非零奖励，再按步数**退火撤掉**，没有明确退火表就会学成依赖提示；**SRPO** 做对的样本照常走 GRPO/SAPO，失败样本路由到**特权上下文自蒸馏**——把参考答案或报错拼进 prompt，让同一底座当老师，稀疏 0 奖励变成每 token 稠密梯度。\n\n风险是参考答案风格与底座迥异时**熵坍缩**，可配 DFT 或 reverse-KL 约束。",
+    "remember": [
+     "**Pass@G=0 全空转**：优势全 0，rollout 100% 浪费",
+     "**POPE 要退火表**：否则模型学成依赖提示才会推导",
+     "**外部示范是 off-policy**：混入要做重要性采样修正",
+     "**SRPO 风险**：参考答案风格迥异时熵坍缩，配 DFT 或 reverse-KL"
+    ],
+    "key_formula": null,
+    "core": "Pass@G=0 的难题组内优势全 0、rollout 100% 空转；用特权上下文自蒸馏、提示引导或 off-policy 示范注入非零信号。",
+    "keypoints": [
+     "SRPO：对的样本走 GRPO/SAPO，失败样本路由到特权上下文自蒸馏（SDPO）。",
+     "POPE：注入前 1–2 句特权 hint，随步数退火撤掉。",
+     "混入外部标准解属 off-policy，需重要性采样修正。",
+     "SRPO 参考答案风格与底座迥异时有熵坍缩风险。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "纯 RL → off-policy 示范引导",
+      "rel": "起点",
+      "problem": "难题全错无信号。",
+      "change": "混入强模型轨迹并做策略塑形（LUFFY）。",
+      "effect": "难题有了正样本，需 IS 修正。",
+      "refs": [
+       "LUFFY (Yan 2025)"
+      ],
+      "link": "RL.3.5",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "特权提示退火",
+      "rel": "改进",
+      "problem": "外部示范风格与策略不一致。",
+      "change": "prompt 注入 hint 前缀，随步数退火（POPE）。",
+      "effect": "策略自己生成正样本。",
+      "refs": [
+       "POPE (2026)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "RL + 自蒸馏融合",
+      "rel": "改进",
+      "problem": "失败样本只能得 0 分。",
+      "change": "失败样本路由到特权上下文自蒸馏（SRPO/SDPO）。",
+      "effect": "稀疏 0 奖励变为 token 级稠密梯度。",
+      "refs": [
+       "SRPO (2026)"
+      ],
+      "link": "PO.7.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "SRPO：做对的样本照常走 GRPO/SAPO；全错/失败样本路由到特权上下文自蒸馏（SDPO）——把参考答案/报错反馈拼进 prompt 让同一底座当 teacher，稀疏 0 奖励变成每 token 稠密梯度（efficient-post-training/09）。"
+     },
+     {
+      "tag": "坑",
+      "text": "POPE：对全 0 难题在 prompt 注入前 1–2 句特权推理 hint 拿到非零奖励，随步数退火撤掉；必须有明确退火表，否则学成依赖提示才推导。"
+     },
+     {
+      "tag": "机制",
+      "text": "混入外部标准解属 off-policy，需重要性采样修正（verl-rl/02）。"
+     },
+     {
+      "tag": "坑",
+      "text": "SRPO 的参考答案风格与底座迥异时有熵坍缩风险，可结合 DFT 或 reverse-KL 约束。"
+     },
+     {
+      "tag": "对照",
+      "text": "纯 RL → off-policy 示范引导（LUFFY）；RL + 自蒸馏融合（SRPO 错题路由 SDPO）；特权提示退火（POPE）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "LUFFY",
+      "m4": [],
+      "sec": "",
+      "what": "把 DeepSeek-R1 等强模型轨迹混入 GRPO 组，配策略塑形。",
+      "why": "让难题组出现正样本。",
+      "vs": "对比纯 SFT 蒸馏：保留在线探索。"
+     }
+    ],
+    "open": [
+     "特权信息与策略分布的差距多大时仍有益、退火速度如何设定，缺少系统规律。"
+    ],
+    "quiz": [
+     {
+      "q": "POPE 为什么必须退火撤掉 hint？",
+      "a": "推理时没有 hint；若训练中一直有，模型学会的是“有提示才会”，部署时失效。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.6.2",
+      "why": "课程与优先采样绕开难题"
+     },
+     {
+      "id": "PO.7.6",
+      "why": "自蒸馏 SDPO 与特权上下文"
+     },
+     {
+      "id": "RL.3.5",
+      "why": "off-policy 示范需 IS 修正"
+     },
+     {
+      "id": "RL.5.3",
+      "why": "过程奖励拉开组内方差"
+     },
+     {
+      "id": "PO.7.5",
+      "why": "On-Policy Distillation"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/09",
+     "verl-rl/02"
+    ],
+    "papers": [
+     "LUFFY (Yan 2025)",
+     "SRPO (2026)",
+     "POPE (2026)"
+    ],
+    "oss": [
+     "volcengine/verl"
+    ],
+    "kw": [
+     "hard prompt zero reward",
+     "hint-guided RL",
+     "privileged information self-distillation",
+     "off-policy guidance",
+     "SRPO",
+     "POPE"
+    ],
+    "v1": [
+     "P4.1#4"
+    ]
+   },
+   {
+    "id": "RL.6.4",
+    "name": "推理力度档位与力度相关惩罚系数",
+    "from": [
+     "RL.6.4"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "用标量 b 表示推理力度，按 (题目, 力度) 分组算优势，长度惩罚随力度衰减。",
+    "story": "同一个模型要能“想多想少”：简单问题快答，难题深想。做法是把**推理力度 b** 作为条件输入，联合训练多个档位。\n\n关键在分组：同一题、同一档位的回答组成**子组 G_{x,b}** 计算组相对优势。如果只按题目分组，高档位天然更准，**优势符号会由档位而不是回答质量决定**，模型学错方向。\n\n长度惩罚也要随档位变：沿用 DeepSeek-V4.1-Flash 的做法，系数 **k(b)=k0·exp(−(b−b_min)/τ)**，低档位罚得重、高档位几乎不罚，τ=λΔb 随档位间距调整。M4 提供 5 档推理力度；演进上从 Qwen3 的思考/非思考开关，走到了多档力度 + 子组优势。",
+    "remember": [
+     "**按 (x,b) 分组**：只按 x 分组时优势由档位决定，学错方向",
+     "**惩罚随力度指数衰减**：k(b)=k0·exp(−(b−b_min)/τ)",
+     "**换档位集合要调 τ**：τ=λΔb 随档位间距变",
+     "**M4 提供 5 档力度**：评测侧的 Effort Pareto 归评测支柱"
+    ],
+    "key_formula": {
+     "tex": "k(b)=k_0\\exp\\left(-\\frac{b-b_{\\min}}{\\tau}\\right),\\ \\tau=\\lambda\\Delta b",
+     "read": "力度越高，长度惩罚越轻"
+    },
+    "core": "用标量 b 表示推理力度，同一 (x,b) 的响应组成子组计算组相对优势，并让长度惩罚系数随力度指数衰减。",
+    "keypoints": [
+     "【RL-06】y∼π_roll(·|x,b)，b∈B；子组 G_{x,b} 计算组相对优势。",
+     "按 x 混组时优势符号由档位决定（高档天然更准），会学错方向。",
+     "【RL-07】k(b)=k0·exp(−(b−b_min)/τ)，τ=λΔb。",
+     "M4 提供 5 档推理力度。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "开关式 thinking / non-thinking",
+      "rel": "起点",
+      "problem": "同一模型需要快答与深想两种模式。",
+      "change": "同一模型用开关切换思考模式。",
+      "effect": "Qwen3 采用。",
+      "refs": [
+       "Qwen3 (2025)"
+      ],
+      "link": "INF.9.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "开关 → 多档力度 + 子组优势",
+      "rel": "改进",
+      "problem": "两档太粗，成本-性能取舍不连续。",
+      "change": "标量力度 b、按 (x,b) 子组算优势、力度相关长度惩罚。",
+      "effect": "DeepSeek-V4.1-Flash 提出，M4 沿用。",
+      "refs": [
+       "DeepSeek-V4.1-Flash (2026)",
+       "MiniMax-M4 §6.2.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "M4 加入轮数惩罚",
+      "rel": "扩展",
+      "problem": "agent 场景只罚长度会转移成本。",
+      "change": "token + turn 联合惩罚。",
+      "effect": "见 RL.6.5。",
+      "refs": [
+       "MiniMax-M4 §6.2.3 (2026)"
+      ],
+      "link": "RL.6.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "力度相关惩罚系数（M4 式 26）",
+      "tex": "k(b)=k_0\\exp\\left(-\\frac{b-b_{\\min}}{\\tau}\\right),\\qquad \\tau=\\lambda\\,\\Delta b",
+      "symbols": [
+       [
+        "k0",
+        "整体效率压力"
+       ],
+       [
+        "b_min",
+        "最低训练档位"
+       ],
+       [
+        "Δb",
+        "档位平均间距"
+       ],
+       [
+        "λ",
+        "控制衰减速度"
+       ]
+      ],
+      "explain": "最低档 k=k0，每升一档惩罚乘 exp(−1/λ)。τ 与 Δb 绑定，换档位集合时衰减节奏保持一致。原文未给 k0、λ 数值。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【RL-06】y∼π_roll(·|x,b)，b∈B；子组 G_{x,b} 计算组相对优势。按 x 混组时优势符号由档位决定（高档天然更准），会学错方向（minimax-m4/19 防坑）。"
+     },
+     {
+      "tag": "机制",
+      "text": "【RL-07】沿用 DeepSeek-V4.1-Flash 的力度相关 token 惩罚：k(b)=k0·exp(−(b−b_min)/τ)，τ=λΔb；换档位集合时 τ 要随 Δb 调。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4 提供 5 档推理力度；评测侧的 5 档 Effort Pareto 归评测支柱。"
+     },
+     {
+      "tag": "对照",
+      "text": "单一思考模式 → 开关式 thinking/non-thinking（Qwen3）→ 多档力度 + 子组优势（DeepSeek-V4.1-Flash；M4 §6.2.3）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-06",
+       "RL-07"
+      ],
+      "sec": "6.2.3",
+      "what": "多档力度联合训练，(x,b) 子组优势 + 力度相关 token 惩罚，再加轮数惩罚。",
+      "why": "给用户显式的成本-性能控制。",
+      "vs": "对比 Qwen3 开关：档位更细，惩罚随档位连续变化。"
+     }
+    ],
+    "open": [
+     "档位数量与间距如何设计、模型是否真正区分“该想多深”，缺少细粒度评估。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么不能把同一题不同档位的回答放一组算优势？",
+      "a": "高档位天然准确率高，组内优势主要反映档位差异，模型会学到“高档好”而不是“回答好”，低档样本被一律惩罚。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.6.5",
+      "why": "token + turn 联合惩罚"
+     },
+     {
+      "id": "RL.6.6",
+      "why": "分位基线与排序保持"
+     },
+     {
+      "id": "RL.3.1",
+      "why": "子组归一化是优势估计的一种"
+     },
+     {
+      "id": "INF.9.3",
+      "why": "思考预算与快慢思考路由"
+     },
+     {
+      "id": "D.7.5",
+      "why": "轨迹数据的推理力度标签"
+     }
+    ],
+    "m4": [
+     "RL-06",
+     "RL-07"
+    ],
+    "courses": [
+     "minimax-m4/19"
+    ],
+    "papers": [
+     "DeepSeek-V4.1-Flash (2026)",
+     "MiniMax-M4 Tech Report (2026)",
+     "Qwen3 (2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "reasoning effort level",
+     "effort-conditioned RL",
+     "subgroup advantage",
+     "effort-dependent length penalty",
+     "推理力度"
+    ],
+    "v1": [
+     "P4.3#1"
+    ]
+   },
+   {
+    "id": "RL.6.5",
+    "name": "Token + Turn 联合惩罚（防伪效率）",
+    "from": [
+     "RL.6.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "只罚长度，agent 会少想多调工具；同时罚 token 和轮数才真降成本。",
+    "story": "想让 agent 省 token，最直接是罚输出长度。M4 发现这会产生**“伪效率”**：模型缩短每轮思考，却**用更多工具调用和修改轮次补偿**，总 token 降了，执行却更碎、更难迁移。这和只考核“每封邮件字数”的员工改成多发几封一样。\n\nM4 的解法是**同时惩罚推理 token 与交互轮数**：r_eff=−min(C_max, k(b)(ℓ/L_norm+γ·n/N_norm))。效果很清楚：加入轮数惩罚后，**轮数骤降、每轮 token 反而增加**，总 token 约降 20%；DeepSWE v1.1 上各档位以约 **80% 的输出长度拿到更高通过率**。\n\n前提是环境允许一轮里批量调用工具，否则“少轮数”无处可去。原文未给 k0、γ、C_max 等数值。",
+    "remember": [
+     "**伪效率**：只罚长度时每轮变短、轮数不变，靠多调工具补偿",
+     "**联合惩罚效果**：轮数骤降、每轮 token 增、总 token 约 −20%",
+     "**DeepSWE v1.1**：各档约 80% 输出长度拿到更高 pass",
+     "**环境要支持一轮批量调用**：否则少轮数无处可去"
+    ],
+    "key_formula": {
+     "tex": "r^{\\mathrm{eff}}=-\\min\\left(C_{\\max},\\ k(b)\\left(\\frac{\\ell}{L_{\\mathrm{norm}}}+\\gamma\\frac{n}{N_{\\mathrm{norm}}}\\right)\\right)",
+     "read": "长度和轮数一起罚，有上限"
+    },
+    "core": "只罚 token 长度时 agent 会缩短每轮思考却增加工具调用轮数；同时惩罚 token 与轮数才真正降低总成本。",
+    "keypoints": [
+     "【RL-08】r_eff=−min(C_max, k(b)(ℓ/L_norm+γ·n/N_norm))。",
+     "M4 图 16：联合惩罚后轮数骤降、每轮 token 增、总 token 约 −20%。",
+     "DeepSWE v1.1（mini-SWE-agent 与 OpenCode）上各档以约 80% 输出长度拿到更高 pass。",
+     "原文未给 k0、λ、γ、C_max、L_norm、N_norm 数值。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "只罚 token 长度",
+      "rel": "起点",
+      "problem": "推理模型输出过长、成本高。",
+      "change": "按长度扣分（Kimi、L1 等）。",
+      "effect": "单轮推理有效；agent 场景出现成本转移。",
+      "refs": [
+       "Kimi k1.5 (2025)"
+      ],
+      "link": "RL.6.8",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "只罚 token → token + turn",
+      "rel": "改进",
+      "problem": "agent 用更多轮次补偿被罚的长度。",
+      "change": "联合惩罚推理 token 与交互轮数。",
+      "effect": "总 token 约 −20%，更少、更完整的交互。",
+      "refs": [
+       "MiniMax-M4 §6.2.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "联合效率惩罚（M4 式 27）",
+      "tex": "r^{\\mathrm{eff}}_{b,j}=-\\min\\left(C_{\\max},\\ k(b)\\left(\\frac{\\ell_{b,j}}{L_{\\mathrm{norm}}}+\\gamma\\,\\frac{n_{b,j}}{N_{\\mathrm{norm}}}\\right)\\right)",
+      "symbols": [
+       [
+        "ℓ",
+        "推理 token 总数"
+       ],
+       [
+        "n",
+        "交互轮数"
+       ],
+       [
+        "γ",
+        "轮数惩罚相对强度"
+       ],
+       [
+        "C_max",
+        "扣分上限"
+       ]
+      ],
+      "explain": "长度与轮数按参考尺度归一后加权；C_max 封顶防止惩罚压过任务奖励（排序保持见 RL.6.6）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【RL-08】r_eff=−min(C_max, k(b)(ℓ/L_norm + γ·n/N_norm))；只罚长度会让模型用更多工具调用与修改轮次补偿（执行更碎、可迁移性差）。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4 图 16：联合惩罚后轮数骤降、每轮 token 增、总 token 约 −20%，DeepSWE v1.1 上各档以约 80% 输出长度拿到更高 pass。"
+     },
+     {
+      "tag": "坑",
+      "text": "minimax-m4/19 复现四条曲线：len_only 每轮 token 降而轮数几乎不变；环境必须允许一轮批量调用，否则少轮数无处可去。"
+     },
+     {
+      "tag": "数字",
+      "text": "原文未给 k0、λ、γ、C_max、L_norm、N_norm 数值。"
+     },
+     {
+      "tag": "对照",
+      "text": "只罚 token → token+turn：堵住成本转移（M4 §6.2.3）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 图 16",
+      "m4": [
+       "RL-08"
+      ],
+      "sec": "6.2.3",
+      "what": "同一 checkpoint 出发对比只罚长度与联合惩罚。",
+      "why": "证明成本转移确实存在，且联合惩罚能真正降总成本。",
+      "vs": "只罚长度：每轮变短、轮数不变；联合：轮数降、每轮变长、总量 −20%。"
+     }
+    ],
+    "open": [
+     "轮数惩罚可能抑制必要的多步探索与验证，γ 如何随任务类型设定缺少规律。"
+    ],
+    "quiz": [
+     {
+      "q": "只罚长度后总 token 下降了，为什么仍说是“伪效率”？",
+      "a": "下降来自把思考拆碎到更多轮工具调用里，执行更碎、可迁移性差；真实成本（轮次、延迟、工具开销）未必下降。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.6.4",
+      "why": "力度相关惩罚系数 k(b)"
+     },
+     {
+      "id": "RL.6.6",
+      "why": "分位基线与 C_max 排序保持"
+     },
+     {
+      "id": "RL.6.7",
+      "why": "行为惩罚与阶段化引入"
+     },
+     {
+      "id": "EV.5.5",
+      "why": "轨迹级判分与效率指标"
+     }
+    ],
+    "m4": [
+     "RL-08"
+    ],
+    "courses": [
+     "minimax-m4/19"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "joint token turn penalty",
+     "pseudo-efficiency",
+     "tool call count penalty",
+     "agent cost shaping",
+     "轮数惩罚"
+    ],
+    "v1": [
+     "P4.3#2"
+    ]
+   },
+   {
+    "id": "RL.6.6",
+    "name": "组内分位基线与正负样本排序保持",
+    "from": [
+     "RL.6.6"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "惩罚只算超出组内低分位的部分，且扣分上限小于成败奖励差。",
+    "story": "agent 轨迹长度是**重尾分布**：少数轨迹极长。用绝对惩罚时，这些长轨迹全都撞上扣分上限，彼此惩罚几乎一样，**压缩上尾的信号消失**——平均长度降了，最长的那批没变甚至更长。\n\nM4 改成**组相对**：在同一 (x,b) 子组里取低分位数 q 作基线，只惩罚超出部分 [ℓ−q]_+。这样长轨迹之间重新拉开差距。监控要看 **P99 而不是均值**，ρ 不要取中位数。\n\n第二个约束是**排序保持**：效率惩罚绝不能让“短但失败”排到“成功”前面。二值奖励下取 **C_max<1**，任何成功轨迹的塑形奖励都高于任何失败轨迹，惩罚只在成功组内、失败组内重排。行为惩罚等所有塑形项共用这个预算。",
+    "remember": [
+     "**绝对惩罚的失效**：长轨迹都撞上限，失去压缩上尾的信号",
+     "**看 P99 不看均值**：ρ 取低分位，不要取中位数",
+     "**C_max<1**：二值奖励下保证任何成功都高于任何失败",
+     "**塑形共用预算**：长度、轮数、行为惩罚一起受 C_max 约束"
+    ],
+    "key_formula": {
+     "tex": "r^{\\mathrm{eff}}=-\\min\\left(C_{\\max},k(b)\\left(\\frac{[\\ell-q^\\ell]_+}{L_{\\mathrm{norm}}}+\\gamma\\frac{[n-q^n]_+}{N_{\\mathrm{norm}}}\\right)\\right)",
+     "read": "只罚超出组内低分位的部分"
+    },
+    "core": "长度/轮数惩罚改为相对子组低分位数的超额部分，恢复上尾压缩信号；并把惩罚上限 C_max 设成小于正负奖励差，保证成功永远优于失败。",
+    "keypoints": [
+     "【RL-09】q=子组内 Q_ρ 分位数；绝对惩罚下长轨迹都撞上限，失去压缩 P99 上尾的信号。",
+     "看 P99 而非均值；ρ 不要取中位数；0.5B 轨迹几乎无重尾，分位基线收益偏小。",
+     "【RL-10】R̃=R+r_eff，二值奖励下 C_max<1 保证成功>失败。",
+     "行为惩罚等所有塑形项共用这个预算（课程用断言单测验证）。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "仅对正确样本奖短",
+      "rel": "起点",
+      "problem": "对错误样本奖短会教模型瞎猜交卷。",
+      "change": "长度惩罚只在答对样本内生效（Kimi Long2Short 第 4 板斧）。",
+      "effect": "一种排序保持方式。",
+      "refs": [
+       "Kimi k1.5 (2025)"
+      ],
+      "link": "RL.6.8",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "绝对惩罚 → 组相对分位惩罚",
+      "rel": "改进",
+      "problem": "重尾长度下绝对惩罚饱和。",
+      "change": "减去子组低分位基线再惩罚。",
+      "effect": "恢复上尾梯度，延迟饱和。",
+      "refs": [
+       "MiniMax-M4 §6.2.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "C_max 排序保持",
+      "rel": "改进",
+      "problem": "效率惩罚可能让短而失败的轨迹反超成功轨迹。",
+      "change": "C_max 小于正负奖励差（二值下 <1）。",
+      "effect": "惩罚只在类内重排。",
+      "refs": [
+       "MiniMax-M4 §6.2.3 (2026)"
+      ],
+      "link": "RL.5.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "分位基线与排序保持（M4 式 28–30）",
+      "tex": "q^\\ell_{x,b}=Q_\\rho\\left(\\{\\ell_{b,j}\\}_{j=1}^{M}\\right),\\qquad \\tilde R_{b,j}=R_{b,j}+r^{\\mathrm{eff}}_{b,j},\\quad -C_{\\max}\\le r^{\\mathrm{eff}}\\le 0,\\ C_{\\max}<1",
+      "symbols": [
+       [
+        "Q_ρ",
+        "经验 ρ 分位数"
+       ],
+       [
+        "M",
+        "子组大小"
+       ],
+       [
+        "R",
+        "二值任务奖励"
+       ]
+      ],
+      "explain": "成功轨迹 R̃≥1−C_max>0，失败轨迹 R̃≤0，所以成功恒排在失败前；分位基线让惩罚对上尾保持敏感。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【RL-09】r_eff=−min(C_max, k(b)([ℓ−q^ℓ]_+/L_norm + γ[n−q^n]_+/N_norm))，q=子组内 Q_ρ 分位数；绝对惩罚下长轨迹都撞上限、惩罚几乎相同，失去压缩 P99 上尾的信号。"
+     },
+     {
+      "tag": "经验",
+      "text": "看 P99 而非均值；ρ 不要取中位数；0.5B 轨迹几乎无重尾，分位基线收益比真实场景小（minimax-m4/19）。"
+     },
+     {
+      "tag": "机制",
+      "text": "【RL-10】R̃=R+r_eff，二值奖励下取 C_max<1 保证任何成功轨迹的塑形奖励都高于任何失败轨迹；行为惩罚等所有塑形项共用这个预算（minimax-m4/19 用断言单测验证）。"
+     },
+     {
+      "tag": "对照",
+      "text": "绝对惩罚 → 组相对分位惩罚：恢复上尾梯度（M4 §6.2.3）；仅对正确样本奖短：Long2Short 第 4 板斧的另一种排序保持方式（Kimi k1.5）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-09",
+       "RL-10"
+      ],
+      "sec": "6.2.3",
+      "what": "在 (x,b) 子组内减低分位基线；C_max<1 保持成功>失败。",
+      "why": "agent 轨迹重尾，绝对惩罚无法压缩最长那批。",
+      "vs": "对比 Kimi “只对正确样本奖短”：M4 对失败样本也罚，但用 C_max 保证不越过成败边界。"
+     }
+    ],
+    "open": [
+     "分位数 ρ 的选择与重尾程度相关，缺少自适应设定方法。"
+    ],
+    "quiz": [
+     {
+      "q": "二值奖励下为什么 C_max<1 就能保证排序？",
+      "a": "成功轨迹 R̃≥1−C_max>0，失败轨迹 R̃=0+r_eff≤0，成功恒大于失败。"
+     },
+     {
+      "q": "为什么 ρ 不要取中位数？",
+      "a": "中位数以上的一半轨迹都会被罚，惩罚面太大、压缩力度过强；取低分位才能聚焦上尾又保留区分。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.6.5",
+      "why": "token + turn 联合惩罚"
+     },
+     {
+      "id": "RL.5.6",
+      "why": "多奖励组合与红线"
+     },
+     {
+      "id": "RL.6.7",
+      "why": "行为惩罚共用 C_max 预算"
+     },
+     {
+      "id": "RL.6.8",
+      "why": "Kimi Long2Short 的排序保持方式"
+     }
+    ],
+    "m4": [
+     "RL-09",
+     "RL-10"
+    ],
+    "courses": [
+     "minimax-m4/19"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)",
+     "Kimi k1.5 (2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "quantile baseline length penalty",
+     "tail compression P99",
+     "reward ordering preservation",
+     "C_max penalty cap",
+     "分位数基线"
+    ],
+    "v1": [
+     "P4.3#3",
+     "P4.3#4"
+    ]
+   },
+   {
+    "id": "RL.6.7",
+    "name": "行为惩罚与阶段化引入",
+    "from": [
+     "RL.6.7"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "规则化惩罚无效调用、重复动作、盲搜；长度惩罚到中后期才加。",
+    "story": "只看结果奖励，模型会把坏习惯一起强化：只要最后测试通过，**无效工具调用、重复动作、大范围盲搜文件系统**都不受罚。M4 在 completion 或轨迹级对这些模式做**规则化惩罚**，违规定义要贴合场景，并设上限，和其他塑形项共用预算。\n\n第二个经验是**时机**：早期只追性能、不罚长度和轮数，让模型先探索出能解题的策略；**中后期才引入领域专属的长度与轮数惩罚**，压住输出长度增长，同时性能继续上升。太早罚会压探索。切换点**按 pass 曲线定而不是固定步数**。\n\n小模型复现时还有一个前置条件：0.5B 多轮工具能力太弱，要先用约 50 条风格多样的 SFT 示范冷启动，否则 RL 前几乎全 0 奖励。",
+    "remember": [
+     "**三类坏习惯**：无效工具调用、重复动作、不必要的大范围搜索",
+     "**先探索后压缩**：早期只追性能，中后期才加长度/轮数惩罚",
+     "**切换点看 pass 曲线**：不按固定步数",
+     "**小模型先 SFT 冷启动**：0.5B 约 50 条多样示范，否则全 0 奖励"
+    ],
+    "key_formula": null,
+    "core": "对无效工具调用、重复动作、大范围盲搜做规则化惩罚；长度/轮数惩罚在训练中后期才引入，早期只追性能。",
+    "keypoints": [
+     "【RL-13】在 completion 或轨迹级惩罚无效调用、重复动作、不必要的大范围文件系统搜索。",
+     "违规定义贴合场景并设上限 C_beh。",
+     "【RL-16】早期只追性能，中后期引入领域专属长度与轮数惩罚。",
+     "切换点按 pass 曲线定。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "纯结果奖励",
+      "rel": "起点",
+      "problem": "agent RL 奖励稀疏。",
+      "change": "只用最终结果。",
+      "effect": "坏习惯一起被强化。",
+      "refs": [
+       "DeepSeek-R1 (2025)"
+      ],
+      "link": "RL.5.1",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "纯结果奖励 → 结果 + 行为惩罚",
+      "rel": "改进",
+      "problem": "无效调用、重复、盲搜不受罚。",
+      "change": "规则化行为惩罚。",
+      "effect": "抑制坏习惯。",
+      "refs": [
+       "MiniMax-M4 §6.2.4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "全程惩罚 → 阶段化引入",
+      "rel": "改进",
+      "problem": "早罚压探索。",
+      "change": "中后期才引入长度/轮数惩罚。",
+      "effect": "长度受控、性能继续上升。",
+      "refs": [
+       "MiniMax-M4 §6.2.5 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【RL-13】无效工具调用、重复动作、不必要的大范围文件系统搜索在 completion 或轨迹级惩罚；只看结果奖励会把坏习惯一起强化；违规定义要贴合场景并设上限 C_beh。"
+     },
+     {
+      "tag": "经验",
+      "text": "【RL-16】训练中周期性调整任务配比与优化策略：早期只追性能不罚长度/轮数，中后期引入领域专属长度与轮数惩罚，压住输出长度增长同时性能继续涨；早罚会压探索，切换点按 pass 曲线定而非固定步数。"
+     },
+     {
+      "tag": "坑",
+      "text": "minimax-m4/19：0.5B 多轮工具能力弱，先用 50 条风格多样的 SFT 示范冷启动，否则 RL 前几乎全 0 奖励。"
+     },
+     {
+      "tag": "对照",
+      "text": "纯结果奖励 → 结果+行为惩罚（M4 §6.2.4）；全程惩罚 → 阶段化引入（M4 §6.2.5）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "RL-13",
+       "RL-16"
+      ],
+      "sec": "6.2.4 / 6.2.5",
+      "what": "规则化行为惩罚 + 中后期引入领域专属长度/轮数惩罚。",
+      "why": "在 28 个赛道上同时控制坏习惯与输出成本。",
+      "vs": "对比全程惩罚：早期探索受压，最终性能更低。"
+     }
+    ],
+    "open": [
+     "行为惩罚的规则需要按领域手写，如何自动发现坏习惯模式缺少方法。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么长度惩罚不从第一步就加？",
+      "a": "早期模型还没学会解题，惩罚会压制探索与必要的长推理；先把能力拉上来再压缩成本。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.6.5",
+      "why": "token + turn 联合惩罚"
+     },
+     {
+      "id": "RL.6.6",
+      "why": "共用 C_max 预算"
+     },
+     {
+      "id": "RL.6.2",
+      "why": "周期性调整任务配比"
+     },
+     {
+      "id": "RL.8.1",
+      "why": "多轮工具调用的冷启动"
+     }
+    ],
+    "m4": [
+     "RL-13",
+     "RL-16"
+    ],
+    "courses": [
+     "minimax-m4/19"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "behavior penalty invalid tool call",
+     "repetitive action penalty",
+     "staged penalty schedule",
+     "length penalty warmup",
+     "行为惩罚"
+    ],
+    "v1": [
+     "P4.3#5"
+    ]
+   },
+   {
+    "id": "RL.6.8",
+    "name": "过度思考、Long2Short 压缩与思考预算控制",
+    "from": [
+     "RL.6.8"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "推理模型对简单题也反复验算；训练时压缩思考，推理时用预算截断。",
+    "story": "长思维链有副作用：**过度思考**。o1 类模型连“2+3=?”都会生成大量 token 反复验算，浪费成本和延迟。\n\n训练侧，Kimi k1.5 的 **Long2Short 四板斧**最系统：长短模型权重插值融合；多条正确轨迹只挑最短的做微调；最短正确为 chosen、最长正确为 rejected 做 DPO；以及**只在答对样本里按超长比例扣分**的长度惩罚 RL——对错误样本也奖短，模型会学会瞎猜交卷。L1 则用 RL 训练模型遵守 prompt 给定的长度。\n\n推理侧用预算控制：s1 的 **budget forcing** 到预算强制结束或追加“Wait”延长；Qwen 的 **Thinking Budget** 到预算时在 <think> 内注入“直接给出结论”的收束语，比暴力截断更能保住答案完整。",
+    "remember": [
+     "**别对错误样本奖短**：会学会瞎猜交卷；只在答对样本内按超长扣分",
+     "**Long2Short 四板斧**：权重融合、最短拒绝采样、长短 DPO、长度惩罚 RL",
+     "**Thinking Budget**：到预算注入收束语，比 max_tokens 截断保住答案",
+     "**原地追加收束 token**：在 KV cache 上续写，避免重新 prefill"
+    ],
+    "key_formula": null,
+    "core": "推理模型对简单题也写数百 token 反复验算；用融合、最短拒绝采样、偏好对、正确样本内长度惩罚压缩，并在推理端用思考预算截断。",
+    "keypoints": [
+     "Kimi Long2Short：①长短模型权重插值 ②Shortest RS ③最短正确 vs 最长正确 DPO ④仅正确样本内长度惩罚 RL。",
+     "Thinking Budget：<think> 内 token 达 budget 未闭合就注入收束语继续解码。",
+     "s1 budget forcing：到预算强制结束或追加 “Wait”；L1 用 RL 遵守给定长度。",
+     "对应 v1 P4.3#6：Kimi 优先采样 & Long2Short、GLM-5 课程 & Interleaved Thinking、Qwen3.5 Thinking Budget。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "过度思考现象",
+      "rel": "起点",
+      "problem": "o1 类模型对简单题也大量生成。",
+      "change": "系统测量“2+3”等简单题的冗余 token。",
+      "effect": "提出效率指标与压缩方法。",
+      "refs": [
+       "Do NOT Think That Much for 2+3=? (Chen 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "固定长度 → 长度惩罚 RL",
+      "rel": "改进",
+      "problem": "长 CoT 成本高。",
+      "change": "Long2Short 四板斧，长度惩罚仅在正确样本内。",
+      "effect": "短 CoT 模型性能大幅提升。",
+      "refs": [
+       "Kimi k1.5 (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "训练期控长 → 推理期预算",
+      "rel": "扩展",
+      "problem": "同一模型要适应不同预算。",
+      "change": "budget forcing / thinking budget。",
+      "effect": "推理时按需控制思考长度。",
+      "refs": [
+       "s1 (Muennighoff 2025)",
+       "Qwen3 (2025)"
+      ],
+      "link": "INF.9.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "长度指令跟随 RL",
+      "rel": "扩展",
+      "problem": "用户希望指定思考长度。",
+      "change": "LCPO：奖励中加入与目标长度的偏差项。",
+      "effect": "模型按目标长度思考。",
+      "refs": [
+       "L1 (Aggarwal 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 力度档位 + 联合惩罚",
+      "rel": "案例",
+      "problem": "agent 场景长度惩罚会转移成本。",
+      "change": "多档力度 + token/turn 联合惩罚 + 分位基线。",
+      "effect": "见 RL.6.4–RL.6.6。",
+      "refs": [
+       "MiniMax-M4 §6.2.3 (2026)"
+      ],
+      "link": "RL.6.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "Kimi Long2Short 四板斧：①Long/Short 模型权重插值融合 ②Shortest RS：多条正确轨迹只挑最短做微调 ③Long2Short DPO：最短正确为 chosen、最长正确为 rejected ④长度惩罚 RL：只在答对样本里按超长比例扣分（对错样本奖短会学会瞎猜交卷）。"
+     },
+     {
+      "tag": "工程",
+      "text": "Qwen3.5 Thinking Budget：推理引擎统计 <think> 内 token，到 budget_tokens 未闭合就注入『思考预算已到，直接给出最终结论。</think>』继续解码；比暴力 max_tokens 截断保住答案完整率；需在 KV cache 原地追加收束 token，避免重新 prefill。"
+     },
+     {
+      "tag": "对照",
+      "text": "s1 budget forcing：到预算强制结束或追加 “Wait” 延长思考；L1 用 RL 训练遵守 prompt 中给定长度。"
+     },
+     {
+      "tag": "案例",
+      "text": "过度思考现象：o1 类模型对 “2+3” 也生成大量 token；四大厂配方对应 v1 P4.3#6（Kimi 优先采样&Long2Short、GLM-5 课程&Interleaved Thinking、Qwen3.5 Thinking Budget）。"
+     },
+     {
+      "tag": "对照",
+      "text": "固定长度 → 长度惩罚 RL：仅在正确样本奖短（Kimi k1.5）；训练期控长 → 推理期预算（s1；Qwen3）；长度指令跟随 RL：LCPO 让模型按目标长度思考（L1）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Kimi k1.5",
+      "m4": [],
+      "sec": "",
+      "what": "Long2Short 四板斧把长 CoT 能力迁移到短 CoT 模型。",
+      "why": "降低推理成本同时保留推理能力。",
+      "vs": "对比推理期预算：训练期压缩改变模型本身的思考习惯。"
+     },
+     {
+      "model": "Qwen Thinking Budget",
+      "m4": [],
+      "sec": "",
+      "what": "推理引擎按预算注入收束语。",
+      "why": "不重训即可按需控制思考长度。",
+      "vs": "对比 max_tokens 截断：答案完整率更高。"
+     }
+    ],
+    "open": [
+     "按题难度自适应分配思考预算（任务路由、思考熵收敛）缺少稳健信号。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么长度惩罚不能对错误样本也生效？",
+      "a": "错误样本越短奖励越高，模型会学会快速给出猜测答案而不是认真推理。"
+     },
+     {
+      "q": "Thinking Budget 为什么要在 KV cache 上原地追加收束 token？",
+      "a": "避免为插入几个 token 重新 prefill 整个上下文，节省延迟与算力。"
+     }
+    ],
+    "related": [
+     {
+      "id": "RL.6.1",
+      "why": "长 CoT 的来源"
+     },
+     {
+      "id": "RL.6.5",
+      "why": "agent 场景的联合惩罚"
+     },
+     {
+      "id": "RL.6.6",
+      "why": "排序保持的另一种做法"
+     },
+     {
+      "id": "INF.9.3",
+      "why": "思考预算与快慢思考路由"
+     },
+     {
+      "id": "RL.2.3",
+      "why": "长度偏差也会让回答变长"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/10"
+    ],
+    "papers": [
+     "Kimi k1.5 (2025)",
+     "s1: Simple Test-Time Scaling (Muennighoff 2025)",
+     "L1 (Aggarwal 2025)",
+     "Do NOT Think That Much for 2+3=? (Chen 2024)",
+     "Qwen3 (2025)"
+    ],
+    "oss": [
+     "simplescaling/s1"
+    ],
+    "kw": [
+     "overthinking",
+     "Long2Short",
+     "thinking budget",
+     "budget forcing",
+     "CoT compression",
+     "length control",
+     "思维链压缩"
+    ],
+    "v1": [
+     "P4.3#6"
+    ]
+   }
+  ]
+ }
+]

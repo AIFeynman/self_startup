@@ -1,0 +1,1067 @@
+[
+ {
+  "id": "A.4",
+  "name": "线性注意力、状态空间模型与混合架构",
+  "en": "Linear Attention, State Space Models & Hybrid Architectures",
+  "summary": "用固定大小的状态代替不断增长的 KV：核化线性注意力、选择性 SSM（Mamba-1/2）、衰减/门控线性 RNN、Delta 规则族，以及线性层与少量 softmax 层按比例交织的混合架构；与 A.3 稀疏注意力是长上下文的两条对立路线。",
+  "lineage": "Linear Transformer (2020) → S4 (2021) → RWKV / RetNet / H3 (2022–2023) → Mamba 选择性 SSM (2023) → GLA (2023) → Mamba-2 SSD (2024) → DeltaNet 并行化 / Gated DeltaNet (2024) → Lightning Attention / MiniMax-01 7:1 (2025) → Qwen3-Next / Kimi Linear KDA 3:1 (2025)",
+  "tax": [
+   "ssm",
+   "arch",
+   "long_ctx"
+  ],
+  "points": [
+   {
+    "id": "A.4.1",
+    "name": "核化线性注意力与递归形式",
+    "from": [
+     "A.5.1"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "把 softmax(QKᵀ)V 换成 φ(Q)(φ(K)ᵀV)，利用结合律变为 O(T·d²)；因果情形等价于维护状态 S_t = S_{t−1} + φ(k_t)v_tᵀ 的 RNN。",
+    "keypoints": [
+     "并行形式（训练）与递归形式（推理）数学等价；chunkwise 兼顾两者。",
+     "状态大小 d×d 与长度无关，KV cache 问题消失。",
+     "无遗忘：所有历史等权累加，状态容量有限，新旧信息互相干扰。",
+     "MQAR（多查询联想召回）是检验线性模型召回能力的标准合成任务（Zoology）。",
+     "fla-org/flash-linear-attention 提供各类线性注意力的 Triton kernel。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "Transformers are RNNs",
+      "rel": "起点",
+      "problem": "softmax 注意力 T² 复杂度。",
+      "change": "核函数替代 softmax，结合律重排。",
+      "effect": "线性复杂度，揭示与 RNN 的等价。",
+      "refs": [
+       "Transformers are RNNs (Katharopoulos 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "Performer FAVOR+",
+      "rel": "改进",
+      "problem": "简单核函数与 softmax 差距大。",
+      "change": "随机正交特征近似 softmax 核。",
+      "effect": "理论上无偏近似 softmax。",
+      "refs": [
+       "Performer (Choromanski 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Zoology / MQAR",
+      "rel": "反思",
+      "problem": "线性模型困惑度接近但实际能力差。",
+      "change": "用联想召回任务定位差距。",
+      "effect": "证明召回是线性模型主要短板。",
+      "refs": [
+       "Zoology / MQAR (Arora 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "加衰减与门控",
+      "rel": "改进",
+      "problem": "无遗忘。",
+      "change": "RetNet 固定衰减、GLA 数据相关门控。",
+      "effect": "开启门控线性 RNN 路线。",
+      "refs": [
+       "RetNet (2023)",
+       "GLA (2023)"
+      ],
+      "link": "A.4.4",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "训练可用 chunkwise 并行（块内二次、块间递归），推理为常数显存 O(d²) 状态。"
+     },
+     {
+      "tag": "机制",
+      "text": "纯线性注意力的问题：无遗忘机制、状态容量有限，联想召回（MQAR）明显弱于 softmax。"
+     },
+     {
+      "tag": "机制",
+      "text": "Performer 用随机特征近似 softmax 核。"
+     },
+     {
+      "tag": "演进",
+      "text": "softmax → 核函数：线性复杂度（Transformers are RNNs (Katharopoulos 2020)）"
+     },
+     {
+      "tag": "演进",
+      "text": "随机特征近似：FAVOR+（Performer (Choromanski 2020)）"
+     },
+     {
+      "tag": "演进",
+      "text": "加衰减/门控：引入遗忘（A.4.4）（RetNet (2023)；GLA (2023)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "线性注意力推理为什么不需要 KV cache？",
+      "a": "历史被累加进固定大小的状态 S（d×d），每步只需更新 S 并用 q 读它，显存与长度无关。"
+     },
+     {
+      "q": "纯线性注意力为什么召回差？",
+      "a": "所有历史等权累加进有限容量状态，无法遗忘或覆盖，键之间互相干扰，精确检索某个历史值困难。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.4.4",
+      "why": "衰减与门控补上遗忘"
+     },
+     {
+      "id": "A.4.5",
+      "why": "delta 规则改进写入方式"
+     },
+     {
+      "id": "A.4.3",
+      "why": "SSD 统一 SSM 与线性注意力"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Transformers are RNNs (Katharopoulos 2020)",
+     "Performer (Choromanski 2020)",
+     "Zoology / MQAR (Arora 2023)"
+    ],
+    "oss": [
+     "fla-org/flash-linear-attention"
+    ],
+    "kw": [
+     "linear attention",
+     "kernelized attention",
+     "recurrent state",
+     "chunkwise parallel",
+     "线性注意力",
+     "associative recall MQAR",
+     "Performer"
+    ],
+    "v1": [],
+    "essence": "去掉 softmax、换成核函数，注意力变成线性复杂度的递归状态。",
+    "key_formula": {
+     "tex": "o_t=\\frac{\\phi(q_t)^\\top S_t}{\\phi(q_t)^\\top z_t},\\quad S_t=S_{t-1}+\\phi(k_t)v_t^\\top",
+     "read": "历史压成一个状态矩阵，查询直接读它"
+    },
+    "story": "softmax 注意力贵在要先算出 T×T 的分数矩阵。2020 年 Katharopoulos 把 softmax 换成核函数 φ，利用矩阵乘结合律先算 **φ(K)ᵀV**，复杂度从 T² 变成 **T·d²**；因果情形下它等价于一个 RNN：**每来一个 token，往状态矩阵 S 里加一笔 φ(k)vᵀ**，推理只需常数显存。\n\n训练时可以 chunkwise 并行：块内二次、块间递归。Performer 则用随机特征去近似 softmax 核。\n\n但纯线性注意力有硬伤：**只加不减、没有遗忘**，固定大小的状态像一块越写越满的黑板，联想召回（MQAR）明显弱于 softmax。后面整条路线（衰减、门控、delta 规则）都在补这个洞。",
+    "remember": [
+     "**结合律换顺序**：先算 φ(K)ᵀV，复杂度 T² → T·d²",
+     "**等价 RNN**：S_t = S_{t−1} + φ(k_t)v_tᵀ，推理常数显存",
+     "**硬伤是无遗忘**：MQAR 联想召回明显弱于 softmax"
+    ]
+   },
+   {
+    "id": "A.4.2",
+    "name": "Mamba-1：选择性状态空间模型",
+    "from": [
+     "A.5.2"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "在 S4 的结构化 SSM 上让 Δ、B、C 依赖输入（选择性），能按内容决定记忆/遗忘；用硬件感知的并行扫描实现线性时间训练。",
+    "keypoints": [
+     "S4：HiPPO 初始化 + 对角加低秩参数化；LTI 时可写成长卷积高效训练。",
+     "S4D / DSS 用对角化简化计算。",
+     "选择性破坏卷积等价，Mamba 改用并行扫描，在 SRAM 中完成离散化与递归，避免状态写回 HBM。",
+     "Δ 大 → 更多关注当前输入、快速遗忘；Δ 小 → 保持旧状态。",
+     "固定状态容量决定了精确检索的上限，催生混合架构（A.4.7）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "S4",
+      "rel": "起点",
+      "problem": "RNN 与 Transformer 处理超长序列都难。",
+      "change": "HiPPO 初始化 + 结构化 SSM，卷积形式训练。",
+      "effect": "LRA 长程基准首次大幅领先。",
+      "refs": [
+       "S4: Efficiently Modeling Long Sequences with Structured State Spaces (Gu 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "S4D 对角化",
+      "rel": "改进",
+      "problem": "S4 计算复杂。",
+      "change": "对角状态矩阵。",
+      "effect": "实现简化，性能接近。",
+      "refs": [
+       "S4D (Gu 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Mamba 选择性 SSM",
+      "rel": "改进",
+      "problem": "LTI SSM 无法按内容选择，语言建模落后注意力。",
+      "change": "Δ、B、C 依赖输入 + 硬件感知并行扫描。",
+      "effect": "推理 5× 吞吐，3B 与 2 倍大 Transformer 相当。",
+      "refs": [
+       "Mamba (Gu & Dao 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Mamba-2 SSD",
+      "rel": "改进",
+      "problem": "扫描不能用 Tensor Core。",
+      "change": "标量 A + 分块矩阵乘。",
+      "effect": "训练快 2–8×（A.4.3）。",
+      "refs": [
+       "Mamba-2 / Transformers are SSMs (Dao & Gu 2024)"
+      ],
+      "link": "A.4.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "S4：HiPPO 初始化 + 对角加低秩参数化，长程基准 LRA 首次大幅领先。"
+     },
+     {
+      "tag": "机制",
+      "text": "Mamba：选择机制破坏卷积等价，改用 SRAM 内并行扫描；推理 5× Transformer 吞吐，3B 模型与 2 倍大 Transformer 相当。"
+     },
+     {
+      "tag": "机制",
+      "text": "弱点：复制、上下文检索与 in-context learning 弱于注意力（固定状态容量）。"
+     },
+     {
+      "tag": "演进",
+      "text": "LTI SSM → 选择性 SSM：参数随输入变化（Mamba (Gu & Dao 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "S4 → 对角简化：S4D / DSS 简化计算（S4D (Gu 2022)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "Mamba 的“选择性”为什么让它不能再用卷积训练？",
+      "a": "参数随时间步变化后系统不再时不变，卷积核不固定，只能用（并行）扫描计算递归。"
+     },
+     {
+      "q": "Δ_t 变大意味着什么？",
+      "a": "离散化后 Ā 更接近 0，旧状态被快速遗忘、更多写入当前输入。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.4.3",
+      "why": "Mamba-2 把 SSM 改写成矩阵乘"
+     },
+     {
+      "id": "A.4.7",
+      "why": "Jamba 等混合架构使用 Mamba 层"
+     },
+     {
+      "id": "A.4.1",
+      "why": "SSM 与线性注意力同属固定状态模型"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "S4: Efficiently Modeling Long Sequences with Structured State Spaces (Gu 2021)",
+     "Mamba (Gu & Dao 2023)"
+    ],
+    "oss": [
+     "state-spaces/mamba"
+    ],
+    "kw": [
+     "selective state space model",
+     "Mamba",
+     "S4 structured SSM",
+     "parallel scan",
+     "状态空间模型",
+     "HiPPO"
+    ],
+    "v1": [],
+    "essence": "让状态空间模型的参数随输入变化，按内容决定记什么、忘什么。",
+    "key_formula": {
+     "tex": "h_t=\\bar A_t h_{t-1}+\\bar B_t x_t,\\quad y_t=C_t h_t,\\quad \\bar A_t=e^{\\Delta_t A}",
+     "read": "状态按输入决定的步长衰减，再写入新输入"
+    },
+    "story": "状态空间模型（SSM）来自控制论：用一个隐状态按微分方程随时间演化来记住历史。**S4**（2021）用 HiPPO 初始化和结构化参数化，第一次在长程基准 LRA 上大幅领先 Transformer。但它是**线性时不变**的：不管输入是什么，记忆和遗忘的节奏都一样。\n\n**Mamba**（2023）让 Δ、B、C 都**依赖输入**——遇到重要内容记牢、遇到填充词快速忘掉，像带选择性的速记员。代价是失去卷积等价，于是用**SRAM 内的硬件感知并行扫描**实现线性时间训练。推理吞吐约 Transformer 的 5 倍，3B 模型与 2 倍大的 Transformer 相当。\n\n弱点仍在固定状态容量：**复制、上下文检索与 in-context learning 弱于注意力**。",
+    "remember": [
+     "**选择性 = Δ、B、C 随输入变**：按内容决定记忆与遗忘",
+     "**推理约 5× 吞吐**：3B Mamba ≈ 2 倍大 Transformer",
+     "**弱点**：复制、检索、in-context learning 不如注意力"
+    ]
+   },
+   {
+    "id": "A.4.3",
+    "name": "Mamba-2 / SSD：状态空间对偶",
+    "from": [
+     "A.5.3"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "把 A 限制为标量×单位阵，证明选择性 SSM 等价于带结构掩码（半可分矩阵）的线性注意力，可用矩阵乘分块计算，状态维从 16 扩到 64–256。",
+    "keypoints": [
+     "C 对应 query、B 对应 key、X 对应 value，L 是累积衰减的下三角掩码。",
+     "半可分矩阵的低秩块结构让分块算法成立：块内二次、块间线性。",
+     "标量 A 牺牲一点表达力，换来大得多的状态维与硬件效率。",
+     "多头（多值）结构让 SSD 层能像注意力一样做张量并行。",
+     "统一框架下 GLA、RetNet、Mamba 的差异只是衰减/门控的参数化。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Mamba-1 扫描",
+      "rel": "起点",
+      "problem": "选择性 SSM 需要高效训练。",
+      "change": "硬件感知并行扫描。",
+      "effect": "线性时间，但用不上 Tensor Core。",
+      "refs": [
+       "Mamba (Gu & Dao 2023)"
+      ],
+      "link": "A.4.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Mamba-2 / SSD",
+      "rel": "改进",
+      "problem": "扫描硬件效率低、状态维受限。",
+      "change": "标量 A，证明与结构化掩码线性注意力对偶，分块矩阵乘。",
+      "effect": "训练快 2–8×，状态维 64–256，统一 SSM 与线性注意力。",
+      "refs": [
+       "Transformers are SSMs / Mamba-2 (Dao & Gu 2024)",
+       "Mamba-2 / Transformers are SSMs (Dao & Gu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "SSD 训练比 Mamba-1 扫描快 2–8×，可利用 Tensor Core。"
+     },
+     {
+      "tag": "机制",
+      "text": "多头（类似多值注意力）结构，支持张量并行。"
+     },
+     {
+      "tag": "机制",
+      "text": "统一了 SSM 与线性注意力的理论框架，GLA/RetNet 可视为同族。"
+     },
+     {
+      "tag": "演进",
+      "text": "扫描 → 分块矩阵乘：硬件友好（Mamba-2 / Transformers are SSMs (Dao & Gu 2024)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "SSD 中 SSM 的 B、C、X 分别对应注意力的什么？",
+      "a": "C ↔ query，B ↔ key，X ↔ value；衰减乘积构成因果掩码 L。"
+     },
+     {
+      "q": "为什么 Mamba-2 能用更大的状态维？",
+      "a": "分块矩阵乘形式能用 Tensor Core，计算效率高，状态维从 16 扩到 64–256 仍可承受。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.4.2",
+      "why": "Mamba-1 的选择性 SSM"
+     },
+     {
+      "id": "A.4.4",
+      "why": "GLA/RetNet 在统一框架中的位置"
+     },
+     {
+      "id": "A.4.1",
+      "why": "线性注意力的递归形式"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Transformers are SSMs / Mamba-2 (Dao & Gu 2024)"
+    ],
+    "oss": [
+     "state-spaces/mamba"
+    ],
+    "kw": [
+     "Mamba-2",
+     "state space duality SSD",
+     "semiseparable matrix",
+     "SSM linear attention equivalence",
+     "状态空间对偶"
+    ],
+    "v1": [],
+    "essence": "证明选择性 SSM 等价于带结构掩码的线性注意力，从而能用矩阵乘高效训练。",
+    "key_formula": {
+     "tex": "Y=(L\\odot CB^\\top)X,\\quad L_{ij}=\\prod_{k=j+1}^{i}a_k\\ (i\\ge j)",
+     "read": "等于带累积衰减掩码的线性注意力"
+    },
+    "story": "Mamba-1 的并行扫描用不上 GPU 最强的 Tensor Core。**Mamba-2**（2024）的做法是：把状态矩阵 A 限制成**标量×单位阵**，然后证明这样的选择性 SSM **等价于一种带衰减掩码的线性注意力**——掩码是半可分矩阵。这就是“状态空间对偶”（SSD）。\n\n一旦写成矩阵形式，就能**分块做矩阵乘**：块内像注意力一样算，块间按状态递归传递。训练比 Mamba-1 快 **2–8 倍**，状态维也从 16 扩到 64–256；还采用了类似多头的结构，支持张量并行。\n\n更大的意义是理论统一：**SSM、线性注意力、GLA、RetNet 被放进同一个框架**，区别只在衰减和门控怎么参数化。",
+    "remember": [
+     "**SSD**：标量 A 的选择性 SSM ≡ 带半可分掩码的线性注意力",
+     "**训练快 2–8×**：分块矩阵乘能用 Tensor Core",
+     "**状态维 16 → 64–256**，多头结构支持 TP"
+    ]
+   },
+   {
+    "id": "A.4.4",
+    "name": "RWKV、RetNet 与 GLA：衰减与门控的线性 RNN",
+    "from": [
+     "A.5.4"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "在线性注意力状态更新中加入固定或数据相关的衰减/门控，使模型能遗忘旧信息；可并行训练、循环推理。",
+    "keypoints": [
+     "RetNet：多尺度固定衰减（每头一个 γ），retention 取代注意力。",
+     "GLA：G_t 由输入算出，逐通道；chunkwise 训练用二级分块。",
+     "RWKV：token shift 混合相邻 token，WKV 带时间衰减；RWKV-7 宣称表达力超过 TC0。",
+     "三者都可视为 SSD 统一框架中的不同衰减参数化（A.4.3）。",
+     "门控只解决“忘”，写入仍是简单加法，召回问题由 delta 规则进一步处理（A.4.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "RWKV",
+      "rel": "起点",
+      "problem": "Transformer 推理显存随长度增长。",
+      "change": "RNN 形式 + WKV 时间衰减，可并行训练。",
+      "effect": "开源社区大规模线性 RNN。",
+      "refs": [
+       "RWKV (Peng 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "RetNet",
+      "rel": "改进",
+      "problem": "线性注意力无遗忘。",
+      "change": "每头固定衰减 γ，三种计算形式。",
+      "effect": "训练并行、推理 O(1)。",
+      "refs": [
+       "Retentive Network (Sun 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "GLA",
+      "rel": "改进",
+      "problem": "固定衰减不看内容。",
+      "change": "数据相关逐通道门控 + chunkwise 实现。",
+      "effect": "选择性遗忘，硬件高效。",
+      "refs": [
+       "Gated Linear Attention (Yang 2023)",
+       "GLA (Yang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "RWKV-7 Goose",
+      "rel": "扩展",
+      "problem": "门控线性 RNN 写入方式简单。",
+      "change": "广义 delta 规则 + 向量值门控。",
+      "effect": "宣称表达力超过 TC0。",
+      "refs": [
+       "RWKV-7 Goose (Peng 2025)"
+      ],
+      "link": "A.4.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "RetNet：S_t = γS_{t−1} + k_tᵀv_t，每头固定衰减 γ，支持并行/递归/分块三种计算形式。"
+     },
+     {
+      "tag": "机制",
+      "text": "GLA：数据相关的逐通道门控 G_t ⊙ S_{t−1}，chunkwise 硬件高效实现。"
+     },
+     {
+      "tag": "机制",
+      "text": "RWKV：token shift + WKV 时间衰减；RWKV-7 引入广义 delta 规则与向量值门控，宣称表达力超过 TC0。"
+     },
+     {
+      "tag": "演进",
+      "text": "固定衰减 → 数据相关门控：选择性遗忘（GLA (Yang 2023)）"
+     },
+     {
+      "tag": "演进",
+      "text": "RWKV-4 → RWKV-7：引入 delta 规则状态更新（RWKV-7 Goose (Peng 2025)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "RetNet 与 GLA 的衰减有何不同？",
+      "a": "RetNet 每头固定 γ、与输入无关；GLA 的门 G_t 由当前输入计算且逐通道不同。"
+     },
+     {
+      "q": "门控线性 RNN 为什么能“并行训练、循环推理”？",
+      "a": "状态更新是线性的，可展开成带衰减掩码的矩阵形式并行计算；推理时按递归式逐步更新固定大小状态。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.4.1",
+      "why": "无遗忘的纯线性注意力"
+     },
+     {
+      "id": "A.4.5",
+      "why": "delta 规则改进写入"
+     },
+     {
+      "id": "A.4.3",
+      "why": "统一框架"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "RWKV (Peng 2023)",
+     "Retentive Network (Sun 2023)",
+     "Gated Linear Attention (Yang 2023)",
+     "RWKV-7 Goose (Peng 2025)"
+    ],
+    "oss": [
+     "BlinkDL/RWKV-LM",
+     "fla-org/flash-linear-attention"
+    ],
+    "kw": [
+     "RWKV",
+     "RetNet retention",
+     "gated linear attention GLA",
+     "decay gating",
+     "线性 RNN"
+    ],
+    "v1": [],
+    "essence": "在线性注意力状态里加衰减或门控，让模型能逐步遗忘旧信息。",
+    "key_formula": {
+     "tex": "S_t=G_t\\odot S_{t-1}+k_t^\\top v_t",
+     "read": "旧状态按门控衰减，再写入新键值"
+    },
+    "story": "线性注意力的状态只加不减，越写越满。最直接的修补是**让旧状态按比例衰减**：**RetNet**（2023）每个头一个固定衰减 γ，S_t = γS_{t−1} + k_tᵀv_t，同时支持并行、递归、分块三种计算形式。\n\n固定衰减不看内容，于是 **GLA**（2023）改成**数据相关的逐通道门控** G_t⊙S_{t−1}：该忘的通道多忘，该记的通道少忘，并给出 chunkwise 硬件高效实现。**RWKV** 是另一支独立演进的 RNN 路线：token shift + WKV 时间衰减，到 RWKV-7 已引入广义 delta 规则与向量值门控。\n\n这一族的共同点是**并行训练、循环推理**，门控越细越像 Mamba 的选择性。",
+    "remember": [
+     "**RetNet 固定衰减 γ**：并行 / 递归 / 分块三种形式",
+     "**GLA 数据相关逐通道门控**：按内容选择性遗忘",
+     "**RWKV-7** 已引入广义 delta 规则与向量值门控"
+    ]
+   },
+   {
+    "id": "A.4.5",
+    "name": "Delta 规则族：DeltaNet、Gated DeltaNet 与 KDA",
+    "from": [
+     "A.5.5"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "用 delta 规则 S_t = S_{t−1}(I − β_t k_t k_tᵀ) + β_t v_t k_tᵀ 做「先擦后写」的在线回归更新，提升联想召回；Gated DeltaNet 再叠加门控衰减，KDA 把门改为逐通道。",
+    "keypoints": [
+     "delta 规则等价于对 ||S k_t − v_t||² 做一步梯度下降，β_t 是学习率。",
+     "WY 表示把多步 Householder 型更新累积成低秩形式，实现 chunkwise 并行。",
+     "α_t 门控：需要时一次性清空状态（如文档边界）。",
+     "KDA：逐通道 α，细粒度控制各通道的记忆时长。",
+     "Kimi AttnRes（A.1.5）与 KDA 混合线性注意力在同一体系中提出（v1 P1.5#3 提到的 KDA）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "DeltaNet（线性 Transformer 视角）",
+      "rel": "起点",
+      "problem": "加法更新导致键冲突时值叠加。",
+      "change": "借用快速权重的 delta 规则更新状态。",
+      "effect": "召回更好，但训练无法并行。",
+      "refs": [
+       "Linear Transformers Are Secretly Fast Weight Programmers (Schlag 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DeltaNet 并行化",
+      "rel": "工程化",
+      "problem": "delta 规则只能顺序计算。",
+      "change": "WY 表示实现 chunkwise 并行。",
+      "effect": "可大规模训练，召回显著优于 GLA/Mamba。",
+      "refs": [
+       "Parallelizing Linear Transformers with the Delta Rule (Yang 2024)",
+       "DeltaNet parallelized (Yang 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Gated DeltaNet",
+      "rel": "改进",
+      "problem": "delta 规则缺少快速遗忘。",
+      "change": "叠加门控衰减 α_t。",
+      "effect": "Qwen3-Next 线性层采用。",
+      "refs": [
+       "Gated Delta Networks (Yang 2024)"
+      ],
+      "link": "A.4.7",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Kimi Delta Attention",
+      "rel": "改进",
+      "problem": "标量门粒度粗。",
+      "change": "逐通道细粒度门控。",
+      "effect": "Kimi Linear KDA:MLA=3:1，1M KV 减 75%。",
+      "refs": [
+       "Kimi Linear (Moonshot 2025)",
+       "Kimi Linear (2025)"
+      ],
+      "link": "A.4.7",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "DeltaNet 并行化：WY 表示实现 chunkwise 训练，召回任务显著优于 GLA/Mamba。"
+     },
+     {
+      "tag": "机制",
+      "text": "Gated DeltaNet：α_t 门控快速清空 + delta 精确更新，Qwen3-Next 线性层采用。"
+     },
+     {
+      "tag": "数字",
+      "text": "Kimi Delta Attention（KDA）：把 Gated DeltaNet 的标量门改为逐通道细粒度门控，Kimi Linear 以 KDA:MLA = 3:1 混合（v1 P1.5#3 提到的 KDA）。"
+     },
+     {
+      "tag": "演进",
+      "text": "加法更新 → delta 更新：按误差修正状态（Parallelizing Linear Transformers with the Delta Rule (Yang 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "delta + 门控：兼顾遗忘与精确写入（Gated Delta Networks (Yang 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "逐通道门控：KDA 细粒度衰减（Kimi Linear (Moonshot 2025)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "同一个 key 写入两次不同 value，加法更新与 delta 更新结果有何不同？",
+      "a": "加法更新：状态存的是两个 value 之和，读出混杂；delta 更新：第二次先擦掉 k 方向的旧值再写新值，读出接近最新 value。"
+     },
+     {
+      "q": "Gated DeltaNet 中门控与 delta 各负责什么？",
+      "a": "门控 α_t 负责整体快速遗忘（清空），delta 负责针对当前 key 的精确覆盖写入。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.4.4",
+      "why": "门控线性 RNN"
+     },
+     {
+      "id": "A.4.7",
+      "why": "Qwen3-Next、Kimi Linear 的混合配比"
+     },
+     {
+      "id": "A.1.5",
+      "why": "Kimi AttnRes 同体系"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "DeltaNet parallelized (Yang 2024)",
+     "Gated Delta Networks (Yang 2024)",
+     "Kimi Linear (2025)",
+     "Linear Transformers Are Secretly Fast Weight Programmers (Schlag 2021)"
+    ],
+    "oss": [
+     "fla-org/flash-linear-attention",
+     "MoonshotAI/Kimi-Linear"
+    ],
+    "kw": [
+     "DeltaNet delta rule",
+     "Gated DeltaNet",
+     "Kimi Delta Attention KDA",
+     "online regression state update",
+     "delta 规则",
+     "WY representation"
+    ],
+    "v1": [],
+    "essence": "写入状态前先擦掉旧值再写新值，大幅提升线性模型的联想召回。",
+    "key_formula": {
+     "tex": "S_t=\\alpha_t S_{t-1}\\left(I-\\beta_t k_tk_t^\\top\\right)+\\beta_t v_tk_t^\\top",
+     "read": "先衰减，再擦掉 k 方向旧值，写入新值"
+    },
+    "story": "门控线性 RNN 解决了“忘”，但写入仍是简单相加：同一个 key 写两次，两个 value 会叠在一起。**Delta 规则**改成“**先擦后写**”：先用当前 key 读出状态里已有的值，按误差修正——这其实是一步在线回归，像改错题时先把错答案擦掉再写对的。\n\nDeltaNet 早就有，2024 年 Yang 等人用 **WY 表示**实现 chunkwise 并行训练，召回任务显著优于 GLA 和 Mamba。Gated DeltaNet 再叠加门控 α_t：门负责快速清空，delta 负责精确更新，被 **Qwen3-Next** 线性层采用。**Kimi Delta Attention（KDA）**把标量门改成逐通道细粒度门控，Kimi Linear 以 **KDA:MLA = 3:1** 混合。",
+    "remember": [
+     "**先擦后写**：用 k 读出旧值，按误差修正状态（在线回归）",
+     "**Gated DeltaNet = 门控清空 + delta 精确写**：Qwen3-Next 采用",
+     "**KDA 逐通道门控**：Kimi Linear 以 KDA:MLA = 3:1 混合"
+    ]
+   },
+   {
+    "id": "A.4.6",
+    "name": "Lightning Attention 与 MiniMax-01 混合线性架构",
+    "from": [
+     "A.5.6"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "Lightning Attention 用块内常规注意力 + 块间线性递归的分块方案消除因果线性注意力的 cumsum 瓶颈；MiniMax-01 以每 7 层 lightning + 1 层 softmax 构建 456B MoE。",
+    "keypoints": [
+     "intra-block：块内左乘因果掩码的常规注意力（二次但块小）。",
+     "inter-block：块间用累积 KV 状态线性递归，块数线性。",
+     "IO 感知：分块在 SRAM 中完成，避免状态反复写回 HBM。",
+     "7:1 混合：少量 softmax 层补检索与召回。",
+     "线性路线的质量短板集中在多跳检索与 agent 长轨迹，促使 MiniMax 后续转向全注意力/稀疏注意力。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "Lightning Attention-2",
+      "rel": "起点",
+      "problem": "因果线性注意力 cumsum 串行，实际速度不如理论。",
+      "change": "块内常规注意力 + 块间线性递归，IO 感知。",
+      "effect": "各长度下保持恒定训练速度。",
+      "refs": [
+       "Lightning Attention-2 (Qin 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "MiniMax-01 7:1 混合",
+      "rel": "工程化",
+      "problem": "纯线性召回不足。",
+      "change": "每 7 层 lightning + 1 层 softmax，456B MoE。",
+      "effect": "训练 1M、推理外推 4M 上下文。",
+      "refs": [
+       "MiniMax-01: Scaling Foundation Models with Lightning Attention (2025)",
+       "MiniMax-01 (2025)"
+      ],
+      "link": "A.4.7",
+      "case": ""
+     },
+     {
+      "year": "2025–2026",
+      "title": "MiniMax 转向",
+      "rel": "反思",
+      "problem": "线性注意力在多跳检索、agent 长轨迹上质量不足。",
+      "change": "M2 回到全注意力，M4 采用 MSA2 稀疏注意力。",
+      "effect": "线性与稀疏路线之争未定。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.3.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "MiniMax-01（2025）：456B 总参 / 45.9B 激活，训练 1M、推理外推到 4M 上下文；7:1 线性:softmax 混合。"
+     },
+     {
+      "tag": "M4",
+      "text": "MiniMax-M2（2025）回到全注意力，M4（2026）改用 MSA2 稀疏注意力——工业界在线性与稀疏路线间仍在摇摆，线性注意力在多跳检索与 agent 长轨迹上的质量问题是主因之一。"
+     },
+     {
+      "tag": "演进",
+      "text": "Lightning Attention-1 → 2：分块 intra/inter 计算，IO 感知（Lightning Attention-2 (Qin 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "纯线性 → 7:1 混合：保留少量 softmax 层补召回（MiniMax-01 (2025)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-01",
+      "m4": [],
+      "sec": "",
+      "what": "456B 总参 / 45.9B 激活，7:1 lightning:softmax。",
+      "why": "以线性复杂度支撑 1M–4M 上下文。",
+      "vs": "MiniMax-M4 放弃线性注意力，改用 MSA2 稀疏 + Shared-KV。"
+     }
+    ],
+    "open": [
+     "混合线性架构 vs 稀疏注意力在 1M agent 任务上的系统对比尚缺公开数据"
+    ],
+    "quiz": [
+     {
+      "q": "为什么因果线性注意力理论线性却跑不快？",
+      "a": "递归形式需按时间顺序累加状态（cumsum），串行且 IO 密集；Lightning 用分块把大部分计算变成块内矩阵乘。"
+     },
+     {
+      "q": "MiniMax 从 01 到 M4 的注意力路线怎么变？",
+      "a": "01 用 7:1 线性/softmax 混合；M2 回到全注意力；M4 用 MSA2 稀疏注意力。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.4.7",
+      "why": "混合架构的配比设计"
+     },
+     {
+      "id": "A.3.5",
+      "why": "M4 选择的稀疏路线"
+     },
+     {
+      "id": "A.4.1",
+      "why": "线性注意力的递归形式"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Lightning Attention-2 (Qin 2024)",
+     "MiniMax-01: Scaling Foundation Models with Lightning Attention (2025)"
+    ],
+    "oss": [
+     "MiniMax-AI/MiniMax-01",
+     "OpenNLPLab/lightning-attention"
+    ],
+    "kw": [
+     "lightning attention",
+     "MiniMax-01 hybrid",
+     "linear softmax hybrid 7:1",
+     "混合线性注意力",
+     "intra inter block"
+    ],
+    "v1": [],
+    "essence": "分块消除线性注意力串行瓶颈；MiniMax-01 用 7:1 混合到 456B",
+    "key_formula": null,
+    "story": "因果线性注意力理论上是线性复杂度，实际却跑不快：递归形式里的**累加（cumsum）是串行瓶颈**。**Lightning Attention**（Lightning Attention-2，2024）用分块解决：**块内用常规注意力算，块间用线性递归传状态**，并做 IO 感知实现。\n\nMiniMax-01（2025）把它做到旗舰规模：**每 7 层 lightning 配 1 层 softmax**，456B 总参 / 45.9B 激活的 MoE，训练 1M、推理外推到 4M 上下文。\n\n有意思的是后续摇摆：**M2（2025）回到全注意力，M4（2026）改用 MSA2 稀疏注意力**。主因之一是线性注意力在**多跳检索与 agent 长轨迹**上的质量问题——工业界在线性与稀疏路线之间还没定论。",
+    "remember": [
+     "**块内注意力 + 块间递归**：消除因果线性注意力的 cumsum 瓶颈",
+     "**MiniMax-01：7:1 线性:softmax**，456B/45.9B，训练 1M、推理 4M",
+     "**MiniMax 路线摇摆**：01 线性 → M2 全注意力 → M4 稀疏 MSA2"
+    ]
+   },
+   {
+    "id": "A.4.7",
+    "name": "混合架构：注意力与 SSM/线性层按比例交织",
+    "from": [
+     "A.5.7"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "多数层用线性/SSM 提供常数状态，少数 softmax（或稀疏）注意力层提供精确检索；比例、位置与是否加 MoE 是主要设计变量。",
+    "keypoints": [
+     "层间交织：按固定比例堆叠（Jamba、Qwen3-Next、Kimi Linear、MiniMax-01）。",
+     "层内并联：同层注意力头与 SSM 头并行（Hymba）。",
+     "局部 + 递归：SSM 管全局、滑窗管局部精确（Samba）。",
+     "softmax 层的 KV 仍随长度增长，决定混合模型的长上下文显存。",
+     "Qwen3-Next：512 专家超稀疏 MoE + 门控注意力，约 3B 激活。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "Jamba",
+      "rel": "起点",
+      "problem": "纯 Mamba 召回弱，纯注意力 KV 大。",
+      "change": "attention:Mamba=1:7，叠加 MoE（16 专家 top-2）。",
+      "effect": "52B 总参，256K 上下文。",
+      "refs": [
+       "Jamba (AI21 2024)",
+       "Jamba (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Samba / Hymba",
+      "rel": "扩展",
+      "problem": "层间交织之外的组织方式。",
+      "change": "Samba：Mamba + SWA；Hymba：同层并联注意力头与 SSM 头。",
+      "effect": "小模型上效率与质量兼顾。",
+      "refs": [
+       "Samba (Ren 2024)",
+       "Hymba (Dong 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Qwen3-Next 3:1",
+      "rel": "改进",
+      "problem": "1:7 的精确层太少。",
+      "change": "Gated DeltaNet : gated attention = 3:1，512 专家 MoE。",
+      "effect": "80B 总参 / 约 3B 激活。",
+      "refs": [
+       "Qwen3-Next (2025)"
+      ],
+      "link": "A.4.5",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Kimi Linear",
+      "rel": "改进",
+      "problem": "混合模型仍需更好的线性层。",
+      "change": "KDA:MLA = 3:1。",
+      "effect": "1M 上下文 KV 减 75%，解码吞吐最高 6×。",
+      "refs": [
+       "Kimi Linear (2025)"
+      ],
+      "link": "A.4.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Jamba：attention:Mamba = 1:7，叠加 MoE（16 专家 top-2），52B 总参，256K 上下文。"
+     },
+     {
+      "tag": "数字",
+      "text": "Qwen3-Next（2025）：Gated DeltaNet : gated attention = 3:1，80B 总参 / 约 3B 激活，超稀疏 MoE 512 专家。"
+     },
+     {
+      "tag": "数字",
+      "text": "Kimi Linear：KDA:MLA = 3:1，1M 上下文 KV 减少 75%、解码吞吐最高 6×。"
+     },
+     {
+      "tag": "机制",
+      "text": "Samba（Mamba + SWA）、Hymba（同层并行注意力头与 SSM 头）为另两种组织方式。"
+     },
+     {
+      "tag": "演进",
+      "text": "层间交织：按比例堆叠（Jamba (2024)；Qwen3-Next (2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "层内并行混合：同层注意力头与 SSM 头并联（Hymba (Dong 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "SSM + 滑窗：局部精确 + 全局递归（Samba (Ren 2024)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "混合架构中 softmax 层的作用是什么？比例为何从 1:7 走向 1:3？",
+      "a": "提供精确检索与召回；实践发现 1/8 的精确层不足以支撑长程检索与 agent 任务，提高到 1/4。"
+     },
+     {
+      "q": "混合模型的长上下文显存由什么决定？",
+      "a": "主要由 softmax 层的 KV 决定（随长度增长），线性/SSM 层状态固定。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.4.6",
+      "why": "MiniMax-01 7:1 混合"
+     },
+     {
+      "id": "A.4.5",
+      "why": "Gated DeltaNet / KDA 线性层"
+     },
+     {
+      "id": "A.3.1",
+      "why": "局部/全局交替是同类折中"
+     },
+     {
+      "id": "A.3.5",
+      "why": "稀疏注意力是另一条长上下文路线"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Jamba (AI21 2024)",
+     "Samba (Ren 2024)",
+     "Hymba (Dong 2024)",
+     "Kimi Linear (2025)"
+    ],
+    "oss": [
+     "QwenLM/Qwen3",
+     "fla-org/flash-linear-attention"
+    ],
+    "kw": [
+     "hybrid architecture attention SSM",
+     "Jamba",
+     "Qwen3-Next",
+     "hybrid ratio 3:1",
+     "混合架构",
+     "interleaved linear attention",
+     "Kimi Linear"
+    ],
+    "v1": [],
+    "essence": "多数层用线性/SSM 省显存，少数 softmax 层负责精确检索。",
+    "key_formula": null,
+    "story": "纯线性召回不够、纯 softmax 太贵，折中是**混着用**：大多数层用线性/SSM 提供常数大小的状态，**少数 softmax（或稀疏）注意力层**负责精确检索，像多数员工记要点、少数档案员保管原件。\n\n配比是核心设计变量：Jamba（2024）attention:Mamba = 1:7 并叠加 MoE，256K 上下文；**Qwen3-Next**（2025）Gated DeltaNet : gated attention = **3:1**，80B 总参 / 约 3B 激活；**Kimi Linear** KDA:MLA = 3:1，1M 上下文 KV 减少 75%。另有 Samba（Mamba+滑窗）、Hymba（同层并联）。\n\n趋势是 softmax 比例从 1/8 升到 **1/4**，说明检索能力需要更多精确层。",
+    "remember": [
+     "**Jamba 1:7**（attn:Mamba）+ MoE，52B，256K",
+     "**Qwen3-Next / Kimi Linear 3:1**：线性:注意力",
+     "**Kimi Linear**：1M 时 KV 减 75%，解码吞吐最高 6×"
+    ]
+   }
+  ]
+ }
+]

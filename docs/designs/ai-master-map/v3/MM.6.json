@@ -1,0 +1,501 @@
+[
+ {
+  "id": "MM.6",
+  "name": "视觉 token 效率与多模态推理服务",
+  "en": "Visual Token Efficiency & Multimodal Serving",
+  "summary": "视觉 token 的成本怎么控：像素预算与精度断崖、token 剪枝与合并、VLM 的 prefill/decode 与服务化；通用推理引擎与 KV 管理归 INF。",
+  "lineage": "max_pixels 像素上限 (2024) → ToMe 相似度合并 (2023) → FastV 注意力剪枝 (2024) → SparseVLM/VisionZip (2024) → vLLM 多模态 + prefix caching (2024) → EPD 分离 (2025) → 自适应分辨率 (2025)",
+  "tax": [
+   "vlm",
+   "serving"
+  ],
+  "points": [
+   {
+    "id": "MM.6.1",
+    "name": "视觉 token 预算：max_pixels 与精度断崖",
+    "from": [
+     "MM.5.4"
+    ],
+    "dims": [
+     "工程",
+     "评测"
+    ],
+    "essence": "按任务设像素上限控制视觉 token；字被缩到小于 patch 尺度时精度断崖。",
+    "story": "视觉 token 数几乎由**像素预算**决定：Qwen3-VL 一个 token 对应 32×32 像素，**1080p 截图约 2040 个 token**，而且都要进 KV cache。默认 max_pixels 很大，4K 图一张就几千 token，所以预算必须**按任务设**，照片和票据各用各的。\n\n预算往下调时，精度不是平滑下降，而是**到某点突然崩**：课内把 max_pixels 从 1M 扫到 12K，字被缩到小于 patch 尺度时 OCR 突然出错，像把报纸复印缩小，前几档能读，再缩一档字就糊了。\n\n上线教训：**压测只用纯文本或 256² 小图**，上线遇到高分辨率长图，KV cache 直接 OOM。AdaptVision（2025）等尝试按内容复杂度自适应定 token 数。",
+    "remember": [
+     "**1080p ≈ 2040 token**：Qwen3-VL 一个 token = 32×32 像素",
+     "**精度断崖**：字高被缩到小于 patch 尺度时 OCR 突然出错",
+     "**按任务设预算**：照片与票据分别设 max_pixels",
+     "**压测要带真实大图**：小图压测上线后 KV cache OOM"
+    ],
+    "key_formula": {
+     "tex": "N\\approx\\frac{\\min(hw,\\,P_{\\max})}{32^2},\\qquad h_c'=h_c\\sqrt{\\frac{P_{\\max}}{hw}}",
+     "read": "token 随预算线性涨，字高随预算开方缩"
+    },
+    "core": "视觉 token 预算由 max_pixels 等像素上限控制：token 数随像素线性变化，进入 KV cache。降低预算时，字符像素高度按 √(P_max/hw) 缩小，一旦低于 patch×merge 尺度，OCR 等细粒度任务出现精度断崖。工程上按任务分级设预算，并用真实分辨率压测显存。",
+    "keypoints": [
+     "课内 max_pixels 从 1M 扫到 12K（1M/400K/200K/100K/50K/25K/12K）找 OCR 断崖；断崖由字高与 patch 16×2 决定（multimodal/07）。",
+     "1080p 截图约 2040 视觉 token；视觉 token 都要进 KV cache（multimodal/01、06）。",
+     "压测只测纯文本或固定 256² 小图，上线后高分辨率长图打爆 KV cache OOM（multimodal/07 坑 2）。",
+     "任务分级预算：照片与票据分别设 max_pixels；自适应分辨率选择按内容复杂度决定 token 数（AdaptVision 2025）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "max_pixels 上下限",
+      "rel": "起点",
+      "problem": "原生分辨率下 token 数不可控。",
+      "change": "Qwen2-VL 系提供 min/max_pixels 参数。",
+      "effect": "可按需控制 token；默认值偏大。",
+      "refs": [
+       "Qwen2-VL (2024)"
+      ],
+      "link": "MM.1.3",
+      "case": ""
+     },
+     {
+      "year": "2024–2025",
+      "title": "任务分级预算",
+      "rel": "工程化",
+      "problem": "一个全局预算无法兼顾照片与文档。",
+      "change": "按任务类型分别设 max_pixels（自然图 0.5–1MP，文档 1.5–3MP）。",
+      "effect": "token 花在需要细节的任务上。",
+      "refs": [],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "自适应分辨率选择",
+      "rel": "改进",
+      "problem": "人工分级粗糙。",
+      "change": "按内容复杂度自动决定 token 数。",
+      "effect": "进一步节省视觉 token。",
+      "refs": [
+       "AdaptVision (2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "预算、token 与字高",
+      "tex": "N\\approx\\frac{\\min(hw,\\,P_{\\max})}{(p\\cdot m)^2},\\qquad h_c'=h_c\\cdot\\sqrt{\\frac{P_{\\max}}{hw}}",
+      "symbols": [
+       [
+        "p",
+        "patch 边长（Qwen3-VL 为 16）"
+       ],
+       [
+        "m",
+        "merge 边长 2"
+       ],
+       [
+        "h_c",
+        "原图字高（像素）"
+       ],
+       [
+        "h_c'",
+        "缩放后字高"
+       ]
+      ],
+      "explain": "1920×1080≈2.07MP，/1024≈2025，与实测约 2040 一致。预算降 4 倍，token 降 4 倍，但字高只降 2 倍；当 h_c' 小于 p·m 的尺度附近，字符在单个 token 里无法分辨，精度断崖出现（multimodal/07）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "验证",
+      "text": "课内 max_pixels 从 1M 扫到 12K（1M/400K/200K/100K/50K/25K/12K）找 OCR 断崖；断崖由字高与 patch 16×2 决定（multimodal/07）。"
+     },
+     {
+      "tag": "数字",
+      "text": "1080p 截图约 2040 视觉 token；视觉 token 都要进 KV cache（multimodal/01、06）。"
+     },
+     {
+      "tag": "坑",
+      "text": "压测只测纯文本或固定 256² 小图，上线后高分辨率长图打爆 KV cache OOM（multimodal/07 坑 2）。"
+     },
+     {
+      "tag": "对照",
+      "text": "任务分级预算：照片与票据分别设 max_pixels；自适应分辨率选择：按内容复杂度决定 token 数（AdaptVision 2025）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "把 max_pixels 从 1M 降到 250K，token 数和字高各变成多少？",
+      "a": "token 约 1/4；字高约 1/2（开方关系）。"
+     },
+     {
+      "q": "为什么压测必须带真实分辨率的图？",
+      "a": "视觉 token 随像素线性增长并全部进 KV cache，小图压测严重低估显存峰值。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.3",
+      "why": "动态分辨率与像素预算的缩放规则"
+     },
+     {
+      "id": "F.2.4",
+      "why": "视觉 token 进 KV cache 的字节账"
+     },
+     {
+      "id": "MM.6.2",
+      "why": "预算之外再做 token 剪枝"
+     },
+     {
+      "id": "MM.7.2",
+      "why": "先定位再放大，用局部高分辨率代替全图高预算"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/07",
+     "multimodal/01",
+     "multimodal/06"
+    ],
+    "papers": [
+     "AdaptVision (2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "visual token budget",
+     "max_pixels",
+     "OCR resolution cliff",
+     "视觉 token 预算"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.6.2",
+    "name": "视觉 token 剪枝与合并",
+    "from": [
+     "MM.5.5"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "在 ViT 内或 LLM 浅层按注意力/相似度丢弃或合并冗余视觉 token。",
+    "story": "一张图几千个视觉 token，大半是天空、墙面这类背景。剪枝就是**边算边扔**：**FastV（2024）**发现 LLM 第 2 层后模型几乎不看大部分视觉 token，按注意力丢掉 50%，FLOPs 降约 45%，性能几乎不变；**ToMe（2023）**在 ViT 内把相似 token 合并，免训练提速约 2×；SparseVLM、VisionZip 用文本引导或主导 token 挑留谁。\n\n像会议纪要删寒暄留结论，但也会误删：**像背景的高范数 patch 可能是寄存器 token**，存着全局信息；小目标 patch 也易被当冗余。\n\n所以剪枝对描述类任务划算，对 **OCR、grounding 损失大**，上线前要分任务评测。",
+    "remember": [
+     "**FastV**：LLM 第 2 层后丢 50% 视觉 token，FLOPs 降约 45%",
+     "**ToMe**：ViT 内相似度合并，免训练提速约 2×",
+     "**别误删寄存器 token**：像背景的高范数 patch 可能存全局信息",
+     "**细粒度任务慎用**：OCR、grounding 剪枝损失大"
+    ],
+    "key_formula": null,
+    "core": "视觉 token 剪枝与合并在视觉编码器内（ToMe 相似度合并）或 LLM 浅层（FastV 注意力剪枝、SparseVLM 文本引导、VisionZip 主导 token）减少冗余视觉 token，降低 prefill 计算与 KV 占用；对细粒度任务及寄存器 token 需谨慎。",
+    "keypoints": [
+     "FastV：LLM 第 2 层后按注意力丢弃 50% 视觉 token，FLOPs 降约 45% 性能几乎不变。",
+     "ToMe：ViT 内按相似度二分图匹配合并 token，免训练提速约 2×。",
+     "误删寄存器 token 或小目标 patch 会掉点，「看起来像背景」的 patch 可能是寄存器（multimodal/03 坑 1、07）。",
+     "SparseVLM / VisionZip：文本引导或主导 token 选择。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "ToMe 相似度合并",
+      "rel": "起点",
+      "problem": "ViT token 冗余。",
+      "change": "每层按相似度二分图匹配合并 token，免训练。",
+      "effect": "ViT 提速约 2×，精度小降。",
+      "refs": [
+       "Token Merging (Bolya 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FastV 注意力剪枝",
+      "rel": "改进",
+      "problem": "VLM 中大量视觉 token 在深层几乎不被注意。",
+      "change": "LLM 第 2 层后按注意力分数丢弃 50% 视觉 token。",
+      "effect": "FLOPs 降约 45%，通用任务几乎不掉点。",
+      "refs": [
+       "FastV (Chen 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SparseVLM / VisionZip",
+      "rel": "改进",
+      "problem": "与问题无关的剪枝会误删关键区域。",
+      "change": "文本引导选择或保留主导 token + 合并其余。",
+      "effect": "更高剪枝率下保持精度。",
+      "refs": [
+       "SparseVLM (2024)",
+       "VisionZip (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Registers 的警示",
+      "rel": "反思",
+      "problem": "剪枝常以“低信息背景”为目标。",
+      "change": "ViT 把全局信息存在高范数伪背景 token 里。",
+      "effect": "误删寄存器会掉点，剪枝策略需排除它们。",
+      "refs": [
+       "Vision Transformers Need Registers (Darcet 2024)"
+      ],
+      "link": "MM.1.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "FastV：LLM 第 2 层后按注意力丢弃 50% 视觉 token，FLOPs 降约 45% 性能几乎不变。"
+     },
+     {
+      "tag": "数字",
+      "text": "ToMe：ViT 内按相似度二分图匹配合并 token，免训练提速约 2×。"
+     },
+     {
+      "tag": "坑",
+      "text": "误删寄存器 token 或小目标 patch 会掉点，「看起来像背景」的 patch 可能是寄存器（multimodal/03 坑 1、07）。"
+     },
+     {
+      "tag": "对照",
+      "text": "ToMe 相似度合并（Bolya 2023）；FastV 注意力剪枝（Chen 2024）；SparseVLM / VisionZip 文本引导或主导 token 选择（2024）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "剪枝对 OCR/grounding 等细粒度任务损失大。"
+    ],
+    "quiz": [
+     {
+      "q": "FastV 为什么选在第 2 层之后剪，而不是输入前？",
+      "a": "浅层注意力已能反映哪些视觉 token 被使用，且前两层仍让所有 token 参与早期融合；输入前没有可用的重要性信号。"
+     },
+     {
+      "q": "剪枝后描述任务不掉点、OCR 掉很多，原因是什么？",
+      "a": "OCR 依赖大量局部小区域，注意力低的 patch 也可能含关键字符；描述只需全局语义。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.1",
+      "why": "寄存器 token 与 patch 结构"
+     },
+     {
+      "id": "MM.3.4",
+      "why": "固定 2×2 merge 是静态的 token 压缩"
+     },
+     {
+      "id": "INF.5.7",
+      "why": "LLM 侧 KV 驱逐与压缩的同类思路"
+     },
+     {
+      "id": "MM.6.1",
+      "why": "先用像素预算控制总量"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/07",
+     "multimodal/03"
+    ],
+    "papers": [
+     "Token Merging (Bolya 2023)",
+     "FastV (Chen 2024)",
+     "SparseVLM (2024)",
+     "VisionZip (2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "visual token pruning",
+     "token merging ToMe",
+     "FastV",
+     "视觉 token 剪枝"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.6.3",
+    "name": "VLM 推理服务：prefill/decode、KV cache、批处理与 vLLM",
+    "from": [
+     "MM.5.6"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "视觉 token 拖慢首字，decode 受带宽限，靠缓存与批处理提速。",
+    "story": "一张 1080p 截图约 2040 个视觉 token，问一句答 50 字，时间花在哪？**prefill** 一次算完两千多个 token，**算力受限**，决定首字延迟；之后每个 decode 步都要把约 4.3GB 权重和 KV 搬一遍，**带宽受限**。像读题很慢、作答时每写一字都要翻一遍书。\n\n优化分两头：KV cache 避免每步重算视觉 token；批处理吃满 batch=1 时闲置的算力，计时前先空跑预热；生产用 vLLM/SGLang，叠加 **prefix caching**（按图像 hash 复用 KV）和 FP8/AWQ 量化。\n\n多模态特有的一招是 **EPD 分离**：视觉编码、prefill、decode 分开部署，编码结果可缓存复用。",
+    "remember": [
+     "**prefill 算力受限、decode 带宽受限**：首字慢在视觉 token",
+     "**1080p 截图约 2040 token**，全部进 KV cache",
+     "**prefix caching**：按图像 hash 复用系统提示与历史图 KV",
+     "**EPD 分离**：视觉编码与 prefill/decode 分开部署"
+    ],
+    "key_formula": {
+     "tex": "M_{KV}=2\\,L\\,H_{kv}\\,d_h\\,b\\cdot\\sum_{r}(N^{\\text{vis}}_r+N^{\\text{txt}}_r)",
+     "read": "每个请求的视觉 token 都要按层存 K 和 V"
+    },
+    "core": "VLM 推理中视觉 token 使 prefill 计算量大、首字延迟高；decode 每步读取权重与 KV，受显存带宽限制。服务化手段包括 KV cache、continuous batching、PagedAttention、多模态 prefix caching、量化，以及把视觉编码与 prefill/decode 分离部署（EPD）。",
+    "keypoints": [
+     "1080p 截图约 2040 token 答 50 字：prefill 计算受限决定首字延迟，decode 每步搬 4.3GB 权重+KV 是带宽受限（multimodal/06）。",
+     "use_cache=False 每步重算整段含几百视觉 token，课内对比速度差（multimodal/07）。",
+     "batch=1 时算力闲置，4 请求左补齐拼 batch；先空跑一次预热内核再计时。",
+     "生产用 vLLM/SGLang 起 OpenAI 兼容服务，叠加 prefix caching（复用系统提示与历史图 KV）、FP8/AWQ 量化。",
+     "思考题：100 路并发、每路约 2000 视觉 token 的 KV cache 显存账；PagedAttention 解决碎片部分。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "PagedAttention / vLLM",
+      "rel": "起点",
+      "problem": "KV 连续分配导致碎片与浪费。",
+      "change": "分页 KV + 块表，连续批处理。",
+      "effect": "吞吐大幅提升，成为服务标配。",
+      "refs": [
+       "vLLM PagedAttention (Kwon 2023)"
+      ],
+      "link": "INF.5.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "多模态 prefix caching",
+      "rel": "扩展",
+      "problem": "同一图像/系统提示反复 prefill。",
+      "change": "按图像 hash 复用 KV。",
+      "effect": "多轮对话、批量同图请求显著降首字延迟。",
+      "refs": [],
+      "link": "INF.5.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "EPD 分离",
+      "rel": "扩展",
+      "problem": "视觉编码与 LLM prefill/decode 资源画像不同、相互干扰。",
+      "change": "Encode / Prefill / Decode 分离部署，编码结果缓存。",
+      "effect": "多模态服务 SLA 更稳。",
+      "refs": [
+       "EPD Disaggregation (2025)"
+      ],
+      "link": "INF.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "多请求 KV 显存",
+      "tex": "M_{KV}=2\\,L\\,H_{kv}\\,d_h\\,b\\sum_{r=1}^{R}\\big(N_r^{\\text{vis}}+N_r^{\\text{txt}}\\big)",
+      "symbols": [
+       [
+        "L",
+        "层数"
+       ],
+       [
+        "H_kv,d_h",
+        "KV 头数与头维度"
+       ],
+       [
+        "b",
+        "每元素字节"
+       ],
+       [
+        "R",
+        "并发请求数"
+       ]
+      ],
+      "explain": "思考题：R=100、每路约 2000 视觉 token，视觉部分就是 20 万 token 的 KV；连续分配还会因长度不一产生碎片，PagedAttention 解决碎片部分，总量要靠预算、量化或剪枝（multimodal/07）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "1080p 截图约 2040 token 答 50 字：prefill 计算受限决定首字延迟，decode 每步搬 4.3GB 权重+KV 是带宽受限（multimodal/06）。"
+     },
+     {
+      "tag": "验证",
+      "text": "use_cache=False 每步重算整段含几百视觉 token，课内对比速度差（multimodal/07）。"
+     },
+     {
+      "tag": "坑",
+      "text": "batch=1 时算力闲置，4 请求左补齐拼 batch；先空跑一次预热内核再计时。"
+     },
+     {
+      "tag": "工程",
+      "text": "生产用 vLLM/SGLang 起 OpenAI 兼容服务，叠加 prefix caching（复用系统提示与历史图 KV）、FP8/AWQ 量化。"
+     },
+     {
+      "tag": "数字",
+      "text": "思考题：100 路并发、每路约 2000 视觉 token 的 KV cache 显存账；PagedAttention 解决碎片部分。"
+     },
+     {
+      "tag": "对照",
+      "text": "PagedAttention 分页 KV 消除碎片（vLLM 2023）；编码器结果缓存/EPD 分离（2025）；多模态 prefix caching 按图像 hash 复用 KV。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "同一张图被 10 个用户连续提问，最有效的优化是什么？",
+      "a": "多模态 prefix caching：按图像 hash 复用视觉 token 的 KV，后续请求跳过视觉编码与该段 prefill。"
+     },
+     {
+      "q": "为什么计时前要空跑一次？",
+      "a": "首次调用包含 kernel 编译/加载与显存分配，会显著拉高延迟，不代表稳态性能。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.5",
+      "why": "prefill/decode 瓶颈的 Roofline 判断"
+     },
+     {
+      "id": "INF.5.1",
+      "why": "KV cache 原理与容量账本"
+     },
+     {
+      "id": "INF.4.1",
+      "why": "vLLM / SGLang 等引擎对比"
+     },
+     {
+      "id": "INF.6.1",
+      "why": "PD 分离，EPD 是其多模态扩展"
+     },
+     {
+      "id": "MM.6.1",
+      "why": "像素预算直接决定视觉 KV 量"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/07",
+     "multimodal/06"
+    ],
+    "papers": [
+     "vLLM PagedAttention (Kwon 2023)",
+     "EPD Disaggregation (2025)"
+    ],
+    "oss": [
+     "vllm-project/vllm",
+     "sgl-project/sglang"
+    ],
+    "kw": [
+     "VLM serving",
+     "prefill decode multimodal",
+     "prefix caching image",
+     "vLLM multimodal",
+     "多模态推理服务"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

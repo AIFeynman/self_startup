@@ -1,0 +1,669 @@
+[
+ {
+  "id": "KR.4",
+  "name": "多模态 RAG 与文档理解",
+  "en": "Multimodal RAG & Document Understanding",
+  "summary": "检索对象从文字扩展到照片与文档页：视觉向量检索、OCR/VLM 转写后文本检索、ColPali 视觉晚交互，以及多页输入与证据页码的生成。",
+  "lineage": "CLIP (2021) → Donut / LayoutLMv3 (2021–22) → SigLIP、Nougat (2023) → ColPali、VisRAG、M3DocRAG (2024) → SigLIP 2 (2025)",
+  "tax": [
+   "rag",
+   "retrieval",
+   "vlm"
+  ],
+  "points": [
+   {
+    "id": "KR.4.1",
+    "name": "视觉向量检索：CLIP vs SigLIP2",
+    "from": [
+     "KR.4.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "把图和查询编码到同一向量空间按余弦检索；新一代图文编码器已具备一定读字能力。",
+    "story": "按文字找图片，最直接的是**图文同空间**：两个编码器把图和文映射到同一向量空间，“窗台上的橘猫”就和那张照片靠得近。2021 年的 **CLIP** 用 4 亿图文对做对比学习开创了这条路，但它**几乎不认字**。2023 年的 SigLIP 把 softmax 对比损失换成逐对 sigmoid 损失，2025 年的 **SigLIP 2** 加入多语言与密集特征，开始能读大号文字。\n\n多模态课的库是 16 张照片 + 14 页文字密集文档（其中 6 页版式相同、只差型号/年份/数字）。SigLIP2 在干净大字号合成页上检索相当好，多数近似页也能分清；CLIP 明显差一截。\n\n最大的坑是以偏概全：在干净合成图上测完就以为不用 OCR——真实扫描件、多栏小字上，单向量召回会**断崖下跌**。",
+    "remember": [
+     "**CLIP 不认字**，SigLIP2 能读大号标题、分清多数近似页",
+     "**单向量的上限**：真实扫描件、多栏小字上召回断崖下跌",
+     "**测试集要像真实数据**：干净合成页上的好结果不能外推",
+     "**照片类查询**是视觉向量的强项"
+    ],
+    "key_formula": null,
+    "core": "视觉向量检索用图文对比学习得到的双塔编码器（CLIP、SigLIP、SigLIP 2）把图像与查询映射到同一空间按余弦检索；新一代编码器有一定读字能力，但单向量在真实扫描件、多栏小字文档上召回显著下降，文档检索需配合 OCR 或多向量方法。",
+    "keypoints": [
+     "CLIP：InfoNCE 对比损失，需要大 batch 的全局 softmax 归一。",
+     "SigLIP：每个图文对独立做二分类 sigmoid 损失，不需要全局归一，小 batch 也能训好。",
+     "SigLIP 2：加入解码器式 caption 目标、自蒸馏与掩码预测，提升密集特征与定位能力，支持多语言。",
+     "文档页检索：单向量要把整页压成一个点，小字细节在池化中被平均掉。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "CLIP",
+      "rel": "起点",
+      "problem": "视觉模型依赖固定类别标注。",
+      "change": "4 亿图文对对比学习，图文共享向量空间。",
+      "effect": "零样本分类与图文检索成为可能，但几乎不认字。",
+      "refs": [
+       "CLIP (Radford et al. 2021)"
+      ],
+      "link": "MM.2.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "SigLIP",
+      "rel": "改进",
+      "problem": "softmax 对比损失依赖大 batch 全局归一。",
+      "change": "逐对 sigmoid 损失。",
+      "effect": "训练更高效，同等规模效果更好。",
+      "refs": [
+       "Sigmoid Loss for Language Image Pre-Training (Zhai et al. 2023)"
+      ],
+      "link": "MM.2.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "SigLIP 2",
+      "rel": "改进",
+      "problem": "密集特征与多语言能力不足。",
+      "change": "加入 caption、自蒸馏、掩码预测等目标与多语言数据。",
+      "effect": "读字与定位能力提升，可分清多数大字号近似页。",
+      "refs": [
+       "SigLIP 2 (Tschannen et al. 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "课程：照片 + 文档页混合库",
+      "rel": "案例",
+      "problem": "视觉向量在文档检索上的边界在哪里。",
+      "change": "16 张照片 + 14 页文档（含 6 页近似页），按三类查询评测。",
+      "effect": "SigLIP2 明显好于 CLIP，但只在干净大字号页上成立。",
+      "refs": [
+       "multimodal 第 9 课"
+      ],
+      "link": "",
+      "case": "multimodal/09"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "课程",
+      "text": "课上库：16 张照片 + 14 页文字密集文档页（其中 6 页版式相同只差型号/年份/数字的近似页）；查询分照片、主题文档、细粒度文档三类。"
+     },
+     {
+      "tag": "课程",
+      "text": "SigLIP2 在干净大字号合成页上检索相当好，多数近似页也能分清（读大号标题）；早期 CLIP 几乎不认字，明显差一截。"
+     },
+     {
+      "tag": "坑",
+      "text": "坑：在干净大字号合成图上测完就以为不用 OCR——真实扫描件、多栏小字上单向量召回会断崖下跌。"
+     },
+     {
+      "tag": "经验",
+      "text": "照片类查询优先走视觉向量；文字密集文档优先走 OCR/VLM 转写或 ColPali，然后用 RRF 融合。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "multimodal 第 9 课",
+      "m4": [],
+      "sec": "",
+      "what": "SigLIP2 与 CLIP 在照片、主题文档、细粒度文档三类查询上对比 Recall@1。",
+      "why": "暴露单向量视觉检索在细粒度文档上的上限。",
+      "vs": "相对 OCR+BM25，照片类强、细粒度文档弱。"
+     }
+    ],
+    "open": [
+     "单向量视觉编码器能否通过更高分辨率与密集目标真正胜任文字密集文档检索。"
+    ],
+    "quiz": [
+     {
+      "q": "SigLIP 相对 CLIP 的主要改动？",
+      "a": "把需要全局归一的 softmax 对比损失换成逐对 sigmoid 二分类损失。"
+     },
+     {
+      "q": "为什么在干净合成页上测得好不能推断不需要 OCR？",
+      "a": "真实扫描件有噪声、多栏小字，单向量池化后小字细节丢失，召回会大幅下降。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.2.1",
+      "why": "CLIP 与 InfoNCE 的训练细节"
+     },
+     {
+      "id": "MM.2.2",
+      "why": "SigLIP sigmoid 损失"
+     },
+     {
+      "id": "KR.4.3",
+      "why": "ColPali 多向量解决单向量细节丢失"
+     },
+     {
+      "id": "KR.1.6",
+      "why": "视觉与 OCR 两路融合"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/09"
+    ],
+    "papers": [
+     "CLIP (Radford et al. 2021)",
+     "SigLIP (Zhai et al. 2023)",
+     "SigLIP 2 (Tschannen et al. 2025)"
+    ],
+    "oss": [
+     "openai/CLIP",
+     "mlfoundations/open_clip"
+    ],
+    "kw": [
+     "CLIP retrieval",
+     "SigLIP2",
+     "image-text retrieval",
+     "visual embedding",
+     "视觉向量检索"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.4.2",
+    "name": "OCR/VLM 转写后文本检索",
+    "from": [
+     "KR.4.2"
+    ],
+    "dims": [
+     "工程",
+     "数据"
+    ],
+    "essence": "入库时让 VLM 把每张图读一遍：有字转写、无字写描述，之后全走文本检索。",
+    "story": "最务实的多模态 RAG 是**先把一切变成文字**：入库时让 VLM 把每张图读一遍，有字的转写，无字的写一句描述，之后复用成熟的 BM25、稠密检索和重排。这是**工业界最常见的文档 RAG 方案**，好调试、可解释，代价是入库要跑一遍 VLM。\n\n文档解析经历了几代：LayoutLMv3 一类模型做版面分析与表格结构识别；Donut、Nougat 走 OCR-free 路线，直接从图像生成结构化文本或 LaTeX；工程上常用 MinerU、PaddleOCR。\n\n转写的根本缺陷是**丢失版式与图表信息**：财报里“Q3 柱子明显矮一截，旁边一行小字注释”，转成文本后全丢了。所以百万页级企业文档通常**按形态分层**：电子 PDF 直接抽文本，扫描件走 OCR，图表页走视觉检索。",
+    "remember": [
+     "**工业最常见**：VLM 转写 + 文本检索，代价是入库跑一遍 VLM",
+     "**图表信息会丢**：柱高、版式、结构转成文本后消失",
+     "**按形态分层**：电子 PDF 抽文本、扫描件 OCR、图表页走视觉",
+     "**OCR-free**：Donut/Nougat 直接从图像生成结构化文本"
+    ],
+    "key_formula": null,
+    "core": "OCR/VLM 转写路线在入库时把图像与文档页转为文字（有字转写、无字描述），复用文本检索栈；版面解析与 OCR-free 文档模型提升结构保真，但图表与版式信息仍会丢失，大规模文档按电子/扫描/图表形态分层处理。",
+    "keypoints": [
+     "版面分析：检测标题、段落、表格、图片区域与阅读顺序，表格再做结构识别（行列与合并单元格）。",
+     "OCR-free：Donut 端到端生成 JSON；Nougat 把学术 PDF 页转为 Markdown/LaTeX。",
+     "VLM 描述：对无字图生成检索友好的描述（主体、场景、关键属性），提示词决定描述粒度。",
+     "成本：入库时每页一次 VLM 调用，增量文档需持续处理；可先用规则判断是否含文字再决定路径。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "Donut",
+      "rel": "起点",
+      "problem": "OCR + 下游模型两段式误差累积。",
+      "change": "端到端 OCR-free 文档理解 Transformer。",
+      "effect": "可直接从图像生成结构化输出。",
+      "refs": [
+       "Donut (Kim et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "LayoutLMv3",
+      "rel": "改进",
+      "problem": "文本与版面、图像信息割裂。",
+      "change": "文本、版面、图像统一预训练。",
+      "effect": "文档理解与版面分析任务全面提升。",
+      "refs": [
+       "LayoutLMv3 (Huang et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Nougat",
+      "rel": "扩展",
+      "problem": "学术 PDF 中公式与表格难抽取。",
+      "change": "页面图像直接转 Markdown/LaTeX。",
+      "effect": "科学文献可高保真转写。",
+      "refs": [
+       "Nougat (Blecher et al. 2023)"
+      ],
+      "link": "D.1.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MinerU 等工具链",
+      "rel": "工程化",
+      "problem": "工业文档解析需要组合多模型。",
+      "change": "版面检测 + OCR + 公式/表格识别的流水线。",
+      "effect": "大规模文档入库可工程化落地。",
+      "refs": [
+       "opendatalab/MinerU"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "课程：路线 B",
+      "rel": "案例",
+      "problem": "多模态 RAG 如何最快落地。",
+      "change": "VLM 逐图转写/描述 + BM25。",
+      "effect": "工业最常见方案，细粒度文字检索强、图表结构弱。",
+      "refs": [
+       "multimodal 第 9 课"
+      ],
+      "link": "KR.1.1",
+      "case": "multimodal/09"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "经验",
+      "text": "是工业界最常见的文档 RAG 方案；代价是入库需跑一遍 VLM。"
+     },
+     {
+      "tag": "坑",
+      "text": "OCR 会丢版式与图表信息：财报中「各季度营收柱状图 Q3 明显矮一截 + 小字注释」转文本后柱高与结构全丢。"
+     },
+     {
+      "tag": "工程",
+      "text": "百万页级企业文档通常按形态分层：纯电子 PDF 直接抽文本，扫描件 OCR，图表页走视觉检索。"
+     },
+     {
+      "tag": "对照",
+      "text": "转写路线把多模态问题变成文本问题；ColPali 路线保留像素，直接在视觉空间检索。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "multimodal 第 9 课：财报图表页",
+      "m4": [],
+      "sec": "",
+      "what": "各季度营收柱状图 Q3 明显矮一截 + 小字注释，转写后柱高与结构信息丢失。",
+      "why": "说明转写路线对图表页的根本缺陷。",
+      "vs": "视觉检索（ColPali）可保留版式信息。"
+     }
+    ],
+    "open": [
+     "VLM 转写的幻觉（读错数字、编造内容）会被写进索引，如何在入库阶段质检。"
+    ],
+    "quiz": [
+     {
+      "q": "转写路线最大的缺陷是什么？",
+      "a": "图表、版式等视觉结构信息在转文字时丢失。"
+     },
+     {
+      "q": "百万页企业文档为什么要按形态分层？",
+      "a": "不同形态的最优处理成本与效果不同：电子 PDF 直接抽文本最便宜，扫描件需 OCR，图表页需视觉检索。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.1",
+      "why": "转写后走 BM25 检索"
+     },
+     {
+      "id": "D.1.3",
+      "why": "PDF、扫描件与科学文献抽取"
+     },
+     {
+      "id": "MM.7.1",
+      "why": "VLM 的 OCR 与图表问答能力"
+     },
+     {
+      "id": "KR.4.3",
+      "why": "免 OCR 的视觉晚交互检索"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/09"
+    ],
+    "papers": [
+     "LayoutLMv3 (Huang et al. 2022)",
+     "Nougat (Blecher et al. 2023)",
+     "Donut (Kim et al. 2021)"
+    ],
+    "oss": [
+     "opendatalab/MinerU",
+     "PaddlePaddle/PaddleOCR"
+    ],
+    "kw": [
+     "OCR pipeline",
+     "document parsing",
+     "VLM captioning for retrieval",
+     "文档转写",
+     "PDF parsing"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.4.3",
+    "name": "ColPali：VLM patch 向量晚交互",
+    "from": [
+     "KR.4.3"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "essence": "免 OCR：用 VLM 的图像 patch 向量与查询词做 MaxSim 检索。",
+    "story": "OCR 转写丢版式，单向量视觉检索丢细节，2024 年的 **ColPali** 把两者优点拼在一起：用 VLM（PaliGemma）把文档页编码成**一千多个 patch 向量**，查询编码成 token 向量，再用 ColBERT 的 MaxSim 打分——**每个查询词去页面上找最像自己的那一小块，再把分数加起来**。于是它能定位到写着“45 days”的那一小块，无需 OCR。\n\n在 ViDoRe 基准上，ColPali **显著优于 OCR+BM25 和单向量视觉检索**。代价是存储：每页约 1,030 个 128 维向量；token pooling 等方法合并相似向量降存储。VisRAG 更进一步，检索和生成都直接用 VLM。\n\n适用场景：图表、表格、版式复杂的文档；纯文字电子文档用文本检索更省。",
+    "remember": [
+     "**MaxSim on patches**：每个查询词找页面上最像的那一小块",
+     "**每页约 1,030 个 128 维向量**（PaliGemma 基座），存储远大于单向量",
+     "**ViDoRe**：显著优于 OCR+BM25 与单向量视觉检索",
+     "**适用**：图表、表格、复杂版式；纯文字文档用文本检索更省"
+    ],
+    "key_formula": {
+     "tex": "s(q,p)=\\sum_{i\\in q}\\max_{j\\in\\mathrm{patches}(p)}E_{q_i}^{\\top}E_{p_j}",
+     "read": "每个查询词去页面找最像的一块，再求和"
+    },
+    "core": "ColPali 用 VLM 把文档页编码为 patch 级多向量，与查询 token 向量做 ColBERT 式 MaxSim 晚交互，免 OCR 直接在视觉空间检索，在 ViDoRe 上显著优于 OCR+BM25 与单向量方法；代价是每页约千个向量的存储，可用 token pooling 压缩。",
+    "keypoints": [
+     "编码：PaliGemma-3B 输出每个图像 patch 的隐状态，线性投影到 128 维并归一化。",
+     "训练：在查询-页面对上用对比损失训练，负例来自 batch 内其他页面。",
+     "ViDoRe：覆盖学术、医疗、政府、能源等领域的视觉文档检索基准。",
+     "存储压缩：token pooling 按相似度聚类合并 patch 向量，较小精度损失下显著减少向量数（未核原文：压缩比）。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "ColBERT 晚交互",
+      "rel": "起点",
+      "problem": "单向量文本检索丢细节。",
+      "change": "token 级向量 + MaxSim。",
+      "effect": "精度接近交叉编码器。",
+      "refs": [
+       "ColBERT (Khattab & Zaharia 2020)"
+      ],
+      "link": "KR.1.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "ColPali",
+      "rel": "改进",
+      "problem": "文档检索依赖 OCR，丢失版式。",
+      "change": "VLM patch 向量 + MaxSim，免 OCR。",
+      "effect": "ViDoRe 上显著优于 OCR+BM25 与单向量视觉检索。",
+      "refs": [
+       "ColPali (Faysse et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "VisRAG",
+      "rel": "扩展",
+      "problem": "检索免 OCR 后生成仍需文本。",
+      "change": "检索与生成都用 VLM 直接处理页面图像。",
+      "effect": "全程保留视觉信息。",
+      "refs": [
+       "VisRAG (Yu et al. 2024)"
+      ],
+      "link": "KR.4.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "多向量存储压缩",
+      "rel": "工程化",
+      "problem": "每页上千向量存储昂贵。",
+      "change": "token pooling 合并相似向量。",
+      "effect": "存储显著下降，精度损失小。",
+      "refs": [
+       "Reducing the Footprint of Multi-Vector Retrieval (Clavié et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "每个查询词去页面找最像自己的那一块再求和，能定位到写着「45 days」的那一小块。"
+     },
+     {
+      "tag": "数字",
+      "text": "代价是存储：每页约 1,030 个 128 维向量（PaliGemma 基座），远大于单向量。"
+     },
+     {
+      "tag": "数字",
+      "text": "ViDoRe 基准上显著优于 OCR+BM25 与单向量视觉检索。"
+     },
+     {
+      "tag": "坑",
+      "text": "ColPali 的查询编码器基于 VLM 的语言部分，对非英语查询的效果依赖基座的多语能力。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "multimodal 第 9 课",
+      "m4": [],
+      "sec": "",
+      "what": "演示 ColPali 能定位到写着“45 days”的页面小块。",
+      "why": "直观展示 patch 级晚交互的定位能力。",
+      "vs": "相对 SigLIP2 单向量，细粒度文档查询明显更准。"
+     }
+    ],
+    "open": [
+     "多向量视觉索引在千万页级的存储与延迟，以及与 OCR 文本索引的最佳融合方式。"
+    ],
+    "quiz": [
+     {
+      "q": "ColPali 为什么能定位到页面中的小块文字？",
+      "a": "它保留每个 patch 的向量，MaxSim 让每个查询词单独匹配最相似的 patch，细节不会被池化平均。"
+     },
+     {
+      "q": "ColPali 的主要代价？",
+      "a": "存储：每页约 1,030 个 128 维向量，比单向量大三个数量级。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.4",
+      "why": "ColBERT 晚交互的原始形式"
+     },
+     {
+      "id": "KR.4.1",
+      "why": "单向量视觉检索的对照"
+     },
+     {
+      "id": "MM.3.3",
+      "why": "PaliGemma 等 VLM 的投影结构"
+     },
+     {
+      "id": "KR.4.4",
+      "why": "检索到页面后交给 VLM 回答"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/09"
+    ],
+    "papers": [
+     "ColPali (Faysse et al. 2024)",
+     "VisRAG (Yu et al. 2024)",
+     "Reducing the Footprint of Multi-Vector Retrieval (Clavié et al. 2024)"
+    ],
+    "oss": [
+     "illuin-tech/colpali"
+    ],
+    "kw": [
+     "ColPali",
+     "visual document retrieval",
+     "patch embeddings",
+     "ViDoRe",
+     "免 OCR 检索"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.4.4",
+    "name": "多模态生成与证据页",
+    "from": [
+     "KR.4.4"
+    ],
+    "dims": [
+     "产品",
+     "评测"
+    ],
+    "essence": "把检索到的页面图交给 VLM 回答，并要求输出证据页码，方便人核对。",
+    "story": "多模态 RAG 的最后一步是把检索到的页面图交给 VLM 回答。课上用融合路线第 1 名作上下文让 Qwen3-VL 回答文档题、与标准答案比对；然后**故意喂第 2 名**——模型照样一本正经地在**错页上作答**，不会说“这页没有答案”。\n\n这暴露了两个产品要点。第一，**不要只送一页**：近似页（版式相同、只差型号或年份）很容易排错，实际系统常送 **Top-3 页**，让模型自己挑。第二，**要求输出证据页码**：用户能一眼核对答案出自哪页，评测也能自动检查引用是否正确，这就是 KR.7 引用溯源在多模态里的形态。\n\n评测方面，2024 年的 M3DocRAG 把场景扩到**多页、多文档**的开放域文档问答，检索与回答都在视觉空间完成。",
+    "remember": [
+     "**错页照样答**：VLM 不会主动说“这页没有答案”",
+     "**送 Top-3 页**：近似页易排错，让模型自己挑",
+     "**输出证据页码**：便于人工核对与自动评测引用",
+     "**M3DocRAG**：多页多文档的开放域文档问答基准"
+    ],
+    "key_formula": null,
+    "core": "多模态生成阶段把检索到的页面图像交给 VLM 作答；由于近似页易排错且 VLM 会在错页上编造，实际系统送入 Top-3 页并要求输出证据页码以便核对，M3DocRAG 等基准评测多页多文档场景下的检索与回答。",
+    "keypoints": [
+     "多页输入：多张页面图同时输入 VLM，视觉 token 预算随页数线性增长，需控制分辨率与页数。",
+     "证据页码：提示中要求回答附“依据第 X 页”，评测时比对证据页是否包含答案。",
+     "拒答：提示允许“所给页面中没有答案”，并在评测中加入无答案页测试拒答能力。",
+     "M3DocRAG：ColPali 式视觉检索 + 多模态 LM 生成，覆盖跨文档多跳问题。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "M3DocRAG",
+      "rel": "起点",
+      "problem": "文档问答多假设单页或已知文档。",
+      "change": "多页多文档开放域场景下的视觉检索 + 多模态生成。",
+      "effect": "建立多页多文档 RAG 基准与基线。",
+      "refs": [
+       "M3DocRAG (Cho et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "VisRAG",
+      "rel": "扩展",
+      "problem": "生成阶段仍依赖文本。",
+      "change": "检索与生成均直接处理页面图像。",
+      "effect": "避免转写信息损失。",
+      "refs": [
+       "VisRAG (Yu et al. 2024)"
+      ],
+      "link": "KR.4.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "课程：错页实验",
+      "rel": "案例",
+      "problem": "检索排错时 VLM 会怎样。",
+      "change": "分别喂融合第 1 名与第 2 名，比对 Qwen3-VL 回答。",
+      "effect": "错页上模型照样作答，说明需要多页输入与证据页码。",
+      "refs": [
+       "multimodal 第 9 课"
+      ],
+      "link": "",
+      "case": "multimodal/09"
+     },
+     {
+      "year": "2025",
+      "title": "Top-3 + 证据页码",
+      "rel": "工程化",
+      "problem": "单页输入错页风险高。",
+      "change": "送 Top-3 页并要求引用证据页码。",
+      "effect": "错页胡说可被发现与核对。",
+      "refs": [
+       "multimodal 第 9 课"
+      ],
+      "link": "KR.7.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "课程",
+      "text": "课上用融合路线第 1 名作上下文让 Qwen3-VL 回答文档题并与标准答案比对；故意喂第 2 名时模型在错页上作答。"
+     },
+     {
+      "tag": "经验",
+      "text": "实际系统常送 Top-3 页并要求引用证据页码，结合 KR.7 的引用溯源。"
+     },
+     {
+      "tag": "坑",
+      "text": "多页输入会显著增加视觉 token 与延迟；页数与分辨率要按 VLM 上下文预算权衡（MM.6.1）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "multimodal 第 9 课",
+      "m4": [],
+      "sec": "",
+      "what": "Qwen3-VL 用检索第 1 名页作答，再故意喂第 2 名观察行为。",
+      "why": "揭示 VLM 不会主动拒答错页。",
+      "vs": "工业系统用 Top-3 + 证据页码 + 无答案拒答测试兜底。"
+     }
+    ],
+    "open": [
+     "VLM 在多页输入中的位置偏差与跨页推理能力仍缺系统评测。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么实际系统常送 Top-3 页而不是 Top-1？",
+      "a": "近似页容易排错，只送一页时一旦排错 VLM 会在错页上编造答案。"
+     },
+     {
+      "q": "要求输出证据页码有什么作用？",
+      "a": "让用户可核对答案来源，也让评测能自动检查引用是否正确。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.2.4",
+      "why": "top-k 选择与上下文组装"
+     },
+     {
+      "id": "KR.7.1",
+      "why": "引用生成与归因评测"
+     },
+     {
+      "id": "MM.6.1",
+      "why": "视觉 token 预算"
+     },
+     {
+      "id": "KR.6.5",
+      "why": "VLM 在错页上作答是多模态幻觉的一种"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/09"
+    ],
+    "papers": [
+     "M3DocRAG (Cho et al. 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "multimodal RAG",
+     "VLM grounding",
+     "evidence page citation",
+     "document QA",
+     "多模态 RAG"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

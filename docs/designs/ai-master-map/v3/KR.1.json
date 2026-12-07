@@ -1,0 +1,1238 @@
+[
+ {
+  "id": "KR.1",
+  "name": "检索模型",
+  "en": "Retrieval Models",
+  "summary": "从海量文档里找出相关内容的模型族：BM25 与学习型稀疏、稠密双塔与 embedding 训练、ColBERT 晚交互、交叉编码器与 LLM 重排、混合检索与 RRF，以及检索指标与基准。",
+  "lineage": "BM25 (1994) → RRF (2009) → monoBERT 重排、docT5query (2019) → DPR、ANCE、ColBERT (2020) → SPLADE、ColBERTv2、Contriever、BEIR (2021) → E5、Matryoshka、MTEB (2022) → BGE、RankGPT (2023) → BGE-M3、NV-Embed、BRIGHT (2024)",
+  "tax": [
+   "retrieval"
+  ],
+  "points": [
+   {
+    "id": "KR.1.1",
+    "name": "稀疏检索：BM25 与学习型稀疏",
+    "from": [
+     "KR.1.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "按词匹配的倒排检索：BM25 管词频饱和与长度归一，SPLADE 让模型定权重。",
+    "story": "最老也最耐用的检索是**按词匹配**：查询词在文档里出现得越多、越罕见，文档越相关。BM25 加了两个修正：词频**会饱和**（出现 10 次不比 5 次相关一倍），长文档要打折。典型参数 k1≈1.2–2.0、b≈0.75。它的强项是**精确匹配**：型号、编号、罕见专名，向量常分不清 X100 和 X400，BM25 一眼能分。\n\n弱点是“词不同义同”。2019 年的 docT5query 预测文档可能被怎么问并追加进去；2021 年的 **SPLADE** 用 MLM 头在整个词表上预测稀疏权重、自动扩展相关词，仍能用倒排索引。\n\n多模态课的路线 B 是工业界最常见的文档 RAG：**VLM 先把图和文档页转写成文字，再 BM25 检索**，代价是入库跑一遍 VLM。",
+    "remember": [
+     "**BM25 参数**：k1≈1.2–2.0 控词频饱和，b≈0.75 控长度归一",
+     "**精确匹配是强项**：型号、编号、罕见专名胜过稠密向量",
+     "**SPLADE**：模型预测词表稀疏权重 + 扩展，仍用倒排索引",
+     "**工业常见文档 RAG**：VLM 转写成文字 + BM25"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{BM25}=\\sum_{t\\in q}\\mathrm{IDF}(t)\\frac{f_{t,d}(k_1+1)}{f_{t,d}+k_1\\left(1-b+b\\frac{|d|}{\\mathrm{avgdl}}\\right)}",
+     "read": "罕见词更值钱，词频会饱和，长文要打折"
+    },
+    "core": "稀疏检索基于词项与倒排索引：BM25 以 IDF 加权、词频饱和与文档长度归一打分，擅长精确匹配；文档扩展（docT5query）与学习型稀疏（SPLADE）用模型预测词项权重与扩展词，兼顾语义与倒排效率。",
+    "keypoints": [
+     "IDF 给罕见词更高权重；k1 越大词频饱和越慢；b=0 不做长度归一，b=1 完全按长度归一。",
+     "docT5query：用 T5 为每个文档生成若干预测查询并拼接，离线扩展，检索时仍是 BM25。",
+     "SPLADE：对每个输入 token 的 MLM logits 做 log(1+ReLU) 并在序列上聚合，得到词表维稀疏向量；FLOPS 正则控制稀疏度。",
+     "稀疏表示可解释（能看到哪些词贡献了分数），便于调试与合规审计。"
+    ],
+    "timeline": [
+     {
+      "year": "1994",
+      "title": "Okapi BM25",
+      "rel": "起点",
+      "problem": "TF-IDF 对词频线性计分、不处理文档长度。",
+      "change": "概率相关性框架推导出带饱和与长度归一的 BM25。",
+      "effect": "成为三十年来的检索强基线。",
+      "refs": [
+       "The Probabilistic Relevance Framework: BM25 and Beyond (Robertson & Zaragoza 2009)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "docT5query 文档扩展",
+      "rel": "改进",
+      "problem": "查询与文档用词不同导致漏召回。",
+      "change": "生成文档可能对应的查询追加到文档。",
+      "effect": "BM25 召回显著提升，在线成本不变。",
+      "refs": [
+       "Document Expansion by Query Prediction (Nogueira et al. 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "SPLADE 学习型稀疏",
+      "rel": "改进",
+      "problem": "手工词项权重无法表达语义。",
+      "change": "MLM 头预测词表稀疏权重 + 扩展，稀疏正则。",
+      "effect": "接近稠密检索效果且保留倒排效率与可解释性。",
+      "refs": [
+       "SPLADE (Formal et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "单模型同时输出稀疏表示",
+      "rel": "扩展",
+      "problem": "稀疏与稠密需要两个模型。",
+      "change": "BGE-M3 一个模型同时产出稠密、稀疏、多向量。",
+      "effect": "混合检索部署更简单。",
+      "refs": [
+       "BGE M3-Embedding (Chen et al. 2024)"
+      ],
+      "link": "KR.1.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "VLM 转写 + BM25",
+      "rel": "工程化",
+      "problem": "图片与扫描文档无法直接 BM25。",
+      "change": "入库时 VLM 转写有字页、描述无字图，再走文本检索。",
+      "effect": "工业界最常见的文档 RAG 方案。",
+      "refs": [
+       "multimodal 第 9 课"
+      ],
+      "link": "KR.4.2",
+      "case": "multimodal/09"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "SPLADE 词项权重",
+      "tex": "w_j=\\sum_{i\\in x}\\log\\left(1+\\mathrm{ReLU}(z_{ij})\\right)",
+      "symbols": [
+       [
+        "z_{ij}",
+        "第 i 个输入 token 在 MLM 头上对词 j 的 logit"
+       ],
+       [
+        "w_j",
+        "文档在词 j 上的稀疏权重"
+       ]
+      ],
+      "explain": "log(1+ReLU) 保证非负并压缩大值；未出现在文本中的相关词也可能获得正权重，相当于自动查询/文档扩展。SPLADE v2 把求和改为取最大值。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "BM25 典型参数 k1≈1.2–2.0、b≈0.75；对型号、编号、罕见专名等精确匹配优于稠密向量。"
+     },
+     {
+      "tag": "课程",
+      "text": "multimodal 第 9 课路线 B：VLM 先把图/文档页转写成文字，再用 BM25 检索，是工业界最常见的文档 RAG 方案，代价是入库跑一遍 VLM。"
+     },
+     {
+      "tag": "机制",
+      "text": "SPLADE 用 MLM 头预测词表上的稀疏权重并做查询/文档扩展，仍可用倒排索引。"
+     },
+     {
+      "tag": "坑",
+      "text": "中文 BM25 依赖分词质量，分词器把型号切碎会直接毁掉精确匹配优势。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "multimodal 第 9 课：路线 B",
+      "m4": [],
+      "sec": "",
+      "what": "VLM 把每张图读一遍（有字转写、无字一句话描述），之后 BM25 检索。",
+      "why": "利用成熟文本检索栈，可解释、好调试。",
+      "vs": "相对视觉向量检索，入库成本高但对文字密集页的细粒度区分更强。"
+     }
+    ],
+    "open": [
+     "学习型稀疏在长文档、多语言场景下的稀疏度与效果权衡仍需调参经验。"
+    ],
+    "quiz": [
+     {
+      "q": "BM25 中 b 参数的作用？",
+      "a": "控制文档长度归一的强度：b=0 不归一，b=1 完全按相对长度归一。"
+     },
+     {
+      "q": "为什么型号类查询 BM25 常比稠密检索好？",
+      "a": "稠密向量把 X100 和 X400 编码得很近；BM25 要求词项精确出现，能区分。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.2",
+      "why": "稠密检索补稀疏检索的语义匹配短板"
+     },
+     {
+      "id": "KR.1.6",
+      "why": "稀疏与稠密混合检索"
+     },
+     {
+      "id": "KR.4.2",
+      "why": "VLM 转写后走文本检索的文档 RAG"
+     },
+     {
+      "id": "F.1.6",
+      "why": "分词细节影响词项匹配"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/09"
+    ],
+    "papers": [
+     "BM25 and Beyond (Robertson & Zaragoza 2009)",
+     "SPLADE (Formal et al. 2021)"
+    ],
+    "oss": [
+     "castorini/pyserini",
+     "naver/splade"
+    ],
+    "kw": [
+     "BM25",
+     "sparse retrieval",
+     "SPLADE",
+     "inverted index",
+     "稀疏检索",
+     "learned sparse"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.1.2",
+    "name": "稠密双塔检索",
+    "from": [
+     "KR.1.2"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "essence": "查询和文档各自编码成向量，按内积找最近邻；文档离线编码，在线只编码查询。",
+    "story": "稀疏检索解决不了“词不同义同”：问“笔记本没电了”，文档写的是“电池续航”。**稠密检索**把查询和文档各压成一个向量，语义相近则向量相近。关键是**双塔结构**：文档可以离线全部编好存进向量索引，查询时只编一句话再做近邻搜索，所以能扩到亿级。\n\n2020 年的 **DPR** 用 BERT 双塔 + 批内负例（同 batch 别人的正例当我的负例）+ BM25 难负例，在开放域问答 top-20 召回上比 BM25 高 9–19 个点。之后 ANCE 挖全局难负例，Contriever 证明无监督对比预训练也能得到强检索器。\n\n弱点是**精确匹配差**，X100 与 X400 向量几乎一样，生产中几乎都要与稀疏混合。课上 RAG 评测用本地 bge-small-zh 当检索器。",
+    "remember": [
+     "**双塔**：文档离线编码，在线只编查询，能扩到亿级",
+     "**DPR**：开放域 QA top-20 召回比 BM25 高 9–19 个点",
+     "**负例决定上限**：批内负例 → BM25 难负例 → 全局难负例",
+     "**精确匹配弱**：型号类查询要和稀疏混合"
+    ],
+    "key_formula": {
+     "tex": "s(q,d)=E_Q(q)^{\\top}E_D(d)",
+     "read": "两句话各变成一个向量，点积越大越相关"
+    },
+    "core": "稠密双塔检索用两个编码器分别把查询与文档映射为向量，以内积/余弦相似度做近邻搜索；文档可离线编码，训练依赖对比学习与负例构造（批内、BM25 难负例、全局难负例），语义匹配强而精确匹配弱。",
+    "keypoints": [
+     "批内负例：batch 内 B 个正例对互为负例，一次前向得到 B² 个分数，计算高效。",
+     "难负例：BM25 检索到但不相关的段落最能教会模型区分细节；过难可能是假负例（实际相关但未标注）。",
+     "ANCE：训练中用当前模型异步重建 ANN 索引取难负例，解决负例与模型分布不一致。",
+     "双塔无法建模查询与文档 token 级交互，精度上限低于交叉编码器，需重排补足（KR.1.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "DPR",
+      "rel": "起点",
+      "problem": "BM25 无法匹配同义不同词。",
+      "change": "BERT 双塔 + 批内负例 + BM25 难负例。",
+      "effect": "开放域 QA top-20 召回比 BM25 高 9–19 个点。",
+      "refs": [
+       "Dense Passage Retrieval (Karpukhin et al. 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "ANCE 全局难负例",
+      "rel": "改进",
+      "problem": "批内负例太容易，局部负例与检索分布不符。",
+      "change": "异步刷新 ANN 索引，从全库取难负例。",
+      "effect": "稠密检索精度提升，接近交叉编码器级召回。",
+      "refs": [
+       "ANCE (Xiong et al. 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "Contriever 无监督对比",
+      "rel": "扩展",
+      "problem": "依赖标注问答对。",
+      "change": "从同一文档随机裁剪片段构造正例做对比预训练。",
+      "effect": "无标注也能得到强检索器，零样本泛化更好。",
+      "refs": [
+       "Contriever (Izacard et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "通用 embedding 模型",
+      "rel": "工程化",
+      "problem": "每个任务单训检索器成本高。",
+      "change": "BGE/E5 等通用向量模型开箱即用。",
+      "effect": "稠密检索成为 RAG 默认组件。",
+      "refs": [
+       "C-Pack / BGE (Xiao et al. 2023)"
+      ],
+      "link": "KR.1.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "课程：bge-small-zh 本地检索",
+      "rel": "案例",
+      "problem": "教学需要可本地运行的检索器。",
+      "change": "llm-eval 第 6/10 课用 bge-small-zh 做 RAG 检索器。",
+      "effect": "检索与生成指标可分开评测。",
+      "refs": [
+       "llm-eval 第 6 课"
+      ],
+      "link": "",
+      "case": "llm-eval/06"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DPR 用 BERT 双塔 + in-batch negatives + BM25 难负例，在开放域 QA top-20 召回上比 BM25 高 9–19 个点。"
+     },
+     {
+      "tag": "课程",
+      "text": "课上 RAG 评测用本地 bge-small-zh 作为检索器（llm-eval 第 6/10 课）。"
+     },
+     {
+      "tag": "坑",
+      "text": "稠密检索对精确匹配（型号 X100 vs X400）弱，需与稀疏混合。"
+     },
+     {
+      "tag": "经验",
+      "text": "上线前用自己领域的标注查询测 Recall@k，通用榜单名次不代表你的语料。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "DPR (Facebook AI 2020)",
+      "m4": [],
+      "sec": "",
+      "what": "BERT-base 双塔，Natural Questions 等开放域 QA 上训练。",
+      "why": "证明稠密检索可在开放域 QA 上全面超越 BM25。",
+      "vs": "相对 BM25，语义匹配强，但在实体、数字精确匹配上弱。"
+     }
+    ],
+    "open": [
+     "单向量能否承载长文档的全部信息；多向量与单向量的取舍。"
+    ],
+    "quiz": [
+     {
+      "q": "双塔为什么能扩展到亿级文档？",
+      "a": "文档向量与查询无关，可离线编码并建 ANN 索引，在线只编码查询。"
+     },
+     {
+      "q": "难负例为什么有假负例风险？",
+      "a": "BM25 检索出的“难负例”可能其实是相关但未被标注的段落，被当负例会误导训练。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.3",
+      "why": "通用 embedding 模型的训练方法"
+     },
+     {
+      "id": "KR.2.2",
+      "why": "向量近邻索引支撑稠密检索的规模"
+     },
+     {
+      "id": "KR.1.5",
+      "why": "交叉编码器重排补双塔精度"
+     },
+     {
+      "id": "PT.1.4",
+      "why": "对比学习与嵌入表示的训练目标"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/06",
+     "llm-eval/10"
+    ],
+    "papers": [
+     "Dense Passage Retrieval (Karpukhin et al. 2020)",
+     "ANCE (Xiong et al. 2020)",
+     "Contriever (Izacard et al. 2021)"
+    ],
+    "oss": [
+     "facebookresearch/DPR",
+     "facebookresearch/contriever"
+    ],
+    "kw": [
+     "dense retrieval",
+     "dual encoder",
+     "DPR",
+     "bi-encoder",
+     "稠密检索",
+     "in-batch negatives"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.1.3",
+    "name": "Embedding 模型训练",
+    "from": [
+     "KR.1.3"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "大规模弱监督对比预训练 + 标注微调 + 指令前缀，得到通用文本向量模型。",
+    "story": "通用 embedding 模型基本是**两段式**训练：先用海量天然配对文本（标题-正文、问题-答案）做弱监督对比预训练，再用标注数据微调。2022 年的 E5 用约 2.7 亿对弱监督文本打底；2023 年的 BGE/C-Pack 给出中英开源全流程和 C-MTEB。\n\n损失几乎都是 **InfoNCE**：让正例在一堆负例里分数最高，温度 τ 约 0.01–0.05，batch 越大负例越多越好；难负例有用但要防**假负例**。两个实用技巧：指令前缀让同一模型适配不同任务；**Matryoshka** 让前 64–256 维可单独使用，按需截断省存储。\n\n2023 年后的趋势是 **LLM 做底座**：E5-Mistral、NV-Embed 用合成数据，去掉因果掩码或用潜在注意力池化，刷新 MTEB。",
+    "remember": [
+     "**两段式**：弱监督对比预训练（E5 约 2.7 亿对）+ 标注微调",
+     "**InfoNCE 温度 τ≈0.01–0.05**，batch 越大负例越多",
+     "**Matryoshka**：前 64–256 维可单独用，按需截断省存储",
+     "**LLM 底座**：合成数据 + 去因果掩码/潜在注意力池化刷新 MTEB"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\log\\frac{e^{s(q,d^+)/\\tau}}{e^{s(q,d^+)/\\tau}+\\sum_{d^-}e^{s(q,d^-)/\\tau}}",
+     "read": "让正确配对在一堆干扰项里分数最高"
+    },
+    "core": "通用文本 embedding 以 InfoNCE 对比学习训练：先在海量弱监督文本对上预训练，再在标注数据上带难负例微调，配合指令前缀适配任务、Matryoshka 表示支持维度截断；LLM 作 backbone 并辅以合成数据成为最新主流。",
+    "keypoints": [
+     "温度 τ 越小，分布越尖、越关注难负例；过小训练不稳定。",
+     "数据清洗：弱监督文本对需一致性过滤（用初版模型剔除低相似度对）。",
+     "指令前缀：查询侧加任务描述，文档侧通常不加，非对称任务（问答）与对称任务（相似句）区别对待。",
+     "LLM embedding：取最后 token 或均值池化；NV-Embed 用潜在注意力层池化并在对比训练时去掉因果掩码。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "E5 弱监督预训练",
+      "rel": "起点",
+      "problem": "缺少大规模高质量文本对。",
+      "change": "从网络收集约 2.7 亿对弱监督文本（CCPairs）并一致性过滤。",
+      "effect": "首个在 BEIR 零样本上超过 BM25 的通用 embedding 之一（未核原文）。",
+      "refs": [
+       "Text Embeddings by Weakly-Supervised Contrastive Pre-training / E5 (Wang et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Matryoshka 表示",
+      "rel": "扩展",
+      "problem": "高维向量存储与检索成本高。",
+      "change": "在多个前缀维度上同时计算损失。",
+      "effect": "可截断到 64–256 维按需降存储。",
+      "refs": [
+       "Matryoshka Representation Learning (Kusupati et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "MTEB 基准",
+      "rel": "扩展",
+      "problem": "embedding 评测分散。",
+      "change": "覆盖 8 类任务的统一基准与排行榜。",
+      "effect": "成为 embedding 选型主参考。",
+      "refs": [
+       "MTEB (Muennighoff et al. 2022)"
+      ],
+      "link": "KR.1.7",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "BGE / C-Pack",
+      "rel": "改进",
+      "problem": "中文缺少开源全流程与评测。",
+      "change": "发布中英 embedding、训练数据与 C-MTEB。",
+      "effect": "中文 RAG 的默认选择之一。",
+      "refs": [
+       "C-Pack (Xiao et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LLM 作 embedding 底座",
+      "rel": "替代",
+      "problem": "BERT 底座容量有限。",
+      "change": "E5-Mistral 用 LLM 合成数据微调 decoder；NV-Embed 用潜在注意力池化 + 去因果掩码。",
+      "effect": "刷新 MTEB 榜单，代价是推理与存储成本更高。",
+      "refs": [
+       "Improving Text Embeddings with LLMs (Wang et al. 2023)",
+       "NV-Embed (Lee et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "InfoNCE 损失 + 温度 τ（约 0.01–0.05），批越大负例越多；难负例挖掘需防假负例。"
+     },
+     {
+      "tag": "数字",
+      "text": "E5 用约 2.7 亿弱监督文本对（CCPairs）预训练；BGE/C-Pack 给出中英开源全流程与 C-MTEB。"
+     },
+     {
+      "tag": "机制",
+      "text": "Matryoshka 表示学习让前 d 维嵌套可用，可截断到 64–256 维按需降存储。"
+     },
+     {
+      "tag": "机制",
+      "text": "LLM 作 backbone（E5-Mistral、NV-Embed）用合成数据 + 去因果掩码/潜在注意力池化刷新 MTEB。"
+     },
+     {
+      "tag": "课程",
+      "text": "llm-eval 第 6 课用 bge 系列小模型做本地检索，说明小 embedding 在窄领域常已够用。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "BGE (BAAI 2023)",
+      "m4": [],
+      "sec": "",
+      "what": "中英通用 embedding，开源训练数据、代码与 C-MTEB 评测。",
+      "why": "补齐中文 embedding 的开源全流程。",
+      "vs": "相对 E5，更侧重中文与多阶段指令微调。"
+     }
+    ],
+    "open": [
+     "MTEB 等榜单存在训练数据重叠与过拟合，榜单分数与真实领域效果的相关性有限。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 InfoNCE 训练希望 batch 尽量大？",
+      "a": "batch 内其他样本是负例，batch 越大负例越多、越接近真实检索时的区分难度。"
+     },
+     {
+      "q": "Matryoshka 表示的训练方法？",
+      "a": "在多个前缀维度（如 64、128、256…）上分别计算对比损失并求和。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.2",
+      "why": "embedding 模型用于双塔检索"
+     },
+     {
+      "id": "PT.1.4",
+      "why": "对比学习目标的一般形式"
+     },
+     {
+      "id": "MM.2.1",
+      "why": "CLIP 用同样的 InfoNCE 做图文对齐"
+     },
+     {
+      "id": "KR.1.7",
+      "why": "MTEB 与 BEIR 评测"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/06"
+    ],
+    "papers": [
+     "E5 (Wang et al. 2022)",
+     "C-Pack / BGE (Xiao et al. 2023)",
+     "Matryoshka Representation Learning (Kusupati et al. 2022)",
+     "MTEB (Muennighoff et al. 2022)"
+    ],
+    "oss": [
+     "FlagOpen/FlagEmbedding",
+     "UKPLab/sentence-transformers",
+     "embeddings-benchmark/mteb"
+    ],
+    "kw": [
+     "text embedding training",
+     "contrastive learning InfoNCE",
+     "hard negative mining",
+     "Matryoshka embedding",
+     "MTEB",
+     "向量模型训练"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.1.4",
+    "name": "晚交互检索：ColBERT",
+    "from": [
+     "KR.1.4"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "essence": "保留查询与文档的 token 级向量，每个查询词找文档里最像的一块再求和打分。",
+    "story": "单向量检索把整篇文档压成一个点，细节必然丢失；交叉编码器精度高，但每对查询-文档都要过一遍模型。2020 年的 **ColBERT** 走中间路线，叫**晚交互**：文档每个 token 各存一个向量（可离线编码），查询也编成一组 token 向量，再用 MaxSim 打分——**每个查询词去文档里找最像自己的那一块，把最高分加起来**。\n\n效果接近交叉编码器，文档又能离线编码。代价是**存储**：比单向量大一两个数量级。2021 年的 ColBERTv2 用质心 + 残差压缩把存储降约 6–10 倍，2022 年的 PLAID 用质心剪枝加速检索。\n\n这个思路后来搬到视觉：**ColPali** 把 VLM 的图像 patch 向量当“文档 token”，同样用 MaxSim 检索文档页。",
+    "remember": [
+     "**MaxSim**：每个查询词取文档中最相似向量，再求和",
+     "**精度接近交叉编码器**，文档仍可离线编码",
+     "**存储是代价**：ColBERTv2 残差压缩降约 6–10 倍",
+     "**ColPali** 把晚交互用到图像 patch 向量"
+    ],
+    "key_formula": {
+     "tex": "s(q,d)=\\sum_{i\\in q}\\max_{j\\in d} E_{q_i}^{\\top}E_{d_j}",
+     "read": "每个查询词找文档里最像自己的一块，再加起来"
+    },
+    "core": "晚交互检索保留查询与文档的 token 级向量，以 MaxSim（每个查询向量取与文档向量的最大相似度后求和）打分，兼得接近交叉编码器的精度与文档离线编码；代价是多向量存储，ColBERTv2 残差压缩与 PLAID 质心剪枝使其可规模化。",
+    "keypoints": [
+     "查询侧做 [MASK] 填充到固定长度，起到查询扩展作用。",
+     "ColBERTv2：向量 = 最近质心 + 量化残差（1–2 bit/维），并用交叉编码器蒸馏去噪监督。",
+     "PLAID：先用质心粗筛候选文档，再解压残差精算 MaxSim。",
+     "RAGatouille 等库封装了 ColBERT 的索引与检索，便于在 RAG 中使用。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "ColBERT",
+      "rel": "起点",
+      "problem": "单向量精度低、交叉编码器慢。",
+      "change": "token 级向量 + MaxSim 晚交互。",
+      "effect": "精度接近 BERT 交叉编码器，速度快两个数量级（未核原文）。",
+      "refs": [
+       "ColBERT (Khattab & Zaharia 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "ColBERTv2",
+      "rel": "改进",
+      "problem": "多向量存储过大。",
+      "change": "质心 + 残差压缩，交叉编码器蒸馏。",
+      "effect": "存储降约 6–10 倍，效果进一步提升。",
+      "refs": [
+       "ColBERTv2 (Santhanam et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "PLAID 引擎",
+      "rel": "工程化",
+      "problem": "多向量检索延迟高。",
+      "change": "质心剪枝 + 分阶段解压打分。",
+      "effect": "大规模语料上延迟显著降低。",
+      "refs": [
+       "PLAID (Santhanam et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "ColPali 视觉晚交互",
+      "rel": "扩展",
+      "problem": "文档页 OCR 丢版式信息。",
+      "change": "VLM patch 向量 + MaxSim。",
+      "effect": "免 OCR 文档检索大幅领先。",
+      "refs": [
+       "ColPali (Faysse et al. 2024)"
+      ],
+      "link": "KR.4.3",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "MaxSim 让每个查询词去文档找「最像自己的那一块」再求和，精度接近交叉编码器、文档可离线编码。"
+     },
+     {
+      "tag": "数字",
+      "text": "代价是存储：每文档存全部 token 向量；ColBERTv2 用残差压缩把存储降约 6–10 倍，PLAID 加速检索。"
+     },
+     {
+      "tag": "对照",
+      "text": "ColPali 把晚交互用于 VLM 的图像 patch 向量（见 KR.4.3）。"
+     },
+     {
+      "tag": "对照",
+      "text": "双塔：一对一向量；晚交互：多对多向量取最大；交叉编码器：拼接后全注意力。精度与成本依次上升。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "multimodal 第 9 课",
+      "m4": [],
+      "sec": "",
+      "what": "以 ColPali 演示晚交互：每个查询词去页面找最像的一块再求和。",
+      "why": "直观展示 MaxSim 的定位能力。",
+      "vs": "相对单向量视觉检索，能定位到写着“45 days”的那一小块。"
+     }
+    ],
+    "open": [
+     "多向量索引在十亿级语料上的存储与更新成本仍高于单向量。"
+    ],
+    "quiz": [
+     {
+      "q": "MaxSim 为什么比单向量更精细？",
+      "a": "单向量把整篇文档压成一点；MaxSim 让每个查询词单独找最匹配的位置，细节不会被平均掉。"
+     },
+     {
+      "q": "ColBERT 的主要代价是什么？如何缓解？",
+      "a": "存储全部 token 向量；用质心 + 残差量化压缩（ColBERTv2）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.2",
+      "why": "单向量双塔是晚交互的对照"
+     },
+     {
+      "id": "KR.1.5",
+      "why": "交叉编码器是精度上限"
+     },
+     {
+      "id": "KR.4.3",
+      "why": "ColPali 把晚交互用于视觉文档"
+     },
+     {
+      "id": "F.4.1",
+      "why": "残差压缩本质是向量量化"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/09"
+    ],
+    "papers": [
+     "ColBERT (Khattab & Zaharia 2020)",
+     "ColBERTv2 (Santhanam et al. 2021)"
+    ],
+    "oss": [
+     "stanford-futuredata/ColBERT",
+     "bclavie/RAGatouille"
+    ],
+    "kw": [
+     "ColBERT",
+     "late interaction",
+     "MaxSim",
+     "multi-vector retrieval",
+     "晚交互"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.1.5",
+    "name": "重排序：交叉编码器与 LLM 重排",
+    "from": [
+     "KR.1.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "对召回的候选用“查询+文档一起看”的模型精排，提升前几名的精度。",
+    "story": "检索通常分两步：**先召回、再重排**。召回求快求全，从百万文档里捞出几百条；重排求准，用更贵的模型把真正相关的排到前面——像招聘先按关键词筛简历，再逐个面谈。\n\n2019 年的 **monoBERT** 是交叉编码器代表：查询和文档拼在一起送进 BERT 出一个相关分，每个词都能互相注意，精度远高于双塔，在 MS MARCO 上重排 BM25 top-1000 后 MRR@10 大幅提升；代价是**每对都要过一次模型**。2023 年的 **RankGPT** 让 LLM 直接给一组候选排序，用滑动窗口处理长列表，还能蒸馏到小模型。\n\n重排直接决定 **context precision**：无关段排在前面会诱发生成失误。开源常用 bge-reranker 系列。",
+    "remember": [
+     "**两阶段**：召回求全（几百条），重排求准（前几条）",
+     "**交叉编码器**：查询与文档全交互，精度高但每对都要过模型",
+     "**RankGPT 滑窗**：LLM 列表式重排，可蒸馏到小模型",
+     "**重排决定 context precision**，无关段靠前会诱发生成错误"
+    ],
+    "key_formula": null,
+    "core": "重排序对召回候选做精排：交叉编码器（monoBERT）把查询与文档拼接后全注意力打分，LLM 列表式重排（RankGPT）以滑动窗口对候选整体排序；重排质量直接决定送入生成器的上下文精度。",
+    "keypoints": [
+     "pointwise（逐条打分）、pairwise（两两比较）、listwise（整体排序）三种范式，LLM 重排多用 listwise。",
+     "RankGPT 滑窗：从列表末尾以窗口大小 w、步长 s 向前滑动，每窗让 LLM 输出排列，逐步把相关文档“冒泡”到前面。",
+     "成本控制：重排候选数通常 50–200，延迟随候选数线性增长（未核原文：常用区间）。",
+     "重排器蒸馏：用 LLM 重排结果作软标签训练小交叉编码器。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "monoBERT 交叉编码器",
+      "rel": "起点",
+      "problem": "双塔与 BM25 精度有限。",
+      "change": "查询与文档拼接输入 BERT 输出相关分，重排 BM25 top-1000。",
+      "effect": "MS MARCO MRR@10 大幅提升，确立两阶段范式。",
+      "refs": [
+       "Passage Re-ranking with BERT (Nogueira & Cho 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "晚交互折中",
+      "rel": "替代",
+      "problem": "交叉编码器太慢。",
+      "change": "ColBERT 用 MaxSim 近似交互。",
+      "effect": "可在更大候选集上精排。",
+      "refs": [
+       "ColBERT (Khattab & Zaharia 2020)"
+      ],
+      "link": "KR.1.4",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "RankGPT",
+      "rel": "改进",
+      "problem": "交叉编码器需要大量标注训练。",
+      "change": "LLM 零样本列表式重排 + 滑动窗口。",
+      "effect": "零样本超过有监督重排器，并可蒸馏。",
+      "refs": [
+       "Is ChatGPT Good at Search? RankGPT (Sun et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "开源重排器",
+      "rel": "工程化",
+      "problem": "LLM 重排成本高。",
+      "change": "bge-reranker 等开源交叉编码器/LLM 重排器。",
+      "effect": "RAG 管线中的默认重排组件。",
+      "refs": [
+       "FlagOpen/FlagEmbedding"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "monoBERT 交叉编码器对 BM25 top-1000 重排，MS MARCO MRR@10 大幅提升；代价是每对都要过一次模型。"
+     },
+     {
+      "tag": "机制",
+      "text": "RankGPT 用 LLM 做列表式重排，滑动窗口处理长候选；可蒸馏到小模型。"
+     },
+     {
+      "tag": "经验",
+      "text": "重排直接影响 context precision：无关段排在前面会拉低 precision 并诱发生成失误。"
+     },
+     {
+      "tag": "坑",
+      "text": "重排器在长文档上会截断输入，关键信息在后半段时被直接丢掉，需配合分块。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "llm-eval 第 6 课",
+      "m4": [],
+      "sec": "",
+      "what": "对比有无重排时的 context precision 与最终答案正确率。",
+      "why": "说明召回之后的排序质量才决定生成质量。",
+      "vs": "单纯加大 top-k 只提升 Hit@k，不提升 precision。"
+     }
+    ],
+    "open": [
+     "LLM 重排的位置偏差与成本如何控制，以及与长上下文直接阅读的取舍。"
+    ],
+    "quiz": [
+     {
+      "q": "交叉编码器为什么比双塔准却不能直接做召回？",
+      "a": "它需要查询与每个文档一起前向计算，无法离线编码文档，百万级候选成本不可接受。"
+     },
+     {
+      "q": "RankGPT 为什么要用滑动窗口？",
+      "a": "LLM 上下文与注意力有限，一次放不下全部候选，滑窗分段排序并逐步把相关文档上移。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.2",
+      "why": "重排前的召回阶段"
+     },
+     {
+      "id": "KR.2.4",
+      "why": "重排后的 top-k 与上下文组装"
+     },
+     {
+      "id": "EV.5.3",
+      "why": "context precision 等 RAG 检索指标"
+     },
+     {
+      "id": "PO.7.2",
+      "why": "LLM 重排可蒸馏到小模型"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/06"
+    ],
+    "papers": [
+     "Passage Re-ranking with BERT (Nogueira & Cho 2019)",
+     "RankGPT (Sun et al. 2023)"
+    ],
+    "oss": [
+     "FlagOpen/FlagEmbedding"
+    ],
+    "kw": [
+     "reranking",
+     "cross-encoder",
+     "RankGPT",
+     "listwise reranking",
+     "重排序"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.1.6",
+    "name": "混合检索与倒数排名融合",
+    "from": [
+     "KR.1.6"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "稀疏、稠密、视觉多路召回，只按名次融合，利用各路错误不重合的互补性。",
+    "story": "BM25 擅长精确匹配，稠密向量擅长语义，视觉向量擅长图表版式——单用哪一路都有盲区，**多路召回再融合**是生产标配。难点是分数没法直接相加：余弦相似度在 0–1 之间，BM25 分数可能几十，归一化又对分布敏感。\n\n2009 年的 **RRF（倒数排名融合）** 给了一个简单到意外好用的办法：**只看名次不看分数**，每路里排第 r 名的文档得 1/(60+r) 分，各路相加后重新排序。常数 60 让第 1 名和第 10 名的差距不至于太大，一路的偶然高排名不会一锤定音。\n\n多模态课的路线 C 把视觉向量与 OCR+BM25 两路融合，结论是：**只有两路错误不完全重合时融合才有用**——两路都错在同一批查询上，融合也救不回来。2024 年的 BGE-M3 单模型同时输出稠密、稀疏、多向量三种表示，让混合部署更省事。",
+    "remember": [
+     "**RRF 公式**：Σ 1/(60+名次)，只看名次，免归一化",
+     "**融合前提**：各路错误不完全重合才有增益",
+     "**BGE-M3**：一个模型同时出稠密、稀疏、多向量",
+     "**生产标配**：BM25 + 稠密 + 重排"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{RRF}(d)=\\sum_{r\\in R}\\frac{1}{k+\\mathrm{rank}_r(d)},\\quad k=60",
+     "read": "每路按名次给分，加起来再排"
+    },
+    "core": "混合检索并行运行稀疏、稠密（及视觉）多路召回，以倒数排名融合（RRF）仅凭名次合并结果，避免跨量纲分数归一；收益取决于各路错误的互补性，BGE-M3 等单模型多表示降低了部署成本。",
+    "keypoints": [
+     "RRF 的 k 越大，各名次得分越平均；k=60 是原论文经验值。",
+     "加权分数融合（如 0.7·dense + 0.3·bm25）需先 min-max 或 z-score 归一，对分布漂移敏感。",
+     "诊断互补性：分别统计每路的命中查询集合，看交集与并集，并集显著大于单路才值得融合。",
+     "BGE-M3：稠密用 [CLS]，稀疏用 token 权重，多向量用 ColBERT 式 MaxSim，三者分数可加权组合。"
+    ],
+    "timeline": [
+     {
+      "year": "2009",
+      "title": "RRF",
+      "rel": "起点",
+      "problem": "多个检索系统结果的分数不可比。",
+      "change": "只按名次倒数求和。",
+      "effect": "简单融合超过 Condorcet 等复杂方法。",
+      "refs": [
+       "Reciprocal Rank Fusion (Cormack et al. 2009)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "稀疏 + 稠密混合成为共识",
+      "rel": "工程化",
+      "problem": "单路检索各有盲区。",
+      "change": "BM25 与稠密检索并行召回后融合。",
+      "effect": "在 BEIR 等基准上稳定提升（未核原文）。",
+      "refs": [
+       "BEIR (Thakur et al. 2021)"
+      ],
+      "link": "KR.1.7",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "BGE-M3 单模型多表示",
+      "rel": "改进",
+      "problem": "多路需多个模型，部署复杂。",
+      "change": "一个模型同时输出稠密、稀疏、多向量。",
+      "effect": "混合检索一次编码即可完成。",
+      "refs": [
+       "BGE M3-Embedding (Chen et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "课程：视觉 + OCR 两路融合",
+      "rel": "案例",
+      "problem": "视觉与文本各有失败集合。",
+      "change": "视觉向量与 OCR+BM25 的 RRF 融合。",
+      "effect": "两路错误不完全重合时融合才有用。",
+      "refs": [
+       "multimodal 第 9 课"
+      ],
+      "link": "",
+      "case": "multimodal/09"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "RRF 分数 = Σ 1/(60 + 名次)，只看名次，无需把余弦相似度与 BM25 分数归一到同一量纲。"
+     },
+     {
+      "tag": "课程",
+      "text": "multimodal 第 9 课路线 C：视觉向量与 OCR+BM25 两路融合，只有两路错误不完全重合时融合才有用。"
+     },
+     {
+      "tag": "机制",
+      "text": "BGE-M3 单模型同时输出稠密、稀疏、多向量三种表示便于混合。"
+     },
+     {
+      "tag": "坑",
+      "text": "两路都弱时融合常比最强单路还差；先看单路 Recall 和失败集合重叠度再决定是否融合。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "multimodal 第 9 课：路线 C",
+      "m4": [],
+      "sec": "",
+      "what": "SigLIP2 视觉向量与 OCR+BM25 两路 RRF 融合，按查询类型报 Recall@1。",
+      "why": "演示融合收益来自错误互补。",
+      "vs": "相对单路，照片类查询靠视觉、细粒度文档靠 BM25。"
+     }
+    ],
+    "open": [
+     "融合权重能否按查询类型自适应（路由）而非全局固定。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 RRF 不需要分数归一化？",
+      "a": "它只用名次，不同系统的分数量纲不影响结果。"
+     },
+     {
+      "q": "什么情况下混合检索没有收益？",
+      "a": "各路失败的查询高度重合时，融合无法补救。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.1.1",
+      "why": "稀疏一路"
+     },
+     {
+      "id": "KR.1.2",
+      "why": "稠密一路"
+     },
+     {
+      "id": "KR.4.1",
+      "why": "视觉向量一路"
+     },
+     {
+      "id": "KR.1.5",
+      "why": "融合后再重排"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/09"
+    ],
+    "papers": [
+     "Reciprocal Rank Fusion Outperforms Condorcet (Cormack et al. 2009)",
+     "BGE M3-Embedding (Chen et al. 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "hybrid retrieval",
+     "reciprocal rank fusion",
+     "RRF",
+     "dense sparse fusion",
+     "混合检索"
+    ],
+    "v1": []
+   },
+   {
+    "id": "KR.1.7",
+    "name": "检索评测指标与基准",
+    "from": [
+     "KR.1.7"
+    ],
+    "dims": [
+     "评测"
+    ],
+    "essence": "有相关性标注就用 Hit@k、MRR、nDCG 直接评检索，无需 LLM。",
+    "story": "RAG 答错了，先分清**检索的锅还是生成的锅**。检索可以单独评，只要有相关性标注就**不需要 LLM 当判官**：Hit@k 看前 k 条有没有相关文档，Recall@k 看召回了几成，MRR 看第一个相关文档排第几，nDCG 再考虑多级相关度。多模态课按查询类型**分别报 Recall@1**，因为平均数会掩盖某类查询全军覆没。\n\n基准上，2021 年的 **BEIR** 用 18 个零样本数据集揭示稠密模型**域外泛化常不如 BM25**；2022 年的 MTEB 覆盖 8 类任务 58 个数据集（初版）；2024 年的 BRIGHT 收集需要推理才能判相关的查询，现有检索器表现很差。\n\n经验：选型看自己领域的标注集，榜单只作初筛。",
+    "remember": [
+     "**无需 LLM**：有相关性标注就能直接算 Hit@k、MRR、nDCG",
+     "**按查询类型分开报**：平均数会掩盖某类全错",
+     "**BEIR**：18 个数据集，稠密模型域外泛化常不如 BM25",
+     "**BRIGHT**：需推理才能判相关，现有检索器表现差"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{MRR}=\\frac{1}{|Q|}\\sum_{q}\\frac{1}{\\mathrm{rank}_q}",
+     "read": "第一个对的排第几，取倒数再平均"
+    },
+    "core": "检索评测在有相关性标注时直接计算 Hit@k、Recall@k、MRR、nDCG 等指标，与生成评测分离；BEIR 揭示稠密检索域外泛化弱，MTEB 统一 embedding 多任务评测，BRIGHT 测推理密集检索；实践中按查询类型分层报告并以领域标注集为准。",
+    "keypoints": [
+     "Hit@k：前 k 条中是否至少有一个相关文档；Recall@k：相关文档中被召回的比例，二者在单相关文档时相同。",
+     "nDCG@k：按相关等级的增益除以 log2(位置+1) 折扣，再除以理想排序的 DCG 归一。",
+     "BEIR 覆盖问答、事实核查、论证检索、生物医学等异构任务，统一零样本设定。",
+     "评测集构造：从真实查询日志采样并人工标注，至少覆盖主要查询类型与难例。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "BEIR",
+      "rel": "起点",
+      "problem": "检索模型只在 MS MARCO 等域内评估。",
+      "change": "18 个异构数据集的零样本基准。",
+      "effect": "稠密模型域外泛化常不如 BM25，推动通用 embedding 研究。",
+      "refs": [
+       "BEIR (Thakur et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "MTEB",
+      "rel": "扩展",
+      "problem": "embedding 在检索外的任务缺乏统一评测。",
+      "change": "8 类任务 58 个数据集（初版）+ 排行榜。",
+      "effect": "成为 embedding 选型主参考，后扩展多语言版本。",
+      "refs": [
+       "MTEB (Muennighoff et al. 2022)"
+      ],
+      "link": "KR.1.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "BRIGHT",
+      "rel": "扩展",
+      "problem": "现有基准以关键词/语义匹配为主。",
+      "change": "收集需要推理才能判定相关的查询（数学、编程、学科问题）。",
+      "effect": "强检索器表现大幅下降，推理检索成为新方向。",
+      "refs": [
+       "BRIGHT (Su et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "课程：按查询类型分层报 Recall@1",
+      "rel": "案例",
+      "problem": "平均指标掩盖类型差异。",
+      "change": "照片 / 主题文档 / 细粒度文档分开报。",
+      "effect": "暴露视觉向量在细粒度文档上的弱点。",
+      "refs": [
+       "multimodal 第 9 课"
+      ],
+      "link": "",
+      "case": "multimodal/09"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "nDCG@k",
+      "tex": "\\mathrm{DCG}@k=\\sum_{i=1}^{k}\\frac{2^{rel_i}-1}{\\log_2(i+1)},\\qquad \\mathrm{nDCG}@k=\\frac{\\mathrm{DCG}@k}{\\mathrm{IDCG}@k}",
+      "symbols": [
+       [
+        "rel_i",
+        "第 i 位文档的相关等级"
+       ],
+       [
+        "IDCG",
+        "理想排序下的 DCG"
+       ]
+      ],
+      "explain": "高相关文档排得越靠前得分越高；除以理想值归一到 0–1，便于跨查询平均。只有二元相关时退化为对位置加权的召回。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Hit@k：前 k 条有无相关文档；MRR：第一个相关文档排名倒数的平均。"
+     },
+     {
+      "tag": "课程",
+      "text": "multimodal 第 9 课按查询类型（照片 / 主题文档 / 细粒度文档）分别报 Recall@1。"
+     },
+     {
+      "tag": "数字",
+      "text": "BEIR 18 个零样本检索数据集揭示稠密模型域外泛化弱于 BM25；MTEB 覆盖 8 类任务 58 个数据集（初版）。"
+     },
+     {
+      "tag": "坑",
+      "text": "标注不全时（只标了一个相关文档），检索到其他真实相关文档会被误判为错误，指标偏低。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "multimodal 第 9 课",
+      "m4": [],
+      "sec": "",
+      "what": "16 张照片 + 14 页文档的小库，按三类查询分别报 Recall@1。",
+      "why": "教学用小库也要分层报告。",
+      "vs": "工业评测需从线上日志采样并覆盖长尾查询。"
+     }
+    ],
+    "open": [
+     "推理密集检索的评测标注成本高，如何低成本构造可靠的相关性标注。"
+    ],
+    "quiz": [
+     {
+      "q": "MRR 与 Recall@k 关注点有何不同？",
+      "a": "MRR 关注第一个相关文档的排名位置；Recall@k 关注前 k 条覆盖了多少相关文档。"
+     },
+     {
+      "q": "BEIR 的核心发现是什么？",
+      "a": "在 MS MARCO 上训练的稠密检索模型在域外零样本任务上常不如 BM25。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.5.3",
+      "why": "RAG 评测中检索与生成分开"
+     },
+     {
+      "id": "KR.1.3",
+      "why": "MTEB 是 embedding 训练的评测参照"
+     },
+     {
+      "id": "EV.3.1",
+      "why": "从线上日志分层采样构造评测集"
+     },
+     {
+      "id": "KR.3.2",
+      "why": "失败归因先看检索指标"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/06",
+     "multimodal/09"
+    ],
+    "papers": [
+     "BEIR (Thakur et al. 2021)",
+     "MTEB (Muennighoff et al. 2022)"
+    ],
+    "oss": [
+     "beir-cellar/beir",
+     "embeddings-benchmark/mteb"
+    ],
+    "kw": [
+     "Hit@k",
+     "MRR",
+     "nDCG",
+     "BEIR",
+     "retrieval evaluation",
+     "检索指标"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

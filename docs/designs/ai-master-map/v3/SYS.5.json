@@ -1,0 +1,793 @@
+[
+ {
+  "id": "SYS.5",
+  "name": "训练负载均衡",
+  "en": "Training Load Balancing",
+  "summary": "多模态 ViT、MoE 专家、变长/稀疏 CP、变长样本四类负载不均的系统解法：解耦调度、级联均衡、按真实代价切分与实时冗余。",
+  "lineage": "LPT (Graham 1969) → varlen packing (2023) → zigzag CP (2024) → MegaBlocks dropless (2022) / EPLB (2025) → MagiAttention (2025) → ViT 解耦 + 三级级联 + MagiSparse + UltraEP (M4 2026)",
+  "tax": [
+   "accel",
+   "moe",
+   "vlm"
+  ],
+  "points": [
+   {
+    "id": "SYS.5.1",
+    "name": "多模态训练中 ViT 与 LLM 主干解耦",
+    "from": [
+     "SYS.5.1"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "视觉编码负载随图像大小剧变，从流水线里拆出来单独调度。",
+    "story": "多模态训练里，视觉编码器 ViT 的计算量随图片分辨率、视频帧数剧烈变化。传统做法把 ViT 放在流水线第一级，结果第一级时快时慢，**整条流水线跟着等**。\n\nM4 把 ViT **从 LLM 流水线里拆出来**：ViT 在所有 rank 上复制；LLM 前反向调度开始前，先把全局 batch 的视觉输入全部前向算完；LLM 调度结束后再**重算 ViT 激活**并做反向。ViT 计算正好塞进 LLM 参数 all-gather、梯度 reduce 的**通信空档**。\n\n课程按真实数据集尺寸冒烟：耦合 427.65 ms、气泡 58.0% → 解耦 **227.08 ms、气泡 16.1%**，通信暴露为 0。到了 RL 阶段更进一步，直接复用 rollout 算好的视觉特征。",
+    "remember": [
+     "**问题**：ViT 放 stage 0，视觉负载不均直接放大流水气泡",
+     "**做法**：全 rank 复制 ViT，先全量前向，最后重算 + 反向",
+     "**冒烟**：427.65 ms / 气泡 58.0% → 227.08 ms / 16.1%"
+    ],
+    "key_formula": null,
+    "core": "视觉编码器计算量随图像分辨率剧烈变化，若嵌在 LLM 流水线第一级会打乱 PP 均衡；M4 把 ViT 从 LLM 流水线中解耦、全 rank 复制，先算全部视觉前向，LLM 调度结束后重算并反向，与参数 all-gather / 梯度 reduce 重叠。",
+    "keypoints": [
+     "ViT 前向在 LLM 调度前一次算完，激活不保存。",
+     "LLM 调度结束后重算 ViT 激活再做 ViT 反向。",
+     "ViT 计算填进 FSDP 式通信空档，AG/RS 暴露为 0。",
+     "RL 阶段改为复用 rollout 视觉特征（SYS.9.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "ViT 放 PP stage 0",
+      "rel": "起点",
+      "problem": "多模态模型要在流水线里放视觉编码器。",
+      "change": "ViT 作为第一级 stage。",
+      "effect": "简单，但视觉负载不均放大流水气泡。",
+      "refs": [
+       "Megatron-LM multimodal (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "ViT 解耦全 rank 复制",
+      "rel": "替代",
+      "problem": "首级负载随图像剧变。",
+      "change": "先算全部视觉前向，结束后重算并反向，与通信重叠。",
+      "effect": "气泡 58.0% → 16.1%。",
+      "refs": [
+       "MiniMax-M4 §3.2 (2026)",
+       "MiniMax-M4 Technical Report §3.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "RL 时复用 rollout 视觉特征",
+      "rel": "扩展",
+      "problem": "训练侧重算 ViT 仍有开销。",
+      "change": "冻结 ViT + 逐位对齐预处理，训练零视觉重算。",
+      "effect": "多模态 RL 吞吐 +4.6%～+10%。",
+      "refs": [
+       "Forge V2 Blog (MiniMax 2026)"
+      ],
+      "link": "SYS.9.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【INFRA-01】ViT 在所有 rank 上复制；LLM 前反向调度开始前，先算全局 batch 所有视觉输入的前向；LLM 调度结束后重算 ViT 激活并做 ViT 反向。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-01】ViT 计算与 LLM 参数 all-gather / 梯度 reduce 重叠，把通信空档利用起来。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/12 冒烟（真实 COCO/MSR-VTT/ChartQA/DocVQA 尺寸）：耦合 427.65 ms、气泡 58.0% → 解耦 227.08 ms、气泡 16.1%，AG/RS 暴露 0。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 预训练",
+      "m4": [
+       "INFRA-01"
+      ],
+      "sec": "3.2",
+      "what": "ViT 与 LLM 主干解耦。",
+      "why": "视觉负载随分辨率剧变，留在流水线里会拖累全局。",
+      "vs": "多数开源多模态框架仍把 ViT 放首级。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "解耦后 ViT 为什么要重算而不是保存激活？",
+      "a": "全局 batch 所有视觉输入的激活一直存到 LLM 调度结束显存太大；重算可塞进通信空档，几乎免费。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.5.2",
+      "why": "ViT 自身的三级负载均衡"
+     },
+     {
+      "id": "SYS.4.5",
+      "why": "ViT 不均放大流水气泡"
+     },
+     {
+      "id": "SYS.4.3",
+      "why": "通信空档来自 FSDP 式 all-gather/reduce"
+     },
+     {
+      "id": "SYS.9.5",
+      "why": "RL 中复用 rollout 视觉特征"
+     }
+    ],
+    "m4": [
+     "INFRA-01"
+    ],
+    "courses": [
+     "minimax-m4/12"
+    ],
+    "papers": [
+     "MiniMax-M4 Technical Report §3.2 (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "vision encoder decoupling",
+     "ViT pipeline imbalance",
+     "multimodal training parallelism",
+     "ViT recompute",
+     "多模态并行"
+    ],
+    "v1": [
+     "P5.2#1"
+    ]
+   },
+   {
+    "id": "SYS.5.2",
+    "name": "ViT 负载均衡三级级联：DP 级 → 图像级 LPT → token 级虚拟 ViT-CP",
+    "from": [
+     "SYS.5.2"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "样本分配、单图迁移、按 token 切分三级逐步压平 ViT 计算不均。",
+    "story": "解耦后 ViT 在每个 rank 上各算各的图，图大小不一，最慢的 rank 决定整步时间。M4 用**三级可独立开关**的均衡逐步压平：\n\n**DP 级**：数据加载前按估计代价把样本预分到各 rank，只交换元数据；按 step 轮换打破平局，否则大输入总落在 rank 0。**图像级**：用最小堆 LPT（最长处理时间优先）把单张图从过载 rank 挪到欠载 rank，代价对 patch 数取**二次方**，因为注意力随 token 平方增长。**token 级**：单张图太大挪不动时，临时组成虚拟 CP 组沿 token 切，只在尾部严重时激活，复制权重的梯度按 CP 度缩放。\n\n课程冒烟：max/mean 按位置 2.26 → DP 级 1.775 → 图像级二次代价 **1.466**。",
+    "remember": [
+     "**代价要二次**：p + α·p²，线性估低估大图",
+     "**平局要轮换**：固定时最大样本 95% 落在 rank 0，轮换后 15%",
+     "**冒烟**：max/mean 2.26 → 1.775 → 1.518（线性）/ 1.466（二次）",
+     "**ViT-CP 梯度要缩放**：不缩放误差 3e-2，忘归约 1.5e-2"
+    ],
+    "key_formula": {
+     "tex": "c(\\text{img})=p+\\alpha\\,p^{2}",
+     "read": "图越大，注意力代价按平方涨"
+    },
+    "core": "M4 用三级可独立开关的均衡压下 ViT 计算不均：DP 级按估计代价预分配样本，图像级用最小堆 LPT 迁移单张图（代价对 patch 数取二次方），token 级在尾部严重时激活虚拟 ViT-CP。",
+    "keypoints": [
+     "DP 级只交换元数据；可选按 step 轮换、跨节点打破平局。",
+     "LPT：按代价降序，每张图放进当前最轻的 rank（最小堆）。",
+     "ViT-CP 只沿 token 切 transformer 块，复制权重的梯度按激活 CP 度缩放。",
+     "gloo 验证：缩放后 |Δgrad|≈3e-17，不缩放≈3e-2（范数 1.22 倍）。"
+    ],
+    "timeline": [
+     {
+      "year": "1969",
+      "title": "LPT 贪心",
+      "rel": "起点",
+      "problem": "多机调度最小化最大完工时间。",
+      "change": "最长处理时间优先放到最轻机器。",
+      "effect": "近似比 4/3。",
+      "refs": [
+       "Graham LPT (1969)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "按 token 数均衡",
+      "rel": "起点",
+      "problem": "多模态 batch 中图像大小差异大。",
+      "change": "只按 patch 数线性估代价做 packing。",
+      "effect": "低估大图的注意力开销。",
+      "refs": [
+       "LLaVA-style packing (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "LPT + 二次代价",
+      "rel": "改进",
+      "problem": "线性代价低估大图。",
+      "change": "代价 p + α·p²，最小堆 LPT 迁移单图。",
+      "effect": "max/mean 1.518 → 1.466。",
+      "refs": [
+       "MiniMax-M4 §3.2.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "按需虚拟 ViT-CP",
+      "rel": "改进",
+      "problem": "单张超大图无法通过迁移均衡。",
+      "change": "尾部严重度超阈值才开 CP，避免常开通信代价。",
+      "effect": "兜住极端尾部。",
+      "refs": [
+       "MiniMax-M4 §3.2.2 (2026)"
+      ],
+      "link": "SYS.4.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【INFRA-07】DP 级：加载前按估计 ViT 代价把样本预分配到 DP 副本/rank，只交换元数据；可选按 step 轮换、跨节点打破平局，防止大输入总落在 rank0/node0。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-08】图像级：用最小堆 LPT 把单张图从过载 rank 迁到欠载 rank，代价模型对 patch 数取二次方（反映注意力计算）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-09】token 级：虚拟 CP 组每次迭代评估 token 负载与尾部严重度，仅在需要时激活 ViT-CP；只沿 token 切 transformer 块，复制权重的梯度按激活 CP 度缩放。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/12 冒烟（8 rank、20 步真实尺寸）：max/mean 按位置 2.26 → DP 级 1.775 → 图像级线性 1.518 / 二次 1.466；固定平局时最大样本 95% 落在 rank 0，轮换后 15%。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/12 gloo 验证：按 CP 度缩放后 |Δgrad| ≈ 3e-17，不缩放 ≈ 3e-2（范数 1.22 倍），忘了 dK/dV 归约 ≈ 1.5e-2。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 预训练",
+      "m4": [
+       "INFRA-07",
+       "INFRA-08",
+       "INFRA-09"
+      ],
+      "sec": "3.2.2",
+      "what": "DP 级 → 图像级 LPT → token 级 ViT-CP 三级级联。",
+      "why": "图片/视频分辨率跨度极大，单一手段压不平。",
+      "vs": "常见做法只按 token 数分桶。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 ViT 代价要对 patch 数取二次方？",
+      "a": "ViT 自注意力 FLOPs 随 token 数平方增长，大图的代价远超线性估计。"
+     },
+     {
+      "q": "ViT-CP 为什么要按 CP 度缩放复制权重的梯度？",
+      "a": "同一张图被 CP 度个 rank 分段计算，复制权重在每段都会产生梯度，不缩放就被重复累加。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.5.1",
+      "why": "ViT 解耦是前提"
+     },
+     {
+      "id": "SYS.5.5",
+      "why": "文本侧也要按平方代价均衡"
+     },
+     {
+      "id": "SYS.4.6",
+      "why": "CP 机制"
+     },
+     {
+      "id": "SYS.5.3",
+      "why": "变长/稀疏 mask 下的 CP 均衡"
+     }
+    ],
+    "m4": [
+     "INFRA-07",
+     "INFRA-08",
+     "INFRA-09"
+    ],
+    "courses": [
+     "minimax-m4/12"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "ViT load balancing",
+     "LPT scheduling",
+     "quadratic cost model",
+     "virtual context parallel",
+     "multimodal data balancing",
+     "负载均衡"
+    ],
+    "v1": [
+     "P5.2#5"
+    ]
+   },
+   {
+    "id": "SYS.5.3",
+    "name": "CP 变长与稀疏 mask 下的均衡：MagiSparse 与 KL backward 预取",
+    "from": [
+     "SYS.5.3"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "按真实计算量而不是 token 数切 CP，并重排反向依赖扩大通信重叠。",
+    "story": "上下文并行默认按 token 数等分，但只要 mask 不规整——变长打包、稀疏选块——每段计算量就差很多；zigzag 只救得了因果 mask。\n\nM4 的 **MagiSparse** 基于 MagiAttention，面向 indexer–sparse–KL 这套注意力模式**按真实计算量无 padding 切分**，再用拓扑感知集合通信把 CP 通信完全藏起来。课程里 4 rank：等 token 切 max/mean 1.208，**按负载切 1.051**。\n\n第二招是**依赖重排**：indexer 的 KL 反向只依赖前向张量和保存的统计量，可以**提前到 MoE 反向通信之前**执行。于是 K/KV 交换与 MLP 前向重叠、注意力重算与 KL 反向和 MoE 通信重叠、dK/dKV 归约与剩余反向重叠。",
+    "remember": [
+     "**等 token ≠ 等计算**：稀疏/变长 mask 下必须按负载切",
+     "**冒烟**：等 token 切 1.208 → 按负载切 1.051",
+     "**KL 反向可提前**：只依赖前向张量与统计量",
+     "**树 mask 同理**：RL 中按祖先路径扫描量切 CP"
+    ],
+    "key_formula": null,
+    "core": "当注意力是变长 packing、因果或稀疏 mask 时，按 token 等分的 CP 会负载不均；MagiSparse 按真实计算量无 padding 切分并用拓扑感知集合通信完全重叠；KL backward 预取把只依赖前向统计的 indexer KL 反向提前，扩大重叠窗口。",
+    "keypoints": [
+     "zigzag：每卡取头尾两段平衡因果三角。",
+     "MagiAttention：按 mask 计算量分配、零冗余通信。",
+     "重叠链：K/KV 交换 ↔ MLP 前向；注意力重算 + KL 反向 ↔ MoE dispatch-backward；dK/dKV 归约 ↔ 剩余反向。",
+     "gloo 2 进程：o、KL、dq 差 0，dk 1.33e-15、dv 1.78e-15。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "zigzag 因果均衡",
+      "rel": "起点",
+      "problem": "因果 mask 下等长切不均。",
+      "change": "每卡取头尾两段。",
+      "effect": "稠密因果场景均衡。",
+      "refs": [
+       "Megatron CP / ring-flash-attention (2024)"
+      ],
+      "link": "SYS.4.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "MagiAttention 任意 mask 均衡",
+      "rel": "改进",
+      "problem": "变长、稀疏 mask 无法用 zigzag。",
+      "change": "按 mask 计算量分配与零冗余通信。",
+      "effect": "灵活 mask 下也均衡。",
+      "refs": [
+       "MagiAttention (Tao 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "依赖重排扩大重叠",
+      "rel": "案例",
+      "problem": "KL 反向排在 MoE 通信之后，无计算可重叠。",
+      "change": "把只依赖前向统计的 KL 反向提前。",
+      "effect": "多段通信全部被计算掩盖。",
+      "refs": [
+       "MiniMax-M4 §3.2.3 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【INFRA-10】MagiSparse 面向 indexer–sparse–KL 注意力模式，无 padding 的均衡 CP 计算，通过减少通信量与拓扑感知集合通信完全重叠。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-11】indexer KL 反向只依赖前向张量与保存的统计量，可提前到 MoE dispatch-backward 依赖之前执行；K/KV 交换与 MLP 前向重叠，注意力重算与 KL 反向与 MoE dispatch-backward 通信重叠，dK/dKV 归约与剩余反向重叠。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/12：T=512、4 rank 下等 token 切 max/mean 1.208，按负载切 1.051；gloo 2 进程的 o、KL、dq 差 0，dk 1.33e-15、dv 1.78e-15。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FORGE-12】RL 中 Tree-MSA 的树 mask 让扫描量取决于祖先路径长度而非物理位置，CP 改为按真实扫描负载切 rank（见 SYS.9.3）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MagiSparse",
+      "m4": [
+       "INFRA-10",
+       "INFRA-11"
+      ],
+      "sec": "3.2.3",
+      "what": "面向 indexer–sparse–KL 模式的无 padding 均衡 CP + KL backward 预取。",
+      "why": "稀疏注意力每段计算量与位置无关。",
+      "vs": "Ring/Ulysses 假设稠密因果。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 KL 反向可以提前？",
+      "a": "它的输入只有前向保存的张量与统计量，不依赖后续层回传的梯度。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.4.6",
+      "why": "CP 基础"
+     },
+     {
+      "id": "A.3.8",
+      "why": "indexer KL 训练目标"
+     },
+     {
+      "id": "SYS.9.3",
+      "why": "树 mask 下的负载感知 CP"
+     },
+     {
+      "id": "SYS.4.7",
+      "why": "MoE dispatch-backward 通信"
+     }
+    ],
+    "m4": [
+     "INFRA-10",
+     "INFRA-11"
+    ],
+    "courses": [
+     "minimax-m4/12"
+    ],
+    "papers": [
+     "MagiAttention (Tao 2025)"
+    ],
+    "oss": [
+     "SandAI-org/MagiAttention"
+    ],
+    "kw": [
+     "MagiSparse",
+     "variable-length context parallel load balance",
+     "indexer KL backward",
+     "zigzag CP",
+     "computation communication overlap"
+    ],
+    "v1": [
+     "P5.2#6"
+    ]
+   },
+   {
+    "id": "SYS.5.4",
+    "name": "MoE 训练负载均衡的系统侧：EPLB、专家迁移与 token 丢弃",
+    "from": [
+     "SYS.5.4"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "算法只能让平均负载均衡，系统侧用复制、迁移、容量处理残余热点。",
+    "story": "MoE 的负载均衡分两层。算法侧的 aux loss、bias 计数器只能让**长期平均**均衡，单个 micro-batch 里仍有热点专家——它所在的卡要多算，All-to-All 也要多收。系统侧的手段补这块残余：\n\n**容量因子**截断最简单，但会丢 token；**dropless**（MegaBlocks）不丢但要变长 grouped GEMM。冗余专家：DeepSeek 的 EPLB 按历史负载周期性复制热专家，并分层放置（节点→卡）。再进一步是按**当下**负载：M4 预训练用 UltraEP 每 micro-batch 实时复制；RL 阶段用 rollout 记录的路由**预测**下一步负载，做跨节点 shuffle + 节点内临时复制两级均衡。\n\n趋势很清楚：**均衡的依据从历史走向当下，再走向预测**。",
+    "remember": [
+     "**两层分工**：算法管平均，系统管单 batch 热点",
+     "**容量因子会丢 token**；dropless 要变长 grouped GEMM",
+     "**依据演进**：历史（EPLB）→ 当下（UltraEP）→ 预测（rollout）"
+    ],
+    "key_formula": null,
+    "core": "算法侧的 aux loss / bias 只能让平均负载均衡，单个 micro-batch 仍有热点；系统侧通过冗余专家、跨节点迁移、容量因子处理残余不均，依据从历史统计（EPLB）发展到实时负载（UltraEP）与 rollout 预测（RL）。",
+    "keypoints": [
+     "容量因子截断丢 token；dropless 需变长 grouped GEMM。",
+     "EPLB：按历史负载复制热专家并分层（节点→卡）放置。",
+     "UltraEP：micro-batch 粒度实时复制（SYS.4.8）。",
+     "RL：rollout 路由预测训练负载，两级均衡（SYS.9.4）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "Aux-loss 均衡",
+      "rel": "起点",
+      "problem": "路由坍缩到少数专家。",
+      "change": "辅助损失鼓励均匀路由。",
+      "effect": "平均均衡，但影响主任务。",
+      "refs": [
+       "Switch Transformer (Fedus 2021)"
+      ],
+      "link": "A.6.2",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Dropless MoE",
+      "rel": "改进",
+      "problem": "容量截断丢 token。",
+      "change": "块稀疏 grouped GEMM。",
+      "effect": "不丢 token。",
+      "refs": [
+       "MegaBlocks (Gale 2022)"
+      ],
+      "link": "A.6.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Aux-loss-free bias",
+      "rel": "改进",
+      "problem": "辅助损失干扰主目标。",
+      "change": "按负载调路由偏置。",
+      "effect": "平均均衡且不伤质量。",
+      "refs": [
+       "Auxiliary-Loss-Free Load Balancing (Wang 2024)",
+       "DeepSeek-V3 Technical Report (2024)"
+      ],
+      "link": "A.6.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "EPLB 冗余专家",
+      "rel": "扩展",
+      "problem": "平均均衡后仍有热点。",
+      "change": "系统层复制热专家。",
+      "effect": "热点卡负载下降。",
+      "refs": [
+       "deepseek-ai/EPLB (2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "实时冗余 / rollout 预测",
+      "rel": "改进",
+      "problem": "历史统计跟不上波动。",
+      "change": "按当前或预测负载复制迁移。",
+      "effect": "训练 +15%、Decode +18%（RL）。",
+      "refs": [
+       "MiniMax-M4 §3.2.1, §6.4.2 (2026)"
+      ],
+      "link": "SYS.9.4",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "容量因子（capacity factor）截断会丢 token，dropless（MegaBlocks）则需变长 grouped GEMM。"
+     },
+     {
+      "tag": "机制",
+      "text": "DeepSeek EPLB 按历史负载周期性复制热点专家并做分层（节点→卡）放置。"
+     },
+     {
+      "tag": "M4",
+      "text": "【INFRA-05】【INFRA-06】M4 UltraEP 在 micro-batch 粒度实时复制（见 SYS.4.8）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FORGE-13】【FORGE-14】RL 阶段 M4 用 rollout 记录的路由预测训练负载做两级均衡（见 SYS.9.4）。"
+     },
+     {
+      "tag": "实验",
+      "text": "算法侧 bias 计数器与模态分离均衡见 minimax-m4/07（归架构/MoE 支柱）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "INFRA-05"
+      ],
+      "sec": "3.2.1 / 6.4.2",
+      "what": "预训练 UltraEP 实时复制；RL 用 rollout 驱动两级 EPLB。",
+      "why": "两阶段可获得的负载信息不同。",
+      "vs": "DeepSeek 用历史 EPLB。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么有了 aux-loss-free bias 还需要 EPLB？",
+      "a": "bias 让长期平均均衡，单 micro-batch 的随机波动仍会产生热点，需要系统侧兜底。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.6.6",
+      "why": "算法侧 bias 均衡"
+     },
+     {
+      "id": "SYS.4.8",
+      "why": "UltraEP 实时冗余"
+     },
+     {
+      "id": "SYS.9.4",
+      "why": "rollout 驱动 EPLB"
+     },
+     {
+      "id": "A.6.7",
+      "why": "模态分离负载均衡"
+     }
+    ],
+    "m4": [
+     "INFRA-05"
+    ],
+    "courses": [
+     "minimax-m4/12",
+     "minimax-m4/07"
+    ],
+    "papers": [
+     "MegaBlocks (Gale 2022)",
+     "DeepSeek-V3 Technical Report (2024)"
+    ],
+    "oss": [
+     "deepseek-ai/EPLB"
+    ],
+    "kw": [
+     "MoE load imbalance",
+     "EPLB",
+     "capacity factor token dropping",
+     "dropless MoE",
+     "expert placement",
+     "专家负载均衡"
+    ],
+    "v1": [
+     "P5.2#4"
+    ]
+   },
+   {
+    "id": "SYS.5.5",
+    "name": "样本打包与变长数据的计算均衡",
+    "from": [
+     "SYS.5.5"
+    ],
+    "dims": [
+     "工程",
+     "数据"
+    ],
+    "essence": "把不等长样本打包去掉 padding，再按计算代价而非 token 数分卡。",
+    "story": "SFT/RL 样本长短悬殊，如果按最长的 pad 齐，大半算力在算空白。**packing** 把多条短样本拼进一个长序列，靠 FlashAttention 的 varlen 接口（cu_seqlens）让样本之间互不可见。8 卡 MFU 低于 25% 的常见原因就是**没开 packing**。\n\n打包之后还有第二层不均：注意力代价随长度**平方**增长，按 token 数分卡，拿到一条长样本的 rank 仍然最慢，要按 **Σ s_i²** 估代价分桶——和 M4 给 ViT 用二次代价是同一个道理。RL 里 verl 的 dynamic bsz 也是这个思路。\n\n别忘了**算法口径**：packing 后 loss 按样本平均还是按 token 平均，会改变每条样本的梯度权重，必须和算法侧对齐。",
+    "remember": [
+     "**MFU <25% 先查 packing**：padding 是最常见的浪费",
+     "**按 Σs² 分卡**：按 token 数分在长短混合时仍不均",
+     "**loss 口径**：按样本还是按 token 平均会改梯度权重"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{cost}(\\text{batch})\\approx\\sum_i\\left(a\\,s_i+b\\,s_i^{2}\\right)",
+     "read": "代价含线性项和平方项"
+    },
+    "core": "SFT/RL 样本长度差异大，padding 浪费算力；用 packing + varlen kernel 去 padding，再按 Σ s_i² 而非 Σ s_i 把样本分到 DP rank 与 micro-batch；packing 后的 loss 归一化口径需与算法侧对齐。",
+    "keypoints": [
+     "varlen：cu_seqlens 隔离样本，免 padding。",
+     "注意力代价 ∝ s²，MLP ∝ s；长短混合时二次项主导。",
+     "RL：按长度排序 / dynamic batch size 减少 rollout 后训练 padding。",
+     "loss 归一化口径影响梯度权重（PO.3.6）。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "varlen packing",
+      "rel": "起点",
+      "problem": "padding 浪费算力。",
+      "change": "cu_seqlens 隔离样本，免 padding。",
+      "effect": "SFT/RL MFU 显著提升。",
+      "refs": [
+       "FlashAttention-2 (Dao 2023)",
+       "Dao-AILab/flash-attention"
+      ],
+      "link": "SYS.3.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "RL 中按长度排序 / 动态 batch",
+      "rel": "扩展",
+      "problem": "rollout 长度不一，训练 padding 多。",
+      "change": "verl dynamic bsz 按 token 预算组 batch。",
+      "effect": "减少 padding。",
+      "refs": [
+       "volcengine/verl"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "按代价动态 batch",
+      "rel": "改进",
+      "problem": "按 token 数均衡在长短混合时仍不均。",
+      "change": "按 Σs² 而非 Σs 分桶。",
+      "effect": "各 rank 计算更均衡。",
+      "refs": [
+       "WLB-LLM (2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "实验",
+      "text": "efficient-post-training/13：8 卡 MFU < 25% 的常见原因是 padding 浪费、未开 packing，解法是 FlashAttention padding_free packing + 多进程预取。"
+     },
+     {
+      "tag": "数字",
+      "text": "注意力代价随长度平方增长，按 token 数均衡在长短混合时仍会不均，需要按 Σ s_i² 估代价（与 INFRA-08 的二次代价同理）。"
+     },
+     {
+      "tag": "机制",
+      "text": "packing 后 loss 归一化口径（按样本还是按 token）会改变梯度权重，需与算法侧对齐。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "efficient-post-training/13 课程",
+      "m4": [],
+      "sec": "",
+      "what": "8 卡 MFU <25% 的排查：开 padding_free packing + 多进程预取。",
+      "why": "padding 与数据加载是最常见瓶颈。",
+      "vs": "先查 packing 再调并行。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "一个 rank 拿到 1 条 8K 样本，另一个拿到 8 条 1K 样本，token 数相同，谁慢？",
+      "a": "前者：注意力 8K² 是 8×1K² 的 8 倍。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PO.3.7",
+      "why": "Sequence Packing 与跨样本注意力隔离"
+     },
+     {
+      "id": "PO.3.6",
+      "why": "loss 归一化口径"
+     },
+     {
+      "id": "SYS.5.2",
+      "why": "ViT 侧同样用二次代价"
+     },
+     {
+      "id": "SYS.3.2",
+      "why": "FA varlen 接口"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/13"
+    ],
+    "papers": [],
+    "oss": [
+     "volcengine/verl",
+     "Dao-AILab/flash-attention"
+    ],
+    "kw": [
+     "sequence packing",
+     "padding-free",
+     "variable length batching",
+     "dynamic batch size",
+     "token budget balancing",
+     "样本打包"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

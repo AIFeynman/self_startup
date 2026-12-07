@@ -1,0 +1,1280 @@
+[
+ {
+  "id": "MM.2",
+  "name": "对比与图文表征预训练",
+  "en": "Contrastive & Image-Text Representation Pretraining",
+  "summary": "视觉表征怎么预训练：图文对比（CLIP/SigLIP）、对比+描述（CoCa）、不用文本的自监督（MAE/DINO），以及评测方法、组合理解盲区与图文数据工程；多模态检索的应用归 KR.4。",
+  "lineage": "CLIP InfoNCE (2021) → ALIGN 噪声数据扩量 (2021) → CoCa 对比+描述 (2022) → MAE/DINOv2 自监督 (2022/2023) → SigLIP sigmoid (2023) → DataComp 数据即基准 (2023) → SigLIP2 多目标 (2025) → M4 CoCa 渐进分辨率 ViT (2026)",
+  "tax": [
+   "vlm",
+   "cv"
+  ],
+  "points": [
+   {
+    "id": "MM.2.1",
+    "name": "CLIP 与 InfoNCE 对比损失",
+    "from": [
+     "MM.2.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "图文双塔各自编码，batch 内配对的拉近、不配对的推远。",
+    "story": "没有人工标签，怎么让模型看懂图？网上有海量带说明的图片。**CLIP（2021）**用 4 亿图文对训练图像塔和文本塔，batch 内 N 张图与 N 段文字两两算相似度，**每行当成 N 选 1 分类**：对角线是正确配对，其余都是负样本，图→文、文→图各算一次交叉熵。像连线题，干扰项越多越练眼力。\n\n关键在**温度**：τ=0.02 相当于把余弦乘 50，梯度才拉得开；logit_scale 不 clamp 会爆。负样本靠 batch 提供，所以工业训练要 **32k 级跨卡 batch**。ALIGN（2021）用 18 亿未清洗 alt-text 证明量大压过噪声，FLIP（2023）丢掉一半以上 patch 加速。\n\nCLIP 是多数 VLM 视觉塔和图文检索的起点。",
+    "remember": [
+     "**每行是 N 选 1 分类**：对角线为正，batch 越大负样本越多",
+     "**温度**：τ=0.02 即放大 50 倍；logit_scale 要 clamp 到 ln100",
+     "**CLIP 数字**：4 亿图文对，ViT-L/14@336 零样本 ImageNet 76.2%",
+     "**弱点**：属性绑定、计数、空间关系不敏感（见 MM.2.5）"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\frac{1}{2N}\\sum_i\\left[\\log\\frac{e^{S_{ii}/\\tau}}{\\sum_j e^{S_{ij}/\\tau}}+\\log\\frac{e^{S_{ii}/\\tau}}{\\sum_j e^{S_{ji}/\\tau}}\\right]",
+     "read": "每行每列都做 N 选 1，正确配对是答案"
+    },
+    "core": "CLIP 用图像、文本双塔分别编码，在 batch 内 N×N 余弦相似度矩阵上做双向 softmax 交叉熵（InfoNCE）：每张图要从 N 段文字中选出自己的描述，反之亦然。正对拉近、负对推远，学到对齐的图文嵌入空间，支持零样本分类与检索。效果依赖大 batch（负样本数）和大规模噪声图文数据。",
+    "keypoints": [
+     "InfoNCE 把对比学习写成分类：负样本数 = batch−1，所以 batch 大小直接影响效果。",
+     "温度 τ 控制分布锐度：τ=0.02 让 0.35/0.20 的余弦变成 17.5/10.0 的 logit。",
+     "logit_scale 是可学习参数，需 clamp(max=ln100) 防梯度爆炸。",
+     "数据比清洗更重要：ALIGN 用 18 亿未清洗 alt-text 也训出强模型。",
+     "FLIP 随机 mask 50–75% 图像 patch，同算力下见更多数据，加速训练。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "CLIP",
+      "rel": "起点",
+      "problem": "视觉模型依赖人工标注类别，迁移到新类别要重训。",
+      "change": "4 亿图文对（WIT）上训练图文双塔，batch 内 InfoNCE。",
+      "effect": "零样本分类：ViT-L/14@336 ImageNet 76.2%；成为 VLM 视觉塔标准来源。",
+      "refs": [
+       "CLIP (Radford 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "ALIGN：噪声数据扩量",
+      "rel": "扩展",
+      "problem": "高质量图文对难以扩到十亿级。",
+      "change": "18 亿未清洗 alt-text，只做简单过滤。",
+      "effect": "证明规模可以压过噪声。",
+      "refs": [
+       "ALIGN (Jia 2021)"
+      ],
+      "link": "MM.2.6",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "FLIP：随机 mask patch",
+      "rel": "改进",
+      "problem": "对比预训练算力昂贵。",
+      "change": "训练时随机丢 50–75% 图像 patch，只编码可见部分。",
+      "effect": "同算力见更多样本，训练加速且精度持平或更好。",
+      "refs": [
+       "FLIP (Li 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "OpenCLIP scaling law",
+      "rel": "工程化",
+      "problem": "CLIP 训练数据与代码不公开，难以复现。",
+      "change": "在 LAION-2B 上开源复现并系统扫规模。",
+      "effect": "给出对比学习的 scaling law，开源 CLIP 生态成形。",
+      "refs": [
+       "Reproducible scaling laws for contrastive language-image learning (Cherti 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "SigLIP：换成 sigmoid",
+      "rel": "替代",
+      "problem": "softmax 需要全局归一化，依赖超大 batch 与 all-gather。",
+      "change": "把 N×N 拆成 N² 个独立二分类。",
+      "effect": "小 batch 更稳，跨卡通信更省。",
+      "refs": [
+       "SigLIP (Zhai 2023)"
+      ],
+      "link": "MM.2.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "CLIP 对称 InfoNCE",
+      "tex": "\\mathcal{L}=-\\frac{1}{2N}\\sum_{i=1}^{N}\\left[\\log\\frac{e^{S_{ii}/\\tau}}{\\sum_j e^{S_{ij}/\\tau}}+\\log\\frac{e^{S_{ii}/\\tau}}{\\sum_j e^{S_{ji}/\\tau}}\\right]",
+      "symbols": [
+       [
+        "S_ij",
+        "第 i 张图与第 j 段文的余弦相似度"
+       ],
+       [
+        "τ",
+        "温度，CLIP 中 1/τ 即 logit_scale"
+       ],
+       [
+        "N",
+        "batch 大小"
+       ]
+      ],
+      "explain": "第一项图→文（按行 softmax），第二项文→图（按列）。每行是一个 N 选 1 分类，负样本数 N−1，所以大 batch 更好；τ=0.02 时 logit 放大 50 倍（multimodal/02）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "损失 −1/(2N)Σ[log e^{S_ii}/Σ_j e^{S_ij} + log e^{S_ii}/Σ_j e^{S_ji}]，把每行当 N 选 1 分类（multimodal/02）。"
+     },
+     {
+      "tag": "坑",
+      "text": "温度 τ=0.02 即乘 50：余弦 0.35/0.20 被放大成 17.5/10.0 才拉得开梯度；logit_scale 需 clamp(max=ln100) 否则易梯度爆炸。"
+     },
+     {
+      "tag": "数字",
+      "text": "依赖大 batch 获取足够负样本，工业训练常需 32k 跨卡同步 batch、十亿级图文对。"
+     },
+     {
+      "tag": "数字",
+      "text": "CLIP 原始 4 亿图文对 WIT，ViT-L/14@336 ImageNet 零样本 76.2%。"
+     },
+     {
+      "tag": "对照",
+      "text": "ALIGN 噪声数据扩量：18 亿未清洗 alt-text 也能训出强模型（Jia 2021）。"
+     },
+     {
+      "tag": "对照",
+      "text": "FLIP 随机 mask 图像 patch：丢 50–75% patch 加速训练（Li 2023）。"
+     },
+     {
+      "tag": "对照",
+      "text": "OpenCLIP scaling：LAION-2B 上复现并给出对比学习 scaling law（Cherti 2023）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "CLIP (OpenAI 2021)",
+      "m4": [],
+      "sec": "",
+      "what": "图文双塔 + InfoNCE，4 亿图文对，batch 32k。",
+      "why": "无需人工类别标注即可学到开放词汇的视觉表征。",
+      "vs": "相对监督 ImageNet 预训练：零样本迁移强，但细粒度组合理解弱。"
+     }
+    ],
+    "open": [
+     "对比损失对属性绑定、计数、空间关系不敏感。"
+    ],
+    "quiz": [
+     {
+      "q": "batch 从 32k 降到 1k，InfoNCE 的每行分类难度怎么变？为什么效果会降？",
+      "a": "负样本从 32767 个减到 999 个，任务变容易、梯度信号变弱，学到的区分度下降。"
+     },
+     {
+      "q": "τ=0.02 时，两个余弦 0.35 与 0.20 的 logit 差是多少？",
+      "a": "(0.35−0.20)×50=7.5。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.2.2",
+      "why": "SigLIP 用 sigmoid 替代 softmax 解除对大 batch 的依赖"
+     },
+     {
+      "id": "PT.1.4",
+      "why": "对比学习与嵌入表示的通用目标"
+     },
+     {
+      "id": "KR.4.1",
+      "why": "CLIP vs SigLIP2 在视觉向量检索中的对比"
+     },
+     {
+      "id": "MM.2.5",
+      "why": "对比训练带来的组合理解盲区"
+     },
+     {
+      "id": "MM.2.6",
+      "why": "对比预训练效果主要由数据规模与质量决定"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/02"
+    ],
+    "papers": [
+     "CLIP (Radford 2021)",
+     "ALIGN (Jia 2021)",
+     "FLIP (Li 2023)",
+     "Reproducible scaling laws for CLIP (Cherti 2023)"
+    ],
+    "oss": [
+     "openai/CLIP",
+     "mlfoundations/open_clip"
+    ],
+    "kw": [
+     "CLIP",
+     "InfoNCE",
+     "contrastive image-text pretraining",
+     "temperature logit_scale",
+     "对比学习",
+     "双塔"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.2.2",
+    "name": "SigLIP sigmoid 损失",
+    "from": [
+     "MM.2.2"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "把 N×N 图文配对拆成 N² 个独立二分类，不再需要全局 softmax。",
+    "story": "CLIP 的 softmax 要在整行上归一化，batch 小了负样本少，跨卡还要 all-gather 全部特征。**SigLIP（2023）**改成每个图文格子单独判断“是不是一对”：**N² 个独立的 sigmoid 二分类**，不需要全局归一化，像阅卷从“排名次”改成“逐题判对错”。\n\n成败在细节：**偏置 b 初始化为 −10**，让模型先默认“不是一对”，否则初期停滞；输出变成每格的**绝对概率**，而不是行内相对概率。跨卡可分块交换文本，**小 batch 也稳**。\n\nSigLIP 2（2025）再加 caption 解码、自蒸馏、掩码预测和 NaFlex 动态分辨率，多语言与定位更好，是当下 VLM 视觉塔的首选之一。",
+    "remember": [
+     "**每格独立二分类**：无全局归一化，小 batch 退化比 InfoNCE 少",
+     "**b 初始化 −10**：先默认“不是一对”，否则训练初期停滞",
+     "**输出含义不同**：sigmoid 给绝对概率，InfoNCE 给行内相对概率",
+     "**SigLIP 2**：加 caption、自蒸馏、掩码与 NaFlex，多语言更好"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\frac{1}{N}\\sum_{i,j}\\log\\sigma\\big(z_{ij}(t\\,S_{ij}+b)\\big)",
+     "read": "每格判是不是一对，对角为正其余为负"
+    },
+    "core": "SigLIP 把图文对比学习从 batch 内 softmax 多分类改成逐对 sigmoid 二分类：对角为正（z=1），其余为负（z=−1），配可学习温度 t 与偏置 b。无需全局归一化，可分块跨设备计算，小 batch 更稳；SigLIP 2 在此基础上加入解码器 caption、自蒸馏、掩码预测与 NaFlex。",
+    "keypoints": [
+     "正负样本极不平衡（N 正、N²−N 负），所以 b 要从 −10 起步。",
+     "chunked 计算：每设备只与其他设备交换文本块，不需要 all-gather 全部特征。",
+     "课内实验：冻结特征上训投影头，batch 变小时 sigmoid 比 InfoNCE 退化更少。",
+     "SigLIP 2 的 NaFlex 支持原生长宽比与可变分辨率，适合作 VLM 视觉塔。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "CLIP InfoNCE",
+      "rel": "起点",
+      "problem": "需要图文对齐的开放词汇表征。",
+      "change": "batch 内双向 softmax。",
+      "effect": "效果强但依赖超大 batch 与全局通信。",
+      "refs": [
+       "CLIP (Radford 2021)"
+      ],
+      "link": "MM.2.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "SigLIP：sigmoid 逐对损失",
+      "rel": "替代",
+      "problem": "softmax 全局归一化代价高、小 batch 差。",
+      "change": "N² 个独立二分类 + 可学习 t、b（b 初值 −10）；chunked 跨卡计算。",
+      "effect": "小 batch 更稳、通信更省，同等算力下效果持平或更好。",
+      "refs": [
+       "SigLIP (Zhai 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "SigLIP 2：多目标",
+      "rel": "扩展",
+      "problem": "纯对比目标在定位、密集特征、多语言上不足。",
+      "change": "加 decoder caption 损失（LocCa）、自蒸馏、掩码预测，NaFlex 动态分辨率。",
+      "effect": "多语言与定位更好，被大量开源 VLM 选作视觉塔。",
+      "refs": [
+       "SigLIP 2 (Tschannen 2025)"
+      ],
+      "link": "MM.1.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "SigLIP 损失",
+      "tex": "\\mathcal{L}=-\\frac{1}{N}\\sum_{i=1}^{N}\\sum_{j=1}^{N}\\log\\sigma\\big(z_{ij}(t\\,S_{ij}+b)\\big),\\qquad z_{ij}=\\begin{cases}1&i=j\\\\-1&i\\ne j\\end{cases}",
+      "symbols": [
+       [
+        "S_ij",
+        "图文余弦相似度"
+       ],
+       [
+        "t",
+        "可学习温度（放大系数）"
+       ],
+       [
+        "b",
+        "可学习偏置，初值 −10"
+       ],
+       [
+        "σ",
+        "sigmoid"
+       ]
+      ],
+      "explain": "每格独立：正对推 σ→1，负对推 σ→0。b=−10 使初始预测接近“全是负对”，与 N²−N 个负对的先验一致，避免训练初期被负样本梯度淹没（multimodal/02 坑 2）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "损失 −1/N Σ_{i,j} log σ(z_ij(t·S_ij+b))，z_ii=1，其余 −1；偏置 b 初始化 −10，先默认「不是一对」，否则训练初期停滞（multimodal/02 坑 2）。"
+     },
+     {
+      "tag": "机制",
+      "text": "输出绝对概率（每格 0–1），InfoNCE 输出相对概率（行和为 1）。"
+     },
+     {
+      "tag": "验证",
+      "text": "课内实验：冻结特征上训投影头，batch 变小时 sigmoid 比 InfoNCE 退化更少。"
+     },
+     {
+      "tag": "工程",
+      "text": "chunked 跨卡计算：无需 all-gather 全部特征，逐设备交换文本块（SigLIP）。"
+     },
+     {
+      "tag": "对照",
+      "text": "SigLIP2：加 decoder caption 损失（LocCa）、自蒸馏、掩码预测与 NaFlex 动态分辨率，多语言与定位更好（Tschannen 2025）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 SigLIP 的偏置 b 要初始化为 −10？",
+      "a": "N² 个格子里只有 N 个正对，初始应倾向预测“不是一对”；否则初期大量负对产生大梯度，训练停滞。"
+     },
+     {
+      "q": "SigLIP 一格输出 0.9 与 InfoNCE 一格输出 0.9 含义有何不同？",
+      "a": "SigLIP 是该图文为一对的绝对概率；InfoNCE 是在本行 N 个候选里它占的相对份额，受其他候选影响。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.2.1",
+      "why": "SigLIP 修改的就是 CLIP 的 InfoNCE"
+     },
+     {
+      "id": "KR.4.1",
+      "why": "SigLIP2 作为视觉检索嵌入的表现"
+     },
+     {
+      "id": "MM.1.3",
+      "why": "SigLIP 2 NaFlex 支持动态分辨率"
+     },
+     {
+      "id": "PT.1.4",
+      "why": "对比学习目标族"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/02"
+    ],
+    "papers": [
+     "SigLIP (Zhai 2023)",
+     "SigLIP 2 (Tschannen 2025)"
+    ],
+    "oss": [
+     "google-research/big_vision"
+    ],
+    "kw": [
+     "SigLIP",
+     "sigmoid loss",
+     "pairwise binary contrastive",
+     "SigLIP2",
+     "NaFlex"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.2.3",
+    "name": "CoCa 对比+描述联合预训练与视觉编码器迁移",
+    "from": [
+     "MM.2.3"
+    ],
+    "dims": [
+     "算法",
+     "架构",
+     "数据"
+    ],
+    "essence": "图像编码器同时训对比和描述两个目标，兼得全局对齐与细粒度。",
+    "story": "CLIP 擅长判断“图文配不配”，却讲不清细节；纯描述模型能讲细节，又给不出好用的全局向量。**CoCa（2022）**把两者合一：文本解码器前半做**对比损失**，后半交叉注意图像做**描述损失**，一份图像编码同时接受“配对考试”和“看图作文”。CapPa（2023）、AIMv2（2024）进一步说明生成式目标对视觉塔很有用。\n\nM4 视觉塔按 CoCa 预训练并渐进提分辨率；接入 VLM 时把绝对位置表**换成 3D RoPE**；进 M4 时**只迁移编码器、projector 从零训**，ViT 与 LLM 联合训练且 **ViT 学习率为 LLM 的 1/10**。不冻结，是因为冻结的 ViT 学不会时间维和新位置编码。",
+    "remember": [
+     "**CoCa = 对比 + 描述**：前半单模态做对比，后半交叉注意做描述",
+     "**M4 迁移三步**：CoCa 预训练 → 换 3D RoPE → 只带 ViT 权重，projector 重训",
+     "**ViT lr 取 LLM 的 1/10**：课内权重漂移 0.011 vs 同 lr 时 0.137",
+     "**不冻结**：冻结 ViT 学不会时间维和新位置编码"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}_{\\text{CoCa}}=\\lambda_{\\text{con}}\\mathcal{L}_{\\text{con}}+\\lambda_{\\text{cap}}\\mathcal{L}_{\\text{cap}}",
+     "read": "对比损失管全局对齐，描述损失管细节"
+    },
+    "core": "CoCa（Contrastive Captioner）由图像编码器与文本解码器组成：解码器前半为单模态文本层，末端 CLS 与图像嵌入做对比损失；后半交叉注意图像特征做自回归描述损失，兼得全局对齐与细粒度表征。M4 用 CoCa 预训练 ViT 并渐进提分辨率，再在 VLM 中换 3D RoPE，最终只迁移编码器权重、以 1/10 学习率与 LLM 联合训练。",
+    "keypoints": [
+     "CLIP 适合检索分类但不擅长细节描述，纯 captioning 学细节但缺全局嵌入，CoCa 合二为一（minimax-m4/05）。",
+     "生成式目标（caption、自回归 patch）对细粒度与 OCR 有帮助，近年视觉塔预训练普遍加入。",
+     "M4：迁移进 M4 只带视觉编码器权重，多模态 projector 从零初始化；预训练上下文 24K。",
+     "课内冒烟：换 3D RoPE 前后 CKA 0.999；换位置编码后 missing/unexpected 只能是 pos。",
+     "小学习率而非冻结：既保住预训练表征，又让 ViT 适应时间维与新位置编码。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "CLIP：纯对比",
+      "rel": "起点",
+      "problem": "需要开放词汇视觉表征。",
+      "change": "双塔 InfoNCE。",
+      "effect": "全局对齐强，细节描述弱。",
+      "refs": [
+       "CLIP (Radford 2021)"
+      ],
+      "link": "MM.2.1",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "CoCa：对比 + 描述",
+      "rel": "改进",
+      "problem": "对比学不到细粒度，描述学不到全局嵌入。",
+      "change": "解码器前半单模态层做对比，后半交叉注意做 captioning，单次前向两个损失。",
+      "effect": "同时得到强检索/分类与强描述能力。",
+      "refs": [
+       "CoCa (Yu 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "CapPa：纯描述预训练",
+      "rel": "扩展",
+      "problem": "对比学习是否必需？",
+      "change": "只用 captioning（含并行预测）训练视觉编码器。",
+      "effect": "得到有竞争力的视觉编码器，生成式目标被重新重视。",
+      "refs": [
+       "Image Captioners Are Scalable Vision Learners Too (Tschannen 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "AIMv2：多模态自回归预训练",
+      "rel": "扩展",
+      "problem": "视觉塔要更好地服务 LLM 下游。",
+      "change": "编码器配解码器，同时自回归回归图像 patch 与文本 token。",
+      "effect": "作为 VLM 视觉塔表现强。",
+      "refs": [
+       "AIMv2 (Fini 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4：CoCa ViT 渐进分辨率与迁移",
+      "rel": "案例",
+      "problem": "要一个既懂语义、又能适配时空 3D RoPE 的视觉塔。",
+      "change": "CoCa 预训练 + 渐进分辨率 → VLM 中换 3D RoPE → M4 只迁移 ViT 权重、projector 从零、ViT lr=LLM/10 联合训练，上下文 24K。",
+      "effect": "视觉塔既保住预训练语义又适应时间维；论文未给 lr 消融数字。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "MM.1.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "CoCa 联合损失",
+      "tex": "\\mathcal{L}=\\lambda_{\\text{con}}\\mathcal{L}_{\\text{con}}+\\lambda_{\\text{cap}}\\mathcal{L}_{\\text{cap}},\\qquad \\mathcal{L}_{\\text{cap}}=-\\sum_{t}\\log P_\\theta(y_t\\mid y_{<t},x)",
+      "symbols": [
+       [
+        "L_con",
+        "图文对比损失（InfoNCE）"
+       ],
+       [
+        "L_cap",
+        "以图像为条件的自回归描述损失"
+       ],
+       [
+        "λ",
+        "两项权重"
+       ]
+      ],
+      "explain": "对比项给全局嵌入，描述项迫使图像特征保留能逐词复述的细节；两项权重的最优比例依赖数据。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "CLIP 适合检索分类但不擅长细节描述，纯 captioning 学细节但缺全局嵌入，CoCa 合二为一（minimax-m4/05）。"
+     },
+     {
+      "tag": "M4",
+      "text": "【PT-03】M4：ViT 先按 CoCa 在内部图文上预训练并渐进提高分辨率 → 接入 VLM 时把绝对位置编码换成 3D RoPE → 迁移进 M4 只带视觉编码器权重，多模态 projector 从零初始化 → ViT 与 projector、LLM 联合训练，ViT 学习率为 LLM 的 1/10；预训练上下文 24K。"
+     },
+     {
+      "tag": "验证",
+      "text": "课内冒烟：换 3D RoPE 前后 CKA 0.999；ViT lr 1/10 时权重漂移 0.011，1/1 时 0.137；换位置编码后 missing/unexpected 只能是 pos。"
+     },
+     {
+      "tag": "经验",
+      "text": "完全冻结 ViT 学不会时间维与新位置编码，故用小学习率而非冻结。"
+     },
+     {
+      "tag": "对照",
+      "text": "CapPa 纯描述预训练：证明只用 captioning 也能得到有竞争力的视觉编码器（Tschannen 2023）。"
+     },
+     {
+      "tag": "对照",
+      "text": "AIMv2 多模态自回归预训练：视觉编码器配解码器同时回归图像 patch 与文本 token（Fini 2024）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "CoCa (Google 2022)",
+      "m4": [],
+      "sec": "",
+      "what": "图像编码器 + 两段式文本解码器，对比与描述联合训练。",
+      "why": "一次前向同时得到对比与生成两种监督。",
+      "vs": "相对 CLIP 多一个描述目标；相对 SimVLM 多一个对比目标。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "PT-03"
+      ],
+      "sec": "4.2",
+      "what": "ViT 按 CoCa 预训练、渐进分辨率；VLM 中换 3D RoPE；M4 只迁移 ViT 权重，projector 从零，ViT lr 为 LLM 1/10。",
+      "why": "让编码器带着语义起步，同时能在原生多模态联合训练中适应时空结构。",
+      "vs": "相对 LLaVA 式冻结视觉塔：M4 联合训练 ViT，但用小学习率限制漂移。"
+     }
+    ],
+    "open": [
+     "M4 未给 ViT lr=1/10 的消融数字。",
+     "CoCa 对比/描述损失权重的最优比例依赖数据。"
+    ],
+    "quiz": [
+     {
+      "q": "M4 为什么不直接冻结 CoCa 预训练好的 ViT？",
+      "a": "预训练时用的是绝对位置、单帧输入；换成 3D RoPE、帧对输入后需要适应，冻结则学不会时间维与新位置编码。"
+     },
+     {
+      "q": "迁移进 M4 时为什么 projector 从零初始化而不沿用 VLM 里的？",
+      "a": "LM 宽度与输入空间都变了（新的 LLM 主干），旧 projector 对不上；M4 报告明确只迁移编码器权重。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.2.1",
+      "why": "CoCa 的对比部分即 CLIP 式 InfoNCE"
+     },
+     {
+      "id": "MM.1.2",
+      "why": "迁移中把绝对位置编码换成 3D RoPE"
+     },
+     {
+      "id": "MM.3.6",
+      "why": "M4 原生联合训练中 ViT 与 LLM 一起训"
+     },
+     {
+      "id": "MM.4.5",
+      "why": "工业多阶段训练配方中视觉塔的处理"
+     },
+     {
+      "id": "MM.1.1",
+      "why": "被预训练的 MiniMax ViT 结构"
+     }
+    ],
+    "m4": [
+     "PT-03"
+    ],
+    "courses": [
+     "minimax-m4/05"
+    ],
+    "papers": [
+     "CoCa (Yu 2022)",
+     "Image Captioners Are Scalable Vision Learners Too (Tschannen 2023)",
+     "AIMv2 (Fini 2024)"
+    ],
+    "oss": [
+     "mlfoundations/open_clip",
+     "lucidrains/CoCa-pytorch"
+    ],
+    "kw": [
+     "CoCa",
+     "contrastive captioner",
+     "progressive resolution pretraining",
+     "vision encoder transfer",
+     "ViT learning rate ratio",
+     "视觉编码器迁移"
+    ],
+    "v1": [
+     "P1.7#9"
+    ]
+   },
+   {
+    "id": "MM.2.4",
+    "name": "零样本分类与图文检索评测",
+    "from": [
+     "MM.2.4"
+    ],
+    "dims": [
+     "评测"
+    ],
+    "essence": "把类别名写成句子与图像比相似度做零样本分类，检索看 Recall@k。",
+    "story": "对比模型训完不用再训分类头：把类名套进模板 **“a photo of a {label}.”** 得到文本向量，和图像向量比相似度，最高的就是预测——这就是**零样本分类**，像凭描述认图而不是背答案。多个模板的嵌入取平均（prompt ensemble），CLIP 论文里 ImageNet **多出约 5 个点**。\n\n图文检索看 **Recall@k**：正确描述是否排进前 k。课内用 500 对真实图文比较 CLIP ViT-B/32 与 SigLIP2 B/16 的 R@1/5/10。\n\n中文场景注意：**原版 CLIP 中文很差**，优先 SigLIP2 或 Chinese-CLIP。这些指标也是挑 VLM 视觉塔和多模态检索嵌入的第一道筛子。",
+    "remember": [
+     "**零样本 = 类名写成句子比相似度**：无需训练分类头",
+     "**多模板集成**：CLIP 论文中 ImageNet 约 +5 个点",
+     "**检索看 Recall@k**：正确项是否排进前 k",
+     "**中文别用原版 CLIP**：选 SigLIP2 或 Chinese-CLIP"
+    ],
+    "key_formula": {
+     "tex": "\\hat y=\\arg\\max_c\\ \\cos\\big(f(x),\\,g(\\text{“a photo of a }c\\text{”})\\big)",
+     "read": "哪个类别句子和图最像就选哪个"
+    },
+    "core": "零样本分类把类别名填进文本模板，用文本塔得到每类的嵌入，与图像嵌入比余弦相似度取最大；多模板平均可提升稳健性。图文检索以 Recall@k 衡量正确配对是否进入前 k。两者是评估对比模型、挑选视觉塔与多模态检索嵌入的标准方法。",
+    "keypoints": [
+     "Prompt 模板 'a photo of a {label}.' 与多模板集成可提升 ImageNet 零样本数个点（CLIP 论文约 +5%）。",
+     "Recall@k：对每个查询，正确项出现在前 k 的比例；图→文、文→图分别计算。",
+     "语言覆盖决定可用性：原版 CLIP 中文很差。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "CLIP 零样本 + prompt ensemble",
+      "rel": "起点",
+      "problem": "传统分类需要为每个新类别标注、训练。",
+      "change": "类别名套模板生成文本嵌入，多模板平均。",
+      "effect": "开放词汇分类成为可能；集成带来约 +5%。",
+      "refs": [
+       "CLIP (Radford 2021)"
+      ],
+      "link": "MM.2.1",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Chinese-CLIP",
+      "rel": "扩展",
+      "problem": "英文 CLIP 中文能力差。",
+      "change": "中文图文数据上训练对比模型。",
+      "effect": "中文零样本与检索可用。",
+      "refs": [
+       "Chinese CLIP (Yang 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "SigLIP2 多语言",
+      "rel": "扩展",
+      "problem": "多语言检索需求。",
+      "change": "多语言数据与多目标训练。",
+      "effect": "中文等语言检索显著好于原版 CLIP。",
+      "refs": [
+       "SigLIP 2 (Tschannen 2025)"
+      ],
+      "link": "MM.2.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Recall@k",
+      "tex": "\\mathrm{R@}k=\\frac{1}{|Q|}\\sum_{q\\in Q}\\mathbb{1}\\big[\\mathrm{rank}(q^{+})\\le k\\big]",
+      "symbols": [
+       [
+        "Q",
+        "查询集合"
+       ],
+       [
+        "q⁺",
+        "查询 q 的正确配对"
+       ],
+       [
+        "rank",
+        "按相似度排序后的名次"
+       ]
+      ],
+      "explain": "课内 500 对图文分别算 R@1/5/10；k 越大越宽松。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "Prompt 模板 'a photo of a {label}.' 与多模板集成可提升 ImageNet 零样本数个点（CLIP 论文约 +5%）。"
+     },
+     {
+      "tag": "验证",
+      "text": "课内用 500 对真实图文测 Recall@1/5/10，比较 CLIP ViT-B/32 与 SigLIP2 B/16（multimodal/02）。"
+     },
+     {
+      "tag": "坑",
+      "text": "中文场景原版 CLIP 很差，优先 SigLIP2 / Chinese-CLIP。"
+     },
+     {
+      "tag": "对照",
+      "text": "多模板 prompt ensemble：平均多个模板的文本嵌入（CLIP 2021）；多语言对比模型：Chinese-CLIP / SigLIP2。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "零样本分类为什么要把类别名写成句子而不是直接编码单词？",
+      "a": "训练时文本侧见到的是完整描述句，单词与训练分布不一致；模板让文本嵌入落在更合适的区域。"
+     },
+     {
+      "q": "R@1 很低但 R@10 很高说明什么？",
+      "a": "模型能把正确项召回到前列但排序不精，适合“对比召回 + 精排”两段式。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.4.1",
+      "why": "图文检索嵌入的选型：CLIP vs SigLIP2"
+     },
+     {
+      "id": "KR.1.7",
+      "why": "检索评测指标的通用定义"
+     },
+     {
+      "id": "MM.2.5",
+      "why": "零样本高分不代表组合理解好"
+     },
+     {
+      "id": "EV.1.8",
+      "why": "多模态模型的更多评测维度"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/02"
+    ],
+    "papers": [
+     "CLIP (Radford 2021)",
+     "Chinese CLIP (Yang 2022)"
+    ],
+    "oss": [
+     "OFA-Sys/Chinese-CLIP"
+    ],
+    "kw": [
+     "zero-shot classification",
+     "image-text retrieval Recall@k",
+     "prompt ensemble",
+     "零样本分类",
+     "图文检索"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.2.5",
+    "name": "对比模型的盲区：属性绑定、计数与组合性",
+    "from": [
+     "MM.2.5"
+    ],
+    "dims": [
+     "评测",
+     "算法"
+    ],
+    "essence": "对比训练近似词袋，分不清谁穿红衣谁拿蓝包，计数与空间关系也弱。",
+    "story": "把“红衣人拿蓝包”和“蓝衣人拿红包”丢给 CLIP，两句的相似度几乎一样——课内用属性互换句对直接演示。原因在训练目标：只要从 batch 里挑出对的描述就行，而随机负样本很少只差一个词序，**模型学成了“词袋”**，只记有哪些词、不记谁修饰谁。\n\n2022 年 **Winoground** 用成对图文测组合理解，多数 CLIP 类模型**接近随机**；2023 年 **ARO** 基准系统证明其行为像 bag-of-words，同文提出 **NegCLIP**：交换词序、属性构造难负样本再训练，有所改善但没有根治。计数和左右上下等空间关系也是同类问题。\n\n实践上的结论很务实：**对比模型负责召回，属性绑定和复杂条件交给 VLM 重排或生成式回答**。这也是 VLM 要接整串 patch 特征、用 LLM 做推理的原因之一。",
+    "remember": [
+     "**词袋行为**：属性互换句对的 CLIP 相似度几乎不变",
+     "**Winoground**：多数 CLIP 类模型组合理解接近随机",
+     "**难负样本**（NegCLIP）有改善但不根治",
+     "**实践**：对比召回 + VLM 重排处理属性与复杂条件"
+    ],
+    "key_formula": null,
+    "core": "对比学习只要求从 batch 内区分正确描述，随机负样本极少只差词序或属性归属，模型因此近似词袋：对属性绑定、计数、空间关系不敏感。Winoground、ARO 等基准量化了这一盲区；难负样本训练部分缓解，工程上用 VLM 重排或生成式回答补位。",
+    "keypoints": [
+     "课内用属性互换句对展示 CLIP 相似度几乎不变（multimodal/02）。",
+     "Winoground 上多数 CLIP 类模型组表现接近随机；ARO 基准显示其行为类似词袋。",
+     "NegCLIP：交换词序/属性生成 hard negative 训练，提升组合理解。",
+     "组合泛化能否靠扩大数据解决仍有争议。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "Winoground",
+      "rel": "起点",
+      "problem": "检索高分是否意味着理解组合？",
+      "change": "成对图文：两句用词相同、顺序不同，各配一图。",
+      "effect": "多数 CLIP 类模型组表现接近随机。",
+      "refs": [
+       "Winoground (Thrush 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "ARO 与 NegCLIP",
+      "rel": "改进",
+      "problem": "需要系统量化词袋行为并给出训练侧补救。",
+      "change": "ARO 测属性/关系/顺序；NegCLIP 用词序/属性交换构造难负样本训练。",
+      "effect": "证实词袋倾向；难负样本带来改善。",
+      "refs": [
+       "When and why VLMs behave like bags-of-words (Yuksekgonul 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "VLM 重排",
+      "rel": "替代",
+      "problem": "对比模型本身难以根治组合盲区。",
+      "change": "对比模型召回 + 生成式 VLM 精排或直接问答。",
+      "effect": "工业上的主流解法。",
+      "refs": [],
+      "link": "KR.1.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "验证",
+      "text": "课内用属性互换句对展示 CLIP 相似度几乎不变（multimodal/02）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Winoground 上多数 CLIP 类模型组表现接近随机；ARO 基准显示其行为类似词袋。"
+     },
+     {
+      "tag": "经验",
+      "text": "实践：属性绑定与复杂条件交给 VLM 重排或生成式回答。"
+     },
+     {
+      "tag": "对照",
+      "text": "难负样本构造：交换词序/属性生成 hard negative 训练（NegCLIP, Yuksekgonul 2023）。"
+     },
+     {
+      "tag": "对照",
+      "text": "VLM 重排：对比召回 + 生成式模型精排。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "组合泛化是否能靠数据规模解决仍有争议。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 InfoNCE 训练不会自动学会属性绑定？",
+      "a": "随机负样本几乎不会恰好是属性互换的句子，只靠“出现哪些词”就能把正确描述挑出来，没有压力去学修饰关系。"
+     },
+     {
+      "q": "要提升电商检索里“红色鞋带的白鞋”这类查询的精度，最省事的工程方案是什么？",
+      "a": "对比模型召回前 k，再用 VLM 逐个判断属性是否匹配做重排。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.2.1",
+      "why": "盲区来自 InfoNCE 训练目标"
+     },
+     {
+      "id": "KR.1.5",
+      "why": "对比召回后的重排序"
+     },
+     {
+      "id": "EV.1.8",
+      "why": "多模态评测中的计数与描述质量"
+     },
+     {
+      "id": "MM.3.3",
+      "why": "VLM 用整串 patch + LLM 推理弥补组合理解"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/02"
+    ],
+    "papers": [
+     "Winoground (Thrush 2022)",
+     "When and why VLMs behave like bags-of-words (Yuksekgonul 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "attribute binding",
+     "compositionality",
+     "Winoground",
+     "bag-of-words CLIP",
+     "属性绑定",
+     "NegCLIP"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.2.6",
+    "name": "图文预训练数据：规模、过滤与去重",
+    "from": [
+     "MM.2.6"
+    ],
+    "dims": [
+     "数据"
+    ],
+    "essence": "对比预训练的效果主要由数据决定：抓网络 alt-text，再过滤、去重、重写。",
+    "story": "对比模型的上限基本由数据决定。原料是网页图片和 alt-text，量极大但噪声也大。**LAION-5B（2022）**用 **CLIP 自己打分过滤**：英文子集只留 ViT-B/32 余弦 >0.28 的图文对，像让老员工筛简历。\n\n过滤方案好不好不能凭感觉，**DataComp（2023）**固定模型和训练量、只比数据方案，提供 128 亿样本的 CommonPool，把数据工程变成可比的竞赛；DFN 则专门训练一个过滤网络。另一条路是**重写 caption**：用 VLM 把稀疏的 alt-text 改写成密集描述（VeCLIP、Recap-DataComp）。\n\n工业标配是**去重 + 难负样本挖掘 + caption 重写**；M4 也在文本管线里加了图像过滤、去重与图文相关性打分。",
+    "remember": [
+     "**CLIP 分数过滤**：LAION 英文子集阈值余弦 >0.28（ViT-B/32）",
+     "**DataComp**：固定模型只比数据，CommonPool 128 亿样本",
+     "**caption 重写**：用 VLM 把 alt-text 改写成密集描述",
+     "**工业三件套**：去重、难负样本挖掘、caption 重写"
+    ],
+    "key_formula": null,
+    "core": "图文对比预训练的效果主要由数据规模与质量决定：从网页抓取图片与 alt-text，用 CLIP 分数、规则或专门训练的过滤网络筛选，去重，并用 VLM 重写 caption 提升密度。DataComp 把数据过滤方案标准化为可比较的基准。",
+    "keypoints": [
+     "LAION-5B 用 CLIP 相似度阈值过滤（ViT-B/32 余弦 >0.28 英文子集）。",
+     "DataComp 固定模型与训练量只比数据过滤方案，CommonPool 128 亿样本。",
+     "数据过滤网络 DFN：专门训练过滤模型筛数据。",
+     "合成 caption 重写（VeCLIP、Recap-DataComp）提升文本信息密度。",
+     "工业训练需去重、难负样本挖掘、caption 重写（multimodal/02 防坑）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "ALIGN：规模压过噪声",
+      "rel": "起点",
+      "problem": "高质量图文对稀缺。",
+      "change": "18 亿未清洗 alt-text，仅简单规则过滤。",
+      "effect": "证明规模的力量，但噪声浪费算力。",
+      "refs": [
+       "ALIGN (Jia 2021)"
+      ],
+      "link": "MM.2.1",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "LAION-5B：CLIP 分数过滤",
+      "rel": "改进",
+      "problem": "开源社区缺少十亿级图文数据。",
+      "change": "Common Crawl 抓取 + CLIP 相似度阈值过滤。",
+      "effect": "58.5 亿图文对开源，支撑 OpenCLIP 与 Stable Diffusion。",
+      "refs": [
+       "LAION-5B (Schuhmann 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "DataComp：数据即基准",
+      "rel": "工程化",
+      "problem": "过滤方案无法公平比较。",
+      "change": "固定模型与训练量，只比数据筛选；CommonPool 128 亿样本。",
+      "effect": "数据过滤成为可复现研究方向。",
+      "refs": [
+       "DataComp (Gadre 2023)"
+      ],
+      "link": "D.2.4",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "DFN：数据过滤网络",
+      "rel": "改进",
+      "problem": "CLIP 分数过滤偏向 CLIP 自己的偏好。",
+      "change": "专门训练用于筛选的数据过滤模型。",
+      "effect": "同等规模下训练出更强 CLIP。",
+      "refs": [
+       "Data Filtering Networks (Fang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2024",
+      "title": "合成 caption 重写",
+      "rel": "扩展",
+      "problem": "alt-text 稀疏、与图弱相关。",
+      "change": "用 VLM 重写为密集描述，与原文混合训练。",
+      "effect": "图文对齐与细粒度提升。",
+      "refs": [
+       "VeCLIP (2023)",
+       "Recap-DataComp (2024)"
+      ],
+      "link": "D.6.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "LAION-5B 用 CLIP 相似度阈值过滤（ViT-B/32 余弦 >0.28 英文子集）。"
+     },
+     {
+      "tag": "数字",
+      "text": "DataComp 固定模型与训练量只比数据过滤方案，CommonPool 128 亿样本。"
+     },
+     {
+      "tag": "经验",
+      "text": "工业训练需去重、难负样本挖掘、caption 重写（multimodal/02 防坑）。"
+     },
+     {
+      "tag": "对照",
+      "text": "CLIP 分数过滤（LAION-5B）；数据过滤网络 DFN（Fang 2023）；合成 caption 重写（Recap-DataComp 2024、VeCLIP 2023）。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 预训练语料对所有文本管线做图像感知处理：启发式图像过滤、图像去重、图文相关性评估、模型打分的图文质量评分（M4 报告 4.1）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "4.1",
+      "what": "图像启发式过滤、图像去重、图文相关性评估、模型打分图文质量；另建 alt-text、caption、grounding、OCR、视频、GUI、视觉代码等专项数据。",
+      "why": "原生多模态预训练需要在网页/PDF 等文本管线里同时保证图像质量与图文匹配。",
+      "vs": "与 LAION 的单一 CLIP 阈值相比，是多级过滤 + 专项构造。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "用 CLIP 分数过滤数据再训 CLIP，可能有什么隐患？",
+      "a": "继承旧 CLIP 的偏好与盲区（如偏向英文、偏向易描述图像），过滤掉旧模型不擅长但有价值的样本。"
+     },
+     {
+      "q": "DataComp 为什么要固定模型与训练量？",
+      "a": "让效果差异只来自数据方案，过滤方法才可公平比较。"
+     }
+    ],
+    "related": [
+     {
+      "id": "D.2.4",
+      "why": "数据选择与价值估计的一般方法"
+     },
+     {
+      "id": "D.3.3",
+      "why": "语义去重与多样性选择"
+     },
+     {
+      "id": "D.6.1",
+      "why": "网页重写式合成数据，与 caption 重写同源"
+     },
+     {
+      "id": "MM.4.5",
+      "why": "VLM 多阶段训练中的图文与交错数据"
+     },
+     {
+      "id": "MM.2.1",
+      "why": "数据规模如何影响对比学习"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/02"
+    ],
+    "papers": [
+     "LAION-5B (Schuhmann 2022)",
+     "DataComp (Gadre 2023)",
+     "Data Filtering Networks (Fang 2023)",
+     "VeCLIP (2023)",
+     "Recap-DataComp (2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "LAION",
+     "DataComp",
+     "CLIP score filtering",
+     "caption rewriting",
+     "图文数据清洗",
+     "DFN"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.2.7",
+    "name": "自监督视觉表征：MAE / DINO 系",
+    "from": [
+     "MM.2.7"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "不靠文本，用掩码重建或自蒸馏学视觉特征，补 CLIP 在密集与细粒度上的短板。",
+    "story": "CLIP 的视觉特征是被文字“教”出来的，文字没提的纹理、位置、边界它就不在乎。自监督路线不用文本：**MAE（2022）**遮住 75% 的 patch，让模型重建像素，像看几块拼图还原整幅；**DINOv2（2023）**让学生网络模仿教师在不同裁剪下的输出，在 1.42 亿张策展图上训练，特征可直接线性探测做分割和深度。\n\n2024 年 Cambrian-1 横评 20 多种视觉编码器、Eyes Wide Shut 找出 CLIP 看不清的图像对，结论一致：**SSL 编码器在视觉中心任务上补足 CLIP**。于是有了 **SigLIP + DINOv2 双视觉塔**（如 OpenVLA）。\n\n一句话：**语言对齐看 CLIP/SigLIP，空间与细节看 DINO 系**。",
+    "remember": [
+     "**MAE**：掩 75% patch，只编码可见块，解码器重建像素",
+     "**DINOv2**：1.42 亿精选图自蒸馏，特征可直接做分割/深度",
+     "**互补**：SSL 补 CLIP 在空间、细节、视觉中心任务上的短板",
+     "**双塔拼接**：SigLIP + DINOv2 并联进 VLM"
+    ],
+    "key_formula": null,
+    "core": "自监督视觉表征不依赖文本：MAE 以高掩码率重建像素，DINO 系以多裁剪自蒸馏对齐师生输出。所学特征在密集预测与细粒度视觉任务上常优于语言监督的对比模型，因此被用作 VLM 的第二视觉塔或机器人感知骨干。",
+    "keypoints": [
+     "MAE 掩 75% patch，仅编码可见块，非对称编解码让预训练很省。",
+     "DINOv2 1.42 亿精选图自蒸馏，特征可直接做分割/深度线性探测。",
+     "Cambrian-1 对比 20+ 视觉编码器发现 SSL 编码器在视觉中心任务上补足 CLIP 类。",
+     "多编码器融合：SigLIP+DINOv2 拼接进 VLM（Cambrian-1、Eyes Wide Shut、OpenVLA Prismatic）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "DINO：自蒸馏",
+      "rel": "起点",
+      "problem": "无标签时怎样学到语义视觉特征？",
+      "change": "学生模仿教师（EMA）在不同裁剪下的输出分布。",
+      "effect": "ViT 自发出现物体分割式注意力。",
+      "refs": [
+       "DINO (Caron 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "MAE：高掩码率重建",
+      "rel": "替代",
+      "problem": "BERT 式掩码在视觉上效率低。",
+      "change": "掩 75% patch，编码器只看可见块，轻量解码器重建像素。",
+      "effect": "预训练快、微调强。",
+      "refs": [
+       "MAE (He 2022)"
+      ],
+      "link": "PT.1.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "DINOv2：数据策展",
+      "rel": "改进",
+      "problem": "自监督在无策展大数据上效果不稳。",
+      "change": "自动检索策展 1.42 亿图（LVD-142M），自蒸馏 + 掩码目标。",
+      "effect": "通用冻结特征，线性探测即可做分割/深度。",
+      "refs": [
+       "DINOv2 (Oquab 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Cambrian-1 / Eyes Wide Shut：多编码器融合",
+      "rel": "扩展",
+      "problem": "CLIP 视觉塔在视觉中心任务上有系统性盲区。",
+      "change": "横评 20+ 编码器；把 SigLIP 与 DINOv2 特征拼接进 VLM。",
+      "effect": "视觉中心任务提升，双塔成为常见设计。",
+      "refs": [
+       "Cambrian-1 (Tong 2024)",
+       "Eyes Wide Shut (Tong 2024)"
+      ],
+      "link": "MM.11.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MAE 重建损失",
+      "tex": "\\mathcal{L}_{\\text{MAE}}=\\frac{1}{|\\mathcal{M}|}\\sum_{i\\in\\mathcal{M}}\\|\\hat x_i-x_i\\|_2^2",
+      "symbols": [
+       [
+        "𝓜",
+        "被掩码的 patch 集合（约 75%）"
+       ],
+       [
+        "x_i",
+        "第 i 个 patch 的像素（常做归一化）"
+       ]
+      ],
+      "explain": "只在被掩的 patch 上算损失；编码器只处理 25% 可见 patch，计算量约为全量的 1/4。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "MAE 掩 75% patch，仅编码可见块，解码器重建像素。"
+     },
+     {
+      "tag": "数字",
+      "text": "DINOv2 1.42 亿精选图自蒸馏，特征可直接做分割/深度线性探测。"
+     },
+     {
+      "tag": "经验",
+      "text": "Cambrian-1 对比 20+ 视觉编码器发现 SSL 编码器在视觉中心任务上补足 CLIP 类。"
+     },
+     {
+      "tag": "对照",
+      "text": "MAE 高掩码率：非对称编解码（He 2022）；DINOv2 数据策展：自动检索策展数据集（Oquab 2023）；多编码器融合：SigLIP+DINOv2 拼接进 VLM（Cambrian-1、Eyes Wide Shut）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "OpenVLA (2024)",
+      "m4": [],
+      "sec": "",
+      "what": "Prismatic 骨干：SigLIP + DINOv2 双视觉塔接 Llama 2。",
+      "why": "机器人操作需要精确空间信息，DINOv2 补 SigLIP 的空间短板。",
+      "vs": "相对单 SigLIP 塔：视觉 token 维度翻倍，空间感知更好。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 MAE 能用 75% 的掩码率，而 BERT 只掩 15%？",
+      "a": "图像空间冗余高，低掩码率可以靠邻近像素插值“作弊”；高掩码率迫使模型学语义。"
+     },
+     {
+      "q": "VLM 想提升“物体在左还是右”这类问题，加什么视觉塔更可能有效？",
+      "a": "DINOv2 类自监督编码器，它保留更多空间与细粒度信息。"
+     }
+    ],
+    "related": [
+     {
+      "id": "PT.1.2",
+      "why": "掩码建模目标在语言侧的对应"
+     },
+     {
+      "id": "MM.2.1",
+      "why": "语言监督的对比表征，与 SSL 互补"
+     },
+     {
+      "id": "MM.11.1",
+      "why": "OpenVLA 用 SigLIP+DINOv2 双视觉塔"
+     },
+     {
+      "id": "ML.1.5",
+      "why": "DINOv2 特征直接用于分割等密集任务"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "MAE (He 2022)",
+     "DINOv2 (Oquab 2023)",
+     "Cambrian-1 (Tong 2024)",
+     "DINO (Caron 2021)",
+     "Eyes Wide Shut (Tong 2024)"
+    ],
+    "oss": [
+     "facebookresearch/dinov2",
+     "facebookresearch/mae"
+    ],
+    "kw": [
+     "MAE masked autoencoder",
+     "DINOv2",
+     "self-supervised vision",
+     "自监督视觉",
+     "self-distillation"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

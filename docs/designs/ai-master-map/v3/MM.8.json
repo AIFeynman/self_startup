@@ -1,0 +1,1547 @@
+[
+ {
+  "id": "MM.8",
+  "name": "图像生成",
+  "en": "Image Generation",
+  "summary": "图像如何被生成：VAE/GAN、扩散与潜空间扩散、DiT 主干、Flow Matching、CFG 引导、少步蒸馏、可控生成与编辑，以及自回归/掩码式生成；视频与 3D 生成归 MM.10。",
+  "lineage": "VAE (2013)/GAN (2014) → StyleGAN (2019) → DDPM (2020)/DDIM (2021) → CFG (2022) → Latent Diffusion/SD (2022) → DiT (2023) → ControlNet (2023) → LCM/ADD/DMD 少步 (2023–2024) → Rectified Flow+MMDiT/SD3 (2024) → VAR/自回归回潮 (2024)",
+  "tax": [
+   "img_gen"
+  ],
+  "points": [
+   {
+    "id": "MM.8.1",
+    "name": "VAE 与 GAN",
+    "from": [
+     "MM.6.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "VAE 用 ELBO 学连续潜空间；GAN 让生成器与判别器博弈。",
+    "story": "生成模型要学会从无到有造一张像样的图。VAE（2013）把图编码成分布再采样解码，目标 ELBO = **重建得像 + 潜变量别离标准正态太远**，用重参数化让采样可导；代价是 KL 一重图就**模糊**。\n\nGAN（2014）换成对抗：生成器造假、判别器打假，像假币贩子和验钞员互相逼进。图很清晰，但**训练不稳、模式坍塌**；WGAN-GP（2017）用梯度惩罚稳住训练，StyleGAN（2019）用映射网络 + AdaIN 注入风格，FFHQ 1024² 人脸 FID 约 4。\n\n扩散出现后 GAN 退居二线，但**判别器损失**活在 VQGAN 和对抗蒸馏里，**VAE 则成了潜空间扩散的压缩器**。",
+    "remember": [
+     "**VAE 模糊**：KL 权重过大导致后验坍塌与模糊",
+     "**GAN 两大病**：训练不稳、模式坍塌；WGAN-GP 用梯度惩罚稳住",
+     "**StyleGAN**：映射网络 + AdaIN，FFHQ 1024² FID 约 4",
+     "**遗产**：VAE 当 LDM 压缩器，判别器活在 VQGAN 与对抗蒸馏"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}_{\\text{ELBO}}=\\mathbb{E}_{q(z|x)}[\\log p(x|z)]-\\mathrm{KL}\\big(q(z|x)\\,\\|\\,p(z)\\big)",
+     "read": "重建得像，同时潜变量贴近标准正态"
+    },
+    "core": "VAE 通过最大化 ELBO（重建项 − KL 正则）学习连续潜空间，重参数化使采样可导；GAN 通过生成器与判别器的极小极大博弈学习数据分布，样本清晰但训练不稳。两者是扩散时代之前的主力生成模型，其组件（VAE 压缩器、判别器损失）仍被广泛复用。",
+    "keypoints": [
+     "VAE 重参数化 z=μ+σ·ε；KL 项权重过大导致后验坍塌与模糊。",
+     "GAN 训练不稳定、模式坍塌；WGAN-GP 用梯度惩罚稳定。",
+     "StyleGAN 映射网络 + AdaIN 风格注入，FFHQ 1024² 人脸 FID 约 4。",
+     "GigaGAN（2023）把 GAN 扩到大规模文生图，单步快速生成。"
+    ],
+    "timeline": [
+     {
+      "year": "2013",
+      "title": "VAE",
+      "rel": "起点",
+      "problem": "需要可采样、可推断的深度生成模型。",
+      "change": "编码器输出分布参数，重参数化采样，最大化 ELBO。",
+      "effect": "潜空间平滑可插值；样本偏模糊。",
+      "refs": [
+       "VAE (Kingma 2013)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2014",
+      "title": "GAN",
+      "rel": "起点",
+      "problem": "似然模型样本模糊。",
+      "change": "生成器与判别器极小极大博弈。",
+      "effect": "样本清晰；训练不稳、模式坍塌。",
+      "refs": [
+       "GAN (Goodfellow 2014)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2017",
+      "title": "WGAN-GP",
+      "rel": "改进",
+      "problem": "JS 散度梯度消失导致训练不稳。",
+      "change": "Wasserstein 距离 + 梯度惩罚。",
+      "effect": "训练显著稳定。",
+      "refs": [
+       "WGAN-GP (Gulrajani 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019–2020",
+      "title": "StyleGAN / StyleGAN2",
+      "rel": "改进",
+      "problem": "高分辨率、可控生成难。",
+      "change": "映射网络 + AdaIN 逐层风格注入；StyleGAN2 修正伪影。",
+      "effect": "FFHQ 1024² 人脸 FID 约 4，风格可控。",
+      "refs": [
+       "StyleGAN (Karras 2019)",
+       "StyleGAN2 (Karras 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "GigaGAN",
+      "rel": "扩展",
+      "problem": "扩散模型采样慢。",
+      "change": "大规模文生图 GAN。",
+      "effect": "单步快速生成，但整体质量与可扩展性不及扩散。",
+      "refs": [
+       "GigaGAN (Kang 2023)"
+      ],
+      "link": "MM.8.7",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "ELBO 与重参数化",
+      "tex": "\\log p(x)\\ge\\mathbb{E}_{q_\\phi(z|x)}[\\log p_\\theta(x|z)]-\\mathrm{KL}\\big(q_\\phi(z|x)\\|\\mathcal{N}(0,I)\\big),\\quad z=\\mu+\\sigma\\odot\\epsilon",
+      "symbols": [
+       [
+        "q_φ",
+        "编码器（近似后验）"
+       ],
+       [
+        "p_θ",
+        "解码器"
+       ],
+       [
+        "ε",
+        "标准正态噪声"
+       ]
+      ],
+      "explain": "重参数化把随机性挪到 ε，使梯度可以穿过采样回到 μ、σ。KL 太强时编码器干脆输出先验（后验坍塌），解码器只能输出平均图像，即“模糊”。"
+     },
+     {
+      "title": "GAN 目标",
+      "tex": "\\min_G\\max_D\\ \\mathbb{E}_{x}[\\log D(x)]+\\mathbb{E}_{z}[\\log(1-D(G(z)))]",
+      "symbols": [
+       [
+        "G",
+        "生成器"
+       ],
+       [
+        "D",
+        "判别器"
+       ]
+      ],
+      "explain": "判别器越强，原始目标对生成器的梯度越容易消失，WGAN 改用 Wasserstein 距离缓解。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "VAE 重参数化 z=μ+σ·ε；KL 项权重过大导致后验坍塌与模糊。"
+     },
+     {
+      "tag": "坑",
+      "text": "GAN 训练不稳定、模式坍塌；WGAN-GP 用梯度惩罚稳定。"
+     },
+     {
+      "tag": "数字",
+      "text": "StyleGAN 映射网络 + AdaIN 风格注入，FFHQ 1024² 人脸 FID 约 4。"
+     },
+     {
+      "tag": "对照",
+      "text": "WGAN-GP：Wasserstein 距离+梯度惩罚（Gulrajani 2017）；StyleGAN 系列风格可控高分辨率（Karras 2019/2020）；GigaGAN 大规模文生图 GAN 单步快速生成（Kang 2023）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "VAE 生成图像为什么偏模糊？",
+      "a": "像素级高斯似然对应 L2 重建，倾向输出多种可能的平均；KL 正则进一步压缩信息。"
+     },
+     {
+      "q": "模式坍塌是什么？",
+      "a": "生成器只覆盖数据分布的少数模式，例如只会生成几种脸，判别器暂时无法识破。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.8.3",
+      "why": "VAE 成为 latent diffusion 的压缩器"
+     },
+     {
+      "id": "MM.1.5",
+      "why": "VQGAN 借用 GAN 判别器提升重建"
+     },
+     {
+      "id": "MM.8.7",
+      "why": "对抗蒸馏 ADD 复用判别器损失"
+     },
+     {
+      "id": "MM.8.2",
+      "why": "扩散模型取代 GAN 成为主流"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "VAE (Kingma 2013)",
+     "GAN (Goodfellow 2014)",
+     "StyleGAN (Karras 2019)",
+     "WGAN-GP (Gulrajani 2017)",
+     "StyleGAN2 (Karras 2020)",
+     "GigaGAN (Kang 2023)"
+    ],
+    "oss": [
+     "NVlabs/stylegan3"
+    ],
+    "kw": [
+     "VAE ELBO",
+     "GAN",
+     "StyleGAN",
+     "mode collapse",
+     "变分自编码器",
+     "生成对抗网络"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.8.2",
+    "name": "DDPM / DDIM 扩散基础",
+    "from": [
+     "MM.6.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "逐步加噪再学逐步去噪；网络只需预测噪声，DDIM 可跳步确定性采样。",
+    "story": "扩散模型的想法很朴素：**把图一点点加噪直到纯噪声，再训练网络倒着走回来**，像墨水在水里散开的录像倒放。DDPM（2020）用 1000 步、β 从 1e-4 增到 0.02，网络只学一件事：**看加噪后的图，猜加进去的噪声**，损失就是均方差。\n\n1000 步采样太慢。**DDIM（2021）**改成非马尔可夫、η=0 时确定性，50 步接近 1000 步质量，还能把图反演回噪声；Score SDE 指出采样就是解概率流 ODE，于是有了 DPM-Solver 等**高阶求解器，10–20 步**。\n\n预测目标可选 ε、x0 或 **v**，v-prediction 在高噪声端更稳定。",
+    "remember": [
+     "**DDPM**：1000 步，β 1e-4→0.02，损失是预测噪声的 MSE",
+     "**DDIM**：η=0 确定性，50 步接近 1000 步，可做反演",
+     "**加速线**：DPM-Solver 10–20 步，本质是更好的 ODE 求解",
+     "**参数化**：ε / x0 / v；v-pred 在高噪声端更稳"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=\\mathbb{E}_{x_0,\\epsilon,t}\\big\\|\\epsilon-\\epsilon_\\theta(\\sqrt{\\bar\\alpha_t}x_0+\\sqrt{1-\\bar\\alpha_t}\\,\\epsilon,\\ t)\\big\\|^2",
+     "read": "看加噪后的图，猜出加了什么噪声"
+    },
+    "core": "扩散模型定义一个逐步加高斯噪声的前向过程，训练网络在任意步预测所加噪声（ε-prediction），采样时从纯噪声逐步去噪。DDIM 给出确定性、可跳步的非马尔可夫采样；Score SDE 把采样统一为概率流 ODE，催生高阶求解器。",
+    "keypoints": [
+     "DDPM 1000 步线性 β 1e-4→0.02，损失 ||ε−ε_θ(x_t,t)||²。",
+     "DDIM 50 步即接近 1000 步质量，η=0 时确定性，可做反演。",
+     "参数化选择：ε / x0 / v-prediction；v-pred 在高噪声端更稳定。",
+     "score-based SDE 统一视角：概率流 ODE。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "DDPM",
+      "rel": "起点",
+      "problem": "GAN 不稳、似然模型质量差。",
+      "change": "1000 步加噪，网络预测噪声，简化 MSE 损失。",
+      "effect": "样本质量追平 GAN；采样极慢。",
+      "refs": [
+       "DDPM (Ho 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "DDIM",
+      "rel": "改进",
+      "problem": "1000 步采样太慢。",
+      "change": "非马尔可夫前向，η=0 确定性采样，可跳步。",
+      "effect": "50 步接近 1000 步质量，可反演。",
+      "refs": [
+       "DDIM (Song 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "Score SDE / Improved DDPM",
+      "rel": "改进",
+      "problem": "离散步视角难以分析与加速；线性噪声表在低分辨率浪费步数。",
+      "change": "SDE/概率流 ODE 统一视角；cosine schedule 与学习方差。",
+      "effect": "为高阶求解器与更好噪声表奠基。",
+      "refs": [
+       "Score SDE (Song 2021)",
+       "Improved DDPM (Nichol 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "DPM-Solver / EDM",
+      "rel": "工程化",
+      "problem": "采样仍需几十步。",
+      "change": "针对扩散 ODE 的高阶求解器；EDM 统一预条件与采样设计空间。",
+      "effect": "10–20 步高质量采样。",
+      "refs": [
+       "DPM-Solver (Lu 2022)",
+       "EDM (Karras 2022)"
+      ],
+      "link": "MM.8.7",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "前向加噪的闭式解",
+      "tex": "x_t=\\sqrt{\\bar\\alpha_t}\\,x_0+\\sqrt{1-\\bar\\alpha_t}\\,\\epsilon,\\qquad \\bar\\alpha_t=\\prod_{s\\le t}(1-\\beta_s)",
+      "symbols": [
+       [
+        "β_s",
+        "第 s 步噪声方差"
+       ],
+       [
+        "ᾱ_t",
+        "累计保留的信号比例"
+       ],
+       [
+        "ε",
+        "标准正态噪声"
+       ]
+      ],
+      "explain": "任意步可一步采样得到 x_t，训练时随机采 t，不必真的跑完前向链。"
+     },
+     {
+      "title": "v-prediction",
+      "tex": "v=\\sqrt{\\bar\\alpha_t}\\,\\epsilon-\\sqrt{1-\\bar\\alpha_t}\\,x_0",
+      "symbols": [
+       [
+        "v",
+        "速度目标"
+       ]
+      ],
+      "explain": "在高噪声端 ε 几乎等于 x_t、预测 ε 信息量小；v 在两端都有意义，数值更稳定。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DDPM 1000 步线性 β 1e-4→0.02，损失 ||ε−ε_θ(x_t,t)||²。"
+     },
+     {
+      "tag": "数字",
+      "text": "DDIM 50 步即接近 1000 步质量，η=0 时确定性，可做反演。"
+     },
+     {
+      "tag": "机制",
+      "text": "参数化选择：ε / x0 / v-prediction；v-pred 在高噪声端更稳定。"
+     },
+     {
+      "tag": "机制",
+      "text": "score-based SDE 统一视角：概率流 ODE。"
+     },
+     {
+      "tag": "对照",
+      "text": "改进噪声表与学习方差 cosine schedule（Nichol 2021）；DDIM 跳步确定性 ODE 采样（Song 2021）；高阶 ODE 求解器 DPM-Solver 10–20 步（Lu 2022）；EDM 设计空间统一预条件与采样（Karras 2022）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么训练时不需要真的跑 1000 步加噪？",
+      "a": "前向过程有闭式解，x_t 可由 x_0 和一次噪声采样直接得到。"
+     },
+     {
+      "q": "DDIM 的“反演”有什么用？",
+      "a": "把真实图确定性地映射回噪声，再改条件重新采样，用于图像编辑。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.8.3",
+      "why": "在潜空间而非像素空间做扩散"
+     },
+     {
+      "id": "MM.8.5",
+      "why": "Flow Matching 把扩散改成直线路径"
+     },
+     {
+      "id": "MM.8.6",
+      "why": "CFG 让扩散模型听从条件"
+     },
+     {
+      "id": "MM.8.7",
+      "why": "少步蒸馏进一步压缩采样步数"
+     },
+     {
+      "id": "PT.1.5",
+      "why": "扩散思想用于离散文本生成"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "DDPM (Ho 2020)",
+     "DDIM (Song 2021)",
+     "Score SDE (Song 2021)",
+     "Improved DDPM (Nichol 2021)",
+     "DPM-Solver (Lu 2022)",
+     "EDM (Karras 2022)"
+    ],
+    "oss": [
+     "huggingface/diffusers"
+    ],
+    "kw": [
+     "DDPM",
+     "DDIM",
+     "noise prediction",
+     "diffusion sampler",
+     "扩散模型",
+     "v-prediction"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.8.3",
+    "name": "Latent Diffusion 与图像 VAE 压缩",
+    "from": [
+     "MM.6.3"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "essence": "先用 VAE 把图压到低维潜空间，再在潜空间扩散，大幅省算力。",
+    "story": "在像素空间做扩散太贵：512² 的图每步要处理 78 万个数。**Latent Diffusion（2022）**先用 VAE 把图压到 **64×64×4** 的潜空间，扩散只在小空间里做，最后再解码，像先画草稿再上色。文本通过 U-Net 的交叉注意力注入，这就是 Stable Diffusion 的骨架。\n\n之后两条线：主干更大，SDXL（2023）用更大 U-Net + 双文本编码器，基础分辨率 1024²；VAE 更好，SD3、FLUX 把 **latent 通道从 4 增到 16**，DC-AE（2024）把下采样推到 32×。\n\n经验：生成质量的天花板常卡在 **VAE 的重建能力**，而不只是扩散主干。",
+    "remember": [
+     "**SD1.x**：512² 图 → 64×64×4 latent，U-Net + CLIP 交叉注意力",
+     "**SDXL**：更大 U-Net + 双文本编码器，基础分辨率 1024²",
+     "**latent 通道 4→16**（SD3/FLUX）：细节重建明显提升",
+     "**天花板常在 VAE**：重建不好，扩散再强也补不回来"
+    ],
+    "key_formula": {
+     "tex": "z=\\mathcal{E}(x),\\quad \\mathcal{L}=\\mathbb{E}\\big\\|\\epsilon-\\epsilon_\\theta(z_t,t,\\tau(y))\\big\\|^2,\\quad \\hat x=\\mathcal{D}(z_0)",
+     "read": "先压缩、在潜空间去噪、再解码"
+    },
+    "core": "Latent Diffusion 先用感知压缩 VAE 把图像映射到低维潜空间（如 8× 下采样、4 通道），在潜空间训练条件扩散模型（文本经交叉注意力注入），采样后由解码器还原像素；以极小质量损失换取数量级的算力节省，是 Stable Diffusion 系列的基础。",
+    "keypoints": [
+     "SD1.x：512² 图 → 64×64×4 latent，U-Net + 文本 cross-attention（CLIP 文本编码器）。",
+     "SDXL 更大 U-Net + 双文本编码器，基础分辨率 1024²。",
+     "SD3/FLUX VAE latent 通道从 4 增到 16 提升细节重建。",
+     "DC-AE 高压缩率 tokenizer：32× 下采样。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "Latent Diffusion / SD",
+      "rel": "起点",
+      "problem": "像素空间扩散算力过高。",
+      "change": "VAE 8× 压缩到 4 通道 latent，U-Net 去噪 + 交叉注意力文本条件。",
+      "effect": "消费级 GPU 可跑的文生图，开源生态爆发。",
+      "refs": [
+       "Latent Diffusion (Rombach 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "SDXL",
+      "rel": "改进",
+      "problem": "SD1.x 分辨率与构图有限。",
+      "change": "更大 U-Net、双文本编码器、多尺度训练，基础 1024²。",
+      "effect": "画质与构图显著提升。",
+      "refs": [
+       "SDXL (Podell 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "16 通道 VAE（SD3/FLUX）",
+      "rel": "改进",
+      "problem": "4 通道 latent 细节（文字、小脸）重建差。",
+      "change": "latent 通道扩到 16。",
+      "effect": "细节与文字渲染明显改善。",
+      "refs": [
+       "SD3 (Esser 2024)"
+      ],
+      "link": "MM.8.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DC-AE 深度压缩",
+      "rel": "扩展",
+      "problem": "高分辨率下 latent 仍大。",
+      "change": "32× 下采样的高压缩率自编码器。",
+      "effect": "高分辨率扩散大幅提速。",
+      "refs": [
+       "DC-AE (Chen 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "SD1.x：512² 图 → 64×64×4 latent，U-Net + 文本 cross-attention（CLIP 文本编码器）。"
+     },
+     {
+      "tag": "数字",
+      "text": "SDXL 更大 U-Net + 双文本编码器，基础分辨率 1024²。"
+     },
+     {
+      "tag": "数字",
+      "text": "SD3/FLUX VAE latent 通道从 4 增到 16 提升细节重建。"
+     },
+     {
+      "tag": "对照",
+      "text": "像素空间→潜空间（LDM, Rombach 2022）；SDXL 更大模型与多尺度训练（Podell 2023）；高压缩率 tokenizer DC-AE 32× 下采样（Chen 2024）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "512² RGB 图压到 64×64×4，数据量缩小多少倍？",
+      "a": "512×512×3 / (64×64×4) = 48 倍。"
+     },
+     {
+      "q": "为什么 latent 通道从 4 增到 16 能改善文字渲染？",
+      "a": "每个 latent 位置承载更多信息，VAE 能重建细小笔画；4 通道下这些细节在压缩时就丢了。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.8.1",
+      "why": "VAE 是潜空间压缩器的来源"
+     },
+     {
+      "id": "MM.8.4",
+      "why": "DiT/MMDiT 替代 U-Net 作为潜空间主干"
+     },
+     {
+      "id": "MM.8.2",
+      "why": "潜空间中运行的仍是扩散过程"
+     },
+     {
+      "id": "MM.10.1",
+      "why": "视频生成把 VAE 扩展为时空压缩"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Latent Diffusion Models (Rombach 2022)",
+     "SDXL (Podell 2023)",
+     "DC-AE (Chen 2024)",
+     "SD3 (Esser 2024)"
+    ],
+    "oss": [
+     "CompVis/stable-diffusion",
+     "Stability-AI/generative-models"
+    ],
+    "kw": [
+     "latent diffusion",
+     "Stable Diffusion",
+     "image VAE latent channels",
+     "潜空间扩散"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.8.4",
+    "name": "DiT 与 MMDiT 扩散 Transformer",
+    "from": [
+     "MM.6.4"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "essence": "用 Transformer 替代 U-Net 做去噪主干，可随算力扩展。",
+    "story": "早期去噪网络是 U-Net，结构复杂、难以像 LLM 那样随算力稳定变大。**DiT（2023）**把 latent 切成 patch 当 token 直接用 Transformer 去噪，发现 **Gflops 与 FID 强相关**，DiT-XL/2 在 ImageNet 256² 上 FID 2.27。条件用 **adaLN-Zero** 注入：条件决定 LayerNorm 的缩放偏移，残差门初值为 0，训练更稳。\n\n文生图要处理文本，**MMDiT（SD3，2024）**让文本和图像 token 各用一套权重、在同一个自注意力里交互，像两种语言的人坐进同一间会议室；FLUX 混合双流与单流块。\n\nDiT 系已是图像与视频生成（Sora、HunyuanVideo）的**主流主干**。",
+    "remember": [
+     "**DiT-XL/2**：ImageNet 256² FID 2.27，Gflops 与 FID 强相关",
+     "**adaLN-Zero**：条件调 LN 的 scale/shift，残差门初值 0",
+     "**MMDiT**：文本/图像 token 各自权重、联合自注意力",
+     "**FLUX**：双流块 + 单流块混合"
+    ],
+    "key_formula": {
+     "tex": "h\\leftarrow h+\\alpha(c)\\odot f\\big(\\gamma(c)\\odot\\mathrm{LN}(h)+\\beta(c)\\big),\\quad \\alpha\\big|_{\\text{init}}=0",
+     "read": "条件决定归一化的缩放与偏移，门从 0 起步"
+    },
+    "core": "DiT 把潜空间图像切成 patch 序列，用标准 Transformer 作扩散去噪主干，以 adaLN-Zero 注入时间步与条件，展现出随算力可扩展的性质。MMDiT 让文本与图像 token 使用各自权重但在联合自注意力中交互，成为 SD3、FLUX 及视频生成模型的主干。",
+    "keypoints": [
+     "DiT-XL/2 ImageNet 256² FID 2.27，Gflops 与 FID 强相关。",
+     "adaLN-Zero：条件回归 LayerNorm 的 scale/shift，残差门初始化为 0。",
+     "MMDiT（SD3）：文本与图像 token 各自权重、联合自注意力；FLUX 混合双流与单流块。",
+     "PixArt-α 用分解训练策略低成本训练 DiT 文生图。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "U-Net 主干",
+      "rel": "起点",
+      "problem": "需要多尺度去噪网络。",
+      "change": "卷积 U-Net + 交叉注意力。",
+      "effect": "效果好但扩展性差、结构复杂。",
+      "refs": [
+       "Latent Diffusion (Rombach 2022)"
+      ],
+      "link": "MM.8.3",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "DiT",
+      "rel": "替代",
+      "problem": "U-Net 难以随算力稳定扩展。",
+      "change": "latent patch 化 + Transformer + adaLN-Zero。",
+      "effect": "ImageNet 256² FID 2.27，可扩展性被证实。",
+      "refs": [
+       "DiT (Peebles 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "PixArt-α",
+      "rel": "工程化",
+      "problem": "DiT 文生图训练成本高。",
+      "change": "分解训练策略（像素依赖、对齐、美学分阶段）。",
+      "effect": "低成本训出高质量文生图。",
+      "refs": [
+       "PixArt-α (Chen 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MMDiT（SD3）/ FLUX",
+      "rel": "改进",
+      "problem": "交叉注意力让文本只能被单向读取。",
+      "change": "文本与图像双流各自权重、联合自注意力；FLUX 双流 + 单流。",
+      "effect": "文本遵循与排版显著提升。",
+      "refs": [
+       "SD3 (Esser 2024)",
+       "FLUX (Black Forest Labs 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "视频 DiT",
+      "rel": "扩展",
+      "problem": "视频生成需要可扩展主干。",
+      "change": "时空 patch 的 DiT。",
+      "effect": "Sora 等视频生成的主干。",
+      "refs": [
+       "Sora (OpenAI 2024)"
+      ],
+      "link": "MM.10.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DiT-XL/2 ImageNet 256² FID 2.27，Gflops 与 FID 强相关。"
+     },
+     {
+      "tag": "机制",
+      "text": "adaLN-Zero：条件回归 LayerNorm 的 scale/shift，残差门初始化为 0。"
+     },
+     {
+      "tag": "机制",
+      "text": "MMDiT（SD3）：文本与图像 token 各自权重、联合自注意力；FLUX 混合双流与单流块。"
+     },
+     {
+      "tag": "对照",
+      "text": "U-Net → DiT 可扩展 Transformer 主干（Peebles 2023）；PixArt-α 低成本训练（Chen 2023）；MMDiT 双流（Esser 2024）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "adaLN-Zero 的残差门为什么初始化为 0？",
+      "a": "让每个块初始为恒等映射，深层网络训练初期稳定，与 Flamingo tanh 门同理。"
+     },
+     {
+      "q": "MMDiT 相对交叉注意力的主要区别？",
+      "a": "文本 token 也在联合自注意力里被图像更新（双向交互），而非只作为只读的 key/value。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.8.3",
+      "why": "DiT 运行在 VAE 潜空间上"
+     },
+     {
+      "id": "MM.8.5",
+      "why": "SD3/FLUX 用 Rectified Flow 训练 MMDiT"
+     },
+     {
+      "id": "MM.10.1",
+      "why": "视频生成的时空 DiT"
+     },
+     {
+      "id": "A.1.2",
+      "why": "LayerNorm 变体与条件归一化"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "DiT (Peebles 2023)",
+     "SD3 (Esser 2024)",
+     "PixArt-α (Chen 2023)"
+    ],
+    "oss": [
+     "facebookresearch/DiT",
+     "black-forest-labs/flux"
+    ],
+    "kw": [
+     "Diffusion Transformer",
+     "DiT",
+     "adaLN-Zero",
+     "MMDiT",
+     "扩散 Transformer"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.8.5",
+    "name": "Flow Matching 与 Rectified Flow",
+    "from": [
+     "MM.6.5"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "直接回归从噪声到数据的速度场，走直线路径，少步采样更好。",
+    "story": "扩散的去噪轨迹是弯的，所以要走很多步。**Flow Matching（2023）**换了问法：直接学每个点该往哪走、走多快（速度场）；**Rectified Flow（2023）**把噪声和数据连成**直线** x_t=(1−t)x0+tε，网络只需回归恒定速度 ε−x0。直线好走，像导航从山路改走隧道，少步采样自然更准。\n\nReflow 迭代把轨迹拉得更直，InstaFlow 借此一步生成。规模化落地是 **SD3 与 FLUX**：Rectified Flow 训练 MMDiT，用 logit-normal 采样 t，把训练集中在最难的中间段。\n\n它也走出了图像：**π0 等 VLA 用 flow matching 生成连续动作**。",
+    "remember": [
+     "**直线路径**：x_t=(1−t)x0+tε，回归速度 ε−x0",
+     "**SD3 logit-normal 采样 t**：训练偏重中间时间步",
+     "**Reflow**：迭代拉直轨迹，InstaFlow 一步生成",
+     "**跨界**：π0 等 VLA 用 flow matching 生成动作"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=\\mathbb{E}_{t,x_0,\\epsilon}\\big\\|v_\\theta(x_t,t)-(\\epsilon-x_0)\\big\\|^2,\\quad x_t=(1-t)x_0+t\\epsilon",
+     "read": "学会从数据指向噪声的直线速度"
+    },
+    "core": "Flow Matching 直接回归把噪声分布输运到数据分布的速度场；Rectified Flow 选用直线插值路径，使速度目标恒定、轨迹更直，少步 ODE 采样误差更小，可经 Reflow 进一步拉直。SD3、FLUX 将其与 MMDiT 规模化，并被 VLA 用作连续动作生成头。",
+    "keypoints": [
+     "目标 ||v_θ(x_t,t)−(ε−x0)||²；SD3 采用 logit-normal 时间步采样，偏重中间 t。",
+     "Reflow 迭代把轨迹拉直，可一步生成（InstaFlow）。",
+     "π0 等 VLA 用 flow matching 作动作头（见 MM.11.1）。"
+    ],
+    "timeline": [
+     {
+      "year": "2020–2021",
+      "title": "扩散 / Score SDE",
+      "rel": "起点",
+      "problem": "需要稳定的生成训练目标。",
+      "change": "预测噪声或分数，沿弯曲轨迹去噪。",
+      "effect": "质量高但需多步。",
+      "refs": [
+       "DDPM (Ho 2020)"
+      ],
+      "link": "MM.8.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Flow Matching",
+      "rel": "替代",
+      "problem": "扩散的前向过程与噪声表设计复杂。",
+      "change": "直接回归条件路径上的速度场。",
+      "effect": "训练简单，路径可自由设计。",
+      "refs": [
+       "Flow Matching (Lipman 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Rectified Flow + Reflow",
+      "rel": "改进",
+      "problem": "弯曲路径需要多步。",
+      "change": "直线插值；Reflow 用自身生成的配对再训练以拉直轨迹。",
+      "effect": "少步/一步生成（InstaFlow）。",
+      "refs": [
+       "Rectified Flow (Liu 2023)"
+      ],
+      "link": "MM.8.7",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SD3 / FLUX 规模化",
+      "rel": "工程化",
+      "problem": "需要在大规模文生图上验证。",
+      "change": "Rectified Flow + MMDiT + logit-normal 时间步采样。",
+      "effect": "成为主流文生图训练目标。",
+      "refs": [
+       "SD3 (Esser 2024)"
+      ],
+      "link": "MM.8.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "π0 动作专家",
+      "rel": "扩展",
+      "problem": "机器人连续动作多峰、高频。",
+      "change": "flow matching 作动作头，输出 50Hz 动作块。",
+      "effect": "生成式方法进入机器人控制。",
+      "refs": [
+       "π0 (Physical Intelligence 2024)"
+      ],
+      "link": "MM.11.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "目标 ||v_θ(x_t,t)−(ε−x0)||²；SD3 采用 logit-normal 时间步采样，偏重中间 t。"
+     },
+     {
+      "tag": "机制",
+      "text": "Reflow 迭代把轨迹拉直，可一步生成（InstaFlow）。"
+     },
+     {
+      "tag": "对照",
+      "text": "π0 等 VLA 用 flow matching 作动作头（见 MM.11.1）。"
+     },
+     {
+      "tag": "对照",
+      "text": "Flow Matching 条件路径回归（Lipman 2023）；Rectified Flow + Reflow 直线路径（Liu 2023）；规模化文生图 SD3 / FLUX（Esser 2024）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么直线路径让少步采样更准？",
+      "a": "ODE 求解器的截断误差来自轨迹弯曲；直线上速度恒定，一步欧拉就能走对。"
+     },
+     {
+      "q": "SD3 为什么偏重采样中间的 t？",
+      "a": "两端（几乎纯数据或纯噪声）预测容易，中间 t 的速度最难学，训练信号最有价值。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.8.2",
+      "why": "扩散是 flow matching 的前身与特例"
+     },
+     {
+      "id": "MM.8.4",
+      "why": "SD3/FLUX 用它训练 MMDiT"
+     },
+     {
+      "id": "MM.8.7",
+      "why": "Reflow 与少步蒸馏"
+     },
+     {
+      "id": "MM.11.1",
+      "why": "π0 用 flow matching 生成连续动作"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Flow Matching (Lipman 2023)",
+     "Rectified Flow (Liu 2023)",
+     "SD3 (Esser 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "flow matching",
+     "rectified flow",
+     "velocity prediction",
+     "logit-normal timestep",
+     "流匹配"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.8.6",
+    "name": "Classifier-Free Guidance 引导",
+    "from": [
+     "MM.6.6"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "essence": "训练时随机丢条件，采样时放大有条件与无条件预测之差。",
+    "story": "扩散模型生成的图常常不够听话。早期 classifier guidance（2021）要额外训一个带噪分类器来引导。**CFG（2022）**的妙招是**一个模型兼任两角**：训练时约 10% 概率丢掉条件，于是同一网络既会有条件预测、也会无条件预测；采样时取两者之差再放大 w 倍，像把“和提示词有关的部分”调大音量。\n\n**w 是保真与多样性的旋钮**：SD 常用 5–7.5，过大颜色过饱和、构图僵硬。代价是**每步两次前向**；FLUX-dev 用 guidance distillation 把它蒸进单模型。2024 年的改进有只在中间 t 区间引导、APG 抑制过饱和。",
+    "remember": [
+     "**训练丢条件约 10%**：一个模型兼做有/无条件预测",
+     "**w 常用 5–7.5**（SD），过大颜色过饱和",
+     "**每步两次前向**：guidance distillation 蒸成一次（FLUX-dev）",
+     "**改进**：只在中间 t 区间引导、APG 去过饱和"
+    ],
+    "key_formula": {
+     "tex": "\\tilde\\epsilon=\\epsilon_\\theta(x_t,\\varnothing)+w\\big(\\epsilon_\\theta(x_t,c)-\\epsilon_\\theta(x_t,\\varnothing)\\big)",
+     "read": "有条件减无条件，放大 w 倍"
+    },
+    "core": "Classifier-Free Guidance 在训练时以一定概率丢弃条件，使同一网络同时学习有条件与无条件预测；采样时以 ε_uncond + w(ε_cond − ε_uncond) 外推，用引导强度 w 在条件保真与多样性之间折中。代价是每步两次前向，可通过 guidance distillation 消除。",
+    "keypoints": [
+     "训练丢条件概率约 10%；w 常用 5–7.5（SD），过大颜色过饱和。",
+     "代价：每步两次前向；可蒸馏进单模型（guidance distillation，FLUX-dev）。",
+     "Classifier guidance 需要额外的带噪分类器梯度。",
+     "CFG 改进：限定区间引导（Guidance Interval）、APG 去过饱和。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "Classifier guidance",
+      "rel": "起点",
+      "problem": "条件扩散样本保真度不足。",
+      "change": "额外训练带噪分类器，用其梯度引导采样。",
+      "effect": "首次超过 GAN；但需额外分类器、只适合类别条件。",
+      "refs": [
+       "Diffusion Models Beat GANs (Dhariwal 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Classifier-Free Guidance",
+      "rel": "替代",
+      "problem": "额外分类器麻烦。",
+      "change": "训练随机丢条件，采样时有条件/无条件外推。",
+      "effect": "成为文生图标配。",
+      "refs": [
+       "Classifier-Free Diffusion Guidance (Ho & Salimans 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Guidance distillation（FLUX-dev）",
+      "rel": "工程化",
+      "problem": "每步两次前向，推理成本翻倍。",
+      "change": "把 CFG 输出蒸馏进以 w 为输入的单模型。",
+      "effect": "推理成本减半。",
+      "refs": [
+       "FLUX (Black Forest Labs 2024)"
+      ],
+      "link": "MM.8.7",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "限定区间引导 / APG",
+      "rel": "改进",
+      "problem": "高 w 导致过饱和与多样性下降。",
+      "change": "只在中间噪声区间施加引导；APG 投影掉导致过饱和的分量。",
+      "effect": "高引导下保持色彩与多样性。",
+      "refs": [
+       "Guidance Interval (Kynkäänniemi 2024)",
+       "APG (Sadat 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "训练丢条件概率约 10%；w 常用 5–7.5（SD），过大颜色过饱和。"
+     },
+     {
+      "tag": "工程",
+      "text": "代价：每步两次前向；可蒸馏进单模型（guidance distillation，FLUX-dev）。"
+     },
+     {
+      "tag": "对照",
+      "text": "Classifier guidance 额外分类器梯度（Dhariwal 2021）；CFG 免分类器（Ho 2022）；CFG 改进：限定区间引导、APG 去过饱和（Kynkäänniemi 2024、Sadat 2024）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "w=1 时 CFG 退化成什么？w=0 呢？",
+      "a": "w=1 即纯条件预测；w=0 即无条件生成。"
+     },
+     {
+      "q": "为什么 CFG 让推理成本翻倍？",
+      "a": "每步要分别跑一次有条件和一次无条件前向（可拼 batch，但算力翻倍）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.8.2",
+      "why": "CFG 作用在扩散去噪预测上"
+     },
+     {
+      "id": "MM.8.7",
+      "why": "少步蒸馏常同时蒸掉 CFG"
+     },
+     {
+      "id": "MM.8.8",
+      "why": "可控生成在 CFG 之上叠加空间条件"
+     },
+     {
+      "id": "INF.7.1",
+      "why": "LLM 解码中的对比/引导式解码思路相近"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Classifier-Free Diffusion Guidance (Ho & Salimans 2022)",
+     "Diffusion Models Beat GANs (Dhariwal 2021)",
+     "Guidance Interval (Kynkäänniemi 2024)",
+     "APG (Sadat 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "classifier-free guidance",
+     "CFG scale",
+     "guidance distillation",
+     "无分类器引导"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.8.7",
+    "name": "少步采样蒸馏：Consistency / LCM / ADD / DMD",
+    "from": [
+     "MM.6.7"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "把多步扩散蒸馏成 1–4 步生成器：一致性、对抗或分布匹配。",
+    "story": "扩散要几十步出图，实时应用等不起。蒸馏的目标是**把多步老师压成 1–4 步学生**。渐进蒸馏（2022）每轮步数减半；**Consistency Models（2023）**要求同一条轨迹上任一点都映射到同一终点，于是一步就能从噪声跳到图，像不管从山路哪段出发都直达山顶。\n\nLCM（2023）在 latent 空间蒸馏 SD，**4 步出图**，LCM-LoRA 即插即用；ADD/SDXL-Turbo（2023）加判别器做对抗蒸馏，**1 步出 512² 图**；DMD2（2024）用分布匹配 + GAN 损失逼近老师。\n\n经验：**一致性类保真稳，对抗类更锐利但可能牺牲多样性**，产品里常组合使用并顺带蒸掉 CFG。",
+    "remember": [
+     "**一致性**：轨迹上任一点映射到同一 x0，支持一步生成",
+     "**LCM**：latent 一致性蒸馏，4 步出图，LCM-LoRA 可插拔",
+     "**ADD / SDXL-Turbo**：对抗蒸馏，1 步 512²",
+     "**DMD2**：分布匹配 + GAN 损失，一步接近老师"
+    ],
+    "key_formula": {
+     "tex": "f_\\theta(x_t,t)=f_\\theta(x_{t'},t')\\quad\\forall\\,t,t'\\in\\text{同一轨迹}",
+     "read": "同一条路上任何一点都指向同一张图"
+    },
+    "core": "少步采样蒸馏把多步扩散教师压缩为 1–4 步学生：渐进蒸馏逐轮减半步数；一致性蒸馏约束同一 ODE 轨迹上各点映射到相同终点；对抗蒸馏（ADD）与分布匹配蒸馏（DMD）引入判别器或分布级损失，实现一步高质量生成。",
+    "keypoints": [
+     "Consistency Models：同一 ODE 轨迹上任一点映射到同一 x0，支持一步生成。",
+     "LCM 在 latent 空间蒸馏 SD，4 步出图；LCM-LoRA 可插拔。",
+     "SDXL-Turbo（ADD）1 步 512²；DMD2 用分布匹配+GAN 损失一步生成接近教师。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "渐进蒸馏",
+      "rel": "起点",
+      "problem": "扩散采样步数多。",
+      "change": "学生每轮学会用一步走老师两步，步数逐轮减半。",
+      "effect": "4–8 步可用；需多轮蒸馏。",
+      "refs": [
+       "Progressive Distillation (Salimans 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Consistency Models / LCM",
+      "rel": "改进",
+      "problem": "渐进蒸馏多轮成本高。",
+      "change": "一致性约束；LCM 在 latent 空间蒸馏 SD，LCM-LoRA 可插拔。",
+      "effect": "1–4 步出图。",
+      "refs": [
+       "Consistency Models (Song 2023)",
+       "LCM (Luo 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "ADD / SDXL-Turbo",
+      "rel": "改进",
+      "problem": "一步生成图像模糊。",
+      "change": "对抗损失 + 蒸馏损失。",
+      "effect": "1 步 512² 清晰出图。",
+      "refs": [
+       "ADD (Sauer 2023)"
+      ],
+      "link": "MM.8.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DMD2",
+      "rel": "改进",
+      "problem": "一步生成与教师仍有差距。",
+      "change": "分布匹配蒸馏 + GAN 损失，去掉回归损失。",
+      "effect": "一步生成接近教师质量。",
+      "refs": [
+       "DMD2 (Yin 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "Consistency Models：同一 ODE 轨迹上任一点映射到同一 x0，支持一步生成。"
+     },
+     {
+      "tag": "数字",
+      "text": "LCM 在 latent 空间蒸馏 SD，4 步出图；LCM-LoRA 可插拔。"
+     },
+     {
+      "tag": "数字",
+      "text": "SDXL-Turbo（ADD）1 步 512²；DMD2 用分布匹配+GAN 损失一步生成接近教师。"
+     },
+     {
+      "tag": "对照",
+      "text": "渐进蒸馏每轮步数减半（Salimans 2022）；Consistency / LCM 一致性蒸馏（Song 2023、Luo 2023）；ADD / DMD 对抗或分布匹配（Sauer 2023、Yin 2024）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "一致性模型为什么能一步生成？",
+      "a": "它直接学“从轨迹上任意点到终点 x0”的映射，从纯噪声点出发一次映射即得图。"
+     },
+     {
+      "q": "对抗蒸馏相对一致性蒸馏的典型取舍？",
+      "a": "图更锐利、细节更真，但可能牺牲多样性，训练也更不稳。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.8.2",
+      "why": "被蒸馏的多步扩散教师"
+     },
+     {
+      "id": "MM.8.5",
+      "why": "Reflow 是另一种少步路线"
+     },
+     {
+      "id": "MM.8.6",
+      "why": "蒸馏常同时去掉 CFG 的双倍前向"
+     },
+     {
+      "id": "PO.7.1",
+      "why": "知识蒸馏的一般原理"
+     },
+     {
+      "id": "PO.4.2",
+      "why": "LCM-LoRA 以 LoRA 形式分发加速能力"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Consistency Models (Song 2023)",
+     "Latent Consistency Models (Luo 2023)",
+     "Progressive Distillation (Salimans 2022)",
+     "ADD (Sauer 2023)",
+     "DMD2 (Yin 2024)"
+    ],
+    "oss": [
+     "luosiallen/latent-consistency-model"
+    ],
+    "kw": [
+     "consistency model",
+     "LCM",
+     "adversarial diffusion distillation",
+     "few-step sampling",
+     "少步生成"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.8.8",
+    "name": "可控生成与图像编辑",
+    "from": [
+     "MM.6.8"
+    ],
+    "dims": [
+     "算法",
+     "产品"
+    ],
+    "essence": "在预训练扩散模型上加空间条件或参考图控制生成，或按指令改图。",
+    "story": "光靠提示词很难让模型摆出指定姿势、沿草图作画、或只改图里一处。可控生成就是给扩散模型**加方向盘**。**ControlNet（2023）**复制一份编码器接入边缘、深度、姿态等条件，用**零卷积**接回冻结的原模型，初始时完全不影响输出；IP-Adapter 用解耦交叉注意力注入**参考图**，只有约 22M 参数。\n\n个性化方面，DreamBooth、Textual Inversion、LoRA 用几张照片教会模型一个新主体。编辑方面，SDEdit 加噪再去噪，Prompt-to-Prompt 改交叉注意力图，**InstructPix2Pix（2023）按自然语言指令改图**，2025 年 Step1X-Edit 等走向统一多模态编辑。",
+    "remember": [
+     "**ControlNet**：复制编码器 + 零卷积，原模型冻结",
+     "**IP-Adapter**：解耦交叉注意力注入参考图，约 22M 参数",
+     "**个性化**：DreamBooth / Textual Inversion / LoRA",
+     "**编辑三法**：SDEdit 加噪重画、P2P 改注意力、指令编辑"
+    ],
+    "key_formula": null,
+    "core": "可控生成在预训练扩散模型上增加空间条件（ControlNet、T2I-Adapter）、参考图条件（IP-Adapter）或个性化主体（DreamBooth、LoRA）；图像编辑通过加噪再去噪（SDEdit）、操纵交叉注意力（Prompt-to-Prompt）或指令驱动（InstructPix2Pix）修改已有图像。",
+    "keypoints": [
+     "ControlNet 复制编码器分支、零卷积连接，接入边缘/深度/姿态条件，原模型冻结。",
+     "IP-Adapter 解耦交叉注意力注入参考图特征，约 22M 参数。",
+     "编辑：SDEdit 加噪再去噪；Prompt-to-Prompt 操纵交叉注意力；InstructPix2Pix 指令编辑。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "SDEdit / Prompt-to-Prompt",
+      "rel": "起点",
+      "problem": "需要在不重训的情况下编辑图像。",
+      "change": "SDEdit 加噪后按新条件去噪；P2P 替换交叉注意力图。",
+      "effect": "免训练编辑可行；可控性有限。",
+      "refs": [
+       "SDEdit (Meng 2022)",
+       "Prompt-to-Prompt (Hertz 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "ControlNet / T2I-Adapter",
+      "rel": "改进",
+      "problem": "提示词难以精确控制构图与姿态。",
+      "change": "可训练编码器副本 + 零卷积接入空间条件。",
+      "effect": "边缘、深度、姿态精确控制成为标配。",
+      "refs": [
+       "ControlNet (Zhang 2023)"
+      ],
+      "link": "MM.8.4",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "个性化：DreamBooth",
+      "rel": "扩展",
+      "problem": "模型不认识用户的特定主体。",
+      "change": "少量图片微调（DreamBooth / Textual Inversion / LoRA）。",
+      "effect": "定制主体生成。",
+      "refs": [
+       "DreamBooth (Ruiz 2023)"
+      ],
+      "link": "PO.4.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "IP-Adapter",
+      "rel": "扩展",
+      "problem": "文字难描述参考图风格/主体。",
+      "change": "解耦交叉注意力注入图像提示，约 22M 参数。",
+      "effect": "轻量即插即用的图像提示。",
+      "refs": [
+       "IP-Adapter (Ye 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023–2025",
+      "title": "指令编辑",
+      "rel": "替代",
+      "problem": "编辑需要专业操作。",
+      "change": "InstructPix2Pix 按自然语言指令编辑；Step1X-Edit 等统一多模态编辑。",
+      "effect": "编辑像聊天一样简单。",
+      "refs": [
+       "InstructPix2Pix (Brooks 2023)",
+       "Step1X-Edit (2025)"
+      ],
+      "link": "MM.3.8",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "ControlNet 零卷积接入",
+      "tex": "y=\\mathcal{F}(x;\\Theta)+\\mathcal{Z}_2\\big(\\mathcal{F}(x+\\mathcal{Z}_1(c);\\Theta_c)\\big),\\quad \\mathcal{Z}\\big|_{\\text{init}}=0",
+      "symbols": [
+       [
+        "F(·;Θ)",
+        "冻结的原网络块"
+       ],
+       [
+        "Θ_c",
+        "可训练副本"
+       ],
+       [
+        "Z",
+        "初始化为 0 的 1×1 卷积"
+       ],
+       [
+        "c",
+        "空间条件（边缘/深度/姿态）"
+       ]
+      ],
+      "explain": "零卷积保证训练开始时输出与原模型完全相同，再逐步学会利用条件，避免破坏预训练能力。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "ControlNet 复制编码器分支、零卷积连接，接入边缘/深度/姿态条件，原模型冻结。"
+     },
+     {
+      "tag": "数字",
+      "text": "IP-Adapter 解耦交叉注意力注入参考图特征，约 22M 参数。"
+     },
+     {
+      "tag": "对照",
+      "text": "编辑：SDEdit 加噪再去噪；Prompt-to-Prompt 操纵交叉注意力；InstructPix2Pix 指令编辑。"
+     },
+     {
+      "tag": "对照",
+      "text": "ControlNet / T2I-Adapter 空间条件；个性化 DreamBooth / Textual Inversion / LoRA（Ruiz 2023）；指令编辑 InstructPix2Pix → 统一多模态编辑（Brooks 2023、Step1X-Edit 2025）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "ControlNet 的零卷积与 Flamingo 的 tanh 门有何共同点？",
+      "a": "都让新增分支初始输出为 0，保证训练开始时等价于原模型，逐步引入新信息。"
+     },
+     {
+      "q": "SDEdit 的加噪强度怎么影响结果？",
+      "a": "加噪越多越自由、越偏离原图；越少越保留原图结构但改动有限。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.8.4",
+      "why": "ControlNet 等挂在扩散主干上"
+     },
+     {
+      "id": "MM.8.6",
+      "why": "CFG 与可控条件共同作用"
+     },
+     {
+      "id": "PO.4.2",
+      "why": "LoRA 用于个性化"
+     },
+     {
+      "id": "MM.3.8",
+      "why": "统一多模态模型直接做指令编辑"
+     },
+     {
+      "id": "SAF.5.4",
+      "why": "生成/编辑图像的水印与溯源"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "ControlNet (Zhang 2023)",
+     "IP-Adapter (Ye 2023)",
+     "InstructPix2Pix (Brooks 2023)",
+     "DreamBooth (Ruiz 2023)",
+     "Step1X-Edit (2025)"
+    ],
+    "oss": [
+     "lllyasviel/ControlNet"
+    ],
+    "kw": [
+     "ControlNet",
+     "IP-Adapter",
+     "image editing diffusion",
+     "DreamBooth",
+     "可控生成"
+    ],
+    "v1": []
+   },
+   {
+    "id": "MM.8.9",
+    "name": "自回归与掩码式图像生成",
+    "from": [
+     "MM.6.9"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "essence": "图像当 token 做 next-token 或掩码并行预测，与 LLM 同构。",
+    "story": "既然 LLM 用 next-token 能写文章，能不能这样“写”图？先用 VQ tokenizer 把图变成 token 再逐个预测：Parti（2022）用 20B 模型做文生图，但逐 token 太慢。**MaskGIT（2022）**改成**掩码并行解码**，每轮预测所有空位、保留最有把握的，8 步出图，像填字游戏先填最确定的格。\n\n**VAR（2024）**改成从粗到细逐尺度预测，ImageNet 256 **FID 1.73**，并出现类似 LLM 的 scaling law；LlamaGen 直接用原版 Llama 架构；MAR 去掉离散化，在连续 token 上接扩散头。\n\n意义在于**与 LLM 同构**：共用架构与基础设施，便于统一理解与生成。",
+    "remember": [
+     "**MaskGIT**：掩码并行解码，8 步出图",
+     "**VAR next-scale**：从粗到细，ImageNet 256 FID 1.73，有 scaling law",
+     "**LlamaGen**：原版 Llama 架构做图像生成",
+     "**MAR**：连续 token + 扩散损失头，去掉量化误差"
+    ],
+    "key_formula": null,
+    "core": "自回归图像生成把图像离散为 token 序列，用 next-token（Parti、LlamaGen）、掩码并行预测（MaskGIT）或逐尺度预测（VAR）生成；MAR 在连续 token 上用扩散损失头。与 LLM 架构同构，近年在质量上追平扩散，是统一多模态模型的基础之一。",
+    "keypoints": [
+     "MaskGIT 掩码并行解码 8 步出图；Parti 20B 自回归文生图。",
+     "VAR 改为 next-scale 预测，ImageNet 256 FID 1.73，并观察到 scaling law。",
+     "LlamaGen 用原版 Llama 架构做类条件生成。",
+     "MAR 连续 token AR：扩散损失头替代离散码本。"
+    ],
+    "timeline": [
+     {
+      "year": "2021–2022",
+      "title": "VQGAN + Transformer / Parti",
+      "rel": "起点",
+      "problem": "想用语言模型方法生成图像。",
+      "change": "VQ tokenizer + 自回归 Transformer；Parti 20B 文生图。",
+      "effect": "质量高但逐 token 生成慢。",
+      "refs": [
+       "VQGAN (Esser 2021)",
+       "Parti (Yu 2022)"
+      ],
+      "link": "MM.1.5",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "MaskGIT 并行解码",
+      "rel": "改进",
+      "problem": "光栅顺序逐 token 太慢。",
+      "change": "双向 Transformer 迭代掩码预测，每轮保留高置信 token。",
+      "effect": "8 步出图，速度大幅提升。",
+      "refs": [
+       "MaskGIT (Chang 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "VAR next-scale",
+      "rel": "替代",
+      "problem": "光栅顺序不符合图像的层级结构。",
+      "change": "从粗到细逐尺度预测整张 token map。",
+      "effect": "ImageNet 256 FID 1.73，首次自回归超越扩散并呈现 scaling law。",
+      "refs": [
+       "VAR (Tian 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LlamaGen",
+      "rel": "工程化",
+      "problem": "能否直接复用 LLM 架构？",
+      "change": "原版 Llama 架构 + 图像 tokenizer 做类条件生成。",
+      "effect": "与 LLM 基础设施完全同构。",
+      "refs": [
+       "LlamaGen (Sun 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MAR 连续 token",
+      "rel": "替代",
+      "problem": "离散化有量化误差。",
+      "change": "连续 token 上用小扩散头建模每个 token 分布。",
+      "effect": "去掉码本，质量提升。",
+      "refs": [
+       "MAR (Li 2024)"
+      ],
+      "link": "MM.1.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "MaskGIT 掩码并行解码 8 步出图；Parti 20B 自回归文生图。"
+     },
+     {
+      "tag": "数字",
+      "text": "VAR 改为 next-scale 预测，ImageNet 256 FID 1.73，并观察到 scaling law。"
+     },
+     {
+      "tag": "对照",
+      "text": "LlamaGen 用原版 Llama 架构做类条件生成。"
+     },
+     {
+      "tag": "对照",
+      "text": "MaskGIT 并行解码迭代掩码预测（Chang 2022）；VAR next-scale 从粗到细尺度（Tian 2024）；连续 token AR：MAR 扩散损失头（Li 2024）。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "MaskGIT 每轮怎么决定保留哪些 token？",
+      "a": "按预测置信度排序，保留最高的一部分，其余重新掩码进入下一轮，保留比例按调度递增。"
+     },
+     {
+      "q": "VAR 的 next-scale 与光栅 next-token 的根本区别？",
+      "a": "一步预测整张更高分辨率的 token map（同尺度内并行），顺序是从粗到细，而非从左上到右下逐个。"
+     }
+    ],
+    "related": [
+     {
+      "id": "MM.1.5",
+      "why": "离散 tokenizer 是 AR 生图的输入"
+     },
+     {
+      "id": "MM.1.6",
+      "why": "离散 vs 连续 token 的取舍"
+     },
+     {
+      "id": "MM.3.8",
+      "why": "AR 生图是统一理解生成模型的基础"
+     },
+     {
+      "id": "PT.1.5",
+      "why": "离散扩散（掩码预测）在文本侧的对应"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "MaskGIT (Chang 2022)",
+     "VAR (Tian 2024)",
+     "LlamaGen (Sun 2024)",
+     "Parti (Yu 2022)",
+     "MAR (Li 2024)"
+    ],
+    "oss": [
+     "FoundationVision/VAR"
+    ],
+    "kw": [
+     "autoregressive image generation",
+     "next-scale prediction",
+     "MaskGIT",
+     "VAR",
+     "自回归图像生成"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

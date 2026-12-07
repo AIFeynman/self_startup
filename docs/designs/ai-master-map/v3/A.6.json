@@ -1,0 +1,1240 @@
+[
+ {
+  "id": "A.6",
+  "name": "混合专家 MoE",
+  "en": "Mixture of Experts",
+  "summary": "把 FFN 换成一群专家、每个 token 只走少数几个：Top-k 路由与门控、辅助均衡损失与 z-loss、容量与 dropless、Expert-Choice、细粒度与共享专家、Aux-Loss-Free 偏置与自适应步长，以及多模态下的模态分离均衡。专家并行通信归 SYS.4.7，系统侧负载均衡归 SYS.5.4，MoE scaling 归 F.3.6。",
+  "lineage": "Sparsely-Gated MoE (2017) → GShard (2020) → Switch Top-1 + Aux Loss (2021) → ST-MoE z-loss (2022) → Expert Choice (2022) → Dropless MegaBlocks (2022) → DeepSeekMoE 细粒度 + 共享专家 (2024) → Aux-Loss-Free Bias (2024) / DeepSeek-V3 → 计数器自适应偏置 + 视觉块级 EC + 仅文本统计 (M4 2026)",
+  "tax": [
+   "moe"
+  ],
+  "points": [
+   {
+    "id": "A.6.1",
+    "name": "Token-Choice Top-k 路由与门控",
+    "from": [
+     "A.7.1"
+    ],
+    "dims": [
+     "架构",
+     "算法"
+    ],
+    "core": "路由器线性层给每个 token 打出 E 个专家分数，取 top-k 专家，输出为门控加权和；dense FFN 被替换成 E 个专家，激活参数只随 k 增长。",
+    "keypoints": [
+     "路由器：s = softmax(W_r x) 或 sigmoid(W_r x)，W_r 为 d×E。",
+     "top-k 选择不可导，门控权重提供路由器梯度；top-1 时需 STE 保证前向尺度。",
+     "softmax-then-topk：选中权重和 <1；topk-then-softmax：选中权重和 =1。",
+     "sigmoid 亲和度：专家间独立打分，再在选中专家上重归一化（A.6.6）。",
+     "工程：专家并行（EP）+ grouped GEMM 融合路由与矩阵乘，否则按专家循环会产生大量同步点。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "Sparsely-Gated MoE",
+      "rel": "起点",
+      "problem": "模型容量受限于每 token 计算量。",
+      "change": "门控网络选 top-k 专家（LSTM 层间）。",
+      "effect": "千亿参数级条件计算首次可行。",
+      "refs": [
+       "Outrageously Large Neural Networks (Shazeer 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "GShard",
+      "rel": "工程化",
+      "problem": "MoE 难以在 Transformer 中大规模分片训练。",
+      "change": "top-2 + 专家分片到多设备。",
+      "effect": "600B 翻译模型。",
+      "refs": [
+       "GShard (Lepikhin 2020)"
+      ],
+      "link": "SYS.4.7",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "Switch Top-1",
+      "rel": "改进",
+      "problem": "top-2 通信与计算开销大。",
+      "change": "每 token 只路由 1 个专家。",
+      "effect": "简化路由与通信，万亿参数。",
+      "refs": [
+       "Switch Transformer (Fedus 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Mixtral 8×7B",
+      "rel": "案例",
+      "problem": "开源社区缺少强 MoE。",
+      "change": "8 专家 top-2。",
+      "effect": "开源 MoE 普及。",
+      "refs": [
+       "Mixtral of Experts (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "sigmoid 亲和度",
+      "rel": "改进",
+      "problem": "softmax 让专家分数互相竞争、耦合。",
+      "change": "每专家独立 sigmoid 打分，选中后重归一化。",
+      "effect": "DeepSeek-V3、M4 采用。",
+      "refs": [
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "A.6.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "minimind-3-moe：4 专家 top-1、去掉共享专家（Qwen3-MoE 风格），总 198M / 激活 64M（minimind/14）。"
+     },
+     {
+      "tag": "数字",
+      "text": "top-1 下 STE 写法 topk_weight = top1 − top1.detach() + 1.0：前向权重为 1 不缩小输出，反向让路由器获得交叉熵梯度（minimind/14）。"
+     },
+     {
+      "tag": "M4",
+      "text": "E 只涨总参，k 才涨激活（minimax-m4/00）；工业界用 EP + grouped GEMM 融合路由与矩阵乘才能兑现低延迟（minimind/14）。"
+     },
+     {
+      "tag": "机制",
+      "text": "softmax-then-topk 与 topk-then-softmax 两种归一化顺序影响门控尺度。"
+     },
+     {
+      "tag": "演进",
+      "text": "dense → 稀疏门控：条件计算（Outrageously Large Neural Networks (Shazeer 2017)）"
+     },
+     {
+      "tag": "演进",
+      "text": "Top-2 → Top-1：Switch 简化路由与通信（Switch Transformer (Fedus 2021)）"
+     },
+     {
+      "tag": "演进",
+      "text": "softmax → sigmoid 亲和度：专家间独立打分（A.6.6）（DeepSeek-V3 (2024)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimind-3-moe",
+      "m4": [],
+      "sec": "",
+      "what": "4 专家 top-1，去掉共享专家（Qwen3-MoE 风格），总 198M / 激活 64M。",
+      "why": "教学展示总参与激活脱钩。",
+      "vs": "激活同为 64M 却比 dense 慢约 40%：朴素按专家循环的同步点 + 全参优化器更新（F.2.2）。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "把专家数从 64 加到 384、k 不变，总参和每 token 计算怎么变？",
+      "a": "总参约 ×6，每 token 激活计算基本不变（只多一点路由器开销）。"
+     },
+     {
+      "q": "top-1 路由为什么需要 STE 写法？",
+      "a": "若直接用门控概率乘输出，top-1 权重 <1 会缩小输出；STE 让前向权重恒为 1，同时反向保留对路由概率的梯度。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.6.2",
+      "why": "路由需要负载均衡"
+     },
+     {
+      "id": "A.6.5",
+      "why": "细粒度与共享专家"
+     },
+     {
+      "id": "SYS.4.7",
+      "why": "专家并行通信"
+     },
+     {
+      "id": "F.3.6",
+      "why": "MoE scaling"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/14",
+     "minimax-m4/07"
+    ],
+    "papers": [
+     "Outrageously Large Neural Networks (Shazeer 2017)",
+     "GShard (Lepikhin 2020)",
+     "Switch Transformer (Fedus 2021)",
+     "Mixtral of Experts (2024)"
+    ],
+    "oss": [
+     "jingyaogong/minimind",
+     "databricks/megablocks"
+    ],
+    "kw": [
+     "top-k routing",
+     "token choice gating",
+     "mixture of experts router",
+     "straight-through estimator router",
+     "专家路由",
+     "sparse MoE"
+    ],
+    "v1": [],
+    "essence": "路由器为每个 token 挑 top-k 专家：总参变大，计算不变",
+    "key_formula": {
+     "tex": "y=\\sum_{e\\in\\mathrm{TopK}(s(x),k)} g_e(x)\\,\\mathrm{FFN}_e(x)",
+     "read": "选出 k 个专家，按门控权重加总输出"
+    },
+    "story": "MoE 的想法是**条件计算**：把一个大 FFN 换成 E 个专家，每个 token 只交给其中 k 个处理。路由器给 token 打 E 个分数、取 **top-k**，输出是这几个专家的门控加权和，像分诊台只派对口科室。于是**E 只涨总参，k 才涨计算**。\n\n2017 年 Shazeer 开头，Switch（2021）简化成 top-1，Mixtral（2024）让开源 MoE 普及；DeepSeek-V3 把 softmax 换成**独立的 sigmoid 亲和度**。\n\n细节：top-1 要用 STE 让路由器拿到梯度；softmax 与 top-k 的先后会**改变门控尺度**。",
+    "remember": [
+     "**E 只涨总参，k 才涨激活**：minimind-3-moe 总 198M / 激活 64M",
+     "**top-1 STE**：w = top1 − top1.detach() + 1，前向为 1、反向有梯度",
+     "**归一化顺序影响门控尺度**：softmax→topk 与 topk→softmax 不同"
+    ]
+   },
+   {
+    "id": "A.6.2",
+    "name": "辅助负载均衡损失与 Router z-loss",
+    "from": [
+     "A.7.2"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "L_aux = α·E·Σ f_i·P_i，f_i 为实际分到专家 i 的 token 比例（不可导），P_i 为平均路由概率（可导），乘积使梯度压低过忙专家；z-loss 惩罚路由 logits 幅值提升稳定性。",
+    "keypoints": [
+     "数值例（E=4）：f=P=0.25 → 4×4×0.0625=1.0；f_0=1.0、P_0=0.9 → ≈3.6。",
+     "统计范围：micro-batch 内统计约束强、阻碍专家特化；global-batch 统计放松序列内约束（Qwen 2025）。",
+     "router z-loss：(1/B)Σ(log Σ_j e^{x_j})²，系数 1e-3。",
+     "aux loss 的根本问题是引入与 LM 无关的干扰梯度，催生无辅助损失的偏置法（A.6.6）。",
+     "EP 等待最慢的卡，均衡指标要看最坏情况而非平均。"
+    ],
+    "timeline": [
+     {
+      "year": "2017–2020",
+      "title": "重要性/负载损失",
+      "rel": "起点",
+      "problem": "路由塌缩到少数专家。",
+      "change": "对专家重要性的变异系数加惩罚；GShard 加辅助损失。",
+      "effect": "缓解塌缩。",
+      "refs": [
+       "Outrageously Large Neural Networks (Shazeer 2017)",
+       "GShard (Lepikhin 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "Switch aux loss",
+      "rel": "改进",
+      "problem": "需要简单可导的均衡目标。",
+      "change": "α·E·Σf_iP_i，α=1e-2。",
+      "effect": "成为 MoE 标准配置。",
+      "refs": [
+       "Switch Transformer (Fedus 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "Router z-loss",
+      "rel": "扩展",
+      "problem": "路由 logit 爆炸导致训练不稳。",
+      "change": "惩罚 log-sum-exp 的平方。",
+      "effect": "ST-MoE 稳定训练。",
+      "refs": [
+       "ST-MoE (Zoph 2022)"
+      ],
+      "link": "A.1.3",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "无辅助损失偏置",
+      "rel": "替代",
+      "problem": "aux loss 与 LM 目标抢梯度。",
+      "change": "用偏置调路由而非损失。",
+      "effect": "见 A.6.6。",
+      "refs": [
+       "Auxiliary-Loss-Free Load Balancing (Wang 2024)"
+      ],
+      "link": "A.6.6",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Global-batch 均衡",
+      "rel": "改进",
+      "problem": "micro-batch 统计过严，抑制专家特化。",
+      "change": "在全局 batch 统计 f_i。",
+      "effect": "专家更特化，效果提升。",
+      "refs": [
+       "Demons in the Detail: Global-batch load balance (Qwen 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "E=4 数值例：完全均衡 f=P=0.25 → L_aux = 4×4×0.0625 = 1.0；全塌到专家 0（f_0=1.0, P_0=0.9）→ ≈3.6（minimind/14）。"
+     },
+     {
+      "tag": "机制",
+      "text": "不能直接最小化 Σf_i²，因 f_i 由 argmax 计数不可导。"
+     },
+     {
+      "tag": "M4",
+      "text": "Switch α=1e-2；α 大了与 LM 目标抢梯度（minimax-m4/07）。"
+     },
+     {
+      "tag": "机制",
+      "text": "ST-MoE router z-loss：(1/B)Σ(log Σ e^{x_j})²，系数 1e-3，消除路由 logit 爆炸导致的不稳定。"
+     },
+     {
+      "tag": "M4",
+      "text": "batch 级平均会把热点抵消；应看 MaxVio 与每条序列的最大负载（minimax-m4/07）。"
+     },
+     {
+      "tag": "演进",
+      "text": "micro-batch → global-batch 均衡：在全局 batch 统计 f_i，放松序列内约束提升专家特化（Demons in the Detail: Global-batch load balance (Qwen 2025)）"
+     },
+     {
+      "tag": "演进",
+      "text": "+ z-loss：稳定路由 logits（ST-MoE (Zoph 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "aux loss → 偏置法：去掉干扰梯度（A.6.6）（Auxiliary-Loss-Free Load Balancing (Wang 2024)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 aux loss 用 f_i·P_i 而不是 Σf_i²？",
+      "a": "f_i 由 argmax 计数得来不可导；乘上可导的 P_i 后，梯度通过 P_i 把过忙专家（f_i 大）的路由概率压低。"
+     },
+     {
+      "q": "batch 平均负载均衡就够了吗？",
+      "a": "不够。不同序列的热点可能互相抵消，但 EP 时每张卡要等最慢的专家，需看 MaxVio 与每条序列的最大负载。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.6.6",
+      "why": "无辅助损失的偏置法"
+     },
+     {
+      "id": "A.1.3",
+      "why": "z-loss 同源于输出 logit 控制"
+     },
+     {
+      "id": "SYS.5.4",
+      "why": "系统侧 MoE 负载均衡"
+     },
+     {
+      "id": "A.6.7",
+      "why": "M4 仍保留仅文本的小 α aux"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/14",
+     "minimax-m4/07"
+    ],
+    "papers": [
+     "Switch Transformer (Fedus 2021)",
+     "ST-MoE (Zoph 2022)",
+     "Demons in the Detail: Global-batch load balance (Qwen 2025)"
+    ],
+    "oss": [],
+    "kw": [
+     "load balancing auxiliary loss",
+     "router z-loss",
+     "expert load imbalance MaxVio",
+     "负载均衡损失",
+     "f_i P_i",
+     "global-batch balance"
+    ],
+    "v1": [],
+    "essence": "辅助损失把 token 压向冷门专家，z-loss 防路由 logit 爆炸。",
+    "key_formula": {
+     "tex": "\\mathcal{L}_{\\text{aux}}=\\alpha E\\sum_{i=1}^{E}f_iP_i",
+     "read": "实际负载 × 路由概率，压低过忙专家"
+    },
+    "story": "路由器很容易“偏心”：几个专家先学好，就收到更多 token，越训越好，最后大家挤在少数专家上，其余专家闲置——像网红餐厅排长队、隔壁门可罗雀。\n\n**辅助负载均衡损失**（Switch 2021）是 L_aux = α·E·Σ f_i·P_i：f_i 是实际分到专家 i 的 token 比例（数出来的，不可导），P_i 是平均路由概率（可导）。两者相乘，梯度会**压低已经过忙的专家的概率**。完全均衡时值为 1.0，全塌到一个专家约 3.6。α 不能大（Switch 取 1e-2），否则**与语言建模目标抢梯度**。ST-MoE（2022）再加 **router z-loss**，惩罚路由 logit 的幅值防爆炸。\n\n监控时别只看 batch 平均——热点会被抵消；要看 **MaxVio** 和每条序列的最大负载。",
+    "remember": [
+     "**L_aux = α·E·Σf_iP_i**：均衡时 1.0，全塌约 3.6（E=4）",
+     "**f 不可导、P 可导**：所以不能直接最小化 Σf_i²",
+     "**α 大了抢 LM 梯度**：Switch 1e-2；z-loss 系数 1e-3",
+     "**看 MaxVio 与序列最大负载**：batch 平均会抵消热点"
+    ]
+   },
+   {
+    "id": "A.6.3",
+    "name": "专家容量、丢 token 与 Dropless",
+    "from": [
+     "A.7.3"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "为固定张量形状给每个专家设容量 C = capacity_factor × k × T / E，超出的 token 被丢弃（只走残差）；dropless 实现用块稀疏矩阵乘避免丢弃。",
+    "keypoints": [
+     "丢弃的 token 在该层只有残差（及共享专家）输出，等于跳过 FFN。",
+     "容量因子越大丢得越少，但 padding 浪费越多、显存越高。",
+     "dropless：grouped GEMM / 块稀疏 GEMM 处理变长专家批次。",
+     "训练-推理差异：推理无容量限制，训练时被丢的模式在推理时会出现。",
+     "按 padding 长度算容量会让小块选到填充位（M4 块级 EC 防坑）。"
+    ],
+    "timeline": [
+     {
+      "year": "2020–2021",
+      "title": "固定容量 + 丢 token",
+      "rel": "起点",
+      "problem": "专家批大小不定，难以静态编译与分片。",
+      "change": "每专家固定容量，超出丢弃。",
+      "effect": "GShard/Switch 采用，因子 1.0–1.25。",
+      "refs": [
+       "GShard (Lepikhin 2020)",
+       "Switch Transformer (Fedus 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "MegaBlocks dropless",
+      "rel": "替代",
+      "problem": "丢 token 损害质量，padding 浪费算力。",
+      "change": "块稀疏 GEMM 表述 MoE。",
+      "effect": "无丢弃，比 Tutel 快最多 40%。",
+      "refs": [
+       "MegaBlocks (Gale 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "推理期无容量",
+      "rel": "工程化",
+      "problem": "推理丢 token 不可接受。",
+      "change": "推理不设容量，训练用均衡策略降低丢弃。",
+      "effect": "需注意训推行为差异。",
+      "refs": [
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 块级 EC 容量",
+      "rel": "案例",
+      "problem": "视觉块长短不一，容量取整影响小块。",
+      "change": "c_B = min(⌈k|B|/E⌉, |B|)。",
+      "effect": "小块也能分到专家，不选填充位。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.6.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "GShard/Switch 容量因子常取 1.0–1.25；丢 token 在训练早期与长尾专家上显著。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 块级 EC 容量取整 c_B 先 ceil 再与 |B| 取 min；floor 会让小块一个专家都分不到，按 padding 长度算容量会让小块选到填充位（minimax-m4/07 防坑）。"
+     },
+     {
+      "tag": "机制",
+      "text": "MegaBlocks 把 MoE 计算表述为块稀疏 GEMM，实现无丢弃且比 Tutel 快最多 40%。"
+     },
+     {
+      "tag": "演进",
+      "text": "固定容量 → dropless：块稀疏/grouped GEMM（MegaBlocks (Gale 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "推理期无容量：推理不丢 token，训练-推理行为差异需注意（DeepSeek-V3 (2024)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "T=4096、E=64、k=2、容量因子 1.25，每专家容量多少？",
+      "a": "1.25×2×4096/64 = 160 个 token。"
+     },
+     {
+      "q": "被丢弃的 token 会怎样？",
+      "a": "在该 MoE 层不经过任何路由专家，只保留残差（和共享专家）输出，相当于跳过这层 FFN。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.6.4",
+      "why": "Expert-Choice 天然按容量选 token"
+     },
+     {
+      "id": "A.6.7",
+      "why": "M4 块级 EC 的容量计算"
+     },
+     {
+      "id": "SYS.4.7",
+      "why": "EP 通信与 dispatch"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/07",
+     "minimind/14"
+    ],
+    "papers": [
+     "GShard (Lepikhin 2020)",
+     "MegaBlocks (Gale 2022)",
+     "Switch Transformer (Fedus 2021)"
+    ],
+    "oss": [
+     "databricks/megablocks"
+    ],
+    "kw": [
+     "expert capacity factor",
+     "token dropping",
+     "dropless MoE",
+     "容量因子",
+     "丢 token",
+     "MegaBlocks"
+    ],
+    "v1": [],
+    "essence": "每个专家设固定容量，超出的 token 被丢；dropless 用块稀疏乘免丢。",
+    "key_formula": {
+     "tex": "C=\\mathrm{cf}\\cdot\\frac{k\\,T}{E}",
+     "read": "每专家容量 = 因子 × 平均每专家 token 数"
+    },
+    "story": "GPU 喜欢固定形状的张量，所以早期 MoE 给每个专家一个**容量** C = 容量因子 × k × T / E，超出的 token **直接丢弃**，只走残差连接——像每个窗口只放固定号数，号满了就不办。容量因子常取 1.0–1.25；训练早期路由还不均衡、以及长尾专家上，丢 token 很明显。\n\n**MegaBlocks**（2022）换了思路：把 MoE 计算写成**块稀疏矩阵乘**，每个专家处理多少 token 都行，实现无丢弃，比 Tutel 快最多 40%。推理时通常本就不设容量，于是**训练丢 token、推理不丢**的行为差异也要注意。\n\nM4 的视觉块级 Expert-Choice 也要算容量 c_B，坑在取整：先 **ceil 再与块长取 min**；用 floor 会让小块一个专家都分不到。",
+    "remember": [
+     "**C = 容量因子 × k × T / E**：因子常取 1.0–1.25",
+     "**dropless**：MegaBlocks 块稀疏 GEMM，比 Tutel 快最多 40%",
+     "**容量取整先 ceil 再 min(|B|)**：floor 让小块分不到专家"
+    ]
+   },
+   {
+    "id": "A.6.4",
+    "name": "Expert-Choice 路由",
+    "from": [
+     "A.7.4"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "反过来让每个专家在一组 token 中选 top-c 个 token，天然负载完全均衡、每 token 专家数可变；但在因果自回归中会看到未来 token，只能用于双向块内。",
+    "keypoints": [
+     "完美均衡：每个专家恰好处理 c 个 token，无需 aux loss。",
+     "每 token 专家数可变：重要 token 可被多个专家选中，有的 token 一个都没有。",
+     "因果泄漏来源：TopK 在组内比较，位置 i 是否被选依赖 i 之后的 token 分数。",
+     "未选中 token：门控为 0，只走共享专家 + 残差；去掉共享专家时等于跳过 FFN。",
+     "Soft MoE：专家处理 token 的加权组合（slot），全可导、无丢弃，多用于视觉编码器。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "Expert Choice Routing",
+      "rel": "起点",
+      "problem": "token-choice 负载不均需要 aux loss。",
+      "change": "专家在组内选 top-c token。",
+      "effect": "完美均衡，训练收敛快 2× 以上。",
+      "refs": [
+       "Mixture-of-Experts with Expert Choice Routing (Zhou 2022)",
+       "Expert Choice Routing (Zhou 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Soft MoE",
+      "rel": "替代",
+      "problem": "离散路由不可导、会丢 token。",
+      "change": "专家处理 token 的软组合。",
+      "effect": "视觉任务上效果好，但不适合因果生成。",
+      "refs": [
+       "From Sparse to Soft Mixtures of Experts (Puigcerver 2023)",
+       "Soft MoE (Puigcerver 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 双向块内 EC",
+      "rel": "改进",
+      "problem": "视觉 token 扎堆成专家热点，但全序列 EC 会因果泄漏。",
+      "change": "只在最大连续视觉块内做 EC。",
+      "effect": "块内本就双向，无泄漏（A.6.7）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.6.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "EC：容量 c = k·n/E，每专家选亲和度最高的 c 个 token；训练收敛快 2× 以上（Zhou 2022）。"
+     },
+     {
+      "tag": "M4",
+      "text": "EC 在因果文本上泄漏未来：课程测得跨块 EC 泄漏 15%、整序列 EC 泄漏 57% 的被检位置，块级 EC 最大 |Δlogit| = 0（minimax-m4/07）。"
+     },
+     {
+      "tag": "机制",
+      "text": "未被任何专家选中的 token 门控为 0，只走共享专家 + 残差；去掉共享专家时这些 token 等于跳过 FFN。"
+     },
+     {
+      "tag": "演进",
+      "text": "token-choice → expert-choice：完美均衡（Mixture-of-Experts with Expert Choice Routing (Zhou 2022)）"
+     },
+     {
+      "tag": "演进",
+      "text": "全序列 EC → 双向块内 EC：只在双向视觉块内用，避免因果泄漏（A.6.7）（MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "Soft MoE：专家处理 token 的加权组合，全可导（From Sparse to Soft Mixtures of Experts (Puigcerver 2023)）"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 Expert-Choice 在因果文本上会泄漏未来？",
+      "a": "专家在一组 token 内按分数取 top-c，某个位置是否被选中取决于同组后面 token 的分数，推理时这些未来 token 还不存在。"
+     },
+     {
+      "q": "M4 为什么能在视觉 token 上安全使用 EC？",
+      "a": "一张图的视觉 token 块在注意力中本就双向可见，块内选择不引入额外的未来信息。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.6.7",
+      "why": "M4 视觉块级 EC"
+     },
+     {
+      "id": "A.6.3",
+      "why": "EC 的容量 c"
+     },
+     {
+      "id": "A.6.1",
+      "why": "token-choice 对照"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/07"
+    ],
+    "papers": [
+     "Expert Choice Routing (Zhou 2022)",
+     "Soft MoE (Puigcerver 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "expert choice routing",
+     "causal leakage expert choice",
+     "perfect load balance",
+     "专家选 token",
+     "soft MoE"
+    ],
+    "v1": [],
+    "essence": "反过来让专家挑 token，负载天然均衡，但因果序列里会偷看未来。",
+    "key_formula": {
+     "tex": "S_e=\\mathrm{TopK}_{i\\in\\mathcal{G}}(s_{i,e},\\,c),\\quad c=\\frac{k\\,|\\mathcal{G}|}{E}",
+     "read": "每个专家在组内选分数最高的 c 个 token"
+    },
+    "story": "Token-choice 难免扎堆。**Expert-Choice**（Zhou 2022）反过来：**每个专家在一组 token 里挑亲和度最高的 c 个**（c = k·n/E），**负载天然完全均衡**，训练收敛快 2 倍以上。\n\n致命问题在因果语言模型：专家要在一组 token 里比较后挑选，**排名依赖未来 token**，等于偷看答案。课程测得跨块 EC 泄漏 15%、整序列 EC 泄漏 57% 的被检位置。\n\n所以 EC 只适合**本来就双向**的地方：M4 只在**连续视觉 token 块内**用它，块内本就互相可见，最大 |Δlogit| = 0。",
+    "remember": [
+     "**专家选 token**：c = k·n/E，负载完全均衡，收敛快 2× 以上",
+     "**因果泄漏**：跨块 EC 15%、整序列 EC 57% 的位置偷看未来",
+     "**只在双向块内用**：M4 视觉块内 EC，最大 |Δlogit| = 0"
+    ]
+   },
+   {
+    "id": "A.6.5",
+    "name": "细粒度专家与共享专家",
+    "from": [
+     "A.7.5"
+    ],
+    "dims": [
+     "架构"
+    ],
+    "core": "把每个专家切细（更多、更窄的专家，激活更多个）提升组合灵活性；设置始终激活的共享专家吸收通用知识，减少路由专家间冗余。",
+    "keypoints": [
+     "细粒度：专家宽度缩小 m 倍、数量与 top-k 各放大 m 倍，计算不变、组合数 C(mE, mk) 暴增。",
+     "共享专家：每个 token 都经过，提供稳定基线，也降低路由失败的损失。",
+     "M4：hidden 7,168、专家 FFN 5,120；课程 nano 版 32 专家 top-4 + 1 共享（冒烟 8 / top-2）。",
+     "热点倍数上限 E/k 随细粒度增大，负载均衡更关键。",
+     "Sparse Upcycling：用 dense checkpoint 复制初始化专家，降低 MoE 训练成本。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "Sparse Upcycling",
+      "rel": "起点",
+      "problem": "从零训 MoE 昂贵。",
+      "change": "复制 dense FFN 初始化各专家后继续训练。",
+      "effect": "以小部分 dense 预训练成本得到 MoE。",
+      "refs": [
+       "Sparse Upcycling (Komatsuzaki 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DeepSeekMoE",
+      "rel": "改进",
+      "problem": "粗专家组合少、知识冗余。",
+      "change": "细粒度切分 + 共享专家隔离。",
+      "effect": "同算力下优于 GShard 式 MoE。",
+      "refs": [
+       "DeepSeekMoE (Dai 2024)",
+       "DeepSeekMoE (2024)",
+       "Qwen1.5-MoE (2024)"
+      ],
+      "link": "F.3.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "DeepSeek-V3 / OLMoE",
+      "rel": "案例",
+      "problem": "细粒度 MoE 的大规模验证。",
+      "change": "V3：1 共享 + 256 路由 top-8；OLMoE 开源全流程。",
+      "effect": "细粒度成为主流。",
+      "refs": [
+       "DeepSeek-V3 (2024)",
+       "OLMoE (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 384 专家",
+      "rel": "案例",
+      "problem": "万亿总参的专家切分。",
+      "change": "384 路由 top-4 + 1 共享，专家 FFN 5,120。",
+      "effect": "激活/总参约 2.4%，热点上限 E/k=96。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "F.2.1",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "DeepSeekMoE：细粒度切分 + 共享专家隔离；DeepSeek-V3 每层 1 共享 + 256 路由专家 top-8。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4：384 routed top-4 + 1 shared，expert FFN 5,120，hidden 7,168（F.2.1）；课程 nano 版 32 专家 top-4 + 1 共享（冒烟 8 / top-2）。"
+     },
+     {
+      "tag": "M4",
+      "text": "热点倍数上限 E/k 随专家数增大：课程 E/k=8，M4 为 96（minimax-m4/07）。"
+     },
+     {
+      "tag": "机制",
+      "text": "Qwen3-MoE 去掉共享专家；minimind-3-moe 也去掉以对齐 Qwen3 风格。"
+     },
+     {
+      "tag": "演进",
+      "text": "粗专家 → 细粒度：更高组合自由度（DeepSeekMoE (Dai 2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "+ 共享专家：通用知识集中（DeepSeekMoE (2024)；Qwen1.5-MoE (2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "dense → MoE upcycling：用 dense checkpoint 复制初始化专家（Sparse Upcycling (Komatsuzaki 2022)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "",
+      "what": "每 MoE 层 384 routed top-4 + 1 shared，expert FFN 5,120，前 4 层 dense。",
+      "why": "细粒度提升组合自由度，共享专家提供稳定基线。",
+      "vs": "DeepSeek-V3 256 路由 top-8；Qwen3-MoE 无共享专家。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "把专家宽度减半、数量和 top-k 都翻倍，计算量和组合数怎么变？",
+      "a": "每 token 计算基本不变；可选组合数从 C(E,k) 增到 C(2E,2k)，大幅增加。"
+     },
+     {
+      "q": "细粒度为什么让负载均衡更难？",
+      "a": "热点倍数上限 E/k 变大（M4 为 96），少数专家可能收到远超公平份额的 token，EP 时拖慢整体。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.3.6",
+      "why": "细粒度 MoE scaling"
+     },
+     {
+      "id": "F.2.1",
+      "why": "MoE 参数账"
+     },
+     {
+      "id": "A.6.6",
+      "why": "细粒度下的负载均衡"
+     },
+     {
+      "id": "A.1.6",
+      "why": "前几层 dense"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/07",
+     "minimind/14",
+     "minimax-m4/00"
+    ],
+    "papers": [
+     "DeepSeekMoE (Dai 2024)",
+     "DeepSeek-V3 (2024)",
+     "OLMoE (2024)",
+     "Sparse Upcycling (Komatsuzaki 2022)"
+    ],
+    "oss": [
+     "deepseek-ai/DeepSeek-V3",
+     "allenai/OLMoE"
+    ],
+    "kw": [
+     "fine-grained experts",
+     "shared expert",
+     "DeepSeekMoE",
+     "expert segmentation",
+     "共享专家",
+     "MoE upcycling"
+    ],
+    "v1": [],
+    "essence": "专家切得更多更细、每次多选几个；再留一个总在线的共享专家放通识。",
+    "key_formula": null,
+    "story": "早期 MoE 用少量大专家（8 个 top-2），组合有限，各专家还重复学通识。**DeepSeekMoE**（2024）做了两件事：**把专家切细**——更多更窄、每次多选几个，组合数暴增；**隔离共享专家**——始终激活的专家吸收通识，像全科门诊兜底。\n\nDeepSeek-V3 每层 1 共享 + 256 路由 top-8；**M4 是 384 路由 top-4 + 1 共享**，专家 FFN 5,120。细粒度的副作用是**热点上限 E/k 变大**：M4 达到 96，一个专家最坏可能收到公平份额的 96 倍。\n\n也有人不用共享专家：Qwen3-MoE 去掉了它，minimind-3-moe 跟着对齐。",
+    "remember": [
+     "**DeepSeek-V3：1 共享 + 256 路由 top-8**；M4：1 共享 + 384 路由 top-4",
+     "**热点上限 E/k**：课程 8，M4 达 96",
+     "**Qwen3-MoE 去掉共享专家**；dense 可 upcycling 成 MoE"
+    ]
+   },
+   {
+    "id": "A.6.6",
+    "name": "Aux-Loss-Free 偏置路由与 sigmoid 亲和度",
+    "from": [
+     "A.7.6",
+     "A.7.7"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "为每个专家维护偏置 b_e，只加在选专家的 TopK 打分上；按负载动态调 b_e（过载减、欠载增），门控权重仍用无偏置分数，从而不引入干扰梯度；M4 再用有界有符号不均衡计数器自适应调节偏置步长。",
+    "keypoints": [
+     "sigmoid 亲和度 s=σ(ℓ)：专家间独立；sigmoid 后必须在选中专家上重归一化。",
+     "偏置更新不经反向传播，是基于计数的控制律。",
+     "固定步长的两难：步长大则平稳期振荡，步长小则分布突变后恢复慢。",
+     "计数器：类 Rprop 的符号自适应；不设上限会过冲；反转时只减不清零会退化成动量，平稳期越抖越大。",
+     "原文未给计数器公式与 cap，纠正量取 u 为课程假设。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "Aux-Loss-Free 偏置",
+      "rel": "起点",
+      "problem": "aux loss 的干扰梯度损害主任务。",
+      "change": "专家偏置只用于选择，按负载符号更新。",
+      "effect": "均衡与质量兼得；DeepSeek-V3 采用（u=0.001）。",
+      "refs": [
+       "Auxiliary-Loss-Free Load Balancing (Wang 2024)",
+       "Auxiliary-Loss-Free Load Balancing Strategy for MoE (Wang 2024)",
+       "DeepSeek-V3 (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 sigmoid + 偏置文本路由",
+      "rel": "案例",
+      "problem": "沿用偏置法做文本均衡。",
+      "change": "s=σ(ℓ)，TopK(s+b,k)，门控 γ·s/Σs。",
+      "effect": "冒烟 val 文本 MaxVio 0.124（Switch aux 0.209）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "M4 有界有符号计数器",
+      "rel": "改进",
+      "problem": "固定步长恢复慢或振荡大。",
+      "change": "同向连续不均衡则步长增大至上限，反转则纠正并清零。",
+      "effect": "突变后恢复 61 步（固定小步长 >100 步）。",
+      "refs": [
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【MOE-01】M4 文本路由：s = σ(ℓ) sigmoid 亲和度；E_i = TopK(s+b, k)；门控 g = γ·s/Σ_{E_i}s 用无偏置分数在选中专家上重归一化（P1.3#1）。"
+     },
+     {
+      "tag": "M4",
+      "text": "小算例：偏置把专家 1 换成专家 3，门控 0.540/0.460 只由 s 决定；偏置漏进门控是最常见的实现错误，sigmoid 后必须在选中专家上重归一化（minimax-m4/07）。"
+     },
+     {
+      "tag": "M4",
+      "text": "冒烟（8 专家 top-2、200 步）val 文本 MaxVio：偏置 0.124、Switch aux 0.209、不均衡 1.765；val loss 0.2945/0.2949/0.2981（minimax-m4/07）。"
+     },
+     {
+      "tag": "数字",
+      "text": "DeepSeek-V3 固定步长 u=0.001 更新偏置。"
+     },
+     {
+      "tag": "数字",
+      "text": "【MOE-02】有界有符号不均衡计数器自适应 b_e 步长：同向连续不均衡加速至上限，方向反转做一次纠正更新并清零，加快分布突变恢复且压低振荡（P1.3#2）。"
+     },
+     {
+      "tag": "M4",
+      "text": "逐步算例：6 步同向时偏置移动 0.018，固定步长 0.006（minimax-m4/07）。"
+     },
+     {
+      "tag": "数字",
+      "text": "冒烟训练突变后恢复到阈值：计数器 61 步、固定大步长（8u）64 步、固定小步长 >100 步；冻结回放中 cap 1→4，恢复 27→12 步，振荡 2.8e-3→5.3e-3。"
+     },
+     {
+      "tag": "机制",
+      "text": "不设上限会过冲；反转时只减不清零就退化成动量，平稳期越抖越大；原文未给计数器公式与 cap，纠正量取 u 为课程假设。"
+     },
+     {
+      "tag": "演进",
+      "text": "aux loss → 偏置：无干扰梯度的均衡（Auxiliary-Loss-Free Load Balancing (Wang 2024)；DeepSeek-V3 (2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "固定步长 → 计数器自适应步长：加快恢复、压低振荡（A.6.6）（MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "固定步长 → 自适应步长：类 Rprop 的符号自适应（MiniMax-M4 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MOE-01",
+       "MOE-02"
+      ],
+      "sec": "2.4.1",
+      "what": "文本路由：sigmoid 亲和度 + 每专家偏置 b_e 只用于选专家；有界有符号不均衡计数器调节 b_e 步长。",
+      "why": "无干扰梯度的均衡，并加快分布突变后的恢复、压低平稳期振荡。",
+      "vs": "DeepSeek-V3 固定步长 u=0.001。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "偏置为什么不能进门控权重？",
+      "a": "偏置是负载控制量而非内容判断；进入门控会让输出随负载状态变化，并把均衡目标的影响带进前向计算。"
+     },
+     {
+      "q": "计数器反转时为什么要清零而不是只减？",
+      "a": "只减不清零相当于保留历史累积，变成动量，平稳期会越抖越大；清零让方向一变就回到小步长。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.6.2",
+      "why": "被替代的 aux loss"
+     },
+     {
+      "id": "A.6.7",
+      "why": "偏置只由文本统计驱动"
+     },
+     {
+      "id": "A.6.1",
+      "why": "sigmoid 亲和度路由"
+     },
+     {
+      "id": "SYS.5.4",
+      "why": "系统侧 EPLB"
+     }
+    ],
+    "m4": [
+     "MOE-01",
+     "MOE-02"
+    ],
+    "courses": [
+     "minimax-m4/07"
+    ],
+    "papers": [
+     "Auxiliary-Loss-Free Load Balancing Strategy for MoE (Wang 2024)",
+     "DeepSeek-V3 (2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "auxiliary-loss-free load balancing",
+     "expert bias term",
+     "sigmoid gating",
+     "bias only for top-k selection",
+     "无辅助损失均衡",
+     "adaptive bias step size",
+     "signed imbalance counter",
+     "偏置计数器"
+    ],
+    "v1": [
+     "P1.3#1",
+     "P1.3#2"
+    ],
+    "essence": "给每个专家加一个只影响选谁的偏置，按负载调节；步长再按不均衡持续度自适应。",
+    "key_formula": {
+     "tex": "E_i=\\mathrm{TopK}(s_i+b,\\,k),\\qquad g_{i,e}=\\gamma\\frac{s_{i,e}}{\\sum_{e'\\in E_i}s_{i,e'}},\\ e\\in E_i",
+     "read": "加偏置挑专家，用原始分数算权重"
+    },
+    "story": "辅助损失会和语言建模目标抢梯度。**Aux-Loss-Free**（Wang 2024，DeepSeek-V3 采用）换了个思路：给每个专家一个偏置 b_e，**只加在选专家的 TopK 打分上**——过载就减、欠载就加；而门控权重仍用**无偏置的原始分数**，于是均衡不再产生任何干扰梯度，像只调排队叫号的顺序、不改医生的诊断。DeepSeek-V3 用固定步长 u=0.001。\n\nM4 的文本路由沿用这套：sigmoid 亲和度 + 偏置选专家 + 在选中专家上重归一化。它再加了一个**有界有符号计数器**：同一方向连续不均衡，计数器递增、步长变大到上限；方向一反转，做一次纠正更新并清零。效果是**分布突变后恢复更快、平稳期振荡更小**。\n\n最常见的实现错误是**偏置漏进门控**。",
+    "remember": [
+     "**偏置只管选、不管权重**：门控用无偏置分数在选中专家上重归一化",
+     "**偏置漏进门控是头号 bug**",
+     "**计数器**：同向连续加速到上限，反转纠正一次并清零",
+     "**冒烟 MaxVio**：偏置 0.124、Switch aux 0.209、不均衡 1.765"
+    ]
+   },
+   {
+    "id": "A.6.7",
+    "name": "模态分离负载均衡：视觉块级 Expert-Choice 与仅文本统计",
+    "from": [
+     "A.7.8"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "视觉 token 彼此高度相似，在 token-choice 下扎堆成专家热点；M4 在最大连续视觉段内改用块级 Expert-Choice 限定负载上界，并只用文本 token 驱动偏置与辅助损失，同时保留仅文本统计的小辅助损失作双保险。",
+    "keypoints": [
+     "视觉块 = 最大连续视觉 token 段；块内每专家用无偏置亲和度选 c_B 个 token。",
+     "门控在“选中了该 token 的专家”上归一化，未被选中为 0。",
+     "块级 EC 效果：视觉最大负载/公平份额 = 1.0，序列总负载 MaxVio 0.21（token-choice 0.54–0.84）；文本 loss 0.544 vs 0.571，字幕 loss 0.092 vs 0.066。",
+     "仅文本统计：token-choice 下 val 文本 MaxVio 0.109 vs 0.448。",
+     "aux α 扫描：0/1e-4/1e-3/1e-2 时 val 文本 MaxVio 0.099/0.145/0.124/0.107，val loss 0.455/0.449/0.454/0.489；M4 未公布 α。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "模态专家分离",
+      "rel": "起点",
+      "problem": "多模态 token 分布差异大，共享路由互相干扰。",
+      "change": "按模态划分专家组。",
+      "effect": "MoE-LLaVA、Uni-MoE 采用。",
+      "refs": [
+       "MoE-LLaVA (2024)",
+       "Uni-MoE (2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "偏置为主 + 序列级 aux",
+      "rel": "改进",
+      "problem": "纯偏置可能在单序列内失衡。",
+      "change": "DeepSeek-V3 加极小的 sequence-wise aux。",
+      "effect": "双保险。",
+      "refs": [
+       "DeepSeek-V3 (2024) sequence-wise aux"
+      ],
+      "link": "A.6.6",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 模态分离负载均衡",
+      "rel": "改进",
+      "problem": "视觉 token 扎堆成专家热点，且干扰文本路由状态。",
+      "change": "视觉块级 EC + 仅文本驱动偏置 + 仅文本小 α aux。",
+      "effect": "视觉热点率 0，文本 MaxVio 大幅下降。",
+      "refs": [
+       "MiniMax-M4 (2026)",
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "【MOE-03】视觉 token 块级 Expert-Choice：视觉块 = 最大连续视觉 token 段，块内每专家选 c_B = min(⌈k|B|/E⌉, |B|) 个亲和度最高 token，门控在选中该 token 的专家上归一化、未选中为 0；块内本就双向，无因果泄漏（P1.3#3）。"
+     },
+     {
+      "tag": "M4",
+      "text": "热点证据：同图隐藏状态余弦约 0.997；token-choice 视觉最大负载 3.64–3.99 倍（上限 E/k=4），热点率 22–24%（k/E=25%）；块长 8→64 时热点率 21.7%→25.0%（minimax-m4/07）。"
+     },
+     {
+      "tag": "数字",
+      "text": "块级 EC：视觉最大负载/公平份额 = 1.0，热点率 0，序列总负载 MaxVio 0.21（token-choice 0.54–0.84）；文本 loss 0.544 vs 0.571，字幕 loss 0.092 vs 0.066；每层每步约 21 个视觉 token 未被任何专家选中。"
+     },
+     {
+      "tag": "数字",
+      "text": "【MOE-04】仅文本 token 参与驱动 b_e 更新的负载统计（及 aux），防视觉分布扰动文本路由状态（P1.3#4）：块级 EC 下 val 文本 MaxVio 仅文本 0.145 vs 含视觉 0.538；token-choice 下 0.109 vs 0.448。"
+     },
+     {
+      "tag": "M4",
+      "text": "【MOE-05】仍保留仅基于文本统计的轻量辅助负载均衡损失，与偏置法双保险（P1.3#5）：α=0/1e-4/1e-3/1e-2 时 val 文本 MaxVio 0.099/0.145/0.124/0.107，val loss 0.455/0.449/0.454/0.489——大 α 伤 loss，小 α 防长期「偏置与 logits 拔河」本规模不可测；M4 未公布 α。"
+     },
+     {
+      "tag": "机制",
+      "text": "EP 等待的是最慢那张卡，所以要看每条序列视觉最大负载与热点率而非 batch 平均。"
+     },
+     {
+      "tag": "演进",
+      "text": "统一 token-choice → 按模态分路由策略：视觉用块级 EC、文本用 token-choice + 偏置（MiniMax-M4 (2026)）"
+     },
+     {
+      "tag": "演进",
+      "text": "模态专家分离：按模态划分专家组（MoE-LLaVA (2024)；Uni-MoE (2024)）"
+     },
+     {
+      "tag": "演进",
+      "text": "偏置为主 + 小 α aux 兜底：双保险（DeepSeek-V3 (2024) sequence-wise aux；MiniMax-M4 (2026)）"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "MOE-03",
+       "MOE-04",
+       "MOE-05"
+      ],
+      "sec": "2.4.1",
+      "what": "视觉块级 Expert-Choice；只有文本 token 参与偏置更新与辅助损失的负载统计；保留仅文本统计的辅助负载均衡损失。",
+      "why": "视觉 token 高度相似导致热点；视觉分布不应扰动文本路由状态。",
+      "vs": "统一 token-choice 下视觉热点率 22–24%，块长 8→64 时 21.7%→25.0%。"
+     }
+    ],
+    "open": [
+     "未被选中的视觉 token 对字幕/细粒度视觉理解的影响原文未报告"
+    ],
+    "quiz": [
+     {
+      "q": "为什么视觉 token 在 token-choice 下容易形成热点？",
+      "a": "同一张图的视觉 token 隐藏状态高度相似（余弦约 0.997），路由分数几乎相同，会被送往同一批专家。"
+     },
+     {
+      "q": "为什么负载统计只用文本 token？",
+      "a": "视觉 token 已由块级 EC 保证均衡；若把它们计入偏置更新，视觉分布会扰动文本路由的偏置状态，导致文本负载变差（MaxVio 0.538 vs 0.145）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.6.4",
+      "why": "Expert-Choice 原理与因果泄漏"
+     },
+     {
+      "id": "A.6.6",
+      "why": "偏置法与计数器"
+     },
+     {
+      "id": "A.6.2",
+      "why": "辅助损失"
+     },
+     {
+      "id": "SYS.5.2",
+      "why": "多模态训练的系统侧负载均衡"
+     }
+    ],
+    "m4": [
+     "MOE-03",
+     "MOE-04",
+     "MOE-05"
+    ],
+    "courses": [
+     "minimax-m4/07",
+     "efficient-post-training/06"
+    ],
+    "papers": [
+     "MiniMax-M4 Tech Report (2026)",
+     "MoE-LLaVA (2024)",
+     "Uni-MoE (2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "modality-aware load balancing",
+     "block-level expert choice vision tokens",
+     "expert hotspot visual tokens",
+     "text-only load statistics",
+     "模态分离负载均衡",
+     "视觉热点"
+    ],
+    "v1": [
+     "P1.3#3",
+     "P1.3#4",
+     "P1.3#5"
+    ],
+    "essence": "视觉 token 太相似会挤爆专家：视觉块内改专家选 token，均衡只看文本。",
+    "key_formula": {
+     "tex": "c_B=\\min\\!\\left(\\left\\lceil\\frac{k|B|}{E}\\right\\rceil,|B|\\right),\\quad g_{i,e}=\\gamma\\frac{s_{i,e}}{\\sum_{e':i\\in S_{e'}}s_{i,e'}}",
+     "read": "每专家在视觉块内选 c_B 个，权重在选中它的专家间归一"
+    },
+    "story": "多模态 MoE 有个新麻烦：同一张图的视觉 token **彼此极其相似**（隐藏状态余弦约 0.997），token-choice 下它们会挤到同一批专家，形成**热点**——最大负载能到公平份额的近 4 倍（上限 E/k=4），像一车游客同时涌进一家店。\n\nM4 的解法分三步。第一，视觉块级 Expert-Choice：在最大连续视觉段内，每个专家挑 c_B = min(⌈k|B|/E⌉, |B|) 个亲和度最高的 token，块内本就双向，**没有因果泄漏**，视觉热点率降到 0。第二，**只用文本 token 驱动偏置更新**，免得视觉分布扰乱文本路由。第三，仍保留一个**只看文本的小辅助损失**做双保险。\n\n代价：每层每步约 21 个视觉 token 没被任何专家选中；监控要看**每条序列的最大负载**，因为 EP 等最慢的卡。",
+    "remember": [
+     "**视觉热点**：同图余弦约 0.997，token-choice 最大负载 3.64–3.99 倍",
+     "**块级 EC**：c_B = min(⌈k|B|/E⌉, |B|)，视觉热点率 0、无因果泄漏",
+     "**只文本驱动偏置**：val 文本 MaxVio 0.145 vs 含视觉 0.538",
+     "**小 α 文本 aux 兜底**：大 α 伤 loss（1e-2 时 0.489）"
+    ]
+   }
+  ]
+ }
+]

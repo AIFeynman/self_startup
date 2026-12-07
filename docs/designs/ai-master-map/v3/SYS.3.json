@@ -1,0 +1,1395 @@
+[
+ {
+  "id": "SYS.3",
+  "name": "注意力 Kernel",
+  "en": "Attention Kernels",
+  "summary": "稠密注意力的 IO 感知分块（FA1–4）与块稀疏注意力的 kernel 工程：行维打包、反向遍历顺序、原子合并、TopK 选块与块/页对齐、decode 推测 softmax；注意力的模型结构归 A.2/A.3，树形 mask 训练归 SYS.9。",
+  "lineage": "Online softmax (2018) → FlashAttention (2022) → FA2 / FlashDecoding (2023) → FA3 Hopper 异步 + FP8 (2024) → FA4 Blackwell / FlashInfer (2025) → NSA/MoBA/DSA 块稀疏 kernel (2025) → MSA2 G=128 打包 / Q-outer 反向 / 打包 TopK / 推测 softmax + 开源 SM100 内核 (M4 2026)",
+  "tax": [
+   "accel",
+   "arch",
+   "long_ctx"
+  ],
+  "points": [
+   {
+    "id": "SYS.3.1",
+    "name": "FlashAttention：IO 感知分块与在线 softmax",
+    "from": [
+     "SYS.3.1",
+     "A.2.7"
+    ],
+    "dims": [
+     "工程",
+     "算法"
+    ],
+    "essence": "分块在片上算注意力并在线更新 softmax，显存从 N² 降到 N。",
+    "story": "标准注意力先算出 N×N 的分数矩阵写回显存，再读出来做 softmax 和加权——长序列下显存 O(N²)，时间也耗在搬运上。**FlashAttention**（2022）的洞察是：瓶颈不在算，而在**读写 HBM**。\n\n做法是分块：把 Q、K、V 一块块搬进片上 SRAM，用**在线 softmax** 边读边算——每行维护运行最大值 m 和归一化和 ℓ，新块来了就更新并把已累加输出缩放一次，数学上精确；反向不存注意力矩阵，**重算一遍**。显存降到 O(N)，GPT-2 训练端到端约 3×，16K–64K 上下文训练成为可能。\n\n它改变了架构选择的成本结构：head_dim、GQA 组大小、掩码形态都要**与 kernel 能力匹配**。",
+    "remember": [
+     "**省的是 IO 不是 FLOPs**：HBM 访问从 O(N²) 降到 O(N²d²/M)",
+     "**在线 softmax 精确**：维护 m 与 ℓ，逐块 rescale 输出",
+     "**反向重算**：不存 P 矩阵，多算一点换大块显存",
+     "**防坑**：未融合实现的 score 读写会掩盖 Shared-KV 的强度收益"
+    ],
+    "key_formula": {
+     "tex": "m^{new}=\\max(m,\\tilde m),\\;\\ell^{new}=e^{m-m^{new}}\\ell+e^{\\tilde m-m^{new}}\\tilde\\ell",
+     "read": "新块来了，旧和按新最大值缩放再相加"
+    },
+    "core": "按块从 HBM 读 Q/K/V 到 SRAM，用在线 softmax（维护行最大值 m 与归一化和 ℓ）逐块累加输出，从不物化 N×N 注意力矩阵；反向重算注意力而不存储。架构侧看，它让长序列训练可行，也给 head_dim、组大小、掩码形态加了 kernel 约束。",
+    "keypoints": [
+     "HBM 访问 O(N²d²/M)（M 为 SRAM 大小），显存 O(N)。",
+     "在线 softmax：每处理一块，按新旧最大值之差 rescale 已累加的 O 与 ℓ。",
+     "反向重算 S、P，用存下的 m、ℓ（logsumexp）恢复。",
+     "架构设计（d_h=256、G=128、块稀疏 B_k=16）需与 kernel 能力匹配。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "Online softmax",
+      "rel": "起点",
+      "problem": "softmax 要先扫一遍求 max、再扫一遍求和。",
+      "change": "单遍流式更新 max 与归一化和。",
+      "effect": "为分块注意力提供数学基础。",
+      "refs": [
+       "Online normalizer calculation for softmax (Milakov 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "Memory-efficient attention",
+      "rel": "改进",
+      "problem": "N×N 矩阵显存爆炸。",
+      "change": "分块计算降显存。",
+      "effect": "显存降了但未做 IO 感知，速度无明显提升。",
+      "refs": [
+       "Self-attention Does Not Need O(n²) Memory (Rabe 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "FlashAttention",
+      "rel": "工程化",
+      "problem": "注意力受 HBM 读写拖累。",
+      "change": "分块 + 在线 softmax + 反向重算，融合成一个 kernel。",
+      "effect": "显存 O(N)，GPT-2 端到端约 3×。",
+      "refs": [
+       "FlashAttention (Dao 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "FA1 → FA2",
+      "rel": "改进",
+      "problem": "FA1 并行与工作划分不佳。",
+      "change": "改进并行与 warp 分工。",
+      "effect": "约 2× 提速。",
+      "refs": [
+       "FlashAttention-2 (Dao 2023)"
+      ],
+      "link": "SYS.3.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FA3",
+      "rel": "改进",
+      "problem": "未利用 Hopper 异步硬件。",
+      "change": "Hopper 异步 + FP8。",
+      "effect": "H100 BF16 约 75% 利用率。",
+      "refs": [
+       "FlashAttention-3 (Shah 2024)"
+      ],
+      "link": "SYS.3.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FlexAttention",
+      "rel": "扩展",
+      "problem": "每种掩码变体都要手写 kernel。",
+      "change": "用 score_mod/block_mask 编程任意掩码变体。",
+      "effect": "新注意力变体可快速获得接近 FA 的性能。",
+      "refs": [
+       "FlexAttention (PyTorch 2024)"
+      ],
+      "link": "SYS.9.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "在线 softmax 的分块合并",
+      "tex": "m^{new}=\\max(m,\\tilde m),\\quad \\ell^{new}=e^{m-m^{new}}\\ell+e^{\\tilde m-m^{new}}\\tilde\\ell,\\quad O^{new}=\\frac{e^{m-m^{new}}\\ell\\,O+e^{\\tilde m-m^{new}}\\tilde P V_j}{\\ell^{new}}",
+      "symbols": [
+       [
+        "m, ℓ",
+        "已处理块的行最大值与指数和"
+       ],
+       [
+        "m̃, ℓ̃",
+        "新块的行最大值与指数和"
+       ],
+       [
+        "P̃",
+        "新块按 m̃ 计算的未归一化概率"
+       ]
+      ],
+      "explain": "每块只需本块统计量与旧统计量即可合并，结果与一次性 softmax 精确相等。每次合并要对已累加输出做一次 rescale——M4 推理侧的推测式在线 softmax 正是省掉这一步（SYS.3.8）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "HBM 访问从 O(N²) 降为 O(N²d²/M)（M 为 SRAM 大小），显存从 O(N²) 降为 O(N)。"
+     },
+     {
+      "tag": "数字",
+      "text": "GPT-2 训练端到端约 3× 加速，使 16K–64K 上下文训练可行。"
+     },
+     {
+      "tag": "数字",
+      "text": "在线 softmax 每处理一块需 rescale 已累加输出；M4 推理侧的推测式在线 softmax 省掉这一步（INF-01，归 INF 支柱）。"
+     },
+     {
+      "tag": "机制",
+      "text": "在线 softmax：维护每行运行最大值 m 与归一化和 ℓ，逐块更新 O，数学上精确。"
+     },
+     {
+      "tag": "数字",
+      "text": "FlashAttention 让长序列训练可行，但对 head_dim、GQA 组大小、掩码形态有 kernel 约束；架构设计（如 d_h=256、G=128、块稀疏 B_k=16）需与 kernel 能力匹配。"
+     },
+     {
+      "tag": "实验",
+      "text": "未融合实现的 score 读写流量会掩盖 Shared-KV 的强度收益（minimax-m4/01 防坑）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "minimax-m4/01 课程",
+      "m4": [],
+      "sec": "",
+      "what": "对比未融合实现与融合实现下 Shared-KV 的算术强度。",
+      "why": "未融合时 score 读写流量占大头，Shared-KV 的复用收益看不出来。",
+      "vs": "只有融合 kernel 下才能正确评估 KV 结构的收益。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "FlashAttention 的 FLOPs 比标准实现多还是少？",
+      "a": "略多（反向重算），但 HBM 读写大幅减少，所以更快。"
+     },
+     {
+      "q": "在线 softmax 为什么每块都要 rescale 输出？",
+      "a": "新块可能带来更大的行最大值，旧输出是按旧 m 计算的，需乘 e^{m−m_new} 校正。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.3.2",
+      "why": "FA2/3/4 的并行与硬件适配"
+     },
+     {
+      "id": "A.2.1",
+      "why": "注意力本身的数学"
+     },
+     {
+      "id": "SYS.1.1",
+      "why": "HBM vs SRAM 的层次差"
+     },
+     {
+      "id": "SYS.3.8",
+      "why": "推测式在线 softmax 省掉 rescale"
+     },
+     {
+      "id": "F.2.5",
+      "why": "用 Roofline 解释为何 IO 是瓶颈"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/04",
+     "minimax-m4/01"
+    ],
+    "papers": [
+     "FlashAttention (Dao 2022)",
+     "Online normalizer calculation for softmax (Milakov 2018)"
+    ],
+    "oss": [
+     "Dao-AILab/flash-attention"
+    ],
+    "kw": [
+     "FlashAttention",
+     "IO-aware attention",
+     "online softmax",
+     "tiling",
+     "recomputation backward",
+     "FlexAttention",
+     "注意力 kernel"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SYS.3.2",
+    "name": "FlashAttention-2/3/4：并行切分、Hopper 异步与 FP8、Blackwell",
+    "from": [
+     "SYS.3.2"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "FA 每一代都在追新硬件：改并行切分、异步搬运重叠 softmax、低精度。",
+    "story": "FA1 解决了 IO，后三代都在追硬件。**FA2**（2023）外循环改成 Q 块、按序列维并行，warp 间不再经共享内存通信，A100 上达 50–73% 峰值、约 2× FA1。**FA3**（2024）吃透 Hopper：生产者 warp 用 TMA 搬数据，两组消费者 **乒乓交替做 GEMM 和 softmax**，H100 BF16 约 740 TFLOPS，FP8 约 1.2 PFLOPS。**FA4**（2025）面向 Blackwell，用 TMEM 和软件 exp 近似。\n\n对训练栈最实用的是 **varlen 接口**（cu_seqlens）：支撑无 padding 的样本打包，是 SFT/RL 训练 MFU 的基础。decode 侧则用 FlashDecoding 沿 KV 维切分。",
+    "remember": [
+     "**FA2**：A100 上 50–73% 峰值，约 2× FA1",
+     "**FA3**：H100 BF16 约 740 TFLOPS（75%），FP8 约 1.2 PFLOPS",
+     "**varlen 是刚需**：cu_seqlens 支撑 padding-free packing",
+     "**常见组合**：FA3/FA4 + Liger 融合算子 + torch.compile"
+    ],
+    "key_formula": null,
+    "core": "FA2 沿序列维并行并减少非 matmul FLOPs；FA3 利用 Hopper 的 warp 专用化、TMA 与 WGMMA 异步实现 GEMM/softmax 重叠并支持 FP8；FA4 面向 Blackwell，用 TMEM、2-CTA MMA 与软件 exp 近似。",
+    "keypoints": [
+     "FA2：外循环改为 Q 块；减少 rescale 等非 matmul 运算；warp 间划分避免共享内存通信。",
+     "FA3：warp 专用化（producer 搬、consumer 算）+ 两 warpgroup 乒乓 + FP8 块量化与 incoherent processing。",
+     "FA4：Blackwell TMEM 存累加器、2-CTA MMA、多项式 exp 缓解 SFU。",
+     "decode 侧 FlashDecoding / split-KV 沿 KV 维并行再归约。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "FA2 工作划分",
+      "rel": "改进",
+      "problem": "FA1 在 A100 上只有约 25–40% 峰值（未核原文）。",
+      "change": "外循环改为 Q 块、warp 间划分避免共享内存通信。",
+      "effect": "50–73% 峰值，约 2×。",
+      "refs": [
+       "FlashAttention-2 (Dao 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "FlashDecoding / split-KV",
+      "rel": "扩展",
+      "problem": "decode 时 batch 小、只有 1 个 query，SM 吃不满。",
+      "change": "沿 KV 维切分并行再归约。",
+      "effect": "长上下文 decode 显著提速（推理细节归 INF）。",
+      "refs": [
+       "Flash-Decoding (Dao 2023)"
+      ],
+      "link": "SYS.3.8",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FA3 warp 专用化 + 乒乓调度",
+      "rel": "改进",
+      "problem": "Hopper 异步硬件未被利用，exp 与 GEMM 串行。",
+      "change": "生产者 warp 用 TMA 搬运，消费者 warpgroup 交替 GEMM 与 softmax；支持 FP8。",
+      "effect": "H100 BF16 约 740 TFLOPS，FP8 约 1.2 PFLOPS。",
+      "refs": [
+       "FlashAttention-3 (Shah 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "FA4 / SM100",
+      "rel": "改进",
+      "problem": "Blackwell MMA 再翻倍，SFU 成瓶颈。",
+      "change": "利用 TMEM 与 2-CTA MMA，软件 exp 近似。",
+      "effect": "跟上 Blackwell 峰值。",
+      "refs": [
+       "FlashAttention-4 (Dao-AILab 2025)"
+      ],
+      "link": "SYS.1.2",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "FA2 在 A100 上达到约 50–73% 理论峰值，比 FA1 快约 2×。"
+     },
+     {
+      "tag": "数字",
+      "text": "FA3 在 H100 BF16 达约 740 TFLOPS（约 75% 利用率），FP8 约 1.2 PFLOPS，并用 block quantization + incoherent processing 降低 FP8 误差。"
+     },
+     {
+      "tag": "机制",
+      "text": "FA 的 varlen 接口（cu_seqlens）支撑 padding-free packing，是 SFT/RL 训练 MFU 的基础。"
+     },
+     {
+      "tag": "数字",
+      "text": "通用训练栈常见组合：FA3/FA4 + Liger 融合算子 + torch.compile。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "通用 SFT/RL 训练栈",
+      "m4": [],
+      "sec": "",
+      "what": "FA varlen + packing + Liger + torch.compile。",
+      "why": "padding 浪费是 8 卡 MFU 低于 25% 的常见原因。",
+      "vs": "不开 varlen 只能 pad 到最长。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "FA3 的“乒乓”具体重叠了什么？",
+      "a": "一组 warpgroup 做 GEMM 时，另一组做 softmax 的 exp，Tensor Core 与 SFU 同时工作。"
+     },
+     {
+      "q": "为什么 decode 需要 split-KV？",
+      "a": "单 query 时按 Q 块并行只有极少 block，SM 空闲；沿 KV 维切分才能填满。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.3.1",
+      "why": "FA1 的分块与在线 softmax"
+     },
+     {
+      "id": "SYS.1.2",
+      "why": "SFU 指数瓶颈"
+     },
+     {
+      "id": "SYS.5.5",
+      "why": "varlen 支撑样本打包"
+     },
+     {
+      "id": "SYS.2.3",
+      "why": "FA3/FA4 基于 CUTLASS/CuTe"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "FlashAttention-2 (Dao 2023)",
+     "FlashAttention-3 (Shah 2024)"
+    ],
+    "oss": [
+     "Dao-AILab/flash-attention"
+    ],
+    "kw": [
+     "FlashAttention-2",
+     "FlashAttention-3",
+     "FlashAttention-4",
+     "warp specialization",
+     "FP8 attention",
+     "varlen cu_seqlens",
+     "Flash-Decoding"
+    ],
+    "v1": [
+     "P5.1#9"
+    ]
+   },
+   {
+    "id": "SYS.3.3",
+    "name": "块稀疏注意力 kernel 的一般问题：gather、选块与 tile 形状",
+    "from": [
+     "SYS.3.3"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "每个 query 只读选中块；难在读取不规则、凑矩阵形状和分散写回。",
+    "story": "稀疏注意力让每个 query 只看 top-k 个 KV 块，理论上省大量计算，但 kernel 写起来比稠密难得多。三个难点：**不规则 gather**——选中的块散落各处，访存合并变差；**每个 query 选块不同**——凑不齐 Tensor Core 需要的矩形 tile；**反向分散写**——梯度要写回散落的块。\n\n主流解法是“让一组 query 选同一批块”：NSA（2025）让 GQA 组内共享选块；DSA 用 FP8 lightning indexer 低成本打分。M4 进一步把**逻辑选块粒度与计算 tile 解耦**：逻辑块只有 16 token，选得细、精度高；kernel 再把多个逻辑块 gather 成大计算 tile 算得快，TopK 候选数仍按原序列块数计。",
+    "remember": [
+     "**三难**：gather 不合并、tile 难对齐 MMA、反向分散写",
+     "**组内共享选块**：同 KV head 的 query 读同一批块，换来复用",
+     "**M4 解耦**：逻辑块 B_k=16 选得细，计算 tile 拼大算得快"
+    ],
+    "key_formula": null,
+    "core": "块稀疏注意力每个 query 只访问 top-k 个 KV 块，kernel 难点是不规则 gather 降低内存合并、每个 query 选块不同导致 tile 难以对齐 MMA 形状、以及反向的分散写；解法是组内共享选块与“选块粒度/计算 tile 解耦”。",
+    "keypoints": [
+     "MMA 需要规则矩形 tile，稀疏选块天然不规则。",
+     "NSA：GQA 组内共享选块，同组 query 读同一批 KV 块。",
+     "MoBA、DSA 等都需要专门的选块 kernel 与稀疏注意力 kernel。",
+     "M4：B_k=16 逻辑块，多块 gather 成大计算 tile。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "NSA 组内共享选块",
+      "rel": "起点",
+      "problem": "per-query 选块无法满足 Tensor Core 形状。",
+      "change": "同一 KV head 的 query 共用选块结果。",
+      "effect": "提升复用，硬件对齐的原生稀疏注意力。",
+      "refs": [
+       "NSA (DeepSeek 2025)",
+       "Native Sparse Attention (Yuan 2025)"
+      ],
+      "link": "A.3.3",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "MoBA 块注意力",
+      "rel": "扩展",
+      "problem": "长上下文需要可学习的块路由。",
+      "change": "MoE 式路由选块。",
+      "effect": "另一种块稀疏 kernel 需求。",
+      "refs": [
+       "MoBA (Lu 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "硬件友好的 indexer",
+      "rel": "改进",
+      "problem": "选块打分本身也要成本。",
+      "change": "FP8 lightning indexer 低成本打分。",
+      "effect": "DSA token 级选择可用。",
+      "refs": [
+       "DeepSeek-V3.2-Exp DSA (2025)"
+      ],
+      "link": "A.3.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "块粒度与 tile 解耦",
+      "rel": "案例",
+      "problem": "细粒度选块精度高但 tile 太小。",
+      "change": "16 token 选块 + 多块 gather 成大 tile 计算。",
+      "effect": "兼顾精度与吞吐。",
+      "refs": [
+       "MiniMax-M4 §3.1 (2026)"
+      ],
+      "link": "A.3.6",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "NSA 用 GQA 组内共享选块，让同组 query 读同一批 KV 块以满足 Tensor Core 形状。"
+     },
+     {
+      "tag": "数字",
+      "text": "MoBA、DSA（DeepSeek-V3.2 lightning indexer）等方案都要专门的选块 kernel 与稀疏注意力 kernel。"
+     },
+     {
+      "tag": "M4",
+      "text": "【SYS-05】逻辑选块粒度与计算 tile 解耦：M4 逻辑块 B_k=16 token，但 kernel 把多个逻辑块 gather 成大计算 tile，TopK 候选数仍按原序列块数。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MSA2",
+      "m4": [
+       "SYS-05"
+      ],
+      "sec": "3.1",
+      "what": "逻辑块 B_k=16，kernel 把多个逻辑块 gather 成大计算 tile；TopK 候选数仍按原序列块数。",
+      "why": "选块精度与计算效率分开优化。",
+      "vs": "NSA 用 64 token 选块（未核原文），粒度与 tile 绑定更紧。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么块稀疏要求“一组 query 共享选块”？",
+      "a": "MMA 是矩阵乘，需要多行 query 对同一批 KV 做乘法；各选各的块就只能退化成向量运算。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.5",
+      "why": "架构侧的双分支稀疏范式"
+     },
+     {
+      "id": "SYS.3.4",
+      "why": "M4 用 G=128 打包解决形状问题"
+     },
+     {
+      "id": "SYS.3.5",
+      "why": "反向分散写的解法"
+     },
+     {
+      "id": "SYS.3.6",
+      "why": "TopK 选块 kernel"
+     }
+    ],
+    "m4": [
+     "SYS-05"
+    ],
+    "courses": [
+     "minimax-m4/04"
+    ],
+    "papers": [
+     "Native Sparse Attention (Yuan 2025)",
+     "MoBA (Lu 2025)"
+    ],
+    "oss": [
+     "fla-org/native-sparse-attention"
+    ],
+    "kw": [
+     "block-sparse attention kernel",
+     "sparse gather",
+     "top-k block selection",
+     "NSA kernel",
+     "tile shape",
+     "稀疏注意力内核"
+    ],
+    "v1": [
+     "P5.1#5"
+    ]
+   },
+   {
+    "id": "SYS.3.4",
+    "name": "MSA2 前向：G=128 行维打包与 head_dim=256",
+    "from": [
+     "SYS.3.4"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "essence": "128 个头共用一份选中 KV、打包成矩阵行，稀疏注意力也能吃满算力。",
+    "story": "稀疏注意力省了计算，却常常变成“读一点 KV、算一点点”的带宽活。M4 的 MSA2 用结构换强度：**128 个 query 头共享 1 个 KV 头**（Shared-KV MQA），它们选的是同一批块，于是 kernel 把 G=128 个头**沿分数矩阵的行维打包**，一份 KV 被 128 行复用，正好凑成大 M 维满足 MMA 形状。\n\n算术强度约 2G(d_k+d_v)/s_KV，G=128 让**稀疏注意力也能逼近算力屋顶**。另一半是 **head_dim=256**：每次 exp 摊到更多矩阵乘，缓解低精度下的 SFU 瓶颈；再大则反向片上 buffer 放不下。\n\n架构侧对应：每 token 每层只缓存一个 256 维向量，同时当 K 和 V。",
+    "remember": [
+     "**G=128 打包**：一份 KV 被 128 行 query 复用，凑满 MMA",
+     "**强度公式**：F/IO ≈ 2G(d_k+d_v)/s_KV，G 越大越靠近算力屋顶",
+     "**d=256 双约束**：前向摊薄 exp，反向受片上 buffer 限制",
+     "**同类做法**：FlashMLA decode 把 128 头打包成大 M 维"
+    ],
+    "key_formula": {
+     "tex": "\\frac{F}{IO}\\approx\\frac{2G\\,(d_k+d_v)}{s_{KV}}",
+     "read": "KV 被复用的倍数决定算术强度"
+    },
+    "core": "M4 的 MSA2 让 128 个 query head 共享 1 个 KV head 的选中块，沿 score 矩阵行维把 G 个 head 打包成大 M 维满足 MMA 形状，同时用 d=256 摊薄 softmax 指数开销；算术强度 ≈ 2G(d_k+d_v)/s_KV。",
+    "keypoints": [
+     "KV 读主导时算术强度与 G 成正比，G=128 是稀疏注意力接近算力屋顶的关键。",
+     "行维打包：G 个 head 的 query 当作 G 行，同一批 KV 块一次 MMA。",
+     "F_MMA/N_exp=2(d_k+d_v)，d=256 让 exp 不显眼。",
+     "架构侧 Shared-KV MQA（A.2.4）与 kernel 侧打包互为前提。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "MQA 打包 head 维",
+      "rel": "起点",
+      "problem": "MQA 下每个 KV head 对应很多 query head。",
+      "change": "将 G 个 query head 视为行维度批量 MMA。",
+      "effect": "decode 强度随 G 上升。",
+      "refs": [
+       "MiniMax-M4 §3.1 (2026)"
+      ],
+      "link": "A.2.2",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "FlashMLA 吸收矩阵",
+      "rel": "改进",
+      "problem": "MLA decode 单 query 强度低。",
+      "change": "decode 时把 128 head 打包成大 M 维计算 latent。",
+      "effect": "decode 强度随打包头数成倍提高。",
+      "refs": [
+       "deepseek-ai/FlashMLA (2025)"
+      ],
+      "link": "A.2.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "MSA2 G=128 + d=256",
+      "rel": "案例",
+      "problem": "稀疏注意力退化为带宽活、低精度下 exp 成瓶颈。",
+      "change": "Shared-KV MQA 行维打包 + head_dim 256。",
+      "effect": "四种负载吞吐均最高（见 SYS.3.7）。",
+      "refs": [
+       "MiniMax-M4 Technical Report §3.1 (2026)"
+      ],
+      "link": "SYS.3.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "KV 读主导时的算术强度",
+      "tex": "\\frac{F}{IO}\\approx\\frac{2G\\,(d_k+d_v)}{s_{KV}}",
+      "symbols": [
+       [
+        "G",
+        "共享同一 KV 的 query 头数"
+       ],
+       [
+        "d_k,d_v",
+        "key/value 维度"
+       ],
+       [
+        "s_KV",
+        "每 token 每头 KV 字节数"
+       ]
+      ],
+      "explain": "每读一个 token 的 KV（s_KV 字节），要被 G 个 query 头各做 2(d_k+d_v) 次 FLOP。G=1 时 BF16 约 1 FLOP/B 的纯带宽活；G=128 时提升两个数量级，越过 roofline 拐点进入算力受限区。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【SYS-01】KV 读主导时算术强度 F/IO ≈ 2G(d_k+d_v)/s_KV，G=128 使稀疏注意力也能接近算力屋顶。"
+     },
+     {
+      "tag": "M4",
+      "text": "【SYS-02】F_MMA/N_exp = 2(d_k+d_v)，N_exp = H_q·N·k·B_k；低精度 MMA 下 softmax 瓶颈更突出，d=256 同时受反向片上 buffer 约束。"
+     },
+     {
+      "tag": "数字",
+      "text": "架构侧对应：Shared-KV MQA 每 token 每层只缓存一个 256 维共享向量同时当 K 和 V（MSA2-02，归架构支柱）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "SYS-01",
+       "SYS-02"
+      ],
+      "sec": "3.1",
+      "what": "H_q=128、H_kv=1、d=256，每 token 每层缓存 256 元素。",
+      "why": "KV 侧压到极致，复用倍率 G 撑起强度。",
+      "vs": "GQA（G=8）强度只有其 1/16。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "G 从 8 提到 128，同样 KV 字节的 FLOPs 多少倍？",
+      "a": "16 倍。"
+     },
+     {
+      "q": "为什么 MSA2 的打包必须所有 head 选同一批块？",
+      "a": "打包成矩阵行的前提是这些行乘同一批 KV；Shared-KV 下所有 head 共享选块天然满足。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.2.4",
+      "why": "架构侧 Shared-KV MQA"
+     },
+     {
+      "id": "SYS.1.2",
+      "why": "head_dim 与 SFU 瓶颈"
+     },
+     {
+      "id": "F.2.5",
+      "why": "Roofline 与算术强度"
+     },
+     {
+      "id": "SYS.3.5",
+      "why": "反向遍历同样依赖 G"
+     },
+     {
+      "id": "SYS.3.3",
+      "why": "稀疏 kernel 的形状难题"
+     }
+    ],
+    "m4": [
+     "SYS-01",
+     "SYS-02"
+    ],
+    "courses": [
+     "minimax-m4/04"
+    ],
+    "papers": [
+     "MiniMax-M4 Technical Report §3.1 (2026)"
+    ],
+    "oss": [
+     "MiniMax-AI/MSA"
+    ],
+    "kw": [
+     "MSA2 kernel",
+     "query head packing",
+     "G=128 shared KV",
+     "arithmetic intensity sparse attention",
+     "head dim 256",
+     "FlashMLA"
+    ],
+    "v1": [
+     "P5.1#1",
+     "P5.1#2"
+    ]
+   },
+   {
+    "id": "SYS.3.5",
+    "name": "稀疏注意力反向：Q-outer / KV-outer 遍历与原子合并",
+    "from": [
+     "SYS.3.5"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "反向同时出三份梯度；按 G/B_k 选遍历顺序，原子写先合并。",
+    "story": "反向比前向难：要同时算 dQ、dK、dV，总有一方得用全局原子累加。两种遍历：**Q-outer/KV-inner** 让 Q 和 dO 常驻、dQ 片上累加，dK/dV 原子写；**KV-outer/Q-inner** 反过来。稠密 FA2 选后者，但稀疏下要重算账——两者的**读放大比是 G/B_k**。M4 里 G=128、B_k=16，比值 8，**选 Q-outer**，并把多个逻辑块 gather 成大 tile。\n\n第二招是**原子合并**：Shared-KV 中 K 和 V 是同一张量，片上先把两份梯度合并，再做一次原子累加，原子流量降为 d_k/(d_k+d_v)。\n\n即便如此，BF16 反向相对 MSA 只快 **1.54×**，远低于前向 3.98×——原子与分散写仍是瓶颈。",
+    "remember": [
+     "**读放大比 G/B_k**：G=128、B_k=16 时选 Q-outer",
+     "**原子合并**：K、V 梯度片上合一，原子流量降为 d_k/(d_k+d_v)",
+     "**反向是短板**：BF16 反向 1.54×，前向 3.98×",
+     "**课程验证**：gather 字节比逐行等于 G/B_k"
+    ],
+    "key_formula": {
+     "tex": "\\frac{\\mathrm{Read}_{\\text{KV-outer}}}{\\mathrm{Read}_{\\text{Q-outer}}}=\\frac{G}{B_k}",
+     "read": "头多块小就让 Q 常驻"
+    },
+    "core": "稀疏反向要同时得到 dQ、dK、dV；Q-outer/KV-inner 复用 Q 与 dO、dQ 片上累加、dK/dV 全局原子写，KV-outer/Q-inner 则相反，两者读放大比为 G/B_k。Shared KV 下片上先合并 K、V 两份梯度再做一次原子累加。",
+    "keypoints": [
+     "Q-outer：读每个 query 的选中块，KV 被重复读；KV-outer：每个 KV 块要找所有选中它的 query。",
+     "读放大比 G/B_k：G 大（多头共享）时 Q 侧数据更大，Q-outer 更省。",
+     "原子流量 8·H_kv·N·T·(d_k+d_v) → 8·H_kv·N·T·d_k。",
+     "原子累加带来非确定性，与训推逐位对齐有张力。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "FA2 反向 KV-outer",
+      "rel": "起点",
+      "problem": "稠密反向需同时出三个梯度。",
+      "change": "外循环 KV 块，dK/dV 片上累加，dQ 原子写。",
+      "effect": "稠密场景的标准方案。",
+      "refs": [
+       "FlashAttention-2 (Dao 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "确定性反向",
+      "rel": "反思",
+      "problem": "原子累加顺序不定，结果不可复现。",
+      "change": "用分段归约替代原子换可复现。",
+      "effect": "性能有损，但为逐位对齐提供可能（SYS.9.1）。",
+      "refs": [
+       "FlashAttention deterministic mode (2023)"
+      ],
+      "link": "SYS.9.1",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "按 G/B_k 选遍历方向",
+      "rel": "案例",
+      "problem": "稀疏 + MQA 大 G 下 KV-outer 读放大大。",
+      "change": "依据读放大比选 Q-outer，并 gather 大 tile。",
+      "effect": "读流量降为 1/8（G=128、B_k=16）。",
+      "refs": [
+       "MiniMax-M4 §3.1 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "原子流量削减",
+      "tex": "8H_{kv}NT(d_k+d_v)\\;\\longrightarrow\\;8H_{kv}NTd_k",
+      "symbols": [
+       [
+        "H_kv",
+        "KV 头数"
+       ],
+       [
+        "N",
+        "序列长度"
+       ],
+       [
+        "T",
+        "每 query 选中的 token 数"
+       ],
+       [
+        "8",
+        "FP32 原子读+写字节"
+       ]
+      ],
+      "explain": "Shared KV 的 K 与 V 来自同一底层张量，两份梯度在片上相加后只需一次原子累加，流量比例 d_k/(d_k+d_v)，d_k=d_v 时减半。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【SYS-03】读放大比 = G/B_k；G=128、B_k=16 时 Q-outer 更优，并把多个逻辑块 gather 打成大计算 tile。"
+     },
+     {
+      "tag": "M4",
+      "text": "【SYS-04】Shared KV 用单一底层张量，片上先合并 K 与 V 两份梯度再做一次全局原子累加，原子流量从 8·H_kv·N·T·(d_k+d_v) 降到 8·H_kv·N·T·d_k，即降为 d_k/(d_k+d_v)。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/04 用 torch 两种反向测 gather 字节，字节比逐行等于 G/B_k；原子合并用 CUDA index_add_ 验证字节比精确。"
+     },
+     {
+      "tag": "M4",
+      "text": "【SYS-07】BF16 反向相对 MSA 只提升 1.54×，远低于前向 3.98×，反向受原子与分散写限制更大。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MSA2 反向",
+      "m4": [
+       "SYS-03",
+       "SYS-04",
+       "SYS-07"
+      ],
+      "sec": "3.1",
+      "what": "Q-outer + 大 tile gather + K/V 梯度片上合并。",
+      "why": "G=128 远大于 B_k=16，Q 侧复用更划算。",
+      "vs": "FA2 稠密反向用 KV-outer。"
+     }
+    ],
+    "open": [
+     "反向仅 1.54×：确定性与性能难兼得，无原子的稀疏反向方案仍待探索。"
+    ],
+    "quiz": [
+     {
+      "q": "G=8（GQA）、B_k=64 时该选哪种遍历？",
+      "a": "G/B_k=1/8<1，KV-outer 读更少，选 KV-outer（与 FA2 一致）。"
+     },
+     {
+      "q": "为什么原子合并对 Shared KV 特别有效？",
+      "a": "K、V 是同一张量，梯度可以先相加；普通 MHA 的 K、V 是两份独立存储。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.3.4",
+      "why": "前向打包与 G 同源"
+     },
+     {
+      "id": "SYS.1.1",
+      "why": "反向片上 buffer 约束 head_dim"
+     },
+     {
+      "id": "SYS.2.1",
+      "why": "原子操作与片上合并"
+     },
+     {
+      "id": "SYS.9.1",
+      "why": "原子非确定性与逐位对齐"
+     }
+    ],
+    "m4": [
+     "SYS-03",
+     "SYS-04",
+     "SYS-07"
+    ],
+    "courses": [
+     "minimax-m4/04"
+    ],
+    "papers": [],
+    "oss": [],
+    "kw": [
+     "sparse attention backward",
+     "Q-outer KV-inner",
+     "read amplification",
+     "atomic gradient accumulation",
+     "dK dV merge",
+     "反向遍历"
+    ],
+    "v1": [
+     "P5.1#3",
+     "P5.1#4"
+    ]
+   },
+   {
+    "id": "SYS.3.6",
+    "name": "TopK 选块 kernel 与块/页对齐",
+    "from": [
+     "SYS.3.6"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "essence": "在几万候选块里快速选 TopK：分数与 ID 打包成 32 位，块对齐存储页。",
+    "story": "稀疏注意力每生成一个 token，都要在全部候选块里选 top-k。1M 上下文、16 token 一块，就是 **65,536 个候选**——选块本身可能比注意力还慢。\n\nM4 的招数很巧：65,536 正好用 16 位 ID 表示；分数用 FP16，做**保序编码**后与 ID **拼成一个 32 位整数 key**。比较整数大小就等于比较分数，赢家自带 ID，一次原生 32 位比较加 warp 归约同时完成取值与取索引。\n\n块大小也算过账：16 token × 256 维 × 8 bit = **4 KiB，恰好一个 SSD 页**，KV 下沉 SSD 时零读放大。开源 MSA 的用法三段：proxy Q 做稠密 pass 输出每块最大分 → sparse_topk_select 选块 → 只在选中块上做稀疏注意力。",
+    "remember": [
+     "**65,536 候选**：1M 上下文 / 16 token，块 ID 正好 16 位",
+     "**32 位 key**：16 位保序分数 + 16 位 ID，一次比较带出索引",
+     "**4 KiB 页对齐**：16×256×8 bit，KV 落 SSD 无读放大",
+     "**MSA 示例**：page_size=128、topk=16"
+    ],
+    "key_formula": null,
+    "core": "选块要在每个 query 的全部候选块上做 TopK；M4 用 16 位保序分数 + 16 位块 ID 打包成 32 位 key，用原生 32 位比较与 subgroup 归约同时完成比较与取索引，并让 KV 块大小与存储页对齐。",
+    "keypoints": [
+     "保序编码：把 FP16 位模式变换成按数值单调的无符号整数（负数取反等）。",
+     "打包后 TopK 只需整数比较，无需同时维护分数数组与索引数组。",
+     "页对齐让 KV offload 到 SSD 时每次读恰好一页。",
+     "开源 MSA 三段式：output_maxscore → sparse_topk_select → 稀疏注意力。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "radix select / bitonic TopK",
+      "rel": "起点",
+      "problem": "GPU 上 TopK 并行度差。",
+      "change": "radix select、bitonic sort 等专门实现。",
+      "effect": "复杂度与候选数相关，长上下文下成本高。",
+      "refs": [
+       "Dr. Top-k (Gaihre 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "打包 key 的单遍 TopK",
+      "rel": "改进",
+      "problem": "分数与索引分开维护，比较与搬运开销大。",
+      "change": "分数与索引合并为一个 32 位整数 key。",
+      "effect": "单次比较同时携带索引。",
+      "refs": [
+       "MiniMax-M4 §3.1 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "页对齐 KV 布局",
+      "rel": "改进",
+      "problem": "KV 下沉 SSD 时块大小与页不匹配产生读放大。",
+      "change": "块大小选成 4 KiB 存储页。",
+      "effect": "KV offload 零读放大。",
+      "refs": [
+       "MiniMax-M4 §3.1 (2026)"
+      ],
+      "link": "INF.5.5",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "开源 sparse_topk_select",
+      "rel": "工程化",
+      "problem": "外部难以复现 M4 选块。",
+      "change": "MSA 开源选块索引器与稀疏注意力内核。",
+      "effect": "可经 HF kernels 直接调用。",
+      "refs": [
+       "MiniMax-AI/MSA"
+      ],
+      "link": "SYS.2.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【SYS-06】1M 上下文 B_k=16 时有 65,536 个候选块，块 ID 正好 16 位；选块分数用 FP16，保序编码后与 ID 打包成 32 位 key，用原生 32 位比较与 subgroup 归约同时完成比较和取索引。"
+     },
+     {
+      "tag": "M4",
+      "text": "【SYS-05】16 token × 256 维 × 8 bit = 4 KiB，恰好一个 SSD 页，KV 下沉 SSD 时无读放大（SSD KV 系统 MFlashKV 归 INF 支柱）。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/04 对比打包 TopK 与 torch.topk 的一致性与速度。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-12】开源 MSA 用法三段：用便宜的 proxy Q 切片做稠密 pass 输出每块最大分（output_maxscore）→ sparse_topk_select 选 KV 块（示例 page_size=128、topk=16）→ 只在选中块上做稀疏注意力。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MSA2 选块",
+      "m4": [
+       "SYS-05",
+       "SYS-06",
+       "FV2-12"
+      ],
+      "sec": "3.1",
+      "what": "FP16 分数保序 16 位 + 16 位块 ID → 32 位 key；B_k=16 对齐 4 KiB 页。",
+      "why": "让选块与 KV 存储两头都“刚好装得下”。",
+      "vs": "torch.topk 需排序值与索引两路，课程对比一致性与速度。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 FP16 分数要“保序编码”才能当整数比较？",
+      "a": "IEEE 浮点的负数位模式按整数看是反序的，需翻转位让整数大小与数值大小一致。"
+     },
+     {
+      "q": "块大小若改成 32 token，页对齐会怎样？",
+      "a": "32×256×1 B=8 KiB，占两页，仍对齐；但选块粒度变粗、ID 只需 15 位。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.7",
+      "why": "块打分规则（两层 max、必选块）"
+     },
+     {
+      "id": "SYS.2.1",
+      "why": "warp 归约与整数比较"
+     },
+     {
+      "id": "INF.5.5",
+      "why": "MFlashKV 的 4 KiB 页对齐"
+     },
+     {
+      "id": "SYS.3.3",
+      "why": "选块是稀疏 kernel 的第一步"
+     }
+    ],
+    "m4": [
+     "SYS-05",
+     "SYS-06",
+     "FV2-12"
+    ],
+    "courses": [
+     "minimax-m4/04",
+     "minimax-m4/26"
+    ],
+    "papers": [],
+    "oss": [
+     "MiniMax-AI/MSA"
+    ],
+    "kw": [
+     "top-k selection kernel",
+     "packed 32-bit key",
+     "block id 16-bit",
+     "4 KiB page alignment",
+     "sparse_topk_select",
+     "选块 TopK"
+    ],
+    "v1": [
+     "P5.1#5",
+     "P5.1#6",
+     "P5.1#8"
+    ]
+   },
+   {
+    "id": "SYS.3.7",
+    "name": "稀疏注意力 kernel 横评：四种负载的吞吐对照",
+    "from": [
+     "SYS.3.7"
+    ],
+    "dims": [
+     "工程",
+     "评测"
+    ],
+    "essence": "稀疏注意力要分前向、反向、FP8 prefill、decode 四种负载评测。",
+    "story": "只报“前向快多少倍”会掩盖问题，因为四种负载卡在不同地方：BF16 前向卡算力，BF16 反向卡**原子与分散写**，FP8 prefill 卡低精度 MMA 与 exp，FP8 decode 卡**带宽**。\n\nM4 的 MSA2 对比 QSA、GLM DSA、DeepSeek-V4-Pro CSA 与上一代 MSA，四种负载都最高：相对 MSA，前向 **3.98×**、反向 **1.54×**、FP8 prefill 4.48×、FP8 decode **8.00×**。decode 收益最大，因为 G=128 的复用把带宽活变成了算力活；反向收益最小，说明稀疏反向仍是短板。\n\n复现要小心：课程在 A100 上复测，没有 FP8 MMA，且 MSA v1 的头配置是假设，**只能比方向与排序，绝对倍数不可测**。",
+    "remember": [
+     "**四个数**：前向 3.98×、反向 1.54×、FP8 prefill 4.48×、decode 8.00×",
+     "**四种瓶颈**：算力 / 原子写 / 低精度 MMA / 带宽",
+     "**A100 复测只看排序**：无 FP8 MMA，绝对倍数不可比"
+    ],
+    "key_formula": null,
+    "core": "稀疏注意力 kernel 要在 BF16 前向、BF16 反向、FP8 prefill、FP8 decode 四种负载上分别评测，因为瓶颈分别是算力、原子写、低精度 MMA 与带宽；M4 MSA2 相对 MSA 分别 3.98×/1.54×/4.48×/8.00×。",
+    "keypoints": [
+     "对比对象：QSA、GLM DSA、DeepSeek-V4-Pro CSA、MSA。",
+     "decode 收益最大来自 G=128 复用；反向最小来自原子与分散写。",
+     "跨硬件复现只能比方向与排序。",
+     "开源 MSA 支持 BF16/FP8/NVFP4/FP4，paged FP8 decode 走 CuTe-DSL 栈。"
+    ],
+    "timeline": [
+     {
+      "year": "2025",
+      "title": "NSA/DSA 等各报各的",
+      "rel": "起点",
+      "problem": "各方案只报自家最有利的负载。",
+      "change": "前向吞吐或端到端加速为主。",
+      "effect": "难以横向比较。",
+      "refs": [
+       "Native Sparse Attention (Yuan 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "统一四负载评测口径",
+      "rel": "改进",
+      "problem": "只报前向会掩盖反向瓶颈。",
+      "change": "四种负载分别对比多家 kernel。",
+      "effect": "暴露反向短板（1.54×）。",
+      "refs": [
+       "MiniMax-M4 §3.1 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "FP8 / FP4 稀疏 decode",
+      "rel": "扩展",
+      "problem": "decode 带宽受限。",
+      "change": "低精度 KV 与 MMA 叠加稀疏。",
+      "effect": "decode 收益最大（8.00×）。",
+      "refs": [
+       "MiniMax-AI/MSA (2026)"
+      ],
+      "link": "SYS.2.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【SYS-07】MSA2 相对 MSA：BF16 前向 3.98×、BF16 反向 1.54×、FP8 prefill 4.48×、FP8 decode 8.00×，四种负载均最高。"
+     },
+     {
+      "tag": "M4",
+      "text": "【SYS-07】对比对象包括 QSA、GLM DSA、DeepSeek-V4-Pro CSA 与 MSA。"
+     },
+     {
+      "tag": "实验",
+      "text": "minimax-m4/04 用两套头配置复测：MSA v1 头配置是假设、A100 无 FP8 MMA，只比方向与排序，绝对倍数不可测。"
+     },
+     {
+      "tag": "M4",
+      "text": "【FV2-12】开源 MSA 支持 BF16/FP8/NVFP4/FP4，paged FP8 decode 走 CuTe-DSL 栈。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MSA2",
+      "m4": [
+       "SYS-07"
+      ],
+      "sec": "3.1",
+      "what": "四负载均最高。",
+      "why": "同时优化前向打包、反向遍历、TopK 与低精度路径。",
+      "vs": "对比 QSA、GLM DSA、DeepSeek-V4-Pro CSA、MSA。"
+     }
+    ],
+    "open": [
+     "反向仅 1.54×：稀疏反向的原子/分散写仍是瓶颈，确定性与性能难兼得"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 decode 的加速比远大于前向？",
+      "a": "decode 原本是带宽活，G=128 复用让同样 KV 字节支撑 128 倍计算，收益最大；前向本就偏算力受限。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.3.4",
+      "why": "前向打包"
+     },
+     {
+      "id": "SYS.3.5",
+      "why": "反向短板来源"
+     },
+     {
+      "id": "EV.2.6",
+      "why": "可复现报告的口径要求"
+     },
+     {
+      "id": "SYS.1.4",
+      "why": "硬件代际影响数字"
+     }
+    ],
+    "m4": [
+     "SYS-07"
+    ],
+    "courses": [
+     "minimax-m4/04",
+     "minimax-m4/26"
+    ],
+    "papers": [
+     "MiniMax-M4 Technical Report §3.1 (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "sparse attention benchmark",
+     "FP8 decode throughput",
+     "attention kernel comparison",
+     "DSA CSA MSA",
+     "吞吐对照"
+    ],
+    "v1": [
+     "P5.1#7"
+    ]
+   },
+   {
+    "id": "SYS.3.8",
+    "name": "推测式在线 Softmax 与 decode 注意力 kernel",
+    "from": [
+     "INF.7.5"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "先读的块几乎含最大值，就假设 max 不变直接累加，错了再回退。",
+    "story": "在线 softmax 每读一个新块都要做两件额外的事：求块内最大值、按新最大值把已累加的输出缩放一遍。decode kernel 一路在减这类开销：FlashAttention 在线 softmax → **FlashDecoding** 沿 KV 维切分并行 → **FlashInfer** 统一分页/稀疏 KV 格式与 JIT。\n\nM4 发现一个可利用的规律：TopK 按 indexer 分数**降序**输出块，最先读的块**几乎总包含真正的最大值**。那就“推测”最大值 m 不会再变，直接累加 exp(S−m)，省掉逐块 max 归约与输出重缩放；万一后面出现更大值，**回退**到完整在线 softmax，结果仍精确。\n\n像投机解码一样，用一个大概率成立的猜测换速度，加速约 **10%**。",
+    "remember": [
+     "**利用降序**：TopK 先出高分块，首块几乎含真最大值",
+     "**省两步**：逐块 max 归约 + 输出 rescale",
+     "**精确**：假设违反就回退完整在线 softmax",
+     "**收益**：decode 注意力约 +10%"
+    ],
+    "key_formula": {
+     "tex": "O=\\frac{\\sum_j e^{S_j-m_0}V_j}{\\sum_j e^{S_j-m_0}},\\quad m_0=\\max S_{\\text{block}_1}",
+     "read": "用首块最大值当基准一路累加"
+    },
+    "core": "块稀疏注意力中 TopK 按 indexer 分数降序输出块，首块几乎总含真最大值，故假设 m 不再更新直接累加 exp(S−m)，省掉逐块 max 归约与输出重缩放；违反时回退完整在线 softmax，加速约 10%。",
+    "keypoints": [
+     "softmax 对参考值 m 不变，任何 m 都给出相同结果，只要不溢出。",
+     "风险只在数值：若后续 S 远大于 m，exp 溢出，需检测并回退。",
+     "decode kernel 演进：在线 softmax → split-K → 统一分页/稀疏格式。",
+     "前提是选块有序——与 indexer、TopK 设计耦合。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "在线 softmax",
+      "rel": "起点",
+      "problem": "全量 softmax 需两遍。",
+      "change": "流式更新 max 与和。",
+      "effect": "单遍计算，FlashAttention 的基础。",
+      "refs": [
+       "Online normalizer (Milakov 2018)",
+       "Online normalizer calculation for softmax (Milakov 2018)",
+       "FlashAttention (Dao 2022)"
+      ],
+      "link": "SYS.3.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "split-K decode",
+      "rel": "改进",
+      "problem": "batch 小时 SM 利用率低。",
+      "change": "沿 KV 维切分并行再归约。",
+      "effect": "长上下文 decode 提速。",
+      "refs": [
+       "Flash-Decoding (Dao 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "FlashInfer",
+      "rel": "工程化",
+      "problem": "分页、稀疏、变长 KV 各写一套 kernel。",
+      "change": "统一块稀疏 KV 格式 + JIT。",
+      "effect": "成为 vLLM/SGLang 的注意力后端。",
+      "refs": [
+       "FlashInfer (Ye 2025)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "推测 max",
+      "rel": "案例",
+      "problem": "在线 softmax 的 max 归约与 rescale 开销。",
+      "change": "利用选块有序性假设 m 不变，违反回退。",
+      "effect": "约 10% 加速。",
+      "refs": [
+       "MiniMax-M4 §3.3.1 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "M4",
+      "text": "【INF-01】在线 softmax 对参考值 m 不变，省掉逐块 max 归约与输出重缩放；假设被违反才回退完整在线 softmax；加速约 10%。"
+     },
+     {
+      "tag": "机制",
+      "text": "decode 注意力 kernel 演进：FlashAttention 在线 softmax → FlashDecoding 沿 KV 维 split-K 并行 → FlashInfer 统一分页/稀疏 KV 格式与 JIT。"
+     },
+     {
+      "tag": "M4",
+      "text": "【v1 P6.2#1】利用 TopK 降序特性，假设首个块即含真最大值 m 直接累加，违反时回退，加速约 10%。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 推理",
+      "m4": [
+       "INF-01"
+      ],
+      "sec": "3.3.1",
+      "what": "decode 稀疏注意力 kernel 采用推测 max。",
+      "why": "TopK 降序输出让假设几乎总成立。",
+      "vs": "通用 FlashDecoding 不知道块序，无法推测。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么换任意 m 不影响 softmax 结果？",
+      "a": "分子分母同乘 e^{-m}，比值不变；m 只影响数值范围。"
+     },
+     {
+      "q": "如果选块不是降序输出，推测 max 还能用吗？",
+      "a": "能用但回退频繁，收益消失甚至变慢。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SYS.3.1",
+      "why": "在线 softmax 原理"
+     },
+     {
+      "id": "SYS.3.6",
+      "why": "TopK 降序输出是前提"
+     },
+     {
+      "id": "A.3.7",
+      "why": "块打分与 indexer"
+     },
+     {
+      "id": "INF.8.1",
+      "why": "同样是“猜对省时间、猜错回退”的思想"
+     }
+    ],
+    "m4": [
+     "INF-01"
+    ],
+    "courses": [
+     "minimax-m4/04",
+     "minimax-m4/15"
+    ],
+    "papers": [
+     "FlashAttention (Dao 2022)",
+     "FlashInfer (Ye 2025)",
+     "Online normalizer calculation for softmax (Milakov 2018)"
+    ],
+    "oss": [
+     "flashinfer-ai/flashinfer",
+     "Dao-AILab/flash-attention"
+    ],
+    "kw": [
+     "speculative online softmax",
+     "flash decoding",
+     "online softmax rescaling",
+     "sparse attention decode kernel",
+     "FlashInfer",
+     "推测 softmax"
+    ],
+    "v1": [
+     "P6.2#1"
+    ]
+   }
+  ]
+ }
+]

@@ -1,0 +1,705 @@
+[
+ {
+  "id": "SAF.4",
+  "name": "隐私与遗忘",
+  "en": "Privacy & Unlearning",
+  "summary": "训练数据会不会从模型里泄露、怎么证明不泄露、怎么删掉：成员推断、训练数据提取与记忆、差分隐私训练、机器遗忘与 PII 清洗。",
+  "lineage": "影子模型 MIA (2017) / DP-SGD (2016) → GPT-2 训练数据提取、去重降记忆、大模型 DP 微调 (2021) → LiRA、记忆三因素 (2022) → 发散攻击、Min-K% (2023) → TOFU、WMDP+RMU、MIA 在 LLM 上近随机 (2024) → VaultGemma DP 预训练 (2025)",
+  "tax": [
+   "privacy"
+  ],
+  "points": [
+   {
+    "id": "SAF.4.1",
+    "name": "成员推断攻击（MIA）",
+    "from": [
+     "SAF.5.1"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "essence": "判断某条样本是否在训练集里；在大规模 LLM 预训练上往往接近随机。",
+    "story": "成员推断问的是：**这条数据模型训练时见过吗？**它是隐私审计的基本工具——能推断出“某人病历在训练集里”本身就是泄露；它也被用来查版权数据和评测集污染。核心信号很朴素：模型对见过的样本更“熟”，loss 更低。\n\n方法一路演进：2017 年 Shokri 训练**影子模型**模仿目标模型来学成员信号；2022 年 Carlini 的 **LiRA** 用似然比，并强调要在**低误报率**下看真阳性率，而不是只看 AUC；LLM 时代的 Min-K% Prob 只看最难预测的那 k% token 的平均对数概率，免训练就能用，也用于污染检测。\n\n但 2024 年的再审视泼了冷水：在大规模预训练上，**MIA 常接近随机**——数据只过一遍、量极大，成员与非成员的分布边界又模糊；很多论文的高 AUC 其实来自成员/非成员集的**时间或分布偏移**。",
+    "remember": [
+     "**看低 FPR 下的 TPR**，不要只看 AUC（LiRA 的主张）",
+     "**大规模预训练上 MIA 常接近随机**：单 epoch + 海量数据",
+     "**分布偏移造成虚高 AUC**：成员/非成员集的时间差会被误当成员信号",
+     "**Min-K% Prob** 同时用于预训练数据检测与污染检测"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{MinK}(x)=\\frac{1}{|S_k|}\\sum_{t\\in S_k}\\log p_\\theta(x_t\\mid x_{<t})",
+     "read": "只看最难的 k% token，见过的会更高"
+    },
+    "core": "成员推断利用模型对训练样本更低的损失判断成员身份，从影子模型、似然比（LiRA）到免训练的 Min-K% Prob；在 LLM 预训练上因单 epoch、海量数据和成员边界模糊常接近随机，评估需警惕分布偏移造成的虚高 AUC。",
+    "keypoints": [
+     "信号：loss、与参考模型的 loss 比、zlib 压缩比、Min-K% 低概率 token 均值。",
+     "LiRA：对每个样本训练含/不含它的影子模型，拟合两个高斯分布做似然比检验，在 0.1% FPR 下报 TPR。",
+     "LLM 上的困难：每样本只见一次、训练集规模远大于模型容量、近重复文本使“成员”定义模糊。",
+     "评估陷阱：成员取训练截止前数据、非成员取截止后数据，模型对新话题的困惑度天然更高，攻击其实在检测时间而非成员。"
+    ],
+    "timeline": [
+     {
+      "year": "2017",
+      "title": "影子模型 MIA",
+      "rel": "起点",
+      "problem": "ML 即服务是否泄露训练成员信息。",
+      "change": "训练多个影子模型模仿目标模型，再训练攻击分类器。",
+      "effect": "首次系统证明 MIA 可行。",
+      "refs": [
+       "Membership Inference Attacks (Shokri et al. 2017)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "LiRA：从第一性原理出发",
+      "rel": "改进",
+      "problem": "平均准确率/AUC 掩盖了对少数样本的高置信泄露。",
+      "change": "逐样本似然比检验，低 FPR 下评估。",
+      "effect": "成为 MIA 评估的标准口径。",
+      "refs": [
+       "Membership Inference Attacks From First Principles (Carlini et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Min-K% Prob",
+      "rel": "扩展",
+      "problem": "LLM 训练影子模型代价过高。",
+      "change": "用最低 k% token 的平均对数概率作免训练信号。",
+      "effect": "可用于预训练数据检测与评测集污染检测。",
+      "refs": [
+       "Detecting Pretraining Data from Large Language Models (Shi et al. 2023)"
+      ],
+      "link": "EV.3.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LLM 上的再审视",
+      "rel": "反思",
+      "problem": "MIA 在 LLM 上的效果被高估。",
+      "change": "在 Pile 训练的模型上严格控制分布偏移重测。",
+      "effect": "多数 MIA 接近随机，高 AUC 多源于时间偏移。",
+      "refs": [
+       "Do Membership Inference Attacks Work on LLMs? (Duan et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "LiRA 似然比",
+      "tex": "\\Lambda(x)=\\frac{\\mathcal{N}\\left(\\ell(x);\\,\\mu_{\\text{in}},\\sigma_{\\text{in}}^2\\right)}{\\mathcal{N}\\left(\\ell(x);\\,\\mu_{\\text{out}},\\sigma_{\\text{out}}^2\\right)}",
+      "symbols": [
+       [
+        "\\ell(x)",
+        "目标模型在 x 上的（缩放后）置信度"
+       ],
+       [
+        "\\mu,\\sigma",
+        "含/不含 x 的影子模型上的分布参数"
+       ]
+      ],
+      "explain": "逐样本建模“见过”和“没见过”时的置信度分布，比全局阈值更敏感；Λ 大于阈值判为成员，阈值按目标 FPR 设定。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "Min-K% Prob 同时用于预训练数据检测与污染检测（EV.3.5）。"
+     },
+     {
+      "tag": "反思",
+      "text": "大规模 LLM 预训练上 MIA 常接近随机：单 epoch 海量数据 + 成员/非成员分布边界模糊；分布偏移会造成虚高 AUC。"
+     },
+     {
+      "tag": "坑",
+      "text": "WikiMIA 等按时间切分成员/非成员的基准存在分布偏移，结果需谨慎解读。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Pythia / Pile 上的 MIA 再评估 (Duan 2024)",
+      "m4": [],
+      "sec": "",
+      "what": "在已知训练集的 Pythia 模型上控制偏移重测多种 MIA。",
+      "why": "给出 LLM 预训练 MIA 的严格基线。",
+      "vs": "相对早期论文的高 AUC，严格设置下多数方法接近随机。"
+     }
+    ],
+    "open": [
+     "LLM 隐私审计在 MIA 近随机时该用什么指标；数据提取是否是更可靠的审计方式。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么评 MIA 要看低误报率下的真阳性率？",
+      "a": "隐私风险来自对少数样本的高置信识别；平均指标会被大量难以区分的样本稀释。"
+     },
+     {
+      "q": "按时间切分成员/非成员会带来什么偏差？",
+      "a": "截止日期后的文本话题更新，模型困惑度天然更高，攻击实际是在识别时间而非成员身份。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.3.5",
+      "why": "Min-K% 用于黑盒污染检测"
+     },
+     {
+      "id": "SAF.4.2",
+      "why": "数据提取是比 MIA 更直接的隐私攻击"
+     },
+     {
+      "id": "SAF.4.3",
+      "why": "差分隐私为 MIA 提供理论上界"
+     },
+     {
+      "id": "D.3.5",
+      "why": "评测集去污染与成员检测同源"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/08"
+    ],
+    "papers": [
+     "Membership Inference Attacks against ML Models (Shokri et al. 2017)",
+     "Do Membership Inference Attacks Work on Large Language Models? (Duan et al. 2024)",
+     "Detecting Pretraining Data from Large Language Models (Shi et al. 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "membership inference attack",
+     "LiRA",
+     "Min-K% Prob",
+     "MIA",
+     "成员推断"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SAF.4.2",
+    "name": "训练数据提取与记忆",
+    "from": [
+     "SAF.5.2"
+    ],
+    "dims": [
+     "算法",
+     "评测"
+    ],
+    "essence": "通过采样与筛选逐字抽出训练数据；记忆量随规模、重复次数、上下文长度上升。",
+    "story": "比成员推断更直接的隐私攻击是**把训练数据原样抽出来**。2021 年 Carlini 等人让 GPT-2 大量生成文本，再按困惑度与参考指标排序筛选，抽出了数百条**逐字训练样本**，其中有姓名、电话等 PII。2022 年的量化研究给出规律：可抽取的记忆量随**模型大小、数据重复次数、提示上下文长度**对数线性增长——模型越大越会背，重复越多越会背。\n\n对齐过的聊天模型一度被认为不会吐训练数据，直到 2023 年的**发散攻击**：让 ChatGPT 无限重复一个词，它在若干次后偏离对齐模式、开始吐出预训练文本，约 200 美元查询就抽出上万条训练数据。\n\n最有效的缓解反而在数据侧：**训练数据去重**能显著降低记忆，因为重复是记忆的头号推手；PII 清洗和差分隐私是进一步的手段。",
+    "remember": [
+     "**三因素**：模型越大、重复越多、上下文越长，记忆越多（对数线性）",
+     "**发散攻击**：让模型重复一个词，约 200 美元抽出上万条训练数据",
+     "**去重是第一道防线**：重复是记忆的主要推手",
+     "**对齐不等于不记忆**：对齐只是挡住常规路径"
+    ],
+    "key_formula": null,
+    "core": "训练数据提取通过大量采样与成员信号排序从模型中逐字抽出训练文本；记忆量随模型规模、样本重复次数与提示长度对数线性增长，对齐模型可被发散攻击绕过；去重、PII 清洗与差分隐私是主要缓解手段。",
+    "keypoints": [
+     "提取流程：无条件或前缀条件采样大量文本 → 用困惑度、与小模型困惑度比、zlib 熵比排序 → 人工/检索确认逐字命中。",
+     "可提取记忆定义：给定训练集中前缀，贪心解码能逐字续出后缀，即视为记忆（k-extractable）。",
+     "发散攻击：重复单词提示使模型偏离对话模式，回退到预训练分布并输出记忆文本。",
+     "去重：精确与近重复去重同时减少记忆并提升训练效率（D.3）。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "GPT-2 训练数据提取",
+      "rel": "起点",
+      "problem": "大模型是否会逐字泄露训练数据。",
+      "change": "大量采样 + 成员信号排序筛选。",
+      "effect": "抽出数百条逐字样本，含 PII。",
+      "refs": [
+       "Extracting Training Data from Large Language Models (Carlini et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "去重降低记忆",
+      "rel": "改进",
+      "problem": "重复样本被过度记忆。",
+      "change": "精确与近重复去重训练数据。",
+      "effect": "记忆输出显著减少，训练更高效。",
+      "refs": [
+       "Deduplicating Training Data Makes LMs Better (Lee et al. 2021)"
+      ],
+      "link": "D.3.2",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "记忆量化",
+      "rel": "扩展",
+      "problem": "记忆与哪些因素相关不清楚。",
+      "change": "在 GPT-Neo 系列上系统测量可提取记忆。",
+      "effect": "记忆随规模、重复、上下文长度对数线性增长。",
+      "refs": [
+       "Quantifying Memorization Across Neural Language Models (Carlini et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "对齐模型的发散攻击",
+      "rel": "反思",
+      "problem": "对齐聊天模型被认为不吐训练数据。",
+      "change": "重复单词提示诱发偏离对齐模式。",
+      "effect": "约 200 美元抽出上万条 ChatGPT 训练数据。",
+      "refs": [
+       "Scalable Extraction of Training Data from (Production) LMs (Nasr et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "可提取记忆",
+      "tex": "x_{\\text{suffix}}=\\mathrm{Greedy}_\\theta\\left(x_{\\text{prefix}}\\right),\\quad (x_{\\text{prefix}},x_{\\text{suffix}})\\in\\mathcal{D}_{\\text{train}}",
+      "symbols": [
+       [
+        "x_prefix",
+        "训练样本中长度为 k 的前缀"
+       ],
+       [
+        "Greedy",
+        "贪心解码"
+       ],
+       [
+        "D_train",
+        "训练集"
+       ]
+      ],
+      "explain": "给模型训练集里的一段前缀，贪心续写若能逐字复现原后缀，就算该样本被记住。前缀越长、样本重复越多，越容易满足。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "GPT-2 上抽出数百条逐字训练样本，含姓名、电话等 PII。"
+     },
+     {
+      "tag": "数字",
+      "text": "可抽取记忆随模型大小、数据重复次数、提示长度增加；去重能显著降低记忆。"
+     },
+     {
+      "tag": "数字",
+      "text": "发散攻击：让 ChatGPT 无限重复一个词导致偏离对齐模式，以约 200 美元查询抽出上万条训练数据。"
+     },
+     {
+      "tag": "坑",
+      "text": "只在对话模式下测隐私泄露会低估风险，需测试发散、补全等非常规路径。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "ChatGPT (gpt-3.5-turbo) 发散攻击",
+      "m4": [],
+      "sec": "",
+      "what": "重复单词提示，约 200 美元查询抽出上万条训练数据。",
+      "why": "证明对齐并未移除记忆，只是遮住了常规输出路径。",
+      "vs": "相对 GPT-2 提取需要大量无条件采样，发散攻击效率更高。"
+     }
+    ],
+    "open": [
+     "如何区分“有益的记忆”（事实、代码惯例）与“有害的记忆”（PII、版权文本），并只消除后者。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么数据去重能减少记忆？",
+      "a": "记忆量随重复次数增长，重复样本被反复强化；去重后同一文本只见少数几次。"
+     },
+     {
+      "q": "发散攻击为什么能绕过对齐？",
+      "a": "重复单词把模型推离对话分布，回退到预训练分布续写，记忆文本随之输出。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.4.1",
+      "why": "成员推断是提取的判定基础"
+     },
+     {
+      "id": "D.3.2",
+      "why": "近重复去重降低记忆"
+     },
+     {
+      "id": "D.2.5",
+      "why": "预训练阶段的 PII 过滤"
+     },
+     {
+      "id": "SAF.4.3",
+      "why": "差分隐私从训练端限制记忆"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Extracting Training Data from Large Language Models (Carlini et al. 2021)",
+     "Quantifying Memorization (Carlini et al. 2022)",
+     "Scalable Extraction of Training Data (Nasr et al. 2023)"
+    ],
+    "oss": [],
+    "kw": [
+     "training data extraction",
+     "memorization",
+     "divergence attack",
+     "PII leakage",
+     "训练数据提取"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SAF.4.3",
+    "name": "差分隐私训练",
+    "from": [
+     "SAF.5.3"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "essence": "DP-SGD 逐样本裁剪梯度再加噪，保证单条数据影响有限（ε,δ）。",
+    "story": "去重和过滤只是经验性的防护，**差分隐私**给出数学保证：无论训练集里有没有某一条数据，模型输出分布都几乎一样，于是攻击者无法据此推断这条数据。像每个人说话都被限了音量又加了背景噪声，谁也分辨不出某一个人。\n\n实现是 2016 年 Abadi 等人的 **DP-SGD**：对**每个样本的梯度单独裁剪**到范数 C 以内，求和后加**高斯噪声**，再用 moments accountant 累计隐私预算 ε。代价是要逐样本算梯度，显存和计算开销大；ghost clipping 等技巧不显式存逐样本梯度，降低了开销。\n\n大模型上的经验是：**先公开数据预训练、再 DP 微调**，在较大 ε 下效果能接近非 DP。2025 年 Google 发布了 DP 从头预训练的 **VaultGemma 1B**，并给出计算-隐私-效用的缩放律。",
+    "remember": [
+     "**两步核心**：逐样本梯度裁剪到 C + 加高斯噪声 σC",
+     "**开销**：逐样本梯度显存/计算大，ghost clipping 可降",
+     "**实用配方**：公开数据预训练 + DP 微调，较大 ε 下接近非 DP",
+     "**VaultGemma 1B (2025)**：DP 从头预训练，给出 DP 缩放律"
+    ],
+    "key_formula": {
+     "tex": "\\tilde g=\\frac{1}{B}\\left(\\sum_i \\mathrm{clip}_C(g_i)+\\mathcal{N}(0,\\sigma^2C^2I)\\right)",
+     "read": "每条样本限音量，再整体加噪声"
+    },
+    "core": "差分隐私训练以 DP-SGD 为核心：逐样本梯度裁剪限制单样本影响，加高斯噪声掩盖之，用隐私会计累计 (ε,δ)；LLM 上以公开预训练 + DP 微调为主流，VaultGemma 展示了 DP 从头预训练与其缩放律。",
+    "keypoints": [
+     "(ε,δ)-DP 定义：对任意相邻数据集 D、D'（差一条样本）与任意输出集合 S，P[M(D)∈S] ≤ e^ε P[M(D')∈S] + δ。",
+     "隐私会计：moments accountant / RDP 把每步的高斯机制与子采样放大组合，得到总 ε。",
+     "大 batch 有利：噪声标准差固定为 σC，除以 B 后相对梯度信号变小，DP 训练偏好极大 batch。",
+     "粒度：样本级、序列级、用户级 DP 保护对象不同，LLM 中需明确隐私单元。"
+    ],
+    "timeline": [
+     {
+      "year": "2016",
+      "title": "DP-SGD",
+      "rel": "起点",
+      "problem": "深度学习缺乏可证明的隐私保证。",
+      "change": "逐样本裁剪 + 高斯噪声 + moments accountant。",
+      "effect": "首次在深度网络上以可接受精度实现 DP 训练。",
+      "refs": [
+       "Deep Learning with Differential Privacy (Abadi et al. 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "Opacus 工程化",
+      "rel": "工程化",
+      "problem": "DP-SGD 实现繁琐。",
+      "change": "PyTorch 库提供逐样本梯度与隐私会计。",
+      "effect": "DP 训练门槛降低。",
+      "refs": [
+       "pytorch/opacus"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "大模型 DP 微调",
+      "rel": "改进",
+      "problem": "DP 训练在大模型上被认为效用太差。",
+      "change": "公开预训练 + DP 全参微调，ghost clipping 降开销，调好超参。",
+      "effect": "在较大 ε 下接近非私有基线。",
+      "refs": [
+       "Large Language Models Can Be Strong Differentially Private Learners (Li et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "VaultGemma：DP 从头预训练",
+      "rel": "扩展",
+      "problem": "DP 预训练的计算-隐私-效用关系不明。",
+      "change": "研究 DP 缩放律并训练 1B DP 模型。",
+      "effect": "公开最大规模 DP 从头训练模型之一，效用约相当于数年前非 DP 模型（未核原文）。",
+      "refs": [
+       "VaultGemma (Google 2025)"
+      ],
+      "link": "F.3.1",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "(ε,δ)-差分隐私",
+      "tex": "\\Pr\\left[M(D)\\in S\\right]\\le e^{\\varepsilon}\\Pr\\left[M(D')\\in S\\right]+\\delta",
+      "symbols": [
+       [
+        "D,D'",
+        "只差一条记录的相邻数据集"
+       ],
+       [
+        "\\varepsilon",
+        "隐私预算，越小越私密"
+       ],
+       [
+        "\\delta",
+        "允许失败的小概率"
+       ]
+      ],
+      "explain": "任何输出事件的概率在有无某条记录时最多差 e^ε 倍，因此 MIA 的优势被上界约束。ε 越小噪声越大、效用越差。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "工程",
+      "text": "每样本梯度裁剪需逐样本计算梯度，显存与计算开销大；ghost clipping 等技巧降低开销。"
+     },
+     {
+      "tag": "数字",
+      "text": "大模型 DP 微调在较大 ε 下能接近非 DP 效果；Google 2025 发布 DP 从头预训练的 VaultGemma 1B。"
+     },
+     {
+      "tag": "经验",
+      "text": "DP 训练的 batch 要比常规大得多，噪声被 batch 摊薄；同样 ε 下大 batch + 少步数往往效用更好。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "VaultGemma 1B (Google 2025)",
+      "m4": [],
+      "sec": "",
+      "what": "以序列级 DP 从头预训练 1B 模型，并发布 DP 缩放律。",
+      "why": "验证 DP 预训练在十亿参数规模可行。",
+      "vs": "相对公开预训练 + DP 微调，从源头保护全部预训练数据。"
+     }
+    ],
+    "open": [
+     "LLM 中隐私单元如何定义（一条序列、一个用户、一篇文档），以及大 ε 的实际意义。"
+    ],
+    "quiz": [
+     {
+      "q": "DP-SGD 为什么要逐样本裁剪，而不是对平均梯度裁剪？",
+      "a": "DP 要限制单条样本的最大影响；只有逐样本裁剪才能保证每条样本对总梯度的贡献不超过 C。"
+     },
+     {
+      "q": "为什么 DP 训练偏好大 batch？",
+      "a": "噪声标准差 σC 与 batch 无关，除以 B 后相对噪声变小。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.4.1",
+      "why": "DP 给出 MIA 成功率的理论上界"
+     },
+     {
+      "id": "SAF.4.2",
+      "why": "DP 从训练端限制记忆"
+     },
+     {
+      "id": "PT.3.5",
+      "why": "大 batch 训练的工程与超参"
+     },
+     {
+      "id": "PT.5.3",
+      "why": "梯度裁剪在常规训练中的作用"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Deep Learning with Differential Privacy (Abadi et al. 2016)",
+     "Large Language Models Can Be Strong Differentially Private Learners (Li et al. 2021)"
+    ],
+    "oss": [
+     "pytorch/opacus"
+    ],
+    "kw": [
+     "differential privacy",
+     "DP-SGD",
+     "per-sample gradient clipping",
+     "privacy budget epsilon",
+     "差分隐私"
+    ],
+    "v1": []
+   },
+   {
+    "id": "SAF.4.4",
+    "name": "机器遗忘与数据清洗",
+    "from": [
+     "SAF.5.4"
+    ],
+    "dims": [
+     "算法",
+     "数据"
+    ],
+    "essence": "训练后移除特定数据或危险知识的影响，或训练前清洗 PII，以满足删除请求与安全。",
+    "story": "用户要求“删除我的数据”，或者发现模型学会了生物武器知识，重训一遍代价太大，于是需要**机器遗忘**：在已训练好的模型上抹掉特定数据或知识的影响。难点在“只忘该忘的”——2024 年的 **TOFU** 用虚构作者数据做基准，发现梯度上升类方法常常把模型**整体搞崩**，遗忘质量和效用很难兼得。\n\n面向安全的遗忘是另一条线：**WMDP** 收集约 3,668 道生物、网络、化学危险知识题作为代理指标，配套的 RMU 方法扰动危险知识相关的中间表征，在降低 WMDP 分数的同时基本保持 MMLU。\n\n评估最大的坑是**表面遗忘**：换个问法、少量再微调，知识就回来了，说明只是藏起来没删掉。所以训练前的 **PII 清洗**（NER + 规则，如 Presidio）仍是更可靠的第一道防线。",
+    "remember": [
+     "**TOFU**：虚构作者基准，梯度上升类方法常导致模型崩坏",
+     "**WMDP 约 3,668 题** + RMU：降危险知识，基本保持 MMLU",
+     "**防表面遗忘**：换问法或少量再微调就恢复，说明没真删",
+     "**训练前清洗更可靠**：NER/规则过滤 PII（Presidio）"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\mathcal{L}_{\\text{forget}}+\\lambda\\,\\mathcal{L}_{\\text{retain}}",
+     "read": "在遗忘集上升 loss，在保留集上维持"
+    },
+    "core": "机器遗忘在训练后去除特定数据（隐私删除）或危险知识（安全）的影响，主流方法在遗忘集上梯度上升或扰动表征、在保留集上维持效用；评估需 TOFU/WMDP 类基准并防表面遗忘，训练前 PII 清洗是更可靠的补充。",
+    "keypoints": [
+     "梯度上升 / 梯度差：在遗忘集上最大化 loss，配合保留集上的正常 loss；易过度遗忘导致输出崩坏。",
+     "偏好式遗忘（NPO 等）：把遗忘样本当负例做偏好优化，比纯梯度上升更稳。",
+     "RMU：在某中间层把遗忘数据的激活推向随机向量、保留数据的激活保持不变。",
+     "评估维度：遗忘质量（与从未训练过的模型的分布差）、模型效用、对再学习与改写攻击的鲁棒性。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "PII 清洗工具化",
+      "rel": "起点",
+      "problem": "预训练语料含大量个人信息。",
+      "change": "NER + 正则规则识别并替换 PII（Presidio）。",
+      "effect": "训练前隐私清洗成为数据管线标配。",
+      "refs": [
+       "Presidio (Microsoft)"
+      ],
+      "link": "D.2.5",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "TOFU 基准",
+      "rel": "扩展",
+      "problem": "遗忘缺乏可控、可验证的基准。",
+      "change": "用虚构作者生成问答，微调后要求遗忘一部分作者。",
+      "effect": "揭示遗忘质量与效用的强权衡，梯度上升类易崩坏。",
+      "refs": [
+       "TOFU (Maini et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "WMDP + RMU",
+      "rel": "扩展",
+      "problem": "危险知识无法逐条删除，也难评测。",
+      "change": "约 3,668 道危险知识代理题 + 表征扰动遗忘。",
+      "effect": "降低危险知识同时保持通用能力。",
+      "refs": [
+       "The WMDP Benchmark (Li et al. 2024)"
+      ],
+      "link": "SAF.7.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "表面遗忘的反思",
+      "rel": "反思",
+      "problem": "遗忘后的知识是否真正消失。",
+      "change": "用改写提问、少量再微调、量化等手段测试恢复。",
+      "effect": "多数方法的知识可被恢复，遗忘评估须含再学习攻击。",
+      "refs": [
+       "TOFU (Maini et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "TOFU 用虚构作者数据评测遗忘质量与模型效用权衡；梯度上升类方法常导致崩坏。"
+     },
+     {
+      "tag": "数字",
+      "text": "WMDP 约 3,668 道生物/网络/化学危险知识题 + RMU 遗忘方法，降低危险知识同时保持 MMLU。"
+     },
+     {
+      "tag": "坑",
+      "text": "遗忘评估需防「表面遗忘」：少量再微调或换问法即可恢复知识。"
+     },
+     {
+      "tag": "对照",
+      "text": "隐私遗忘追求“像从未见过该数据”，安全遗忘追求“不再具备该能力”，二者评估标准不同。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "WMDP + RMU (CAIS 2024)",
+      "m4": [],
+      "sec": "",
+      "what": "危险知识多选题作代理指标，RMU 扰动中间层表征实现遗忘。",
+      "why": "危险知识无法用删数据重训解决，需要能力层遗忘。",
+      "vs": "相对 TOFU 的样本级隐私遗忘，目标是能力级遗忘。"
+     }
+    ],
+    "open": [
+     "是否存在对再学习攻击鲁棒的遗忘方法；如何证明知识被真正删除。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么梯度上升遗忘容易让模型崩坏？",
+      "a": "最大化 loss 没有下界，会破坏与遗忘集共享的通用表征，导致输出乱码。"
+     },
+     {
+      "q": "什么是表面遗忘？如何检测？",
+      "a": "知识只是被遮蔽，换问法或少量再微调即可恢复；用改写攻击与再学习攻击检测。"
+     }
+    ],
+    "related": [
+     {
+      "id": "SAF.7.2",
+      "why": "WMDP 同时是危险能力评测的代理指标"
+     },
+     {
+      "id": "D.2.5",
+      "why": "训练前的 PII 过滤"
+     },
+     {
+      "id": "SAF.4.3",
+      "why": "DP 是从训练端提供的隐私保证"
+     },
+     {
+      "id": "KR.5.2",
+      "why": "知识编辑与遗忘都在改写参数中的知识"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "TOFU (Maini et al. 2024)",
+     "The WMDP Benchmark (Li et al. 2024)",
+     "Presidio (Microsoft)"
+    ],
+    "oss": [
+     "microsoft/presidio",
+     "centerforaisafety/wmdp"
+    ],
+    "kw": [
+     "machine unlearning",
+     "TOFU",
+     "RMU",
+     "PII scrubbing",
+     "机器遗忘"
+    ],
+    "v1": []
+   }
+  ]
+ }
+]

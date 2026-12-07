@@ -1,0 +1,1227 @@
+[
+ {
+  "id": "INF.5",
+  "name": "KV Cache 管理",
+  "en": "KV Cache Management",
+  "summary": "decode 阶段的核心资源是 KV：先算清每会话占多少（容量账本），再解决怎么摆（分页块表）、怎么复用（前缀缓存）、放不下怎么办（CPU/SSD 分层卸载，含稀疏选块驱动的 SSD KV 与前瞻预取），以及怎么丢（按重要性压缩/驱逐与推理期选页）。KV 每 token 大小由注意力结构决定，归 A.2。",
+  "lineage": "连续 KV 预分配 → FlexGen 分层摆放 (2023) → PagedAttention 分页 (2023) → StreamingLLM/H2O 驱逐 (2023) → APC 块哈希 / RadixAttention 前缀树 (2024) → SnapKV/PyramidKV/Quest (2024) → LMCache/Mooncake 跨实例 KV 池 (2024) → M4 MFlashKV：稀疏选块驱动的 SSD KV + lookahead 预取 + GPU 驱动 I/O (2026)",
+  "tax": [
+   "serving",
+   "accel"
+  ],
+  "points": [
+   {
+    "id": "INF.5.1",
+    "name": "KV Cache 原理与容量账本",
+    "from": [
+     "INF.6.1"
+    ],
+    "dims": [
+     "架构",
+     "工程"
+    ],
+    "core": "缓存已处理 token 的 K/V，让 decode 每步只算新 token、不必重算整段历史；代价是显存随上下文长度线性增长，单会话 KV 大小直接决定一张卡能并发多少会话。",
+    "keypoints": [
+     "不开缓存生成 100 个字要算约 1+2+…+100≈5000 次 token 前向，开缓存只算 100 次；128 token 生成已有明显速度差。",
+     "KV 字节 = 层数 × 序列长 × (K+V 维度) × 每元素字节数；GQA/MLA/Shared-KV/稀疏注意力都在压这一项。",
+     "并发上限 ≈ (显存 − 权重) / 单会话 KV；长上下文时 KV 而非算力决定服务成本。",
+     "M4 账本：每 token 每层 256 B，1M 上下文完整 KV = 68 层 × 1M × 256 B = 17 GiB/会话。"
+    ],
+    "timeline": [
+     {
+      "year": "2017–2019",
+      "title": "自回归 KV 缓存",
+      "rel": "起点",
+      "problem": "逐 token 生成时反复重算历史 K/V。",
+      "change": "把每层历史 K/V 存下来，新 token 只算自己的 q/k/v。",
+      "effect": "生成从 O(N²) 次前向变成 O(N)，但显存随 N 线性增长。",
+      "refs": [
+       "Attention Is All You Need (Vaswani 2017)"
+      ],
+      "link": "A.2.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "MHA → GQA/MQA",
+      "rel": "改进",
+      "problem": "KV 随头数线性增长。",
+      "change": "KV 头共享减少 KV 字节。",
+      "effect": "KV 缩小 H/G 倍，Llama-2/3 标配。",
+      "refs": [
+       "GQA (Ainslie 2023)"
+      ],
+      "link": "A.2.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "GQA → MLA 低秩 KV",
+      "rel": "改进",
+      "problem": "GQA 压缩仍有限。",
+      "change": "进一步压缩为潜向量，推理时矩阵吸收。",
+      "effect": "KV 比 MHA 小一个数量级以上。",
+      "refs": [
+       "DeepSeek-V2 (2024)"
+      ],
+      "link": "A.2.3",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "单向量 KV + SSD 分层",
+      "rel": "案例",
+      "problem": "1M 上下文下 KV 仍 17 GiB/会话。",
+      "change": "Shared-KV MQA 每 token 每层 256 元素，完整历史放 SSD（INF.5.5）。",
+      "effect": "并发上限从“KV 多大”变为“压缩索引多大”。",
+      "refs": [
+       "MiniMax-M4 §3.3.2 (2026)"
+      ],
+      "link": "INF.5.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "KV 容量账本",
+      "tex": "M_{KV}=L\\cdot N\\cdot e_{KV}\\cdot\\beta,\\qquad \\text{并发}\\approx\\frac{M_{\\text{HBM}}-M_{\\text{weights}}}{M_{KV}}",
+      "symbols": [
+       [
+        "L",
+        "层数"
+       ],
+       [
+        "N",
+        "上下文长度"
+       ],
+       [
+        "e_KV",
+        "每 token 每层缓存元素数（MHA 为 2Hd_h）"
+       ],
+       [
+        "β",
+        "每元素字节数"
+       ]
+      ],
+      "explain": "M4：L=68、e_KV=256、β=1（int8），N=1M 时 M_KV=68×2^20×256 B=17 GiB。对比 Llama-2-70B（GQA 8 头×128 维×2，BF16）每 token 约 320 KiB，1M 上下文要 320 GiB（推算）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "不开缓存写 100 字要算约 1+2+…+100≈5000 次，开缓存只算 100 次（minimind/15 举例）；128 token 生成已有明显速度差。"
+     },
+     {
+      "tag": "机制",
+      "text": "KV 字节 = 层数 × 序列长 × (K+V 维度) × 字节数；GQA/MLA/稀疏注意力都在压这项。"
+     },
+     {
+      "tag": "数字",
+      "text": "M4 账本：1M 上下文完整 KV = 68 层 × 1M × 256 B = 17 GiB/会话（minimax-m4/14 由 §4.2 推得）。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "3.3.2",
+      "what": "Shared-KV MQA 每 token 每层一个 256 维向量，int8 存储 256 B。",
+      "why": "已把 KV 压到极致，1M 上下文仍 17 GiB/会话，只能靠分层存储继续扩并发。",
+      "vs": "相对 GQA/MLA：结构侧压缩到头后，系统侧接力（INF.5.5）。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么长上下文服务的成本主要由 KV 决定？",
+      "a": "权重只存一份，被所有会话共享；KV 每会话独占且随长度线性增长，显存被 KV 占满后并发数就到顶。"
+     },
+     {
+      "q": "M4 的 1M 上下文 KV 为什么是 17 GiB？",
+      "a": "68 层 × 2^20 token × 256 B = 17 × 2^30 B。"
+     }
+    ],
+    "related": [
+     {
+      "id": "F.2.4",
+      "why": "KV 字节账本与长上下文并发可行区的完整推导"
+     },
+     {
+      "id": "A.2.2",
+      "why": "GQA/MQA 从结构上减少 KV 头"
+     },
+     {
+      "id": "A.2.4",
+      "why": "Shared-KV MQA 每 token 每层只存 256 元素"
+     },
+     {
+      "id": "INF.5.5",
+      "why": "KV 放不下时的 SSD 分层方案"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/15",
+     "minimax-m4/14"
+    ],
+    "papers": [
+     "GQA (Ainslie 2023)",
+     "DeepSeek-V2 (2024)",
+     "Attention Is All You Need (Vaswani 2017)"
+    ],
+    "oss": [],
+    "kw": [
+     "KV cache memory",
+     "KV cache size accounting",
+     "decode memory-bound",
+     "KV 缓存",
+     "并发容量"
+    ],
+    "v1": [],
+    "essence": "缓存历史 K/V 免重算；代价是显存随长度线性涨，决定并发上限。",
+    "story": "生成第 100 个字时，前 99 个字的 K/V 其实早就算过了，**KV cache** 就是把它们存下来，新 token 只算自己那一份。不开缓存写 100 字要算约 5000 次，开了只算 100 次，像**做题时把中间结果写在草稿纸上**，不用每次从头推。\n\n代价是草稿纸越写越厚：KV 字节 = **层数 × 长度 × 每 token 每层元素数 × 字节数**，随上下文线性增长，而且每个会话独占一份。于是一张卡能接多少并发，看的是**显存减权重后能装几份 KV**。MQA、GQA、MLA 一路都在压“每 token 每层元素数”。\n\nM4 已压到每 token 每层 256 B，但 1M 上下文仍要 **17 GiB/会话**，结构侧到头了，只能靠系统侧的 **SSD 分层**继续扩并发。",
+    "remember": [
+     "**缓存省重算**：写 100 字从约 5000 次前向降到 100 次",
+     "**KV=层数×长度×元素数×字节**：随长度线性增长，每会话独占",
+     "**M4 1M 上下文 17 GiB/会话**：68 层 × 1M × 256 B"
+    ],
+    "key_formula": {
+     "tex": "M_{KV}=L\\cdot N\\cdot e_{KV}\\cdot\\beta",
+     "read": "KV = 层数 × 长度 × 每层元素 × 字节"
+    }
+   },
+   {
+    "id": "INF.5.2",
+    "name": "PagedAttention 分页与块表",
+    "from": [
+     "INF.6.2"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "像操作系统虚拟内存一样，把 KV 切成固定大小的物理块（vLLM 默认 16 token），用块表把每个序列的逻辑位置映射到物理块，按需分配，消除内外碎片，并支持跨序列共享与写时复制。",
+    "keypoints": [
+     "此前系统按最大长度给每个请求连续预留 KV，实际利用率只有 20–40%；分页后浪费 <4%，吞吐提升 2–4×。",
+     "注意力 kernel 通过块表间接寻址读 KV，块内连续、块间离散。",
+     "共享：并行采样/beam search 的公共前缀只存一份，分叉时写时复制（copy-on-write）。",
+     "vAttention 反向思路：用 CUDA 虚拟内存 API 保持虚拟地址连续，kernel 不必改写为分页版。"
+    ],
+    "timeline": [
+     {
+      "year": "2022",
+      "title": "连续预分配",
+      "rel": "起点",
+      "problem": "请求输出长度未知。",
+      "change": "按最大长度为每个请求预留连续 KV。",
+      "effect": "内部碎片 + 外部碎片，大量显存闲置。",
+      "refs": [
+       "Orca (Yu 2022)"
+      ],
+      "link": "INF.4.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "连续预分配 → 分页",
+      "rel": "替代",
+      "problem": "按最大长度预留造成内外碎片。",
+      "change": "KV 切固定块 + 块表，按需分配、写时复制。",
+      "effect": "KV 浪费从 60–80% 降到 <4%，吞吐 2–4×。",
+      "refs": [
+       "vLLM PagedAttention (Kwon 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "分页 → 虚拟内存连续",
+      "rel": "改进",
+      "problem": "块表间接寻址使 kernel 复杂、需改写。",
+      "change": "用 CUDA VMM 保持虚拟连续、物理按需映射。",
+      "effect": "复用未修改的 FlashAttention kernel。",
+      "refs": [
+       "vAttention (Prabhu 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "分页块 = SSD 页",
+      "rel": "扩展",
+      "problem": "KV 要在 HBM 与 SSD 间搬运。",
+      "change": "HBM 缓存槽本身就是一张块表，页 = 4 KiB = 一个 KV 块。",
+      "effect": "分页单位同时是 I/O 与分配单位。",
+      "refs": [
+       "MiniMax-M4 §3.3.2 (2026)"
+      ],
+      "link": "INF.5.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "vLLM 论文报告此前系统 KV 显存浪费 60–80%，分页后浪费 <4%，吞吐提升 2–4×。"
+     },
+     {
+      "tag": "对照",
+      "text": "MFlashKV 的 HBM 缓存槽本身就是一张 PagedAttention 式块表：页 = 4 KiB = 一个 KV 块（minimax-m4/14）。"
+     },
+     {
+      "tag": "实践",
+      "text": "FlashInfer、FlashAttention 均提供 paged KV 版 decode kernel；块大小太小会降低 kernel 效率，太大会增加内部碎片。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "vLLM (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "16-token 块 + 块表 + 写时复制，配合 continuous batching。",
+      "why": "让动态 batch 下的 KV 显存可以按需增长、随时回收与共享。",
+      "vs": "相对 Orca/FasterTransformer：同显存可并发的请求数大幅增加。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "分页为什么能把浪费从 60–80% 降到 <4%？",
+      "a": "按需分配消除了按最大长度预留的内部碎片；固定块大小消除外部碎片；剩余浪费只在每个序列最后一个未填满的块。"
+     },
+     {
+      "q": "写时复制在哪些场景省显存？",
+      "a": "并行采样、beam search、Best-of-N 等共享 prompt 的多条生成：公共前缀块只存一份，某条序列要写时才复制该块。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.4.2",
+      "why": "分页 KV 让 continuous batching 的显存管理可行"
+     },
+     {
+      "id": "INF.5.3",
+      "why": "块哈希前缀缓存建立在分页之上"
+     },
+     {
+      "id": "INF.5.5",
+      "why": "M4 把分页块对齐到 4 KiB SSD 页"
+     },
+     {
+      "id": "SYS.3.6",
+      "why": "块/页对齐也影响 TopK 选块 kernel"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/14",
+     "minimind/15"
+    ],
+    "papers": [
+     "vLLM PagedAttention (Kwon 2023)",
+     "vAttention (Prabhu 2024)",
+     "Orca (Yu 2022)"
+    ],
+    "oss": [
+     "vllm-project/vllm",
+     "flashinfer-ai/flashinfer"
+    ],
+    "kw": [
+     "PagedAttention",
+     "KV block table",
+     "copy-on-write KV",
+     "paged KV cache",
+     "分页注意力"
+    ],
+    "v1": [],
+    "essence": "把 KV 切成固定小块按需分配，用块表映射，消除显存碎片。",
+    "story": "每个请求最终会生成多长，事先不知道。早期系统只好按**最大长度**为它预留一整段连续显存，像**订酒席先按最多来宾订满桌**，结果 KV 显存浪费 60–80%。\n\n2023 年 vLLM 借用操作系统的虚拟内存思路提出 **PagedAttention**：KV 切成 16 token 一块，用块表把逻辑位置映射到任意物理块，写满一块再要一块。浪费降到 **<4%**，吞吐提升 2–4×。块表还带来**共享**：并行采样的公共前缀只存一份，哪条要改再复制（写时复制）。2024 年 vAttention 反过来用 CUDA 虚拟内存保持地址连续，省得改写 kernel。\n\nM4 的 MFlashKV 直接把 HBM 缓存槽当块表，**一页 4 KiB 正好一个 KV 块**，分页单位同时成了 SSD 读取单位。",
+    "remember": [
+     "**分页消碎片**：KV 浪费从 60–80% 降到 <4%，吞吐 2–4×",
+     "**vLLM 默认 16 token 一块**：块表间接寻址，块内连续",
+     "**写时复制**：并行采样的公共前缀只存一份"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.5.3",
+    "name": "前缀缓存：vLLM APC 与 SGLang RadixAttention",
+    "from": [
+     "INF.6.3"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "多轮对话与 Agent 请求里 80% 以上的输入 token 是重复的（长 system prompt、工具 schema、历史轮次），前缀缓存把它们已算好的 KV 留下来跨请求复用，直接省掉 prefill、降低 TTFT。",
+    "keypoints": [
+     "vLLM APC：按 16-token 块对内容做哈希链，命中即复用；只有对齐整块边界的部分能命中。",
+     "SGLang RadixAttention：用基数树组织 KV，任意 token 边界精确匹配，叶子 LRU 驱逐，配合缓存感知调度，天然适配多轮、few-shot 与树状 Best-of-N。",
+     "最常见的坑：system prompt 开头放精确到秒的时间戳，前缀每次都不同，命中率归零——动态内容放末尾。",
+     "单机缓存之外，Mooncake/LMCache 把前缀 KV 放进跨实例的分布式池。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "无复用 → 块哈希 APC",
+      "rel": "起点",
+      "problem": "重复前缀反复 prefill。",
+      "change": "块级内容哈希链，命中即复用物理块。",
+      "effect": "共享长 system prompt 的请求 TTFT 大降。",
+      "refs": [
+       "vLLM APC (2023)"
+      ],
+      "link": "INF.5.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "块哈希 → Radix 树",
+      "rel": "改进",
+      "problem": "块对齐粒度粗、调度不感知缓存。",
+      "change": "token 级基数树匹配 + 缓存感知调度（优先调度命中多的请求）。",
+      "effect": "多轮/Agent 场景吞吐最高提升数倍。",
+      "refs": [
+       "SGLang RadixAttention (Zheng 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "单机 → 跨实例前缀池",
+      "rel": "扩展",
+      "problem": "前缀只在本机，路由到别的实例就失效。",
+      "change": "分布式 CPU/SSD KV 池共享 + KV 感知路由。",
+      "effect": "集群级命中率提升，TTFT 稳定。",
+      "refs": [
+       "Mooncake (Qin 2024)",
+       "LMCache (2024)"
+      ],
+      "link": "INF.5.4",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "上下文工程反向适配缓存",
+      "rel": "扩展",
+      "problem": "Agent 上下文频繁改动打破前缀。",
+      "change": "按稳定度分层排列上下文：不变的在前、动态的在后。",
+      "effect": "Agent 产品把缓存命中率当核心指标。",
+      "refs": [
+       "Context Engineering for AI Agents: Lessons from Building Manus (2025)"
+      ],
+      "link": "AG.4.1",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "对照",
+      "text": "vLLM APC 按 16-token 块哈希链复用，只有对齐整块边界的部分能命中；SGLang RadixAttention 用基数树组织 KV 节点 + 叶子 LRU 驱逐，任意 token 边界精确匹配，天然适配多轮、few-shot 与树状 Best-of-N。"
+     },
+     {
+      "tag": "实践",
+      "text": "EPT-17 实验：12 个并发多轮 Agent 会话共 48 次请求，扫 KV 容量对比无缓存/APC/Radix 命中率与 TTFT。"
+     },
+     {
+      "tag": "坑",
+      "text": "坑：system prompt 开头放精确到秒的动态时间戳会让前缀命中率归零——动态内容应放到末尾。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.4#4】vLLM (PagedAttention+APC) vs SGLang (RadixAttention 多轮/Agent 复用)。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "EPT-17 多轮 Agent 实验",
+      "m4": [],
+      "sec": "",
+      "what": "12 个并发会话、48 次请求，扫 KV 容量比较无缓存、APC、Radix 的命中率与 TTFT。",
+      "why": "直观展示 KV 容量不够时 LRU 驱逐如何吃掉命中率。",
+      "vs": "Radix 在非块对齐的多轮追加上命中更高；容量充足时两者差距缩小。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么 APC 在多轮对话里会漏命中？",
+      "a": "它按 16-token 块哈希，上一轮结尾不是块边界时，最后不满一块的部分无法复用；Radix 树按 token 精确匹配没有这个损失。"
+     },
+     {
+      "q": "system prompt 第一行写“当前时间 14:03:27”有什么后果？",
+      "a": "每个请求前缀从第一个 token 起就不同，任何前缀缓存都命中不了，TTFT 与成本全面上升。"
+     }
+    ],
+    "related": [
+     {
+      "id": "AG.4.1",
+      "why": "Agent 上下文按稳定度分层排列以保住命中率"
+     },
+     {
+      "id": "INF.4.1",
+      "why": "前缀复用能力是 vLLM 与 SGLang 选型关键"
+     },
+     {
+      "id": "INF.5.4",
+      "why": "跨实例 KV 池把前缀缓存扩到集群"
+     },
+     {
+      "id": "INF.4.5",
+      "why": "命中率直接决定 TTFT 与成本"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "efficient-post-training/17"
+    ],
+    "papers": [
+     "SGLang (Zheng 2024)",
+     "Mooncake (Qin 2024)"
+    ],
+    "oss": [
+     "sgl-project/sglang",
+     "vllm-project/vllm",
+     "LMCache/LMCache"
+    ],
+    "kw": [
+     "prefix caching",
+     "automatic prefix caching",
+     "RadixAttention",
+     "radix tree KV reuse",
+     "前缀缓存命中率"
+    ],
+    "v1": [
+     "P6.4#4"
+    ],
+    "essence": "跨请求复用相同前缀已算好的 KV，跳过重复 prefill。",
+    "story": "Agent 每次调用模型，前面都是同一段长 system prompt、同一套工具 schema 和越来越长的历史，**80% 以上输入是重复的**。每次都重新 prefill，就像**每次进门都把整本说明书重读一遍**。前缀缓存把已算好的 KV 留着，下次直接用。\n\n2023 年 vLLM 的 APC 按 16 token 一块做哈希，只有整块对齐的部分能命中；2024 年 SGLang 的 **RadixAttention** 用基数树按 token 精确匹配，还会优先调度命中多的请求，多轮和 Agent 场景更合适。之后 Mooncake、LMCache 把前缀放进跨实例 KV 池。\n\n最常见的坑是在 system prompt 开头写**精确到秒的时间戳**，前缀从第一个字就不同，命中率归零。**动态内容放末尾**。",
+    "remember": [
+     "**Agent 输入 80% 以上重复**：前缀缓存直接省 prefill、降 TTFT",
+     "**APC 块对齐、Radix 按 token**：多轮 Agent 优先 Radix",
+     "**动态内容放末尾**：开头放时间戳会让命中率归零"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.5.4",
+    "name": "KV 卸载到 CPU/SSD 与分层存储",
+    "from": [
+     "INF.6.4"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "HBM 放不下时，把不活跃或全部历史 KV 放到 host 内存、本地 SSD 或远端存储，需要时读回，用容量换带宽；关键是读回什么、读多少、怎么把 I/O 藏在计算后面。",
+    "keypoints": [
+     "存储层次：HBM（TB/s）> host DRAM（经 PCIe 数十 GB/s）> 本地/远端 SSD（每盘数 GB/s），容量反向递增。",
+     "FlexGen 用线性规划决定权重/KV/激活在 GPU/CPU/磁盘的摆放，面向吞吐型离线推理。",
+     "LMCache/Mooncake 把 KV 存到 CPU/SSD 池跨请求复用；但整段读回对 1M 上下文 I/O 过大。",
+     "Linux O_DIRECT 绕开页缓存，要求偏移、长度、缓冲区都按 4 KiB 对齐——KV 布局要按页设计。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "全 HBM → 整段卸载",
+      "rel": "起点",
+      "problem": "HBM 放不下。",
+      "change": "整段搬到 host/磁盘，线性规划求最优摆放。",
+      "effect": "单卡跑超大模型的离线吞吐推理。",
+      "refs": [
+       "FlexGen (Sheng 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "整段卸载 → 跨请求 KV 池",
+      "rel": "改进",
+      "problem": "复用率低，每请求独占卸载空间。",
+      "change": "分布式 KV 存储 + KV 感知调度。",
+      "effect": "Kimi 线上以 KV 为中心的架构，长上下文吞吐大增。",
+      "refs": [
+       "Mooncake (Qin 2024)",
+       "LMCache (2024)"
+      ],
+      "link": "INF.6.1",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "推测式预取重要 KV",
+      "rel": "改进",
+      "problem": "全部读回带宽不够。",
+      "change": "用上一层的部分 query/key 预测下一层重要 token，只预取这部分。",
+      "effect": "卸载场景下注意力只读少量关键 KV。",
+      "refs": [
+       "InfiniGen (Lee 2024)"
+      ],
+      "link": "INF.5.7",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "整段 → 稀疏选块按需读",
+      "rel": "替代",
+      "problem": "1M 上下文整段读回 I/O 过大。",
+      "change": "只读稀疏注意力实际选中的块（INF.5.5）。",
+      "effect": "SSD 读量与上下文长度解耦，只与选块数相关。",
+      "refs": [
+       "MiniMax-M4 §3.3.2 (2026)"
+      ],
+      "link": "INF.5.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "FlexGen 用线性规划决定权重/KV/激活在 GPU/CPU/磁盘的摆放，面向吞吐型离线推理。"
+     },
+     {
+      "tag": "对照",
+      "text": "LMCache/Mooncake 把 KV 存到 CPU/SSD 池跨请求复用；整段读回的方式对 1M 上下文 I/O 过大。"
+     },
+     {
+      "tag": "坑",
+      "text": "Linux O_DIRECT 要求偏移、长度、缓冲区都按 4 KiB 对齐以绕开页缓存（minimax-m4/14 前序算法）。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.2#3】SSD KV 的可行性取决于每步只读一小部分：稠密注意力每步要读全部历史，SSD 带宽撑不住。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Mooncake (Kimi, 2024)",
+      "m4": [],
+      "sec": "",
+      "what": "以 KV cache 为中心：PD 分离 + 分布式 CPU/SSD KV 池 + KV 感知调度。",
+      "why": "长上下文请求多，跨请求复用前缀 KV 比重算更便宜。",
+      "vs": "相对 FlexGen：面向在线服务与跨请求复用，而非单请求离线吞吐。"
+     }
+    ],
+    "open": [],
+    "quiz": [
+     {
+      "q": "为什么稠密注意力很难把 KV 放 SSD？",
+      "a": "每个 decode 步都要读全部历史 KV，1M 上下文每步要读 GB 级数据，SSD 带宽远不够；只有每步只读少量块（稀疏注意力）才可行。"
+     },
+     {
+      "q": "O_DIRECT 为什么要求 4 KiB 对齐？",
+      "a": "它绕过页缓存直接 DMA，设备按逻辑块读写，偏移、长度和内存缓冲区都必须按块（通常 4 KiB）对齐。"
+     }
+    ],
+    "related": [
+     {
+      "id": "INF.5.5",
+      "why": "M4 的稀疏选块驱动 SSD KV"
+     },
+     {
+      "id": "INF.6.1",
+      "why": "Mooncake 把 KV 池与 PD 分离结合"
+     },
+     {
+      "id": "INF.5.3",
+      "why": "跨实例 KV 池扩展前缀缓存"
+     },
+     {
+      "id": "A.3.6",
+      "why": "细粒度块稀疏让每步只读少量块"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/14"
+    ],
+    "papers": [
+     "FlexGen (Sheng 2023)",
+     "Mooncake (Qin 2024)",
+     "InfiniGen (Lee 2024)"
+    ],
+    "oss": [
+     "LMCache/LMCache",
+     "kvcache-ai/Mooncake",
+     "FMInference/FlexLLMGen"
+    ],
+    "kw": [
+     "KV cache offloading",
+     "FlexGen",
+     "LMCache",
+     "tiered KV storage",
+     "SSD KV cache",
+     "KV 卸载"
+    ],
+    "v1": [
+     "P6.2#3"
+    ],
+    "essence": "HBM 放不下的 KV 卸载到内存/SSD，用容量换带宽、按需读回。",
+    "story": "HBM 快但小，host 内存和 SSD 大但慢。KV 放不下时，把冷的部分搬下去、用时再读回，像**把不常穿的衣服收进储藏室**。\n\n2023 年 **FlexGen** 用线性规划决定权重、KV、激活各放 GPU、CPU 还是磁盘，适合离线吞吐。2024 年 **Mooncake**、LMCache 把 KV 放进跨实例的 CPU/SSD 池，让前缀在请求之间复用；InfiniGen 只预取预测出的重要 token。但只要是**整段读回**，1M 上下文每步的 I/O 都扛不住——稠密注意力每步要读全部历史。\n\n转机来自稀疏注意力：每步只看少量块，就**只读被选中的块**，SSD 读量与上下文长度脱钩，这就是 M4 MFlashKV 的出发点。工程细节也要跟上：O_DIRECT 要求按 **4 KiB 对齐**，KV 布局得按页设计。",
+    "remember": [
+     "**整段读回撑不住 1M**：稠密注意力每步读全部历史",
+     "**稀疏选块让 SSD KV 可行**：读量只与选块数相关",
+     "**O_DIRECT 要 4 KiB 对齐**：偏移、长度、缓冲区都要对齐"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.5.5",
+    "name": "SSD 分层 KV：存储分层与 4 KiB 页对齐（MFlashKV）",
+    "from": [
+     "INF.6.5"
+    ],
+    "dims": [
+     "工程",
+     "架构"
+    ],
+    "core": "M4 的 MFlashKV：完整历史 KV 放本地/远端 SSD，HBM 只放活跃会话的压缩索引、钉住的 sink 与 local 块和缓存的历史 KV；KV 块恰好 4 KiB 一页，让分页、分配与 SSD 读取共用一个单位。",
+    "keypoints": [
+     "分层规则：压缩索引必须常驻 HBM（每步要对全部历史打分）；sink/local 每步必选所以钉住；完整历史在 SSD，按选块读入缓存。",
+     "页对齐：16 token × 256 维 × 8 bit = 4 KiB 恰好一页，读放大 1.0；若用紧凑布局 +64 B 块头，读放大 2.0。",
+     "账本：完整 KV 17 GiB → 压缩索引 2.125 GiB + sink/local 544 KiB + 缓存约 68 MiB ≈ 2.2 GiB/会话，约为全放 HBM 的 1/8.7。",
+     "并发上限从“KV 多大”变成“压缩索引多大”：1M 时索引约占每会话 HBM 的 97%；课中 16 GiB 预算下可并发会话 240 → 3256。"
+    ],
+    "timeline": [
+     {
+      "year": "2024",
+      "title": "整段卸载",
+      "rel": "起点",
+      "problem": "HBM 放不下长上下文 KV。",
+      "change": "整段 KV 卸载到 CPU/SSD，用时读回。",
+      "effect": "容量扩大，但 1M 上下文读回 I/O 过大。",
+      "refs": [
+       "Mooncake (Qin 2024)"
+      ],
+      "link": "INF.5.4",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "整段卸载 → 稀疏选块按需读",
+      "rel": "改进",
+      "problem": "稀疏注意力每 token 只看 2,048 个 token 但选择逐步变化。",
+      "change": "历史全留 SSD、只读选中块；索引常驻 HBM。",
+      "effect": "每会话 HBM 约 2.2 GiB，为全放 HBM 的约 1/8.7。",
+      "refs": [
+       "MiniMax-M4 §3.3.2 (2026)"
+      ],
+      "link": "A.3.6",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "非对齐 → 页对齐布局",
+      "rel": "工程化",
+      "problem": "读放大与分配碎片。",
+      "change": "4 KiB 页作为读取与分配的统一单位。",
+      "effect": "读放大 1.0，HBM 缓存槽即块表。",
+      "refs": [
+       "MiniMax-M4 §3.3.2 (2026)"
+      ],
+      "link": "INF.5.2",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "MFlashKV 每会话 HBM 账本（1M 上下文）",
+      "tex": "\\underbrace{68\\cdot 2^{18}\\cdot 128\\cdot 1\\,\\mathrm{B}}_{\\text{压缩索引}=2.125\\,\\mathrm{GiB}}+\\underbrace{2\\cdot 68\\cdot 4\\,\\mathrm{KiB}}_{\\text{sink+local}=544\\,\\mathrm{KiB}}+\\underbrace{68\\cdot 2\\cdot 128\\cdot 4\\,\\mathrm{KiB}}_{\\text{缓存}=68\\,\\mathrm{MiB}}\\approx 2.2\\,\\mathrm{GiB}",
+      "symbols": [
+       [
+        "2^18",
+        "压缩索引条目数 = 1M/p，index key 按 p=4 压缩（minimax-m4/03）"
+       ],
+       [
+        "128",
+        "第一项是索引维度 d_I，第三项是每层选块数 k"
+       ],
+       [
+        "4 KiB",
+        "一个 KV 块 = 16 token × 256 维 × int8"
+       ]
+      ],
+      "explain": "完整 KV 17 GiB 全在 SSD；HBM 只放每步都要用的东西：给全部历史打分的压缩索引、必选的 sink/local 块、以及按每层 2 份 k=128 块工作集估算的缓存。原文未给索引精度与缓存大小，账本按 1 B 与 2 份工作集假设。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【INF-04】分层规则：压缩索引必须常驻 HBM（每步对全部历史打分）；sink/local 每步必选所以钉住 HBM；完整历史在 SSD。"
+     },
+     {
+      "tag": "数字",
+      "text": "页对齐：16 token × 256 维 × 8 bit = 4 KiB 恰好一页，读放大 1.0；紧凑 +64 B 块头布局读放大 2.0。"
+     },
+     {
+      "tag": "数字",
+      "text": "账本：1M 上下文完整 KV 17 GiB；压缩索引 68×2^18×128×1 B=2.125 GiB；sink+local 2×68×4 KiB=544 KiB；缓存按每层 2 份 k=128 块工作集 68 MiB；MFlashKV 每会话约 2.2 GiB，为全放 HBM 的约 1/8.7——并发上限从“KV 多大”变为“压缩索引多大”。"
+     },
+     {
+      "tag": "数字",
+      "text": "课中 16 GiB 预算下本课模型可并发会话数 240 → 3256；TopK 候选数仍按原序列块数，1M 时 65,536 个。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.2#3】HBM 仅存压缩索引 + 钉住 sink/local + 活跃缓存，完整历史落 4KiB 页对齐 SSD。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MFlashKV",
+      "m4": [
+       "INF-04"
+      ],
+      "sec": "3.3.2",
+      "what": "SSD 配置下完整历史在本地/远端 SSD，HBM 只放压缩索引、钉住块与缓存。",
+      "why": "MSA2 每个 query 只看 k=128 个 16-token 块（2,048 token），每步读量与上下文长度无关，SSD 才扛得住。",
+      "vs": "相对 LMCache/Mooncake 整段卸载：只读选中块；相对 H2O 等驱逐：历史不丢，选择可随 query 变化。"
+     }
+    ],
+    "open": [
+     "原文未给索引精度与缓存大小，账本按 1 B 与 2 份工作集假设"
+    ],
+    "quiz": [
+     {
+      "q": "为什么压缩索引必须常驻 HBM，而 KV 可以放 SSD？",
+      "a": "每个 decode 步都要用索引对全部历史打分来选块，若放 SSD 每步要全量读；KV 每步只读被选中的约 128 块。"
+     },
+     {
+      "q": "为什么块头 64 B 会让读放大变成 2.0？",
+      "a": "4 KiB 数据加 64 B 头跨过页边界，读一个块要读两页（8 KiB）。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.6",
+      "why": "B_k=16、k=128 的细粒度块稀疏决定每步读量"
+     },
+     {
+      "id": "INF.5.6",
+      "why": "前瞻规划与 GPU 驱动 I/O 把 SSD 延迟藏起来"
+     },
+     {
+      "id": "INF.5.1",
+      "why": "17 GiB/会话的完整 KV 账本"
+     },
+     {
+      "id": "SYS.3.6",
+      "why": "TopK 选块 kernel 与块/页对齐"
+     }
+    ],
+    "m4": [
+     "INF-04"
+    ],
+    "courses": [
+     "minimax-m4/14"
+    ],
+    "papers": [
+     "MiniMax-M4 §3.3.2 (2026)",
+     "Mooncake (Qin 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "MFlashKV",
+     "SSD-backed KV cache",
+     "4KiB page-aligned KV",
+     "compressed index resident HBM",
+     "sparse attention KV offload"
+    ],
+    "v1": [
+     "P6.2#3"
+    ],
+    "essence": "完整 KV 放 SSD，HBM 只留索引、必选块和缓存，块恰好 4 KiB。",
+    "story": "M4 把 KV 压到每 token 每层 256 B 后，1M 上下文仍要 17 GiB/会话。**MFlashKV** 的做法像**图书馆的目录与书库**：完整历史放 SSD 书库，HBM 只留每步都要翻的东西。\n\n留什么有严格规则：**压缩索引**要给全部历史打分选块，必须常驻；sink 和 local 块每步必选，钉在 HBM；其余历史按选块结果读入缓存。之所以可行，是因为稀疏注意力每个 query 只看 128 个块，**读量与上下文长度无关**。\n\n块大小也是算好的：16 token × 256 维 × int8 = 4 KiB 恰好一页，读放大 1.0。账本上每会话 HBM 约 2.2 GiB，是全放 HBM 的 **1/8.7**；课中 16 GiB 预算下并发从 240 升到 3256。**并发上限变成了“索引多大”**。",
+    "remember": [
+     "**索引常驻、KV 下沉**：HBM 只放压缩索引、sink/local 与缓存",
+     "**4 KiB 一块**：16 token × 256 维 × int8，读放大 1.0",
+     "**每会话约 2.2 GiB**：全放 HBM 的 1/8.7，课中并发 240→3256"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.5.6",
+    "name": "前瞻缓存规划与 GPU 驱动异步 I/O",
+    "from": [
+     "INF.6.6"
+    ],
+    "dims": [
+     "工程"
+    ],
+    "core": "用提前 2 层算出的真实选块，在目标层注意力之前规划读取：去重、解析命中、为缺失块预留 HBM 槽；再用提交/完成分离的 GPU 驱动 I/O 发起 SSD 读取，把延迟藏到中间层的计算后面。",
+    "keypoints": [
+     "规划器每请求每层跨 query 位置去重、解析命中、为缺失块预留槽；prefill 的选块预热 decode 缓存；预留槽保护到注意力最后一次使用。",
+     "块没到就等，绝不临时改选择——改选择会改掉约一半选块，造成训推不一致。",
+     "GPU 驱动 I/O：提交 kernel 发起读后立即返回，无常驻轮询 kernel；消费注意力前由单独完成 kernel 校验并建立可见性；两端都无逐 I/O CPU 处理。",
+     "课中实测：去重让 prefill 读量降约 1.4×；预热把 decode 命中率从约 0.40 提到约 0.45；host 层再把每步 SSD 读降一半多。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "CPU 发起 I/O → GPU 直发",
+      "rel": "起点",
+      "problem": "逐 I/O CPU 干预成瓶颈。",
+      "change": "GPU 线程直接构造 NVMe 命令批量提交（BaM），GPUDirect Storage 绕过 CPU 内存。",
+      "effect": "细粒度随机读吞吐大增。",
+      "refs": [
+       "GPUDirect Storage (NVIDIA)",
+       "BaM (Qureshi 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "同步读 → lookahead 预取",
+      "rel": "改进",
+      "problem": "读到才知道要什么。",
+      "change": "2 层前瞻 indexer 提前给出真实选块，跨 query 去重、预留槽、prefill 预热。",
+      "effect": "SSD 读与中间层计算重叠。",
+      "refs": [
+       "MiniMax-M4 §3.3.2 (2026)"
+      ],
+      "link": "A.3.10",
+      "case": "MiniMax-M4"
+     },
+     {
+      "year": "2026",
+      "title": "常驻轮询 kernel → 提交/完成分离",
+      "rel": "改进",
+      "problem": "轮询占 SM。",
+      "change": "两个短 kernel：提交即返回，消费前校验完成。",
+      "effect": "零逐 I/O CPU 干预、零常驻 SM 占用。",
+      "refs": [
+       "MiniMax-M4 §3.3.2 (2026)"
+      ],
+      "link": "",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "【INF-05】规划器每请求每层跨 query 位置去重、解析命中、为缺失块预留 HBM 槽；prefill 的选块预热 decode 缓存；预留槽保护到注意力最后一次使用；块未到就等待而不改选择。"
+     },
+     {
+      "tag": "数字",
+      "text": "课中实测：去重让 prefill 读量降约 1.4×；预热把 decode HBM 命中率从约 0.40 提到约 0.45；host 层再把每步 SSD 读降一半多；不看预留的随机逐出会覆盖在飞的槽，加保护后为 0；改选择会改掉约一半选块（训推不一致）。"
+     },
+     {
+      "tag": "机制",
+      "text": "【INF-06】GPU 驱动异步 I/O：批量访问本地/远端 SSD，两端都无逐 I/O CPU 处理；提交 kernel 发起读后立即返回，无常驻轮询 kernel；消费注意力前由单独完成 kernel 校验完成并建立可见性。"
+     },
+     {
+      "tag": "实践",
+      "text": "课中 lookahead m≥1 的重叠率高于 m=0，按 68 层外推的停顿 m=2 最低（CPU 线程池 + O_DIRECT 模拟，io_uring 未实现）。"
+     },
+     {
+      "tag": "经验",
+      "text": "【v1 P6.2#3】Lookahead 驱动跨 query 去重/预留槽/prefill 预热/保护到末次使用；GPU 驱动提交/完成分离异步 I/O，零逐 I/O CPU 干预。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4 MFlashKV",
+      "m4": [
+       "INF-05",
+       "INF-06"
+      ],
+      "sec": "3.3.2",
+      "what": "indexer lookahead 提前 2 层出选块 → 规划器去重/预留 → 提交 kernel 发 SSD 读 → 完成 kernel 在注意力前校验。",
+      "why": "SSD 延迟远高于 HBM，必须提前知道要读什么并与中间层计算重叠。",
+      "vs": "相对 InfiniGen 的推测式预取：用的是真实选块而非预测，不会读错也不改选择。"
+     }
+    ],
+    "open": [
+     "晚到即等待对质量的影响在课程规模不可测；GPU 直发 NVMe 与远端存储协议未复现"
+    ],
+    "quiz": [
+     {
+      "q": "块没读到时为什么宁可等也不换成已在 HBM 的块？",
+      "a": "改选择会让推理时的注意力与训练时不同（课中约一半选块被改），造成训推不一致与质量下降。"
+     },
+     {
+      "q": "为什么不用常驻轮询 kernel 等 I/O 完成？",
+      "a": "常驻 kernel 长期占用 SM，挤占计算；提交/完成拆成两个短 kernel，只在需要时占用。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.10",
+      "why": "Indexer Lookahead 提前 2 层给出选块"
+     },
+     {
+      "id": "INF.5.5",
+      "why": "分层布局与 4 KiB 页是规划的对象"
+     },
+     {
+      "id": "SYS.9.1",
+      "why": "不改选择是训推一致的要求"
+     },
+     {
+      "id": "SYS.4.9",
+      "why": "indexer 独立放置与计算通信融合"
+     }
+    ],
+    "m4": [
+     "INF-05",
+     "INF-06"
+    ],
+    "courses": [
+     "minimax-m4/14"
+    ],
+    "papers": [
+     "BaM: GPU-Initiated On-Demand High-Throughput Storage Access (Qureshi 2023)",
+     "MiniMax-M4 §3.3.2 (2026)"
+    ],
+    "oss": [],
+    "kw": [
+     "KV prefetch planning",
+     "GPU-initiated IO",
+     "submit/complete split",
+     "lookahead indexer prefetch",
+     "cache slot reservation",
+     "异步预取"
+    ],
+    "v1": [
+     "P6.2#3"
+    ],
+    "essence": "提前 2 层知道要读哪些块，GPU 直接发 SSD 读，把延迟藏进计算。",
+    "story": "KV 放到 SSD 后，最怕的是**到用时才发现要读**，SSD 延迟比 HBM 高几个数量级。M4 的办法是**提前两层知道答案**：indexer lookahead 在第 n 层就算出第 n+2 层的真实选块，规划器趁这段时间去重、查命中、为缺的块预留 HBM 槽，prefill 的选块还顺手预热 decode 缓存——像**厨师提前两道菜备料**。\n\n读取本身由 **GPU 直接发起**：提交 kernel 发出批量 SSD 读后立即返回，注意力前再由完成 kernel 校验，CPU 不碰每次 I/O，也没有常驻轮询 kernel 占 SM。课中去重让 prefill 读量降约 1.4×，预热把命中率从约 0.40 提到 0.45。\n\n一条铁律：**块没到就等，绝不临时改选择**，否则约一半选块会变，训推不一致。",
+    "remember": [
+     "**提前 2 层出选块**：去重、查命中、预留槽，I/O 与中间层计算重叠",
+     "**提交/完成分离**：GPU 直发 SSD 读，无逐 I/O CPU、无常驻轮询",
+     "**晚到就等、不改选择**：改选择约一半选块会变，训推不一致"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "INF.5.7",
+    "name": "KV 压缩、驱逐与推理期选页",
+    "from": [
+     "INF.6.7",
+     "A.3.5"
+    ],
+    "dims": [
+     "算法",
+     "工程"
+    ],
+    "core": "不改训练，只在推理时按注意力重要性处理 KV：要么丢掉不重要的（sink+窗口、heavy hitter、观察窗选择，固定预算），要么全部保留、每步按 query 只读重要的页（Quest）；前者不可逆，后者是原生稀疏注意力的前身。",
+    "keypoints": [
+     "StreamingLLM 发现 attention sink：保留开头 4 个 token + 滑窗即可稳定流式生成。",
+     "H2O 按累计注意力保留 heavy-hitter + 最近 token；SnapKV 用 prompt 末尾观察窗口为每头选关键 KV；PyramidKV 按层分配递减预算。",
+     "Quest：每页记录 key 的逐通道 min/max，按 query 估计页的注意力上界选 top-k 页，32K 下自注意力加速约 7×。",
+     "驱逐不可逆：后面需要被丢的 token 时无法恢复；免训练方法训推分布不一致，长程多针检索掉点明显，推动原生稀疏与 M4 的“完整历史留 SSD”。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "全保留 → sink+窗口",
+      "rel": "起点",
+      "problem": "长流式生成 OOM，滑窗丢首 token 后崩溃。",
+      "change": "保留 attention sink（开头 4 token）+ 最近窗口。",
+      "effect": "百万 token 级稳定流式生成，但远程信息丢失。",
+      "refs": [
+       "StreamingLLM (Xiao 2023)"
+      ],
+      "link": "A.3.2",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "窗口 → 重要性驱逐",
+      "rel": "改进",
+      "problem": "固定窗口丢远程信息。",
+      "change": "按累计注意力保留 heavy-hitter token。",
+      "effect": "20% 预算下质量接近全 KV。",
+      "refs": [
+       "H2O (Zhang 2023)",
+       "H2O: Heavy-Hitter Oracle (Zhang 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "观察窗选择与分层预算",
+      "rel": "改进",
+      "problem": "累计注意力对 prompt 压缩不准。",
+      "change": "SnapKV 用 prompt 末尾观察窗逐头选 KV；PyramidKV 低层多留、高层少留。",
+      "effect": "长 prompt KV 大幅压缩、检索任务掉点小。",
+      "refs": [
+       "SnapKV (Li 2024)",
+       "PyramidKV (Cai 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "驱逐 → 查询感知选页",
+      "rel": "替代",
+      "problem": "驱逐不可逆。",
+      "change": "保留全部 KV，每步按 query 上界估计选 top-k 页。",
+      "effect": "32K 下自注意力约 7× 加速，可随 query 变化。",
+      "refs": [
+       "Quest (Tang 2024)",
+       "Quest: Query-Aware Sparsity (Tang 2024)"
+      ],
+      "link": "A.3.6",
+      "case": ""
+     },
+     {
+      "year": "2025–2026",
+      "title": "免训练 → 原生训练",
+      "rel": "替代",
+      "problem": "免训练稀疏训推不一致，长程检索掉点。",
+      "change": "把稀疏选择写进预训练（NSA/DSA/MSA）。",
+      "effect": "M4 选择完整历史留 SSD、每步按 indexer 选块，而非驱逐。",
+      "refs": [
+       "NSA (2025)",
+       "MiniMax-M4 (2026)"
+      ],
+      "link": "A.3.3",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Quest 页重要性上界",
+      "tex": "U(q,\\text{page})=\\sum_{c}\\max\\big(q_c\\cdot m_c^{\\max},\\;q_c\\cdot m_c^{\\min}\\big)\\ \\ge\\ \\max_{k\\in\\text{page}}q^\\top k",
+      "symbols": [
+       [
+        "m_c^max,m_c^min",
+        "该页所有 key 第 c 通道的最大/最小值"
+       ],
+       [
+        "q_c",
+        "当前 query 第 c 通道"
+       ]
+      ],
+      "explain": "每页只存两组逐通道极值，就能给出页内最大点积的上界；按上界选 top-k 页不会漏掉真正高分的页，只是可能多读。代价是每页额外存 2d 个数。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "StreamingLLM 发现 attention sink：保留开头 4 个 token + 滑窗即可稳定流式生成。"
+     },
+     {
+      "tag": "对照",
+      "text": "H2O 按累计注意力分数保留 heavy-hitter token；SnapKV 用 prompt 末尾观察窗口为每头选关键 KV；PyramidKV 按层分配递减预算。"
+     },
+     {
+      "tag": "对照",
+      "text": "与 MFlashKV 不同，驱逐不可逆，后续需要被驱逐 token 时无法恢复；M4 选择完整历史留 SSD 而非驱逐。"
+     },
+     {
+      "tag": "机制",
+      "text": "H2O：保留累计注意力最高的 heavy-hitter token + 最近 token。"
+     },
+     {
+      "tag": "数字",
+      "text": "Quest：每页记录 key 的逐通道 min/max，按 query 上界估计页重要性选 top-k 页，32K 下自注意力加速约 7×。"
+     },
+     {
+      "tag": "坑",
+      "text": "免训练方法在训练-推理分布不一致，长程多针检索上掉点明显，推动原生稀疏（A.3.3–A.3.11）。"
+     },
+     {
+      "tag": "实践",
+      "text": "NVIDIA kvpress 把多种 KV 压缩方法统一成可插拔的 press，便于在同一模型上横评。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "StreamingLLM (2023)",
+      "m4": [],
+      "sec": "",
+      "what": "开头 4 个 sink token + 最近窗口，固定 KV 预算流式生成。",
+      "why": "滑窗丢掉开头 token 后 softmax 无处“倒”多余概率，模型崩溃；留住 sink 即可稳定。",
+      "vs": "相对 H2O：不看重要性、实现极简，但窗口外信息全丢。"
+     },
+     {
+      "model": "MiniMax-M4",
+      "m4": [],
+      "sec": "3.3.2",
+      "what": "不驱逐：完整历史在 SSD，每步由原生训练的 indexer 选块读入。",
+      "why": "驱逐不可逆，Agent 长会话后面常回头引用早期内容。",
+      "vs": "相对 Quest：选择由训练过的 indexer 给出，训推一致（A.3.5）。"
+     }
+    ],
+    "open": [
+     "驱逐/压缩方法在多轮 Agent 长会话（后续轮次回头引用早期内容）上的损失缺少系统评测。"
+    ],
+    "quiz": [
+     {
+      "q": "为什么滑窗丢掉开头几个 token 模型就会崩？",
+      "a": "这些 token 是 attention sink，softmax 把多余概率倒给它们；丢掉后概率被迫分到无关 token，分布剧变。"
+     },
+     {
+      "q": "驱逐和查询感知选页的根本区别？",
+      "a": "驱逐永久删除 KV、选择不能随后续 query 改变；选页保留全部 KV，每步按当前 query 重新挑，只是读得少。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.2",
+      "why": "attention sink 与必选首块"
+     },
+     {
+      "id": "A.3.5",
+      "why": "原生双分支稀疏把选块写进训练"
+     },
+     {
+      "id": "INF.5.5",
+      "why": "M4 用 SSD 保留完整历史代替驱逐"
+     },
+     {
+      "id": "EV.1.6",
+      "why": "多针检索是压缩/驱逐方法的放行关"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "StreamingLLM (Xiao 2023)",
+     "H2O (Zhang 2023)",
+     "SnapKV (Li 2024)",
+     "PyramidKV (Cai 2024)",
+     "Quest (Tang 2024)",
+     "H2O: Heavy-Hitter Oracle (Zhang 2023)",
+     "Quest: Query-Aware Sparsity (Tang 2024)"
+    ],
+    "oss": [
+     "mit-han-lab/streaming-llm",
+     "FMInference/H2O",
+     "FasterDecoding/SnapKV",
+     "NVIDIA/kvpress"
+    ],
+    "kw": [
+     "KV cache eviction",
+     "StreamingLLM attention sink",
+     "H2O heavy hitter",
+     "SnapKV",
+     "query-aware sparsity",
+     "training-free sparse attention",
+     "KV 驱逐"
+    ],
+    "v1": [],
+    "essence": "推理时按重要性丢弃或只读部分 KV，以固定预算撑长上下文。",
+    "story": "KV 太大时，最直接的想法是**只留重要的**。2023 年 StreamingLLM 发现，只要保住开头 4 个 attention sink token 加最近窗口，模型就能无限流式生成；同年 H2O 按累计注意力留下“重击手” token，SnapKV 等再细化预算。\n\n但驱逐像**搬家时扔东西**：扔了就找不回，后面一个问题恰好问到被扔的内容就答不上。2024 年 **Quest** 换了思路：全部保留，每页记下 key 的逐通道最大最小值，每步按当前 query 估上界、只读最可能相关的页，32K 下约 7× 加速。\n\n这些免训练方法的共同短板是**训推不一致**，长程多针检索掉点明显，推动了 NSA、DSA 等原生稀疏。M4 的选择是**不驱逐**：完整历史留 SSD，由训练过的 indexer 每步选块。",
+    "remember": [
+     "**留 4 个 sink + 滑窗**：StreamingLLM 稳定流式生成的最小配置",
+     "**驱逐不可逆**：后面回头问被丢的内容就答不上",
+     "**Quest 每页存逐通道极值**：按 query 上界选页，32K 约 7× 加速",
+     "**免训练稀疏训推不一致**：长程多针检索掉点，推动原生稀疏"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

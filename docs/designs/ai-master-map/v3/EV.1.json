@@ -1,0 +1,1415 @@
+[
+ {
+  "id": "EV.1",
+  "name": "基准与能力分类",
+  "en": "Benchmarks & Capability Taxonomy",
+  "summary": "按能力维度组织的公开基准谱系（知识、推理、数学、代码、长上下文、指令遵循、多模态），以及选择题/生成题的打分机制与格式敏感性。",
+  "lineage": "GLUE/SuperGLUE (2018-19) → MMLU/HumanEval/GSM8K (2021) → GPQA/IFEval/SWE-bench (2023-24) → RULER 有效长度 + 选块召回 (2024-26) → HLE/FrontierMath/Terminal-Bench/BrowseComp (2024-25)",
+  "tax": [
+   "eval_method",
+   "long_ctx"
+  ],
+  "points": [
+   {
+    "id": "EV.1.1",
+    "name": "打分机制：loglikelihood 与 generate_until",
+    "from": [
+     "EV.1.1"
+    ],
+    "dims": [
+     "评测",
+     "算法"
+    ],
+    "core": "选择题用条件对数概率比较候选续写（不让模型自由生成），生成题贪心/采样生成后用规则抽取答案；前者测「哪个续写更像」，后者测「能否按格式写出答案」，两种口径的分数不能混比。",
+    "keypoints": [
+     "一道四选一 ARC 题在 lm-eval 里展开成 4 个上下文相同、续写为各选项全文的 loglikelihood 请求。",
+     "acc_norm 按字符而非 token 归一，才能跨 tokenizer 可比；但按字数归一也不一定救回长正确选项。",
+     "generate_until 的分数 = 能力 × 格式遵循 × 抽取规则，三者任一变化都会改分。",
+     "0-shot/5-shot、套不套对话模板都会改分；5-shot 上下文长数倍，固定预算下要在「更多 shot」与「更多题」之间取舍。"
+    ],
+    "timeline": [
+     {
+      "year": "2020",
+      "title": "GPT-3 few-shot 选项打分",
+      "rel": "起点",
+      "problem": "基座模型不会按格式答题，自由生成无法稳定判分。",
+      "change": "把每个候选当续写，比较条件对数概率；few-shot 示例放在上下文里。",
+      "effect": "选择题评测变得便宜、确定，成为基座主表的默认考法。",
+      "refs": [
+       "Language Models are Few-Shot Learners (Brown et al. 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "lm-eval acc_norm 长度归一",
+      "rel": "改进",
+      "problem": "长续写 log p 天然更低，系统性偏向短选项。",
+      "change": "按续写字符数归一 log p，跨 tokenizer 可比。",
+      "effect": "修正了长度偏差，但对小模型仍不总能救回长正确选项。",
+      "refs": [
+       "lm-evaluation-harness (EleutherAI)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "HELM 多模板平均",
+      "rel": "改进",
+      "problem": "单一 prompt 模板下分数受格式偶然性左右。",
+      "change": "每个模型尝试多种 prompt 模板取平均，并报告格式敏感度。",
+      "effect": "让「格式敏感」变成可报告的指标而不是隐藏噪声。",
+      "refs": [
+       "HELM (Liang et al. 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MMLU-Pro 十选项 + 统一模板",
+      "rel": "改进",
+      "problem": "四选一随机命中率 25% 太高，各家模板不同难以横比。",
+      "change": "Open LLM Leaderboard v2 采用十选项的 MMLU-Pro 并统一模板。",
+      "effect": "随机基线降到 10%，格式差异带来的噪声变小。",
+      "refs": [
+       "MMLU-Pro (Wang et al. 2024)"
+      ],
+      "link": "EV.1.2",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "生成式 + 判官抽取",
+      "rel": "替代",
+      "problem": "推理模型先思考再作答，与 loglikelihood 打分不兼容。",
+      "change": "CoT 生成后用规则或 LLM 抽取最终答案。",
+      "effect": "成为推理模型时代主流口径；代价是抽取规则本身要验证。",
+      "refs": [
+       "simple-evals (OpenAI 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "长度归一的选项打分",
+      "tex": "\\mathrm{score}_i=\\frac{1}{|c_i|_{\\text{char}}}\\sum_{t=1}^{T_i}\\log p\\left(c_{i,t}\\mid x,c_{i,<t}\\right)",
+      "symbols": [
+       [
+        "x",
+        "题干与 few-shot 上下文"
+       ],
+       [
+        "c_i",
+        "第 i 个选项的续写"
+       ],
+       [
+        "|c_i|_char",
+        "续写的字符数"
+       ]
+      ],
+      "explain": "不归一时总分是逐 token log p 之和，越长越低；除以字符数后比较的是「平均每字符的置信」，这是 acc_norm。按 token 归一会让不同 tokenizer 的模型不可比，所以 lm-eval 选字符。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "lm-eval 中一道四选一 ARC 题被展开成 4 个 loglikelihood 请求：上下文相同、续写为各选项全文。"
+     },
+     {
+      "tag": "数字",
+      "text": "acc_norm 按续写字符数归一 log p：长选项每多一个 token 多乘一个 <1 的概率，未归一时系统性偏向短选项；minimind 二选一题里正确长选项常输给短选项，按字数归一也不一定救回。"
+     },
+     {
+      "tag": "数字",
+      "text": "GSM8K 为 generate_until：5-shot 贪心生成到 'Question:' 截止，strict-match 只认 '#### 数字'，flexible-extract 取最后一个数字，两者分差衡量格式遵循而非数学能力，报告须写明抽取方式。"
+     },
+     {
+      "tag": "数字",
+      "text": "随机基线看选项数：四选一 25%、PIQA 二选一 50%；minimind-3 PIQA 50.65 与 C-Eval 24.89 都贴着随机基线。"
+     },
+     {
+      "tag": "数字",
+      "text": "只换 prompt 格式（字母/倒序字母/全文等 5 种）准确率可差约 10 个百分点，与 0.5B→1.5B 的尺寸差同一量级；小模型存在选项位置偏好（letters vs letters_reversed 分差）。"
+     },
+     {
+      "tag": "数字",
+      "text": "套/不套对话模板、0-shot vs 5-shot 会改变分数；5-shot 上下文长数倍、CPU 耗时翻数倍，固定预算下需在「更多 shot」与「更多题」间取舍。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "思考模型与 logprob 打分不兼容，基座与对话模型分数如何统一口径"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 strict-match 与 flexible-extract 的分差不能当作数学能力差？",
+      "a": "两者用同一份生成，只是抽取规则不同；差值反映模型是否按「#### 数字」格式输出，是格式遵循。"
+     },
+     {
+      "q": "minimind-3 在 PIQA 50.65、C-Eval 24.89，说明什么？",
+      "a": "分别贴着二选一 50% 与四选一 25% 的随机基线，模型还没有可测的相关能力。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.1.2",
+      "why": "知识基准用 loglikelihood 打分，MMLU-Pro 用十选项压低随机基线"
+     },
+     {
+      "id": "EV.2.6",
+      "why": "考法、shot 数、抽取方式都属于必须写死的评测协议"
+     },
+     {
+      "id": "EV.7.1",
+      "why": "lm-eval 与 inspect 两套框架分别代表两种考法"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/01",
+     "minimind/16"
+    ],
+    "papers": [
+     "MMLU (Hendrycks et al. 2021)",
+     "Language Models are Few-Shot Learners (Brown et al. 2020)",
+     "HELM (Liang et al. 2022)"
+    ],
+    "oss": [
+     "EleutherAI/lm-evaluation-harness"
+    ],
+    "kw": [
+     "loglikelihood scoring",
+     "acc_norm",
+     "generate_until",
+     "answer extraction",
+     "prompt format sensitivity",
+     "选项位置偏好",
+     "随机基线"
+    ],
+    "v1": [],
+    "essence": "选择题比各选项的对数概率，生成题让模型写完再抽答案；两种考法测的不是一回事。",
+    "story": "同一道选择题有两种考法。**loglikelihood** 把每个选项当续写，比谁的对数概率高，不让模型自由发挥；**generate_until** 让模型写出解题过程，再用规则抠出最终答案。前者便宜稳定，后者接近真实使用，却引入格式与抽取误差。\n\n两种考法各有坑。长选项每多一个 token 就多乘一个小于 1 的概率，lm-eval 因此用 **acc_norm 按字符归一**；GSM8K 的 strict-match 只认「#### 数字」，flexible-extract 取最后一个数，两者分差是格式遵循而非数学能力。只换选项格式就能差约 10 个点。\n\n推理模型普及后，主流改为**先 CoT 生成、再抽答案**（simple-evals），因为思考模式与 logprob 打分不兼容；报告必须写明考法与抽取方式。",
+    "remember": [
+     "**看随机基线**：四选一 25%、二选一 50%，贴着基线的分数等于没学会",
+     "**格式敏感**：只换 prompt 格式可差约 10 个点，与 0.5B→1.5B 尺寸差同级",
+     "**strict vs flexible 的分差**衡量格式遵循，不是数学能力，报告须写明抽取方式",
+     "**acc_norm 按字符归一**：不归一时系统性偏向短选项"
+    ],
+    "key_formula": {
+     "tex": "\\hat{y}=\\arg\\max_i \\frac{1}{|c_i|}\\sum_{t}\\log p(c_{i,t}\\mid x,c_{i,<t})",
+     "read": "选平均每字符对数概率最高的选项"
+    }
+   },
+   {
+    "id": "EV.1.2",
+    "name": "知识与综合基准：MMLU 系与中文考试集",
+    "from": [
+     "EV.1.2"
+    ],
+    "dims": [
+     "评测",
+     "数据"
+    ],
+    "core": "以多学科选择题测世界知识与综合理解，MMLU 及其加难（Pro）、去噪（Redux）、多语（Global）变体与中文 C-Eval/CMMLU 是基座模型主表核心；读分数先对照随机基线与区间宽度。",
+    "keypoints": [
+     "MMLU 饱和（前沿 >90%）后，MMLU-Pro 用十选项与推理题恢复区分度。",
+     "常识/科学类 ARC-Easy/Challenge、OpenBookQA、PIQA、HellaSwag 同属选择题族，分辨率受题量限制。",
+     "中文 C-Eval、CMMLU 是四选一，小模型挤在 25 附近说明尚无可测知识。",
+     "知识基准测的是「记住」，不测检索、更新知识的能力。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "MMLU",
+      "rel": "起点",
+      "problem": "已有 NLU 基准（GLUE/SuperGLUE）被刷满，测不出世界知识。",
+      "change": "57 个学科四选一，few-shot 设定。",
+      "effect": "成为基座模型最常报的知识分数。",
+      "refs": [
+       "MMLU (Hendrycks et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "C-Eval / CMMLU",
+      "rel": "扩展",
+      "problem": "英文考卷测不出中文知识与本土学科。",
+      "change": "按中国考试体系收多学科四选一题。",
+      "effect": "中文模型主表标配。",
+      "refs": [
+       "C-Eval (Huang et al. 2023)",
+       "CMMLU (Li et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MMLU-Pro",
+      "rel": "改进",
+      "problem": "MMLU 被刷到 90% 以上，随机命中率 25% 太高。",
+      "change": "十选项 + 加入推理题。",
+      "effect": "随机基线降到 10%，前沿模型重新拉开差距。",
+      "refs": [
+       "MMLU-Pro (Wang et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MMLU-Redux",
+      "rel": "反思",
+      "problem": "天花板处的差距混着错标题。",
+      "change": "人工复核重标错误题。",
+      "effect": "减少标签噪声造成的伪差异。",
+      "refs": [
+       "Are We Done with MMLU? (Gema et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Global-MMLU",
+      "rel": "扩展",
+      "problem": "翻译版考卷里有大量依赖西方文化背景的题。",
+      "change": "标注文化敏感题并分开报告。",
+      "effect": "多语对比时能区分「语言能力」与「文化知识」。",
+      "refs": [
+       "Global MMLU (Singh et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "MMLU 57 学科四选一；MMLU-Pro 扩到十选项并加入推理题，随机基线由 25% 降到 10%；MMLU-Redux 人工复核发现原集有相当比例题目本身有错。"
+     },
+     {
+      "tag": "数字",
+      "text": "中文对应 C-Eval、CMMLU；minimind 等小模型在中文两项都挤在 25 附近（四选一随机基线），说明尚未具备可测知识。"
+     },
+     {
+      "tag": "数字",
+      "text": "ARC-Easy/Challenge、OpenBookQA、PIQA、HellaSwag 属常识/科学类选择题，obqa 上差值小于约 5 个点无法区分两模型（minimind README 分辨率表）。"
+     },
+     {
+      "tag": "数字",
+      "text": "小样本实测：Qwen2.5 0.5B vs 1.5B 在 ARC-Easy 100 题与 MMLU 高中计算机 100 题均高于随机，100 题区间半宽约 ±9 个百分点。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "知识基准与真实知识使用（检索、更新）的相关性有多高"
+    ],
+    "quiz": [
+     {
+      "q": "一个模型 C-Eval 24.9、CMMLU 25.3，能说它中文知识更差吗？",
+      "a": "不能，两者都贴着四选一 25% 的随机基线，模型还没有可测知识，差值是噪声。"
+     },
+     {
+      "q": "为什么 MMLU-Pro 要扩到十选项？",
+      "a": "把随机基线从 25% 降到 10%，并加推理题，让饱和后的分数重新有区分度。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.1.1",
+      "why": "这些选择题用 loglikelihood 打分，受格式与长度归一影响"
+     },
+     {
+      "id": "EV.2.1",
+      "why": "100 题区间半宽约 ±9 个点，读分数必须带置信区间"
+     },
+     {
+      "id": "EV.3.6",
+      "why": "MMLU 饱和后被 MMLU-Pro 替换，是基准生命周期的典型"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/01",
+     "minimind/16"
+    ],
+    "papers": [
+     "MMLU (Hendrycks et al. 2021)",
+     "MMLU-Pro (Wang et al. 2024)",
+     "C-Eval (Huang et al. 2023)",
+     "CMMLU (Li et al. 2023)",
+     "Are We Done with MMLU? (Gema et al. 2024)",
+     "Global MMLU (Singh et al. 2024)"
+    ],
+    "oss": [
+     "EleutherAI/lm-evaluation-harness",
+     "open-compass/opencompass"
+    ],
+    "kw": [
+     "MMLU",
+     "MMLU-Pro",
+     "C-Eval",
+     "CMMLU",
+     "knowledge benchmark",
+     "多学科选择题"
+    ],
+    "v1": [],
+    "essence": "用多学科选择题测世界知识，MMLU 及其加难、去噪、多语变体是基座主表核心。",
+    "story": "想知道基座模型「读过多少书」，最直接的是做一张跨学科考卷。**MMLU（2021）**收 57 个学科的四选一题，成为基座必报项；中文有 C-Eval、CMMLU，常识科学类还有 ARC、HellaSwag、PIQA。\n\n问题出在天花板：前沿模型超过 90% 后，剩下的差距很大一部分来自**题目本身有错**。于是出现三条修补：**MMLU-Pro** 扩到十选项并加推理题，随机基线从 25% 降到 10%；MMLU-Redux 人工复核去噪；Global-MMLU 把文化敏感题分开报告。\n\n读小模型分数先看基线：minimind 在 C-Eval、CMMLU 上都挤在 25 附近，就是**随机水平**；100 题的区间半宽约 ±9 个点，几个点的差距读不出东西。",
+    "remember": [
+     "**MMLU 57 学科四选一**；MMLU-Pro 十选项，随机基线 25%→10%",
+     "**天花板处的差距**常是标签噪声，MMLU-Redux 复核过原集错题",
+     "**小样本分辨率**：100 题半宽约 ±9 个点；obqa 上差值 <5 点分不出两模型"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.1.3",
+    "name": "推理与科学基准：GPQA、HLE、FrontierMath",
+    "from": [
+     "EV.1.3"
+    ],
+    "dims": [
+     "评测",
+     "数据"
+    ],
+    "core": "以领域专家都难解、无法搜索直接得到答案的题测前沿推理上限；Google-proof、对抗式收题、私有未发表题是三种延缓饱和与防污染的设计，分数需与 effort 档和输出 token 一起报。",
+    "keypoints": [
+     "Google-proof：用「专家 vs 非专家带搜索」的准确率差证明难度来源于推理。",
+     "对抗式收题延缓饱和，但对当时模型的选择偏差会放大后来模型的进步幅度。",
+     "私有未发表题只开放少量样例，是防污染的最强手段，代价是外部无法复核。",
+     "分数对温度与 effort 敏感，需按 EV.2.7 的 Pareto 口径同时报告 token。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "GPQA",
+      "rel": "起点",
+      "problem": "MMLU 类题能被检索或记忆解决，测不出专家级推理。",
+      "change": "Google-proof 题：专家写题、非专家带搜索验证难以作答。",
+      "effect": "Diamond 子集 198 题成为前沿推理主表。",
+      "refs": [
+       "GPQA (Rein et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "FrontierMath",
+      "rel": "扩展",
+      "problem": "公开数学题很快进入训练数据。",
+      "change": "数学家原创未发表题，答案可自动验证，只公开少量样例。",
+      "effect": "发布时前沿模型 <2%，污染风险最低。",
+      "refs": [
+       "FrontierMath (Glazer et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "Humanity's Last Exam",
+      "rel": "改进",
+      "problem": "新基准发布后一两年即饱和。",
+      "change": "近千名专家众包，只收当时最强模型答错的题，含多模态，并报告校准误差。",
+      "effect": "约 2,500 题，延缓饱和；副作用是对当时模型的选择偏差。",
+      "refs": [
+       "Humanity's Last Exam (Phan et al. 2025)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "GPQA Diamond 198 道研究生级物理/化学/生物题，专家准确率约 65%、非专家带搜索约 34%（Google-proof 设计）。"
+     },
+     {
+      "tag": "数字",
+      "text": "Humanity's Last Exam (HLE) 约 2,500 题由近千名学科专家众包，入选条件是当时前沿模型答不对，含多模态题，并报告校准误差。"
+     },
+     {
+      "tag": "数字",
+      "text": "FrontierMath 为数学家原创未发表题，答案可自动验证，发布时前沿模型 <2%。"
+     },
+     {
+      "tag": "数字",
+      "text": "这类基准对采样温度、effort 档敏感，需同时报告输出 token（与 EV.2.7 的 Pareto 口径一致）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "对抗式收题对当时模型的选择偏差会让后来模型的进步被高估"
+    ],
+    "quiz": [
+     {
+      "q": "HLE 发布后某新模型从 10% 涨到 30%，这 20 个点全是能力进步吗？",
+      "a": "不一定。题目按「当时模型答错」挑选，含针对当时模型弱点的选择偏差，新模型的进步会被高估。"
+     },
+     {
+      "q": "为什么 GPQA 要报告非专家带搜索的准确率？",
+      "a": "用来证明题目难度来自推理而非信息检索：非专家能搜也只有约 34%。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.2.7",
+      "why": "前沿推理分数随 effort 变化大，要按分数-token Pareto 报告"
+     },
+     {
+      "id": "EV.3.6",
+      "why": "私有未发表题、对抗收题都是延长基准寿命的手段"
+     },
+     {
+      "id": "EV.6.6",
+      "why": "FrontierMath/HLE 与可验证能力展示互补，衡量科学能力"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "GPQA (Rein et al. 2023)",
+     "Humanity's Last Exam (Phan et al. 2025)",
+     "FrontierMath (Glazer et al. 2024)"
+    ],
+    "oss": [],
+    "kw": [
+     "GPQA Diamond",
+     "Humanity's Last Exam",
+     "HLE",
+     "FrontierMath",
+     "expert-level reasoning benchmark",
+     "Google-proof"
+    ],
+    "v1": [],
+    "essence": "用专家都难解、搜不到答案的题测前沿推理上限，并用收题规则延缓饱和。",
+    "story": "MMLU 被刷满后，需要一张「专家也要认真想」的考卷。**GPQA（2023）**走 Google-proof 路线：198 道 Diamond 级研究生理化生题，专家约 65%，非专家带搜索只有约 34%，证明难度来自推理而非查资料。\n\n两种收题法把饱和往后推：**HLE（2025）**由近千名专家众包约 2,500 题，只收当时最强模型答不对的；**FrontierMath（2024）**由数学家原创未发表题，答案可自动验证、题目不公开，发布时前沿模型不到 2%。\n\n这类分数对温度和推理力度很敏感，报分要**同时给输出 token**。还要提防对抗收题的副作用：题按「当时模型答错」挑选，后来模型的进步会被**高估**。",
+    "remember": [
+     "**GPQA Diamond 198 题**：专家约 65%，非专家带搜索约 34%",
+     "**HLE 约 2,500 题**，以「当时前沿模型答错」为入选条件",
+     "**FrontierMath** 原创未发表、可自动验证，发布时前沿模型 <2%",
+     "**对抗式收题**会让后续模型的进步被高估"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.1.4",
+    "name": "数学基准：GSM8K → MATH → AIME",
+    "from": [
+     "EV.1.4"
+    ],
+    "dims": [
+     "评测",
+     "数据"
+    ],
+    "core": "以可自动核对最终答案的数学题测多步推理，难度从 GSM8K 小学应用题到 MATH 竞赛题再到 AIME；关键工程问题是答案等价判定与小题量带来的方差。",
+    "keypoints": [
+     "GSM8K 接近饱和，需通过关 CoT、重写新题（GSM1k）恢复区分度或检测过拟合。",
+     "MATH 答案需做 LaTeX/符号等价判定（sympy、规则或 Math-Verify）。",
+     "AIME 题少方差大，用 avg@k / pass@1 均值报告。",
+     "研究级数学证明（非数值答案）的自动判分仍未解决。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "GSM8K",
+      "rel": "起点",
+      "problem": "缺少需要多步推理、又能自动核对的题。",
+      "change": "8.5K 小学应用题，答案为数字。",
+      "effect": "成为 CoT 时代的标准推理基准，后接近饱和。",
+      "refs": [
+       "GSM8K (Cobbe et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "MATH",
+      "rel": "扩展",
+      "problem": "GSM8K 太简单。",
+      "change": "12.5K 竞赛题、5 个难度级，答案为 LaTeX。",
+      "effect": "引出答案等价判定问题；MATH-500 成常用子集。",
+      "refs": [
+       "MATH (Hendrycks et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "GSM1k 新题复刻",
+      "rel": "反思",
+      "problem": "高分可能来自记住了公开题。",
+      "change": "按原分布重写同难度新题对比。",
+      "effect": "部分模型掉分最多约 13 个点。",
+      "refs": [
+       "GSM1k (Zhang et al. 2024)"
+      ],
+      "link": "EV.3.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Math-Verify 符号等价判定",
+      "rel": "工程化",
+      "problem": "字符串匹配把等价答案判错。",
+      "change": "解析 LaTeX 后做符号等价比较。",
+      "effect": "减少格式误判。",
+      "refs": [
+       "huggingface/Math-Verify"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2025",
+      "title": "AIME + avg@k",
+      "rel": "改进",
+      "problem": "30 题的竞赛集单次跑分方差太大。",
+      "change": "每题采样 16–64 次取平均。",
+      "effect": "推理模型报告的通行口径。",
+      "refs": [
+       "DeepSeek-R1 (DeepSeek 2025)"
+      ],
+      "link": "EV.2.5",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "GSM8K 8.5K 小学应用题，开 CoT 的强模型已 >90%，接近饱和；关推理时才拉开区分度（llm-eval 第 8 课用「不写推理直接答」恢复区分度）。"
+     },
+     {
+      "tag": "数字",
+      "text": "MATH 12.5K 竞赛题 5 个难度级，MATH-500 为常用子集；答案需做 LaTeX 等价判定（sympy/规则）。"
+     },
+     {
+      "tag": "数字",
+      "text": "AIME 每年仅 30 题（AIME I+II），题量小导致方差大，通常每题采样 16–64 次报 avg@k / pass@1 均值。"
+     },
+     {
+      "tag": "数字",
+      "text": "GSM1k 重写同分布新题，部分模型掉分最多约 13 个点，提示 GSM8K 存在污染/过拟合。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "竞赛数学与研究级数学证明（非数值答案）的自动判分"
+    ],
+    "quiz": [
+     {
+      "q": "AIME 只有 30 题，单次跑分 60% 的 95% 区间大约多宽？",
+      "a": "半宽约 1.96·√(0.6·0.4/30)≈±17.5 个点（推算），所以要多次采样平均。"
+     },
+     {
+      "q": "为什么关掉 CoT 后 GSM8K 又有区分度了？",
+      "a": "开 CoT 时强模型都 >90%；不写推理直接答把难度抬高，不同模型的差异重新显现。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.2.5",
+      "why": "avg@k 与 pass@k 都来自多次采样，口径要分清"
+     },
+     {
+      "id": "EV.3.2",
+      "why": "GSM8K 饱和后按通过率分层、保留不稳题"
+     },
+     {
+      "id": "RL.5.1",
+      "why": "数学答案等价判定也是 RLVR 规则奖励的判分器"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "llm-eval/01",
+     "llm-eval/03",
+     "llm-eval/08"
+    ],
+    "papers": [
+     "GSM8K (Cobbe et al. 2021)",
+     "MATH (Hendrycks et al. 2021)",
+     "GSM1k (Zhang et al. 2024)",
+     "DeepSeek-R1 (DeepSeek 2025)"
+    ],
+    "oss": [
+     "huggingface/Math-Verify"
+    ],
+    "kw": [
+     "GSM8K",
+     "MATH-500",
+     "AIME",
+     "math answer verification",
+     "数学推理评测",
+     "avg@k"
+    ],
+    "v1": [],
+    "essence": "用可自动核对最终答案的数学题测多步推理，难度从小学应用题升到竞赛题。",
+    "story": "数学题的好处是**答案能自动核对**，所以一直是推理的主考场。难度一路上升：**GSM8K** 8.5K 道小学应用题，开 CoT 的强模型已过 90%；**MATH** 12.5K 道竞赛题分 5 级；再往上是每年只有 30 题的 **AIME**。\n\n难点有两个。一是判对：「1/2」和「0.5」要判等，于是从字符串匹配升级到 Math-Verify 这类**符号等价判定**。二是方差：AIME 题太少，单次跑分像掷骰子，通行做法是**每题采 16–64 次报 avg@k**。\n\n还要防饱和与污染：GSM1k 按原分布重写新题，部分模型掉分最多约 13 个点；llm-eval 课则用「不写推理直接答」让 GSM8K 重新拉开区分度。",
+    "remember": [
+     "**GSM8K 开 CoT 已 >90%**，关推理才有区分度",
+     "**AIME 一年只有 30 题**：每题采 16–64 次报 avg@k 降方差",
+     "**GSM1k 重写新题**，部分模型掉约 13 个点，提示污染/过拟合",
+     "**判对用符号等价**（Math-Verify），字符串匹配会误判格式"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{avg@}k=\\frac{1}{N}\\sum_{x=1}^{N}\\frac{1}{k}\\sum_{j=1}^{k}\\mathbb{1}[\\hat{y}_{x,j}\\equiv y_x]",
+     "read": "每题采 k 次取平均，再在题间平均"
+    }
+   },
+   {
+    "id": "EV.1.5",
+    "name": "代码基准：HumanEval → LiveCodeBench → SWE-bench",
+    "from": [
+     "EV.1.5"
+    ],
+    "dims": [
+     "评测",
+     "工程"
+    ],
+    "core": "代码基准用执行测试判分；从函数级补全（HumanEval/MBPP）出发，经扩测试（EvalPlus）、按时间切分防污染（LiveCodeBench），走到真实仓库 issue 修复（SWE-bench/Verified）。",
+    "keypoints": [
+     "执行判分的前提是测试充分：测试少会把错误解判为通过。",
+     "时间切分是最简单可靠的防污染手段。",
+     "仓库级任务测的是检索代码、改多文件、跑测试的完整工程能力，且需要预构建镜像。",
+     "SWE-bench 系仍以 Python 为主，多语言与长周期工程覆盖不足。"
+    ],
+    "timeline": [
+     {
+      "year": "2021",
+      "title": "HumanEval / MBPP",
+      "rel": "起点",
+      "problem": "代码生成缺少可自动判分的基准。",
+      "change": "函数签名 + docstring，拼上隐藏测试执行判分。",
+      "effect": "pass@k 与执行判分成为代码评测范式。",
+      "refs": [
+       "HumanEval / Codex (Chen et al. 2021)",
+       "MBPP (Austin et al. 2021)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "EvalPlus",
+      "rel": "改进",
+      "problem": "原测试太少，错误解被判通过。",
+      "change": "把 HumanEval/MBPP 测试扩充数十倍（HumanEval+ / MBPP+）。",
+      "effect": "许多模型分数明显下降。",
+      "refs": [
+       "EvalPlus (Liu et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SWE-bench",
+      "rel": "扩展",
+      "problem": "函数补全离真实工程太远。",
+      "change": "2,294 个真实 GitHub issue，在整仓里修复并跑测试。",
+      "effect": "仓库级 Agent 评测的主表。",
+      "refs": [
+       "SWE-bench (Jimenez et al. 2024)"
+      ],
+      "link": "EV.5.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "LiveCodeBench",
+      "rel": "改进",
+      "problem": "竞赛题与题解早已泄露进训练数据。",
+      "change": "按发布日期滚动收新题，只用训练截止后的题。",
+      "effect": "天然防污染。",
+      "refs": [
+       "LiveCodeBench (Jain et al. 2024)"
+      ],
+      "link": "EV.3.6",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "SWE-bench Verified",
+      "rel": "改进",
+      "problem": "原集部分题描述不清或测试不合理，造成噪声。",
+      "change": "人工筛出 500 道可解且测试合理的子集。",
+      "effect": "成为业界通用口径。",
+      "refs": [
+       "SWE-bench Verified (OpenAI 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 Code++ 分档报告",
+      "rel": "案例",
+      "problem": "单档分数看不出花费。",
+      "change": "内部 Code++ 报 5 档 effort 的分数与 token。",
+      "effect": "low→max +18.3，约 1.5× 输出 token。",
+      "refs": [
+       "MiniMax-M4 Tech Report §6.5 (2026)"
+      ],
+      "link": "EV.2.7",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "HumanEval 164 道函数补全、MBPP 约 1,000 题，模型代码与隐藏测试拼成一个程序，退出码 0 即通过。"
+     },
+     {
+      "tag": "机制",
+      "text": "LiveCodeBench 按题目发布日期切分，只用模型训练截止后的新题，天然防污染。"
+     },
+     {
+      "tag": "数字",
+      "text": "SWE-bench 2,294 个真实 GitHub issue；SWE-bench Verified 由人工筛出 500 个可解且测试合理的子集；每题需装整仓依赖，镜像动辄数 GB。"
+     },
+     {
+      "tag": "M4",
+      "text": "M4 的 Code++ 是代码类主表之一，low→max 档 32.0→50.3（+18.3），约 1.5× 输出 token。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "MiniMax-M4",
+      "m4": [
+       "EVAL-01"
+      ],
+      "sec": "6.5",
+      "what": "内部 Code++ 是代码类主表之一，5 档 effort 分数与输出 token 单调增。",
+      "why": "用分档曲线展示「多花 token 换多少分」。",
+      "vs": "相对只报最好档的做法，可看出 Code++ 每多 1 倍 token 约换 36.6 个点（推算）。"
+     }
+    ],
+    "open": [
+     "SWE-bench 系仍以 Python 为主，多语言与长周期工程任务覆盖不足"
+    ],
+    "quiz": [
+     {
+      "q": "为什么 HumanEval 高分模型在 HumanEval+ 上会掉分？",
+      "a": "原测试太少，一些错误解恰好通过；扩充测试后这些「假通过」被抓出。"
+     },
+     {
+      "q": "LiveCodeBench 靠什么防污染？",
+      "a": "按题目发布日期切分，只用模型训练截止之后发布的题。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.5.1",
+      "why": "执行判分需要沙箱隔离与防作弊"
+     },
+     {
+      "id": "EV.2.5",
+      "why": "代码题报 pass@k 时要用无偏估计"
+     },
+     {
+      "id": "RL.7.7",
+      "why": "代码 RL 的环境与这些基准同源"
+     }
+    ],
+    "m4": [
+     "EVAL-01"
+    ],
+    "courses": [
+     "llm-eval/05"
+    ],
+    "papers": [
+     "HumanEval / Codex (Chen et al. 2021)",
+     "MBPP (Austin et al. 2021)",
+     "EvalPlus (Liu et al. 2023)",
+     "LiveCodeBench (Jain et al. 2024)",
+     "SWE-bench (Jimenez et al. 2024)"
+    ],
+    "oss": [
+     "openai/human-eval",
+     "evalplus/evalplus",
+     "SWE-bench/SWE-bench",
+     "LiveCodeBench/LiveCodeBench"
+    ],
+    "kw": [
+     "HumanEval",
+     "LiveCodeBench",
+     "SWE-bench Verified",
+     "code generation benchmark",
+     "执行判分",
+     "repository-level issue"
+    ],
+    "v1": [],
+    "essence": "代码基准靠跑测试判分，从函数补全走到防污染新题，再到真实仓库修 issue。",
+    "story": "代码的好处是**能跑**：模型写的函数拼上隐藏测试执行，退出码 0 就算过。**HumanEval（2021）**164 题和 MBPP 约 1,000 题开了头，但测试太少、错误解也能过，EvalPlus 把测试扩充数十倍抓出「假通过」。\n\n接着要防污染：**LiveCodeBench** 按题目发布日期切分，只用训练截止后的新题。再往真实工作走：**SWE-bench** 收 2,294 个真实 issue，要在整仓里改多文件、跑测试；人工筛出的 500 题 **Verified 子集**剔掉了描述不清的题。\n\n代价是工程量，每题要装整仓依赖、镜像动辄数 GB。M4 的内部 Code++ 是代码主表之一，low→max 档用约 1.5× 输出 token 换来 **+18.3 个点**。",
+    "remember": [
+     "**HumanEval 164 题、MBPP 约 1,000 题**；测试少会放过错误解",
+     "**SWE-bench 2,294 个 issue**，Verified 人工筛出 500 题",
+     "**LiveCodeBench 按发布日期切分**，只用训练截止后的新题",
+     "**M4 Code++**：low→max 32.0→50.3（+18.3），约 1.5× token"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.1.6",
+    "name": "长上下文与稀疏注意力评测：NIAH → RULER → 选块召回",
+    "from": [
+     "EV.1.6",
+     "A.6.9",
+     "A.3.7"
+    ],
+    "dims": [
+     "评测",
+     "架构"
+    ],
+    "core": "测模型在超长输入中定位、聚合与推理的能力：单针 NIAH 已饱和，需多针、多跳、聚合（RULER）和真实长任务（LongBench/HELMET）；对稀疏注意力/KV 压缩架构，ppl 与 KL 会掩盖漏选，要直接测逐层选块召回与针召回。",
+    "keypoints": [
+     "NIAH 单针只需 1 个块 + 前缀逐字匹配，测不出聚合与推理。",
+     "RULER 13 类合成任务报告有效上下文长度；LongBench v2 / ∞Bench / HELMET 补真实长任务。",
+     "Lost in the Middle：中间位置最难，对 RAG 的 top-k 排序同样有影响。",
+     "稀疏注意力的真指标是选块召回：ppl 被大量容易 token 稀释，KL 只在选中集合内算。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "Needle-in-a-Haystack",
+      "rel": "起点",
+      "problem": "长上下文能力缺少直观测法。",
+      "change": "在长文不同深度插一句针，画深度×长度热力图。",
+      "effect": "单针检索很快被多数模型刷满。",
+      "refs": [
+       "Needle In A Haystack (Kamradt 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "Lost in the Middle",
+      "rel": "反思",
+      "problem": "默认假设模型对长输入各位置一视同仁。",
+      "change": "改变相关信息在输入中的位置测准确率。",
+      "effect": "U 形曲线：中间最差，影响 RAG 排序设计。",
+      "refs": [
+       "Lost in the Middle (Liu et al. 2023)"
+      ],
+      "link": "KR.3.6",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "LongBench",
+      "rel": "扩展",
+      "problem": "合成任务与真实使用差距大。",
+      "change": "真实长文问答、摘要、代码等多任务。",
+      "effect": "长上下文真实任务基准；后有 ∞Bench、LongBench v2。",
+      "refs": [
+       "LongBench (Bai et al. 2023)",
+       "InfiniteBench (Zhang et al. 2024)",
+       "LongBench v2 (Bai 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "RULER",
+      "rel": "改进",
+      "problem": "单针只测关键词匹配。",
+      "change": "多针、多值、变量追踪、聚合、问答共 13 类任务，报告有效上下文长度。",
+      "effect": "多数宣称 128K 的模型有效长度远短于宣称值。",
+      "refs": [
+       "RULER (Hsieh et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "HELMET",
+      "rel": "改进",
+      "problem": "NIAH 与真实任务相关性低。",
+      "change": "统一多类任务（含长输出），修正评测口径。",
+      "effect": "让合成分数更能预测真实表现。",
+      "refs": [
+       "HELMET (Yen et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2026",
+      "title": "M4 课程：选块召回诊断",
+      "rel": "案例",
+      "problem": "稀疏注意力漏选关键块时 ppl 几乎不变。",
+      "change": "同一 Stage2 模型对比 passkey / 多针 / 轨迹三列答对率与逐层针召回率。",
+      "effect": "多针、轨迹回看暴露 passkey 看不出的漏选。",
+      "refs": [
+       "MiniMax-M4 Tech Report (2026)"
+      ],
+      "link": "A.3.5",
+      "case": "MiniMax-M4"
+     }
+    ],
+    "formulas": [
+     {
+      "title": "选块召回率",
+      "tex": "\\mathrm{Recall}_{\\ell}=\\frac{1}{|Q|}\\sum_{q\\in Q}\\frac{|\\mathcal{S}^{(\\ell)}_{\\text{sel}}(q)\\cap\\mathcal{S}_{\\text{needle}}(q)|}{|\\mathcal{S}_{\\text{needle}}(q)|}",
+      "symbols": [
+       [
+        "ℓ",
+        "层号"
+       ],
+       [
+        "S_sel",
+        "该层为查询 q 选中的 KV 块"
+       ],
+       [
+        "S_needle",
+        "包含针的块"
+       ]
+      ],
+      "explain": "多针任务要求所有针块同时被选中，召回 <1 时答案就可能缺一项；逐层画出召回能定位是哪几层漏选（minimax-m4/10）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "NIAH 把一句「针」插入不同深度的长文，画深度×长度热力图；单针检索已被多数模型刷满。"
+     },
+     {
+      "tag": "数字",
+      "text": "RULER 扩展为多针、多值、变量追踪、聚合、问答共 13 类任务，报告「有效上下文长度」——多数标称 128K 的模型有效长度明显更短。"
+     },
+     {
+      "tag": "数字",
+      "text": "Lost in the Middle：相关信息位于中间时准确率最低（U 形曲线），对 RAG 的 top-k 排序也有影响（见 KR.3）。"
+     },
+     {
+      "tag": "坑",
+      "text": "长上下文评测必须与稀疏注意力/KV 压缩等架构改动一起看，召回类任务对选块误差最敏感。"
+     },
+     {
+      "tag": "数字",
+      "text": "Needle-in-a-Haystack 单针只需 1 个块 + 前缀逐字匹配；RULER 13 个任务（多针、多值、变量追踪、聚合），多数宣称 128K 的模型有效长度远短于宣称值。"
+     },
+     {
+      "tag": "数字",
+      "text": "课程同一 Stage2 模型对比 passkey / 多针 / 轨迹三列答对率与针召回率：只要有一根针的块没选上那个 key 就答不出（minimax-m4/10）。"
+     },
+     {
+      "tag": "坑",
+      "text": "选块召回率才是稀疏注意力的「真指标」，ppl 会掩盖长程检索失败：课程中答案 token 只占 0.4%，检索全错 LM loss 也几乎不动（minimax-m4/02）。"
+     },
+     {
+      "tag": "数字",
+      "text": "passkey 满分不代表多针分散检索也行：多针要在同一预算内同时选中 4 个分散块（minimax-m4/10）。"
+     },
+     {
+      "tag": "坑",
+      "text": "KL 只在选中集合内算，KL 低不等于召回高（minimax-m4/02）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "百万 token 级上下文的低成本、可信评测仍缺"
+    ],
+    "quiz": [
+     {
+      "q": "稀疏注意力改动后 ppl 只涨 0.01，能说长程检索没受影响吗？",
+      "a": "不能。答案 token 只占约 0.4%，检索全错 loss 也几乎不动；要看针召回与多针答对率。"
+     },
+     {
+      "q": "为什么 passkey 满分的模型多针任务可能失败？",
+      "a": "passkey 只需选中 1 个块；多针要在同一预算内同时选中 4 个分散块，任一漏选都答不出。"
+     }
+    ],
+    "related": [
+     {
+      "id": "A.3.5",
+      "why": "双分支稀疏注意力靠 Index Branch 选块，召回率是它的直接指标"
+     },
+     {
+      "id": "A.3.8",
+      "why": "Indexer 用 KL 对齐主注意力，但 KL 低不等于召回高"
+     },
+     {
+      "id": "PT.6.2",
+      "why": "长上下文继续训练的阶段评估依赖这些基准"
+     },
+     {
+      "id": "KR.3.6",
+      "why": "Lost in the Middle 同样影响长上下文 vs RAG 的取舍"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimax-m4/10",
+     "minimax-m4/02"
+    ],
+    "papers": [
+     "Needle In A Haystack (Kamradt 2023)",
+     "RULER (Hsieh et al. 2024)",
+     "Lost in the Middle (Liu et al. 2023)",
+     "LongBench (Bai et al. 2023)",
+     "RULER (Hsieh 2024)",
+     "LongBench (Bai 2023)",
+     "LongBench v2 (Bai 2024)",
+     "HELMET (Yen et al. 2024)"
+    ],
+    "oss": [
+     "NVIDIA/RULER",
+     "gkamradt/LLMTest_NeedleInAHaystack",
+     "THUDM/LongBench"
+    ],
+    "kw": [
+     "needle in a haystack",
+     "RULER",
+     "effective context length",
+     "lost in the middle",
+     "multi-needle retrieval",
+     "选块召回",
+     "sparse attention recall",
+     "长上下文评测"
+    ],
+    "v1": [],
+    "essence": "长上下文要测定位、聚合与推理；稀疏注意力要看选块召回，不看 ppl。",
+    "story": "宣称 128K 不等于真能用 128K。**Needle-in-a-Haystack（2023）**把一句「针」插进长文不同深度，单针只需找到 1 个块，如今多被刷满。**RULER（2024）**扩成多针、多值、变量追踪、聚合等 13 类任务，报告**有效上下文长度**，多数标称 128K 的模型明显更短；Lost in the Middle 还发现信息在中间最难找。LongBench、HELMET 再补真实长任务。\n\n稀疏注意力让问题更尖锐：它的失败是**漏选关键块**，ppl 却几乎不动——答案 token 只占 0.4%，检索全错 loss 也不变。所以 M4 课程直接测**选块召回**：passkey、多针、轨迹三列对比，多针要同时选中 4 个分散块，漏一个就答不出。",
+    "remember": [
+     "**有效长度 ≠ 标称长度**：RULER 下多数宣称 128K 的模型明显更短",
+     "**ppl 会掩盖检索失败**：答案 token 只占 0.4%，检索全错 loss 几乎不动",
+     "**passkey 满分不代表多针行**：多针要在同一预算内同时选中 4 个分散块",
+     "**KL 只在选中集合内算**，KL 低不等于召回高"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{Recall}_{\\text{block}}=\\frac{|\\mathcal{S}_{\\text{sel}}\\cap\\mathcal{S}_{\\text{needle}}|}{|\\mathcal{S}_{\\text{needle}}|}",
+     "read": "含针的块有多少被选中"
+    }
+   },
+   {
+    "id": "EV.1.7",
+    "name": "指令遵循与对话基准：IFEval、MT-Bench、Arena-Hard",
+    "from": [
+     "EV.1.7"
+    ],
+    "dims": [
+     "评测"
+    ],
+    "core": "指令遵循用可程序验证的格式约束判分（IFEval）；开放对话质量用多轮题 + 判官（MT-Bench、Arena-Hard、AlpacaEval LC）或人投票评估；工具能力与开放问答之间存在对齐税。",
+    "keypoints": [
+     "IFEval 四个分数：strict/loose × prompt 级/instruction 级。",
+     "判官基准要处理长度偏差：AlpacaEval 2.0 LC 胜率用回归去掉长度影响。",
+     "多约束组合（FollowBench / ComplexBench）测约束叠加时的鲁棒性。",
+     "多轮、系统提示冲突下的指令层级遵循仍缺好评测。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "MT-Bench",
+      "rel": "起点",
+      "problem": "开放对话没有标准答案。",
+      "change": "80 道两轮题 8 类，GPT-4 判官 1–10 分。",
+      "effect": "判官评测对话能力成为常规。",
+      "refs": [
+       "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena (Zheng et al. 2023)"
+      ],
+      "link": "EV.4.1",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "IFEval",
+      "rel": "替代",
+      "problem": "判官判格式遵循既贵又有偏差。",
+      "change": "约 500 条 prompt、25 类可验证指令，规则判分。",
+      "effect": "指令遵循主表；消除判官偏差。",
+      "refs": [
+       "IFEval (Zhou et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "FollowBench",
+      "rel": "扩展",
+      "problem": "单一约束测不出多约束叠加时的退化。",
+      "change": "分层叠加约束。",
+      "effect": "测约束组合鲁棒性。",
+      "refs": [
+       "FollowBench (Jiang et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Length-Controlled AlpacaEval",
+      "rel": "改进",
+      "problem": "判官胜率被回答长度带偏。",
+      "change": "用回归估计并去掉长度对胜率的影响。",
+      "effect": "LC 胜率与人评相关性更高。",
+      "refs": [
+       "Length-Controlled AlpacaEval (Dubois et al. 2024)"
+      ],
+      "link": "EV.4.4",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "Arena-Hard",
+      "rel": "工程化",
+      "problem": "人投票慢且贵。",
+      "change": "从 Arena 对战选 500 道高区分度难题，用判官离线复现排名。",
+      "effect": "低成本近似人投票排名。",
+      "refs": [
+       "Arena-Hard (Li et al. 2024)"
+      ],
+      "link": "EV.4.6",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "IFEval 约 500 条 prompt、25 类可验证指令（字数、段落数、关键词、JSON 格式等），分 strict/loose 与 prompt/instruction 级四个分数。"
+     },
+     {
+      "tag": "数字",
+      "text": "MT-Bench 80 道两轮题 8 个类别，用 GPT-4 判官 1–10 打分；Arena-Hard 从 Chatbot Arena 选 500 道高区分度难题，与人投票排名相关性高。"
+     },
+     {
+      "tag": "数字",
+      "text": "开放问答与工具任务会此消彼长：minimind 的 agent 权重在 20 道数学工具题上 17/20（85%）高于 full_sft 的 12/20，但开放问答变差（对齐税）。"
+     }
+    ],
+    "cases": [],
+    "open": [
+     "多轮、系统提示冲突下的指令层级遵循评测"
+    ],
+    "quiz": [
+     {
+      "q": "IFEval 为什么不用判官？",
+      "a": "它的指令都可程序验证（字数、格式、关键词），规则判分既便宜又没有判官偏差。"
+     },
+     {
+      "q": "agent 权重工具题分数更高，为什么不直接替换 full_sft？",
+      "a": "开放问答变差了（对齐税），要按业务权重综合判断。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.4.1",
+      "why": "MT-Bench / Arena-Hard 依赖判官形态与提示设计"
+     },
+     {
+      "id": "EV.4.4",
+      "why": "对话判官的长度偏差要用长度控制胜率治理"
+     },
+     {
+      "id": "EV.4.6",
+      "why": "Arena-Hard 用判官离线近似 Chatbot Arena 的人投票排名"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "minimind/16"
+    ],
+    "papers": [
+     "IFEval (Zhou et al. 2023)",
+     "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena (Zheng et al. 2023)",
+     "Arena-Hard (Li et al. 2024)",
+     "FollowBench (Jiang et al. 2023)",
+     "Length-Controlled AlpacaEval (Dubois et al. 2024)"
+    ],
+    "oss": [
+     "lm-sys/FastChat",
+     "lmarena/arena-hard-auto",
+     "tatsu-lab/alpaca_eval"
+    ],
+    "kw": [
+     "IFEval",
+     "instruction following",
+     "verifiable instructions",
+     "MT-Bench",
+     "Arena-Hard",
+     "指令遵循评测"
+    ],
+    "v1": [],
+    "essence": "格式类指令用程序验证判分，开放对话质量用多轮题加判官或人投票评。",
+    "story": "对话模型要被问两件事：**听不听话**、**说得好不好**。前者能写成程序检查：**IFEval（2023）**约 500 条 prompt、25 类可验证指令（字数、JSON 格式、关键词），规则判分没有判官偏差。\n\n后者没法写规则，只能请判官：MT-Bench 80 道两轮题由 GPT-4 打 1–10 分；**Arena-Hard** 从 Chatbot Arena 选 500 道难题，用判官离线复现人投票排名，相关性很高。判官偏爱长回答，AlpacaEval 2.0 因此改报**长度控制胜率**。\n\n两类能力会此消彼长：minimind 的 agent 权重在 20 道数学工具题上 17/20，高于 full_sft 的 12/20，开放问答却变差，这就是**对齐税**。",
+    "remember": [
+     "**IFEval 约 500 条、25 类可验证指令**，规则判分无判官偏差",
+     "**MT-Bench 80 道两轮题**；Arena-Hard 500 道难题，与人投票排名相关性高",
+     "**对齐税**：minimind 工具题 17/20 胜过 12/20，开放问答却变差"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "EV.1.8",
+    "name": "多模态评测：POPE、计数与描述质量",
+    "from": [
+     "EV.1.8"
+    ],
+    "dims": [
+     "评测",
+     "数据"
+    ],
+    "core": "VLM 评测需同时量物体幻觉（POPE 三类负样本）、计数、描述质量，并用 P/R/F1 + yes 比例防偏置、用纯文本盲测与 MMStar 式筛题防无图捷径、用更难集防天花板。",
+    "keypoints": [
+     "POPE 负样本 random / popular / adversarial，后两者放大共现偏置。",
+     "计数（1–8 个物体，每数 4 张图）暴露 VLM 的系统性弱点。",
+     "描述质量用 LLM 裁判对照人工参考描述打分并标出幻觉。",
+     "评测工具链：VLMEvalKit / lmms-eval，公开集 + 私有集。"
+    ],
+    "timeline": [
+     {
+      "year": "2023",
+      "title": "POPE",
+      "rel": "起点",
+      "problem": "图像描述指标测不出「编造不存在的物体」。",
+      "change": "是/否问答 + 三类负样本构造。",
+      "effect": "物体幻觉成为 VLM 标准评测项。",
+      "refs": [
+       "POPE (Li et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "MMMU",
+      "rel": "扩展",
+      "problem": "VLM 缺少大学级多学科理解评测。",
+      "change": "多学科图文题。",
+      "effect": "VLM 综合能力主表之一。",
+      "refs": [
+       "MMMU (Yue et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "HallusionBench",
+      "rel": "扩展",
+      "problem": "模型可能凭语言先验答题而非看图。",
+      "change": "构造修改过的图、视觉错觉与图表陷阱。",
+      "effect": "量化语言先验压过视觉证据的程度。",
+      "refs": [
+       "HallusionBench (Guan et al. 2023)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2024",
+      "title": "MMStar",
+      "rel": "改进",
+      "problem": "很多题不看图也能答。",
+      "change": "剔除无图可答题，只保留必须看图的题。",
+      "effect": "分数更能反映视觉能力。",
+      "refs": [
+       "MMStar (Chen et al. 2024)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "POPE 问「图里有没有 X」，负样本分 random / popular / adversarial 三种构造；65M 的 minimind-v 准确率约 0.6、yes 比例高于中性值；Qwen3-VL-2B 在干净合成图上近满分（天花板效应）。"
+     },
+     {
+      "tag": "坑",
+      "text": "只看 Accuracy 不够：正负不均衡时无脑答 yes 也能高分，必须同时报 Precision/Recall/F1 与 yes 比例。"
+     },
+     {
+      "tag": "数字",
+      "text": "计数（1–8 个物体，每数 4 张图）是 VLM 老大难；描述质量用 DeepSeek 当裁判对照人工参考描述打分并找幻觉。"
+     },
+     {
+      "tag": "机制",
+      "text": "上线前做「去掉图片纯文本盲测」基线，排除题干泄题；工业界用 VLMEvalKit / lmms-eval 在数千题公开集 + 私有集上评。"
+     }
+    ],
+    "cases": [],
+    "open": [],
+    "quiz": [
+     {
+      "q": "POPE 上模型准确率 0.6、yes 比例 0.8，问题出在哪？",
+      "a": "模型偏向答 yes，准确率被不均衡掩盖；看 Precision 与 yes 比例才能发现它在编造物体。"
+     },
+     {
+      "q": "为什么要做纯文本盲测？",
+      "a": "去掉图片仍能答对的题说明题干泄题，这些题测的是语言先验而不是视觉。"
+     }
+    ],
+    "related": [
+     {
+      "id": "KR.6.5",
+      "why": "多模态幻觉的成因与检测"
+     },
+     {
+      "id": "MM.4.3",
+      "why": "视觉指令 SFT 的数据格式会影响 yes 偏置"
+     },
+     {
+      "id": "EV.4.1",
+      "why": "描述质量用 LLM 裁判对照参考打分"
+     }
+    ],
+    "m4": [],
+    "courses": [
+     "multimodal/10"
+    ],
+    "papers": [
+     "POPE (Li et al. 2023)",
+     "HallusionBench (Guan et al. 2023)",
+     "MMMU (Yue et al. 2023)",
+     "MMStar (Chen et al. 2024)"
+    ],
+    "oss": [
+     "open-compass/VLMEvalKit",
+     "EvolvingLMMs-Lab/lmms-eval"
+    ],
+    "kw": [
+     "POPE",
+     "VLM evaluation",
+     "object hallucination",
+     "counting",
+     "VLMEvalKit",
+     "多模态评测"
+    ],
+    "v1": [],
+    "essence": "VLM 评测要同时量物体幻觉、计数和描述质量，并排除天花板效应与无图捷径。",
+    "story": "评看图模型，最怕它**不看图也能答**。POPE（2023）问「图里有没有 X」，负样本分 random / popular / adversarial 三档，后两档专挑常共现的物体，放大语言先验导致的幻觉。只看准确率会被骗：**无脑答 yes** 也能高分，必须同时报 P/R/F1 和 yes 比例。\n\n实测：65M 的 minimind-v 准确率约 0.6、yes 偏多；Qwen3-VL-2B 在干净合成图上近满分，是**天花板效应**。计数（1–8 个物体）是 VLM 老大难，描述质量则请 DeepSeek 对照人工参考打分找幻觉。\n\n防捷径的标准动作是**纯文本盲测**：去掉图还能答对，说明题干泄题，MMStar 专门剔掉这类题。工业界用 VLMEvalKit / lmms-eval 评公开集加私有集。",
+    "remember": [
+     "**只看准确率会被 yes 偏好骗**：必须同时报 P/R/F1 与 yes 比例",
+     "**纯文本盲测**：去掉图还能答对，说明题干泄题",
+     "**天花板效应**：Qwen3-VL-2B 在干净合成图上近满分，测不出差别"
+    ],
+    "key_formula": null
+   }
+  ]
+ }
+]

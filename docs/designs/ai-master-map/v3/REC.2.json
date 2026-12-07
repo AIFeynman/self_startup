@@ -1,0 +1,821 @@
+[
+ {
+  "id": "REC.2",
+  "name": "序列推荐与图推荐",
+  "en": "Sequential & Graph-based Recommendation",
+  "summary": "把用户历史当序列做下一物品预测（RNN → 自注意力 → 双向掩码），以及把用户-物品交互建成二部图用 GNN 传播；附带推荐离线评测的常见陷阱。通用 GNN 原理归 ML.3。",
+  "lineage": "FPMC (2010) → GRU4Rec (2016) → SASRec (2018)/PinSage (2018) → BERT4Rec (2019)/NGCF (2019) → LightGCN (2020) → 采样评测与复现危机反思 (2019–2020) → 对比自监督 SGL (2021)/SimGCL (2022) → gSASRec 损失校正 (2023)",
+  "tax": [
+   "rec_classic",
+   "gnn"
+  ],
+  "points": [
+   {
+    "id": "REC.2.1",
+    "name": "RNN 会话推荐：GRU4Rec",
+    "from": [
+     "X.2.1"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "用 GRU 对会话内点击序列建模，预测下一物品；session-parallel mini-batch 训练，配合 BPR/TOP1 等排序损失与负采样。",
+    "keypoints": [
+     "输入是物品 one-hot（或嵌入），GRU 隐状态逐步更新，输出层对全部物品打分。",
+     "session-parallel mini-batch：batch 中每一行是一个会话，会话结束时该行换成新会话并重置隐状态。",
+     "负样本取自同 batch 其他会话的目标物品（天然按流行度采样）；2018 版增加额外负采样。",
+     "TOP1/BPR 在负样本很多时梯度趋零，BPR-max 对负样本做 softmax 加权解决。"
+    ],
+    "timeline": [
+     {
+      "year": "2010",
+      "title": "FPMC 马尔可夫链",
+      "rel": "起点",
+      "problem": "矩阵分解不看顺序。",
+      "change": "矩阵分解 + 一阶马尔可夫转移。",
+      "effect": "只看上一步，短程依赖。",
+      "refs": [
+       "FPMC (Rendle 2010)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2016",
+      "title": "GRU4Rec",
+      "rel": "替代",
+      "problem": "会话推荐无用户 ID，只能基于物品共现。",
+      "change": "用 GRU 建模会话序列，session-parallel batch 训练。",
+      "effect": "会话推荐效果显著超过 ItemKNN。",
+      "refs": [
+       "GRU4Rec (Hidasi 2016)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "改进损失与采样",
+      "rel": "改进",
+      "problem": "原 TOP1/BPR 损失梯度消失。",
+      "change": "引入 BPR-max 与大量额外负采样。",
+      "effect": "Recall@20 显著提升。",
+      "refs": [
+       "Recurrent Neural Networks with Top-k Gains (Hidasi 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2018",
+      "title": "自注意力替代 RNN",
+      "rel": "替代",
+      "problem": "RNN 串行、长依赖弱。",
+      "change": "SASRec 用因果自注意力。",
+      "effect": "序列推荐主干转向 Transformer。",
+      "refs": [
+       "SASRec (Kang 2018)"
+      ],
+      "link": "REC.2.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "BPR 与 BPR-max",
+      "tex": "\\mathcal{L}_{\\text{BPR}}=-\\frac1{N_s}\\sum_{j}\\log\\sigma(r_i-r_j),\\qquad \\mathcal{L}_{\\text{BPR-max}}=-\\log\\sum_j s_j\\,\\sigma(r_i-r_j)",
+      "symbols": [
+       [
+        "r_i",
+        "目标物品得分"
+       ],
+       [
+        "r_j",
+        "负样本得分"
+       ],
+       [
+        "s_j",
+        "负样本得分的 softmax 权重"
+       ]
+      ],
+      "explain": "BPR 对所有负样本平均，负样本多时大部分已被区分开、贡献近零梯度；BPR-max 只聚焦得分最高的难负样本。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "损失 BPR / TOP1；后续版本加负采样与 BPR-max。"
+     },
+     {
+      "tag": "反思",
+      "text": "复现研究显示调好的 GRU4Rec 与新模型差距常被夸大。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "GRU4Rec (YooChoose / RecSys Challenge 2015)",
+      "m4": [],
+      "sec": "",
+      "what": "电商点击会话数据上做下一点击预测，评测 Recall@20 与 MRR@20。",
+      "why": "会话内无用户 ID，只能依靠序列。",
+      "vs": "相对 ItemKNN：显著提升；后续 Transformer 方法与它的差距在公平调参后缩小。"
+     }
+    ],
+    "open": [
+     "第三方实现常与原版不一致，导致论文里的 GRU4Rec 基线被低估。"
+    ],
+    "quiz": [
+     {
+      "q": "session-parallel mini-batch 解决什么问题？",
+      "a": "会话长度差异大，无法像 NLP 那样整齐 padding；并排滚动处理让 batch 始终填满。"
+     },
+     {
+      "q": "为什么 BPR 在负样本很多时梯度变小？",
+      "a": "多数负样本已经得分很低，σ(r_i−r_j)≈1，平均后梯度被稀释。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.2.2",
+      "why": "自注意力取代 RNN 的下一代序列推荐"
+     },
+     {
+      "id": "REC.2.5",
+      "why": "复现与评测陷阱"
+     },
+     {
+      "id": "A.4.1",
+      "why": "RNN 与线性注意力的递归形式"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "GRU4Rec (Hidasi 2016)",
+     "Recurrent Neural Networks with Top-k Gains (Hidasi 2018)",
+     "FPMC (Rendle 2010)"
+    ],
+    "oss": [],
+    "kw": [
+     "session-based recommendation",
+     "GRU4Rec",
+     "next-item prediction",
+     "会话推荐",
+     "BPR-max",
+     "session-parallel"
+    ],
+    "v1": [],
+    "essence": "用 GRU 读会话内的点击序列，预测下一个点击，适合没有登录信息的匿名会话。",
+    "story": "很多电商、新闻站的访客没登录，没有用户 ID，只有这次会话里点过的几个商品。传统做法只能按物品共现推荐，看不到顺序。**GRU4Rec（2016）**第一次把 RNN 用到推荐：GRU 逐个读入点击，隐状态就是“此刻的兴趣”，输出对所有物品的下一点击打分。\n\n它有两个工程巧思：会话长短不一，于是用 **session-parallel mini-batch**，把多个会话并排、谁结束就换下一个接上；输出用排序损失 **BPR / TOP1**，并拿 batch 里其他会话的目标物品当负样本。2018 年作者发现原损失在负样本多时梯度消失，提出 **BPR-max** 加大量额外负采样，Recall@20 显著提升。\n\n后来的复现研究提醒：**调好的 GRU4Rec 仍是强基线**，与新模型的差距常被夸大。",
+    "remember": [
+     "**场景**：匿名会话推荐，只有当次点击序列、没有用户 ID",
+     "**session-parallel batch**：多个会话并排训练，结束的会话由新会话接上",
+     "**损失比结构更关键**：BPR-max + 多负样本，Recall@20 显著提升"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}_{\\text{BPR}}=-\\log\\sigma(r_{i}-r_{j})",
+     "read": "正样本得分要高过负样本得分"
+    }
+   },
+   {
+    "id": "REC.2.2",
+    "name": "SASRec 自注意力序列推荐",
+    "from": [
+     "X.2.2"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "单向自注意力 Transformer 预测下一物品，比 RNN/CNN 更好捕捉长依赖且可并行；后续工作证明其性能瓶颈主要在训练损失（BCE + 单负样本）。",
+    "keypoints": [
+     "因果 mask、可学习位置嵌入，输出与物品嵌入做内积得分（输入输出嵌入共享）。",
+     "原版每步二元交叉熵，正样本 1 个、随机负样本 1 个。",
+     "单负样本 BCE 让模型对高频物品概率估计过高（overconfidence）；gSASRec 用 gBCE + 多负样本校正。",
+     "改用全量 softmax 交叉熵后，SASRec 在多个数据集上超过 BERT4Rec。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "SASRec",
+      "rel": "起点",
+      "problem": "RNN 串行慢、马尔可夫链只看短程。",
+      "change": "因果自注意力自适应关注相关历史，训练可并行。",
+      "effect": "超过 GRU4Rec、Caser 等，成为序列推荐默认基线。",
+      "refs": [
+       "SASRec (Kang 2018)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "BERT4Rec 双向",
+      "rel": "扩展",
+      "problem": "单向只看左侧。",
+      "change": "Cloze 掩码 + 双向 Transformer。",
+      "effect": "报告超过 SASRec，但后来被证明主要来自损失差异。",
+      "refs": [
+       "BERT4Rec (Sun 2019)"
+      ],
+      "link": "REC.2.3",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "交叉熵损失替代 BCE",
+      "rel": "反思",
+      "problem": "SASRec 单负样本 BCE 导致过度自信。",
+      "change": "用全量或多负样本校正的交叉熵（gSASRec 的 gBCE）。",
+      "effect": "效果超 BERT4Rec，训练也更快。",
+      "refs": [
+       "gSASRec (Petrov 2023)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "原版 BCE 损失",
+      "tex": "\\mathcal{L}=-\\sum_t\\Big[\\log\\sigma(r_{o_{t+1},t})+\\log\\big(1-\\sigma(r_{j,t})\\big)\\Big]",
+      "symbols": [
+       [
+        "r_{o_{t+1},t}",
+        "位置 t 对真实下一物品的得分"
+       ],
+       [
+        "j",
+        "随机负样本"
+       ]
+      ],
+      "explain": "每个位置只对比 1 个负样本，对数十万物品的目录几乎没有信息；热门物品很少被采为负样本，得分被推得过高。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "机制",
+      "text": "因果 mask，可学习位置嵌入，每步二元交叉熵正负采样。"
+     },
+     {
+      "tag": "反思",
+      "text": "后续工作发现改用全量 softmax 交叉熵可显著提升 SASRec 表现。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "SASRec (Amazon / MovieLens 2018)",
+      "m4": [],
+      "sec": "",
+      "what": "2 层自注意力块、嵌入维度 50 左右的小模型，在 Amazon Beauty 等稀疏数据和 ML-1M 稠密数据上评测。",
+      "why": "注意力在稀疏数据上自动偏向近期，稠密数据上看得更远。",
+      "vs": "相对 GRU4Rec：更准且训练快一个数量级（论文报告）。"
+     }
+    ],
+    "open": [
+     "序列推荐模型能否像 LLM 一样随规模提升，HSTU 给出了正面信号，但学术数据集太小难以验证。"
+    ],
+    "quiz": [
+     {
+      "q": "SASRec 与 GPT 的结构差异在哪？",
+      "a": "几乎同构：因果自注意力 + 位置嵌入；区别在 token 是物品 ID、目录可达百万、通常只有 2 层、损失用采样。"
+     },
+     {
+      "q": "为什么单负样本 BCE 会让模型对热门物品过度自信？",
+      "a": "随机采的负样本几乎不会是热门物品，模型从未被要求压低热门物品得分，预测概率被系统性高估。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.2.3",
+      "why": "双向掩码的 BERT4Rec 与 SASRec 的对比"
+     },
+     {
+      "id": "A.2.1",
+      "why": "因果自注意力原理"
+     },
+     {
+      "id": "REC.3.3",
+      "why": "HSTU 把序列推荐扩展到生成式与超长序列"
+     },
+     {
+      "id": "REC.1.4",
+      "why": "目标注意力是排序侧的序列建模"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "SASRec (Kang 2018)",
+     "gSASRec (Petrov 2023)",
+     "BERT4Rec (Sun 2019)"
+    ],
+    "oss": [
+     "kang205/SASRec",
+     "RUCAIBox/RecBole"
+    ],
+    "kw": [
+     "SASRec",
+     "self-attentive sequential recommendation",
+     "causal transformer recommendation",
+     "序列推荐",
+     "gSASRec",
+     "overconfidence"
+    ],
+    "v1": [],
+    "essence": "把用户历史当句子，用单向 Transformer 预测下一个物品。",
+    "story": "RNN 要一步步读历史，慢且记不住远处；马尔可夫链只看上一步。**SASRec（2018）**把 GPT 式的**因果自注意力**搬到推荐：用户点过的物品序列当句子，每个位置只看自己之前的行为，预测下一个物品，训练时所有位置并行算完。注意力还能自动决定看哪些历史：稀疏数据上偏向最近几步，稠密数据上看得更远。\n\n原版训练用**二元交叉熵 + 每个位置只采 1 个负样本**，这是个隐藏的坑：负样本太少，模型对热门物品**过度自信**，排序质量受损。2023 年的 gSASRec 和同期工作发现，改成全量 softmax 交叉熵或多负样本加校正，SASRec 就能**反超 BERT4Rec**——差距来自损失函数，而不是双向结构。",
+    "remember": [
+     "**结构**：因果 mask + 可学习位置嵌入，和 GPT 同构",
+     "**原版的坑**：BCE + 1 个负样本，导致对热门物品过度自信",
+     "**换损失就反超**：全量交叉熵版 SASRec 胜过 BERT4Rec"
+    ],
+    "key_formula": {
+     "tex": "\\mathcal{L}=-\\sum_t\\log\\frac{e^{\\langle h_t,e_{o_{t+1}}\\rangle}}{\\sum_{j\\in\\mathcal{I}}e^{\\langle h_t,e_j\\rangle}}",
+     "read": "每个位置对全部物品做 softmax，预测下一个"
+    }
+   },
+   {
+    "id": "REC.2.3",
+    "name": "BERT4Rec 双向掩码序列推荐",
+    "from": [
+     "X.2.3"
+    ],
+    "dims": [
+     "算法"
+    ],
+    "core": "用 Cloze 任务随机掩码序列中物品，双向 Transformer 预测被掩码物品，推理时在末尾加 [mask]；复现研究表明其优势主要来自全量 softmax 损失与更长训练。",
+    "keypoints": [
+     "训练：随机掩码一部分物品，对被掩位置在全部物品上做 softmax 交叉熵。",
+     "推理：序列末尾追加 [mask]，取该位置的预测作为下一物品。",
+     "训练目标（中间位置）与推理目标（末尾）不一致，作者用“只掩最后一个”的额外样本缓解。",
+     "复现（Petrov 2022）：原始实现需要很长训练；公平调参后 SASRec 交叉熵版可超越。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "BERT4Rec",
+      "rel": "起点",
+      "problem": "单向模型只能看左侧上下文。",
+      "change": "用 Cloze 掩码双向建模，推理时末尾加 mask 预测下一物品。",
+      "effect": "报告超过 SASRec 等单向模型。",
+      "refs": [
+       "BERT4Rec (Sun 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "复现与公平对比",
+      "rel": "反思",
+      "problem": "原报告结果难复现。",
+      "change": "系统复现多份实现，比较训练时长与调参。",
+      "effect": "需更长训练；公平调参后优势缩小。",
+      "refs": [
+       "A Systematic Review and Replicability Study of BERT4Rec (Petrov 2022)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2023",
+      "title": "SASRec + 交叉熵反超",
+      "rel": "反思",
+      "problem": "BERT4Rec 优势来源不明。",
+      "change": "SASRec 换全量 softmax 交叉熵或校正后的多负样本损失。",
+      "effect": "单向模型反超，说明增益来自损失。",
+      "refs": [
+       "gSASRec (Petrov 2023)"
+      ],
+      "link": "REC.2.2",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Cloze 训练目标",
+      "tex": "\\mathcal{L}=-\\frac{1}{|\\mathcal{M}|}\\sum_{t\\in\\mathcal{M}}\\log P\\big(v_t\\mid S\\setminus\\mathcal{M}\\big)",
+      "symbols": [
+       [
+        "M",
+        "被掩码的位置集合"
+       ],
+       [
+        "S∖M",
+        "掩码后的序列"
+       ],
+       [
+        "v_t",
+        "位置 t 的真实物品"
+       ]
+      ],
+      "explain": "与 BERT 的 MLM 相同（见 PT.1.2）；每条序列可以生成多种掩码样本，相当于数据增强。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "反思",
+      "text": "复现研究指出 BERT4Rec 需要远长于原文的训练才能达到报告效果，且 SASRec 交叉熵版可超越。"
+     },
+     {
+      "tag": "机制",
+      "text": "推理时在序列末尾加 [mask]，与训练时随机掩码位置的分布不同。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "BERT4Rec 复现 (Petrov 2022)",
+      "m4": [],
+      "sec": "",
+      "what": "比较原作实现、RecBole 等多份实现与基于 Hugging Face 的实现在多个数据集上的结果。",
+      "why": "很多论文用 BERT4Rec 作基线，但结果差异很大。",
+      "vs": "相对原论文：多数第三方实现明显更差；训练足够久才接近报告值。"
+     }
+    ],
+    "open": [
+     "双向掩码在序列推荐上是否有独立于损失函数的增益，仍缺干净的对照实验。"
+    ],
+    "quiz": [
+     {
+      "q": "BERT4Rec 推理时怎么预测下一物品？",
+      "a": "在历史序列末尾追加一个 [mask]，模型对该位置在全部物品上的 softmax 即下一物品分布。"
+     },
+     {
+      "q": "为什么说 BERT4Rec 的优势主要来自损失？",
+      "a": "把单向 SASRec 的 BCE 单负样本换成全量 softmax 交叉熵后，SASRec 就能超过 BERT4Rec。"
+     }
+    ],
+    "related": [
+     {
+      "id": "REC.2.2",
+      "why": "单向 SASRec 与损失对照"
+     },
+     {
+      "id": "PT.1.2",
+      "why": "掩码语言模型目标"
+     },
+     {
+      "id": "REC.2.5",
+      "why": "复现危机与公平对比"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "BERT4Rec (Sun 2019)",
+     "A Systematic Review and Replicability Study of BERT4Rec (Petrov 2022)"
+    ],
+    "oss": [],
+    "kw": [
+     "BERT4Rec",
+     "masked item prediction",
+     "bidirectional sequential recommendation",
+     "Cloze 推荐",
+     "replicability"
+    ],
+    "v1": [],
+    "essence": "BERT 完形填空搬到行为序列：遮住物品让双向模型猜，推理时遮末位。",
+    "story": "SASRec 只能从左往右看，BERT4Rec（2019）想用上右边的上下文：训练时**随机把序列里一些物品换成 [mask]**，让双向 Transformer 根据前后行为把它们猜出来（Cloze 任务）；推理时在序列末尾加一个 [mask]，猜出来的就是下一个物品。\n\n论文报告大幅超过 SASRec，但几年后的**系统复现（2022）**发现：原报告结果难复现，BERT4Rec 需要**远长于原文的训练**才能达到报告效果，而且公平调参后优势缩小。再后来证实，把 SASRec 的损失换成**全量交叉熵**就能超过它——BERT4Rec 的优势主要来自 softmax 损失，而不是双向结构。\n\n这是推荐研究里的经典教训：**先对齐损失和训练预算，再比较结构**。",
+    "remember": [
+     "**训练推理不一致**：训练猜中间被遮的，推理只猜末尾",
+     "**复现发现**：需要远长于原文的训练才达到报告效果",
+     "**真正的增益来源**：softmax 损失，而不是双向结构"
+    ],
+    "key_formula": null
+   },
+   {
+    "id": "REC.2.4",
+    "name": "图推荐：PinSage / NGCF / LightGCN",
+    "from": [
+     "X.2.4"
+    ],
+    "dims": [
+     "算法",
+     "架构"
+    ],
+    "core": "在用户-物品二部图上做消息传递得到嵌入；LightGCN 去掉非线性与特征变换，只保留邻居聚合和层组合，是图协同过滤的标准基线。",
+    "keypoints": [
+     "二部图上 k 层传播 = 编码 k 跳协同信号（用户→物品→用户→物品）。",
+     "PinSage：随机游走访问次数选 top-T 重要邻居，生产者-消费者 mini-batch，MapReduce 推理。",
+     "LightGCN：e = Σ_k α_k e^{(k)}，α_k=1/(K+1)；只有第 0 层嵌入是参数。",
+     "SGL 用节点/边丢弃构造视图做对比学习；SimGCL 发现直接在嵌入上加均匀噪声即可。"
+    ],
+    "timeline": [
+     {
+      "year": "2018",
+      "title": "PinSage Web 规模 GNN",
+      "rel": "起点",
+      "problem": "GCN 全图训练无法用于数十亿节点。",
+      "change": "随机游走采样重要邻居 + 局部卷积 + 生产者-消费者训练。",
+      "effect": "Pinterest 30 亿节点图上线。",
+      "refs": [
+       "PinSage (Ying 2018)"
+      ],
+      "link": "ML.3.3",
+      "case": ""
+     },
+     {
+      "year": "2019",
+      "title": "NGCF",
+      "rel": "扩展",
+      "problem": "MF 没有显式利用高阶连通性。",
+      "change": "二部图上带特征变换与非线性的消息传递。",
+      "effect": "高阶协同信号进入嵌入。",
+      "refs": [
+       "NGCF (Wang 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "LightGCN 简化",
+      "rel": "改进",
+      "problem": "NGCF 的变换与非线性对纯 ID 协同过滤无益。",
+      "change": "只保留归一化邻居聚合 + 层组合平均。",
+      "effect": "相比 NGCF Recall@20 提升约 16%，训练更快。",
+      "refs": [
+       "LightGCN (He 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2021",
+      "title": "图对比自监督",
+      "rel": "扩展",
+      "problem": "交互稀疏、长尾物品表示差。",
+      "change": "SGL 用扰动图视图做对比；SimGCL 用嵌入噪声替代图增广。",
+      "effect": "长尾与稀疏场景提升。",
+      "refs": [
+       "SGL (Wu 2021)",
+       "SimGCL (Yu 2022)"
+      ],
+      "link": "",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "LightGCN 层组合",
+      "tex": "e_u=\\sum_{k=0}^{K}\\alpha_k e_u^{(k)},\\qquad \\alpha_k=\\frac{1}{K+1},\\qquad \\hat y_{ui}=e_u^\\top e_i",
+      "symbols": [
+       [
+        "K",
+        "传播层数"
+       ],
+       [
+        "α_k",
+        "层权重，默认均匀"
+       ]
+      ],
+      "explain": "低层保留节点自身信息，高层带来远程协同信号；平均各层避免只用最后一层时的过平滑（见 ML.3.5）。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "数字",
+      "text": "PinSage：随机游走采样重要邻居，30 亿节点 Pinterest 图上线。"
+     },
+     {
+      "tag": "数字",
+      "text": "LightGCN 层组合嵌入平均，相比 NGCF Recall@20 提升约 16%。"
+     },
+     {
+      "tag": "对照",
+      "text": "图对比自监督：SGL / SimGCL。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "PinSage (Pinterest 2018)",
+      "m4": [],
+      "sec": "",
+      "what": "在 pin-board 图上用 GraphSAGE 式卷积生成 pin 嵌入，用于相关推荐。",
+      "why": "视觉 + 文本特征结合图结构，冷门 pin 也能获得好表示。",
+      "vs": "相对纯内容嵌入：线上用户互动明显提升（论文报告 A/B）。"
+     }
+    ],
+    "open": [
+     "GNN 推荐在超大规模在线系统中的增量更新与延迟仍是落地难点。"
+    ],
+    "quiz": [
+     {
+      "q": "LightGCN 为什么能比 NGCF 更好？",
+      "a": "纯 ID 输入没有语义特征，特征变换和非线性只增加训练难度和过拟合；去掉后更易优化。"
+     },
+     {
+      "q": "在二部图上传播 2 层，用户嵌入里编码了什么？",
+      "a": "与该用户交互过相同物品的其他用户的信息（用户→物品→用户），即协同过滤的相似用户信号。"
+     }
+    ],
+    "related": [
+     {
+      "id": "ML.3.2",
+      "why": "GCN 的对称归一化来源"
+     },
+     {
+      "id": "ML.3.3",
+      "why": "PinSage 是 GraphSAGE 的推荐工业化"
+     },
+     {
+      "id": "ML.3.5",
+      "why": "过平滑问题与层组合"
+     },
+     {
+      "id": "REC.1.2",
+      "why": "图嵌入可作为召回向量"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "PinSage (Ying 2018)",
+     "LightGCN (He 2020)",
+     "NGCF (Wang 2019)",
+     "SGL (Wu 2021)",
+     "SimGCL (Yu 2022)"
+    ],
+    "oss": [
+     "gusye1234/LightGCN-PyTorch"
+    ],
+    "kw": [
+     "graph recommendation",
+     "LightGCN",
+     "PinSage",
+     "user-item bipartite graph",
+     "图推荐",
+     "NGCF",
+     "graph contrastive learning"
+    ],
+    "v1": [],
+    "essence": "把用户-物品交互看成二部图，邻居传消息得到嵌入；实践证明越简单越好。",
+    "story": "用户点过物品、物品被用户点过，这本身就是一张**二部图**。协同过滤的直觉“和你相似的人喜欢的东西”，在图上就是**多跳邻居**：沿边传几步，就能把间接关系编码进嵌入。\n\nPinterest 的 **PinSage（2018）**把 GraphSAGE 工业化：用随机游走挑重要邻居，在 30 亿节点的图上跑通。学术线上 NGCF（2019）把 GCN 搬到二部图，带特征变换和非线性；**LightGCN（2020）**反过来做减法，发现对只有 ID 的协同过滤，变换和非线性没用还碍事，**只保留归一化邻居聚合**，再把各层嵌入平均，Recall@20 反而比 NGCF 高约 16%。\n\n之后的 SGL、SimGCL 加入**图对比自监督**：同一节点在扰动图上的两个视图互为正样本，缓解稀疏和流行度偏差。",
+    "remember": [
+     "**LightGCN 的减法**：去掉特征变换和非线性，只留邻居聚合",
+     "**层组合**：各层嵌入平均，缓解过平滑；比 NGCF 提升约 16%",
+     "**PinSage**：随机游走采样重要邻居，30 亿节点图上线"
+    ],
+    "key_formula": {
+     "tex": "e_u^{(k+1)}=\\sum_{i\\in N_u}\\frac{1}{\\sqrt{|N_u||N_i|}}e_i^{(k)}",
+     "read": "用户嵌入 = 交互过的物品嵌入按度归一化后求和"
+    }
+   },
+   {
+    "id": "REC.2.5",
+    "name": "推荐评测与离线实验陷阱",
+    "from": [
+     "X.2.5"
+    ],
+    "dims": [
+     "评测"
+    ],
+    "core": "离线指标（Recall@K、NDCG、AUC）与线上 A/B 存在差距，采样评测、弱基线与数据泄漏会误导结论；可信做法是全量排序、调优基线、按时间切分。",
+    "keypoints": [
+     "采样指标是全量指标的有偏估计，且偏差依赖模型，导致模型间排序不一致。",
+     "Dacrema 2019：可复现的神经方法中多数被简单启发式方法超过（未核原文具体比例）。",
+     "时间切分（leave-last-out 或全局时间点切分）比随机切分更接近线上。",
+     "离线-在线差距：离线只评估曝光过的数据，存在曝光偏差；最终以 A/B 为准（见 EV.7.5）。"
+    ],
+    "timeline": [
+     {
+      "year": "2019",
+      "title": "强基线对照",
+      "rel": "反思",
+      "problem": "很多神经推荐模型没调好基线。",
+      "change": "对照调优后的 ItemKNN 等简单方法。",
+      "effect": "多数神经方法无优势，引发复现危机讨论。",
+      "refs": [
+       "Are We Really Making Much Progress? (Dacrema 2019)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2020",
+      "title": "全量排序评测",
+      "rel": "反思",
+      "problem": "采样负样本评测与全量排序结论不一致。",
+      "change": "建议全量排序或校正采样指标。",
+      "effect": "主流论文改用全量排序评测。",
+      "refs": [
+       "On Sampled Metrics for Item Recommendation (Krichene 2020)"
+      ],
+      "link": "",
+      "case": ""
+     },
+     {
+      "year": "2022",
+      "title": "BERT4Rec 复现",
+      "rel": "案例",
+      "problem": "热门基线实现不一致。",
+      "change": "系统复现多份实现。",
+      "effect": "揭示训练预算对结论的影响。",
+      "refs": [
+       "A Systematic Review and Replicability Study of BERT4Rec (Petrov 2022)"
+      ],
+      "link": "REC.2.3",
+      "case": ""
+     }
+    ],
+    "formulas": [
+     {
+      "title": "Recall@K 与 HR@K",
+      "tex": "\\mathrm{Recall@}K=\\frac{|\\mathrm{TopK}(u)\\cap T_u|}{|T_u|}",
+      "symbols": [
+       [
+        "TopK(u)",
+        "模型给用户 u 的前 K 推荐"
+       ],
+       [
+        "T_u",
+        "测试集中 u 的真实交互"
+       ]
+      ],
+      "explain": "leave-one-out 时 |T_u|=1，Recall@K 等于 HR@K。采样评测把 TopK 限制在“正样本 + 100 负样本”中计算，会严重高估且改变模型排序。"
+     }
+    ],
+    "details": [
+     {
+      "tag": "坑",
+      "text": "采样 100 负样本算 HR@10 会与全量排序结论不一致（Krichene 2020）。"
+     },
+     {
+      "tag": "反思",
+      "text": "神经推荐复现危机：多数论文未能稳定超过调好的简单基线（Dacrema 2019）。"
+     },
+     {
+      "tag": "经验",
+      "text": "时间切分防泄漏优于随机切分。"
+     }
+    ],
+    "cases": [
+     {
+      "model": "Dacrema et al. (RecSys 2019)",
+      "m4": [],
+      "sec": "",
+      "what": "复现顶会 top-N 推荐的神经方法，与调参后的 ItemKNN、UserKNN、P3alpha 等比较。",
+      "why": "检查“新方法更好”的结论是否经得起公平对比。",
+      "vs": "结论：可复现者有限，且多被简单方法超过。"
+     }
+    ],
+    "open": [
+     "离线指标与线上长期指标（留存、满意度）之间的映射仍不清楚。"
+    ],
+    "quiz": [
+     {
+      "q": "采样评测为什么会改变模型排序？",
+      "a": "把全量排名压缩到 101 个候选里，指标对头部的区分度被抹平，且偏差随模型分数分布不同而不同。"
+     },
+     {
+      "q": "随机切分会造成什么泄漏？",
+      "a": "训练集含有测试交互之后的行为，模型能利用“未来”信息，离线结果偏高。"
+     }
+    ],
+    "related": [
+     {
+      "id": "EV.2.6",
+      "why": "可复现评测报告的通用规范"
+     },
+     {
+      "id": "EV.7.5",
+      "why": "线上评估与 A/B"
+     },
+     {
+      "id": "REC.2.3",
+      "why": "BERT4Rec 复现案例"
+     }
+    ],
+    "m4": [],
+    "courses": [],
+    "papers": [
+     "Are We Really Making Much Progress? (Dacrema 2019)",
+     "On Sampled Metrics for Item Recommendation (Krichene 2020)"
+    ],
+    "oss": [],
+    "kw": [
+     "recommendation evaluation",
+     "sampled metrics",
+     "NDCG Recall@K",
+     "推荐评测",
+     "replicability",
+     "数据泄漏",
+     "时间切分"
+    ],
+    "v1": [],
+    "essence": "离线指标容易骗人：采样评测、随机切分和弱基线会让“新模型更好”的结论不成立。",
+    "story": "推荐论文最常见的问题不在模型，而在**怎么评**。第一个坑是**采样评测**：为了省算力，只拿 100 个随机负样本和正样本一起排序算 HR@10。Krichene 与 Rendle（2020）证明，这样算出的排名与**全量排序**结论可能相反，模型 A 采样评测赢、全量评测反而输。\n\n第二个坑是**弱基线**：Dacrema 等（2019）复现顶会的神经推荐论文，多数无法稳定超过**调好的 ItemKNN 等简单方法**，被称为推荐的复现危机。第三个坑是**数据泄漏**：随机切分会让模型用“未来”的交互预测“过去”，应按时间切分。\n\n即便离线做对了，离线 Recall@K、NDCG、AUC 与线上 A/B 仍有差距，最终以线上实验为准。",
+    "remember": [
+     "**采样评测不可信**：100 个负样本的 HR@10 可能与全量排序结论相反",
+     "**先调基线**：多数神经推荐赢不了调好的 ItemKNN（Dacrema 2019）",
+     "**按时间切分**：随机切分会用未来预测过去，造成泄漏"
+    ],
+    "key_formula": {
+     "tex": "\\mathrm{NDCG@}K=\\frac{1}{\\mathrm{IDCG}}\\sum_{i=1}^{K}\\frac{\\mathrm{rel}_i}{\\log_2(i+1)}",
+     "read": "命中越靠前得分越高，再除以理想排序归一化"
+    }
+   }
+  ]
+ }
+]
