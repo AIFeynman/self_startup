@@ -441,6 +441,6 @@ f.rect(30, Y7, W - 60, 112, "#F6F7F9", "#8A94A6", 1.2, 12)
 f.text(48, Y7 + 26, "账本", 14, "start", "bold")
 f.text(48, Y7 + 50, "原文：Tree-MSA 后期每 step 1.77× · EPLB 训练 +~15%、Decode +18%、小 EP Prefill +6%", 11.5)
 f.text(48, Y7 + 72, "原文：共享视觉编码 +4.6%（报告）/ +5%–10%（博客）· Delta 压缩差值占完整 checkpoint 1%–10%", 11.5)
-f.text(48, Y7 + 94, "课内算例：760→376 token · 97,280→59,200 对 · 复制 2,000→200 · max/mean 2.2→1.22", 11.5, color=MUTED)
+f.text(48, Y7 + 94, "课内算例：760→376 token · 97,280→59,200 对 · 复制 2,000→200 · 2.2→1.22", 11.5, color=MUTED)
 
 f.save(Path(__file__).with_name("m4-f2.svg"))

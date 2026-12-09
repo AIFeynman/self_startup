@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills/explain-fig
 from figkit import BLUE, DARK, GREEN, KIND, MUTED, ORANGE, PURPLE, RED, Fig, text_width  # noqa: E402
 
 INK = "#1F2937"
-W, H = 1200, 2780
+W, H = 1200, 2806
 f = Fig(W, H, "训推逐位对齐与容错：log prob 为什么要逐位相同，出故障怎么 1 分钟内恢复",
         "贯穿例子：同一个采样 token 的 log prob，训练侧算一次、rollout 侧算一次；一个 16 卡推理实例中途崩溃")
 
@@ -130,7 +130,7 @@ f.text(ix, iy + 110, "对齐后：全部落在 1 上 → 不会被当成“策�
 
 # ================= ② 对齐的代价 =================
 Y2 = Y1 + 750
-y = f.section(Y2, 440, "② 对齐的代价：先保 rollout（墙钟大头），每个算子向约束更紧的一侧对齐，端到端效率 95.64%", "FV2-02")
+y = f.section(Y2, 466, "② 对齐的代价：先保 rollout（墙钟大头），每个算子向约束更紧的一侧对齐，端到端效率 95.64%", "FV2-02")
 LX, RX_ = 90, 560
 f.text(LX + 90, y + 10, "训练栈", 13, "middle", "bold", GREEN)
 f.text(RX_ - 10, y + 10, "推理栈（rollout）", 13, "middle", "bold", BLUE)
@@ -180,7 +180,7 @@ for k, (nm, parts, tot) in enumerate([("不对齐", [(84.9, "#BBD7F3", BLUE, "ro
 f.text(170, sy2 + 116, "训练侧慢 14% 但只占 15%；rollout 只慢 2.8% → 端到端效率 95.64%", 11, "start", "bold", DARK)
 
 # ================= ③ Fast MegaEngine =================
-Y3 = Y2 + 460
+Y3 = Y2 + 486
 y = f.section(Y3, 470, "③ Fast MegaEngine：持久化 megakernel + 静态图，单请求 >835 tok/s，长尾时间约 −60%", "FV2-03")
 f.text(60, y + 8, "一轮 decode（小 batch）里 GPU 在忙什么（示意）", 12, "start", "bold")
 TX, ts = 230, 8.0
@@ -237,7 +237,7 @@ HX, HY = 60, y + 10
 f.hw(HX, HY, 560, 250, "hbm", "一台推理节点的 HBM", "权重同步后，live 权重的物理句柄按引用交给 holder（不拷贝）")
 for i in range(12):
     f.rect(HX + 30 + i * 42, HY + 66, 36, 46, "#FDEBD3", ORANGE, 0.9, 2)
-f.text(HX + 150, HY + 130, "当前 step 的权重（一直在显存里）", 11, "middle", "bold", DARK)
+f.text(HX + 420, HY + 130, "当前 step 的权重（一直在显存里）", 11, "middle", "bold", DARK)
 for k, (nm, sub, x, col, dead) in enumerate([("推理进程 A", "崩溃", HX + 40, RED, True), ("holder 守护进程", "只持句柄", HX + 210, PURPLE, False),
                                             ("新推理进程 B", "认领句柄", HX + 390, GREEN, False)]):
     f.rect(x, HY + 160, 140, 52, "#FFFFFF", col, 1.6, 6, dash=dead)
@@ -326,17 +326,17 @@ for i in range(6):
            PURPLE if sb else (RED if bad else BLUE), 1.2, 4, dash=bad)
     f.text(85 + i * 58, by + 78, "备机" if sb else ("坏" if bad else "RL"), 10.5, "middle", "bold", PURPLE if sb else (RED if bad else BLUE), halo=False)
 f.text(60 + 4 * 58, by + 106, "平时：低优先级 rollout", 10, "start", color=PURPLE)
-f.curve(60 + 4 * 58 + 25, by + 56, 60 + 2 * 58 + 25, by + 56, bend=-22, color=PURPLE, sw=1.4)
+f.curve(60 + 4 * 58 + 25, by + 56, 60 + 2 * 58 + 25, by + 56, bend=30, color=PURPLE, sw=1.4)
 f.text(420, by + 66, "RL 节点坏了：备机退出低优先级角色、拉最新状态顶上", 10.5, "start", "bold", PURPLE)
 f.text(420, by + 86, "被高优作业抢走：RL 作业把在途请求改路由，已完成轨迹全保留", 10.5, "start", "bold", PURPLE)
 ex = 900
-f.text(ex, by + 40, "ETTR（有效训练时间比，第 23 课估算）", 11, "start", "bold")
+f.text(ex, by + 30, "ETTR（有效训练时间比，第 23 课估算）", 11, "start", "bold")
 for k, (nm, v, c) in enumerate([("作业级重启", 0.77, RED), ("分层处理", 0.99, GREEN)]):
-    yy = by + 54 + k * 26
+    yy = by + 42 + k * 26
     f.text(ex + 70, yy + 13, nm, 10.5, "end")
     f.rect(ex + 78, yy, v * 160, 18, c, "none", 0, 3)
     f.text(ex + 84 + v * 160, yy + 13, f"{v:.2f}", 11, "start", "bold", c)
-f.text(ex, by + 124, "ETTR 假设：512 节点、MTBF 2000 h、每迭代 600 s", 10.5, color=MUTED)
+f.text(ex, by + 108, "ETTR 假设：512 节点、MTBF 2000 h、每迭代 600 s", 10.5, color=MUTED)
 
 # ================= 账本 =================
 Y5 = Y4 + 850
