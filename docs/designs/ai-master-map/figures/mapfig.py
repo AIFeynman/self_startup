@@ -75,7 +75,7 @@ def wrap(s: str, size: float, maxw: float, max_lines: int = 3) -> list[str]:
     toks = re.findall(r"[A-Za-z0-9_.+\-/'’]+|\s+|.", s)
     lines, cur = [], ""
     for tk in toks:
-        if text_width(cur + tk, size) <= maxw:
+        if text_width(cur + tk, size) <= maxw or (cur and tk in "，。；：、）」』！？,.;:)"):
             cur += tk
             continue
         if cur.strip():
@@ -170,75 +170,112 @@ def system_panel(f: Fig, y: int, fig: str, title: str = "") -> int:
 
 
 # ---------------- 脉络 ----------------
-def _node(t: dict) -> tuple[str, list[str], float]:
-    title = node_title(t)
-    refs = [ref_short(r) for r in t.get("refs", [])]
-    ref_s = " · ".join(dict.fromkeys(refs))
-    ref_l = wrap(ref_s, 8.5, 250, 2) if ref_s else []
-    t_l = wrap(title, 10.5 * 1.1, 270, 2)
-    w = max(max(text_width(l, 10.5) * 1.1 for l in t_l), max((text_width(l, 8.5) * 1.1 for l in ref_l), default=0)) + 16
-    return t_l, ref_l, w
+def _tl_card(t: dict, w: float) -> dict:
+    title = wrap(t["title"], 11, w - 22, 4)
+    chg = wrap(t.get("change") or "", 10, w - 22, 5)
+    eff = wrap("✓ " + t["effect"], 10, w - 22, 3) if t.get("effect") else []
+    refs = " · ".join(dict.fromkeys(ref_short(r) for r in t.get("refs", [])))
+    ref_l = wrap(refs, 8.5, w - 22, 5) if refs else []
+    h = 12 + 15 * len(title) + 4 + 13.5 * len(chg) + (4 + 13.5 * len(eff) if eff else 0) + (4 + 11 * len(ref_l) if ref_l else 0) + 10
+    return {"t": t, "title": title, "chg": chg, "eff": eff, "ref": ref_l, "h": h}
 
 
 def lineage_panel(f: Fig, y: int, fig: str, num: str = "") -> int:
-    LX, RX = 230, W - 44
-    rows = []
+    """时间线：每个知识点一条轨道，节点卡片写「年份 · 关系 → 这一步做了什么 → 效果 → 文献」。"""
+    NC, GAP, L = 4, 20, 48
+    cw = (W - 2 * L - GAP * (NC - 1)) / NC
+    blocks = []
     for sid in PLAN[fig]["subs"]:
-        rows.append(("sub", sid))
+        blocks.append(("sub", sid))
         for k in SUB[sid]["points"]:
             tl = sorted(k.get("timeline", []), key=lambda t: t.get("year") or "9999")
+            cards = [_tl_card(t, cw) for t in tl]
             tr = {r for t in tl for r in t["refs"]}
             extra = [p for p in k.get("papers", []) if p not in tr]
-            nodes = [(t["rel"], *_node(t)) for t in tl]
             if extra:
-                ex = " · ".join(dict.fromkeys(ref_short(p) for p in extra))
-                ex_l = wrap(ex, 8.5, 230, 3)
-                nodes.append(("另见", ["另见文献"], ex_l, max(text_width(l, 8.5) * 1.1 for l in ex_l) + 16))
-            lines, cur, x = [], [], LX
-            for n in nodes:
-                if cur and x + n[3] > RX:
-                    lines.append(cur)
-                    cur, x = [], LX
-                cur.append((x, n))
-                x += n[3] + 18
-            if cur:
-                lines.append(cur)
-            lab = len(wrap(f"{k['id']} {k['name']}", 11, LX - 60, 3)) * 14 + 4
-            for i, ln in enumerate(lines):
-                hh = 8 + 14 * max(len(n[1]) for _, n in ln) + 11 * max((len(n[2]) for _, n in ln), default=0)
-                rows.append(("pt", k, i, ln, max(hh, lab) if i == 0 else hh))
-    h = 56 + 34 + sum(30 if r[0] == "sub" else r[4] + 10 for r in rows) + 10
-    f.section(y, h, f"{num or '⑨'} 脉络：每个知识点从起点到现在（左→右按年份；颜色 = 和前一步的关系；小字 = 文献）",
+                ex_l = wrap(" · ".join(dict.fromkeys(ref_short(p) for p in extra)), 8.5, cw - 22, 12)
+                cards.append({"t": None, "ref": ex_l, "h": 34 + 11 * len(ex_l) + 8})
+            rows = [cards[i:i + NC] for i in range(0, len(cards), NC)]
+            blocks.append(("pt", k, rows))
+    h = 56 + 30
+    for b in blocks:
+        h += 34 if b[0] == "sub" else 30 + sum(26 + max(c["h"] for c in r) + 14 for r in b[2])
+    h += 6
+    f.section(y, h, f"{num or '⑨'} 脉络：每个知识点从起点到现在，每一步写清「做了什么 → 效果如何」（色条 = 和前一步的关系）",
               span(PLAN[fig]["subs"]))
     lx = 48
-    yy = y + 56
-    for rel, (fill, st) in list(REL.items()) + [("另见", ("#F6F7F9", "#8A94A6"))]:
-        f.rect(lx, yy, 14, 12, fill, st, 1.2, 3)
-        f.text(lx + 19, yy + 10, rel, 10.5, "start", "normal", st)
-        lx += 70
+    yy = y + 52
+    for rel, (fill, st) in REL.items():
+        f.rect(lx, yy, 5, 14, st, "none", 0, 2)
+        f.text(lx + 10, yy + 11, rel, 10.5, "start", "normal", st)
+        lx += 66
+    f.text(lx + 10, yy + 11, "✓ = 效果 · 小字 = 文献", 10.5, "start", "normal", MUTED)
     yy += 34
-    for r in rows:
-        if r[0] == "sub":
-            f.text(48, yy + 16, f"{r[1]} {SUB[r[1]]['name']}", 13, "start", "bold", color(r[1]))
-            f.line(48, yy + 24, W - 44, yy + 24, color(r[1]), 0.6)
-            yy += 30
+    for b in blocks:
+        if b[0] == "sub":
+            c = color(b[1])
+            f.rect(L - 6, yy, W - 2 * L + 12, 26, c, "none", 0, 6, op=0.1)
+            f.text(L + 4, yy + 18, f"{b[1]} {SUB[b[1]]['name']}", 13, "start", "bold", c)
+            yy += 34
             continue
-        _, k, i, ln, hh = r
-        if i == 0:
-            for j, s in enumerate(wrap(f"{k['id']} {k['name']}", 11, LX - 60, 3)):
-                f.text(52, yy + 15 + j * 14, s, 11, "start", "bold", INK)
-        prev = None
-        for x, (rel, title, ref_l, w) in ln:
-            fill, st = REL.get(rel, ("#F6F7F9", "#8A94A6"))
-            f.rect(x, yy, w, hh, fill, st, 1.1, 6, dash=rel == "另见")
-            for j, s in enumerate(title):
-                f.text(x + 7, yy + 15 + j * 14, s, 10.5, "start", "bold", st)
-            for j, s in enumerate(ref_l):
-                f.text(x + 7, yy + 14 * len(title) + 14 + j * 11, s, 8.5, "start", "normal", MUTED)
-            if prev is not None:
-                f.arrow(prev + 2, yy + 11, x - 2, yy + 11, "#9AA3B2", 1.0)
-            prev = x + w
-        yy += hh + 10
+        _, k, rows = b
+        c = color(k["id"])
+        idw = text_width(k["id"], 11) + 16
+        f.rect(L, yy + 2, idw, 20, c, "none", 0, 10)
+        f.text(L + idw / 2, yy + 16, k["id"], 11, "middle", "bold", "#FFFFFF", halo=False)
+        f.text(L + idw + 8, yy + 17, k["name"], 12.5, "start", "bold", INK)
+        nw = text_width(k["name"], 12.5) * 1.05
+        ess = wrap("— " + (k.get("essence") or ""), 10.5, W - 2 * L - idw - nw - 24, 1)
+        if ess and k.get("essence"):
+            f.text(L + idw + nw + 18, yy + 17, ess[0], 10.5, "start", "normal", MUTED)
+        yy += 30
+        for ri, row in enumerate(rows):
+            rail = yy + 10
+            rh = max(cd["h"] for cd in row)
+            xs = [L + i * (cw + GAP) for i in range(len(row))]
+            x_end = xs[-1] + 26 if ri == len(rows) - 1 else W - L
+            f.line(L + 8 if ri == 0 else L - 6, rail, x_end, rail, c, 2.0)
+            if ri > 0:
+                f.text(L - 10, rail + 4, "↳", 11, "end", "bold", c)
+            for x, cd in zip(xs, row):
+                t = cd["t"]
+                if t is None:
+                    f.dot(x + 14, rail, 4.5, "#FFFFFF", "#8A94A6", 1.6)
+                    f.rect(x, yy + 22, cw, cd["h"], "#FAFBFC", "#B8BEC8", 1.0, 8, dash=True)
+                    f.text(x + 12, yy + 22 + 18, "另见文献", 10.5, "start", "bold", MUTED)
+                    for j, s_ in enumerate(cd["ref"]):
+                        f.text(x + 12, yy + 22 + 34 + j * 11, s_, 8.5, "start", "normal", MUTED)
+                    continue
+                fill, st = REL.get(t["rel"], ("#F6F7F9", "#8A94A6"))
+                f.dot(x + 14, rail, 6, fill, st, 2.2)
+                rw = text_width(t["rel"], 10) + 12
+                yw = text_width(t["year"] or "—", 12) * 1.05 + 10
+                f.rect(x + 25, rail - 9, rw, 18, st, "none", 0, 9)
+                f.text(x + 25 + rw / 2, rail + 4, t["rel"], 10, "middle", "bold", "#FFFFFF", halo=False)
+                f.rect(x + 27 + rw, rail - 9, yw, 18, "#FFFFFF", "none", 0, 4)
+                f.text(x + 32 + rw, rail + 4.5, t["year"], 12, "start", "bold", INK)
+                cy = yy + 22
+                f.rect(x, cy, cw, cd["h"], "#FFFFFF", fill if fill != "#E5E7EB" else "#D1D5DB", 1.2, 8)
+                f.rect(x, cy, 4, cd["h"], st, "none", 0, 2)
+                ty = cy + 18
+                for s_ in cd["title"]:
+                    f.text(x + 12, ty, s_, 11, "start", "bold", INK)
+                    ty += 15
+                ty += 4
+                for s_ in cd["chg"]:
+                    f.text(x + 12, ty, s_, 10, "start", "normal", "#374151")
+                    ty += 13.5
+                if cd["eff"]:
+                    ty += 4
+                    for s_ in cd["eff"]:
+                        f.text(x + 12, ty, s_, 10, "start", "bold", "#3E9A5C")
+                        ty += 13.5
+                if cd["ref"]:
+                    ty += 4
+                    for s_ in cd["ref"]:
+                        f.text(x + 12, ty, s_, 8.5, "start", "normal", MUTED)
+                        ty += 11
+            yy += 26 + rh + 14
     return y + h + 20
 
 

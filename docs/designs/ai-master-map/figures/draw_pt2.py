@@ -9,12 +9,29 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mapfig import *  # noqa: F401,F403,E402
-from mapfig import INK, MUTED, Fig, finish, lineage_panel, start, system_panel  # noqa: E402
+from mapfig import INK, MUTED, Fig, finish, lineage_panel, start, wrap  # noqa: E402
+from mapgraph import graph_panel  # noqa: E402
 from figkit import BLUE, DARK, GREEN, KIND, ORANGE, PURPLE, RED, text_width  # noqa: E402
 
 GRAY = "#8A94A6"
 f, y = start("PT2", "贯穿例子：一个 7B 模型从 24K 预训练走到 1M mid-training 再做垂直续训，盯住其中一个权重 w = 1.0 和一块激活")
-y = system_panel(f, y, "PT2")
+y = graph_panel(
+    f, y, "PT2", "① 图谱：数值精度出问题会变成稳定性问题；扩长与续训又各自引出 spike 与遗忘",
+    lanes=[("预训练全程 · 数值精度", 0, 1), ("预训练全程 · 稳定性", 1, 2), ("预训练之后 · Mid-training", 2, 3),
+           ("上线之后 · 持续学习", 3, 5)],
+    pos={"PT.4.1": (0, 0), "PT.4.2": (0, 1), "PT.4.5": (0, 2), "PT.4.3": (0, 3), "PT.4.4": (0, 4),
+         "PT.5.2": (1, 1), "PT.5.1": (1, 2), "PT.5.4": (1, 3), "PT.5.3": (1, 4),
+         "PT.6.4": (2, 0), "PT.6.1": (2, 1), "PT.6.2": (2, 2), "PT.6.3": (2, 3),
+         "PT.7.1": (3, 0), "PT.7.2": (3, 1), "PT.7.3": (3, 2), "PT.7.4": (4, 0), "PT.7.5": (4, 1), "PT.7.6": (4, 2)},
+    edges=[("PT.4.1", "PT.4.2", "BF16 免缩放，小更新被吞", "cause"), ("PT.4.2", "PT.4.5", "优化器状态也要高精度", "evo"),
+           ("PT.4.3", "PT.4.4", "8 位 → 4 位", "evo"), ("PT.4.3", "PT.5.4", "低精度放大离群值", "cause"),
+           ("PT.5.4", "PT.5.1", "探针提前预警", "solve"), ("PT.5.3", "PT.5.4", "裁剪率当探针", "use"),
+           ("PT.6.1", "PT.6.2", "主任务：扩长", "use"), ("PT.6.2", "PT.6.3", "换阶段怎么切", "use"),
+           ("PT.6.4", "PT.6.1", "通用退火 → 定向", "evo"), ("PT.6.3", "PT.5.1", "不恢复优化器 → spike", "cause"),
+           ("PT.6.2", "PT.7.2", "长文回放防遗忘", "solve"), ("PT.7.1", "PT.7.2", "续训带来遗忘", "cause"),
+           ("PT.7.2", "PT.7.3", "回放 / KL / OPD", "solve"), ("PT.7.2", "PT.7.6", "持续学习两面", "pair"),
+           ("PT.7.1", "PT.7.4", "领域续训", "use"), ("PT.7.1", "PT.7.5", "语言扩展", "use")],
+    cols=5, rows=5, card_w=178, row_gap=66, ids="PT.4–PT.7 · 19 个知识点")
 
 
 def H(x, yy, s, col=INK, size=12.5, anchor="start"):
@@ -334,108 +351,239 @@ f.verdict(RX, c + 428, True, "裁剪触发率持续升高 = 快发散了", 11)
 f.verdict(RX, c + 452, True, "少数维度激活比中位数大 4–5 个数量级（Sun 2024）", 11)
 y = y0 + H4 + 20
 
-# ================= ⑤ Mid-training =================
-H5 = 545
+# ================= ⑤ Mid-training 训练流程 =================
+H5 = 812
 y0 = y
-c = f.section(y, H5, "⑤ Mid-training：24K 预训练后分三段扩到 1M、同时引入轨迹；每段重置优化器，缩放比总相对 24K",
-              "PT.6.1 · PT.6.2 · PT.6.3 · PT.6.4")
-stages = [("预训练", 24, 150, "24K"), ("Stage 1", 192, 270, "192K"), ("Stage 2", 1024, 240, "1M"), ("Stage 3", 1024, 240, "1M")]
-TX0 = 150
+c = f.section(y, H5, "⑤ Mid-training 流程：24K 预训练后分三段扩到 1M，轨迹一路带进 SFT；每段重置优化器、重配长度桶",
+              "PT.6.1 · PT.6.2 · PT.6.3")
+CP = color("PT.6")
+stg = [("预训练", "学知识", 24, 150), ("Stage 1", "扩到 192K + 大规模引入轨迹", 192, 250),
+       ("Stage 2", "扩到 1M", 1024, 225), ("Stage 3", "ChatML 轨迹主导，过渡到 SFT", 1024, 250)]
+TX0 = 172
 xs_ = [TX0]
-for _, _, w, _ in stages:
-    xs_.append(xs_[-1] + w)
-N(TX0 - 10, c + 62, "上下文", INK, 11, "end", "bold")
-N(TX0 - 10, c + 112, "学习率", INK, 11, "end", "bold")
-N(TX0 - 10, c + 160, "数据（示意）", INK, 11, "end", "bold")
-for k, (nm, L, w, lab) in enumerate(stages):
+for s_ in stg:
+    xs_.append(xs_[-1] + s_[3])
+ROWS = [("目标", 34), ("上下文长度", 80), ("RoPE 缩放", 166), ("学习率", 222), ("数据配比（示意）", 296),
+        ("长度桶采样（示意）", 346), ("优化器状态", 438), ("接下来", 476)]
+for nm, dy in ROWS:
+    N(TX0 - 12, c + dy + 14, nm, INK, 11, "end", "bold")
+    f.line(60, c + dy - 6, xs_[-1] + 70, c + dy - 6, "#EEF0F3", 0.8)
+for k, (nm, goal, L, w) in enumerate(stg):
     x0 = xs_[k]
-    H(x0 + w / 2, c + 6, nm, color("PT.6"), 12, "middle")
-    hh = 9 * math.log2(L / 4) if L else 0
-    f.rect(x0 + 20, c + 76 - hh * 0.55, w - 40, hh * 0.55, KIND["attn"][0], ORANGE, 1, 3)
-    N(x0 + w / 2, c + 70 - hh * 0.55, lab, ORANGE, 10.5, "middle", "bold")
+    pts_ = [(x0 + 2, c), (x0 + w - 12, c), (x0 + w - 2, c + 16), (x0 + w - 12, c + 32), (x0 + 2, c + 32), (x0 + 12, c + 16)]
+    f.out.append(f'<polygon points="{" ".join(f"{a:.1f},{b:.1f}" for a, b in pts_)}" fill="{CP}" fill-opacity="{0.35 if k == 0 else 0.15 + 0.12 * k}" stroke="{CP}"/>')
+    H(x0 + 18, c + 21, nm, INK, 11.5)
+    for j, s_ in enumerate(wrap(goal, 10, w - 30, 2)):
+        N(x0 + 14, c + 48 + j * 13, s_, INK, 10)
+    # 上下文
+    hh = 6 + 7.5 * math.log2(L / 24 * 8)
+    f.rect(x0 + 16, c + 150 - hh, w - 34, hh, KIND["attn"][0], ORANGE, 1, 3)
+    N(x0 + w / 2, c + 146 - hh, {24: "24K", 192: "192K", 1024: "1M（1,048,576）"}[L], ORANGE, 10.5, "middle", "bold")
+    # RoPE
+    if k == 0:
+        N(x0 + 14, c + 182, "原始频率 θ_{i}", MUTED, 10)
+    else:
+        s_val = {192: 8, 1024: 1048576 / 24576}[L]
+        N(x0 + 14, c + 180, f"YaRN s = {L if L < 1000 else '1M'}/24K = {s_val:.2f}".replace(".00", ""), DARK, 10.5, weight="bold")
+        N(x0 + 14, c + 196, "从原始频率一次缩到位" if k < 3 else "沿用 Stage 2 的频率表", MUTED, 10)
     if k:
-        f.line(x0, c + 14, x0, c + 186, "#C3C9D3", 1, dash=True)
-        N(x0 + 4, c + 92, "↺ 重置优化器", RED, 10, weight="bold")
-    if k in (1, 2, 3):
-        N(x0 + w - 6, c + 92, f"YaRN s = {L / 24:.2f}".replace(".00", ""), DARK, 10, "end", "bold")
-lr0, lrh = c + 130, 32
+        f.line(x0, c - 2, x0, c + 520, "#C3C9D3", 1, dash=True)
+        f.rect(x0 - 40, c + 432, 80, 20, "#FDE2E1", RED, 1, 10)
+        N(x0, c + 446, "↺ 重置 m、v", RED, 10, "middle", "bold")
+# 学习率曲线
+lr0, lrh = c + 278, 44
 lyv = lambda v: lr0 - v * lrh  # noqa: E731
-p0 = [(xs_[0], lyv(0.9)), (xs_[1] - 30, lyv(0.9)), (xs_[1], lyv(0.25))]
-p1 = [(xs_[1], lyv(0.25)), (xs_[1] + 30, lyv(0.8)), (xs_[2], lyv(0.35))]
-p2 = [(xs_[2], lyv(0.35)), (xs_[3], lyv(0.35))]
-p3 = [(xs_[3], lyv(0.0)), (xs_[3] + 16, lyv(0.6))] + [(xs_[3] + 16 + t * (224), lyv(0.6 * (0.5 + 0.5 * math.cos(math.pi * t)))) for t in np.linspace(0, 1, 20)]
-for p in (p0, p1, p2, p3):
-    poly(p, BLUE, 1.6)
-N(xs_[1] + 140, lyv(0.8) - 2, "warmup → 线性衰减", BLUE, 10, "middle")
-N(xs_[2] + 120, lyv(0.35) - 6, "恒定 = Stage 1 末值", BLUE, 10, "middle")
-N(xs_[3] + 130, lyv(0.6) - 6, "短 warmup + cosine", BLUE, 10, "middle")
-mixes = [[(100, "#9AA3B2", "自然数据")], [(70, "#9AA3B2", "自然（大头）"), (30, GREEN, "轨迹")],
-         [(70, "#9AA3B2", "同配比"), (30, GREEN, "轨迹")], [(20, "#9AA3B2", ""), (80, GREEN, "ChatML 轨迹")]]
+segs = [[(xs_[0] + 4, lyv(0.9)), (xs_[1] - 34, lyv(0.9)), (xs_[1] - 4, lyv(0.2))],
+        [(xs_[1] + 4, lyv(0.0)), (xs_[1] + 30, lyv(0.8)), (xs_[2] - 4, lyv(0.35))],
+        [(xs_[2] + 4, lyv(0.35)), (xs_[3] - 4, lyv(0.35))],
+        [(xs_[3] + 4, lyv(0.0)), (xs_[3] + 22, lyv(0.6))] + [(xs_[3] + 22 + t * (stg[3][3] - 28), lyv(0.6 * (0.5 + 0.5 * math.cos(math.pi * t)))) for t in np.linspace(0, 1, 24)]]
+for p in segs:
+    poly(p, BLUE, 1.8)
+N(xs_[0] + 75, lyv(0.9) - 6, "WSD 末段退火", BLUE, 10, "middle")
+N(xs_[1] + 130, lyv(0.8) - 4, "warmup → 线性衰减", BLUE, 10, "middle")
+N(xs_[2] + 112, lyv(0.35) - 6, "恒定 = Stage 1 末值", BLUE, 10, "middle")
+N(xs_[3] + 140, lyv(0.6) - 6, "短 warmup + cosine", BLUE, 10, "middle")
+# 数据配比
+mixes = [[(100, "#9AA3B2", "自然数据")], [(70, "#9AA3B2", "自然长文（大头）"), (30, GREEN, "轨迹")],
+         [(70, "#9AA3B2", "配比不变"), (30, GREEN, "轨迹")], [(20, "#9AA3B2", ""), (80, GREEN, "ChatML 轨迹")]]
 for k, mx in enumerate(mixes):
-    f.stacked(xs_[k] + 14, c + 146, stages[k][2] - 28, 22, mx, show_pct=False)
-N(xs_[2] + 120, c + 186, "只重调长度分布", MUTED, 10, "middle")
-f.text(xs_[4] + 10, c + 160, "→ SFT / RL", 11.5, "start", "bold", MUTED)
-
-# Llama 3 对照
-ly = c + 214
-H(60, ly + 14, "对照 Llama 3", INK, 11.5)
-x = 150
-for k, L in enumerate([8, 16, 32, 64, 96, 128]):
-    w = 70
-    hh = 9 * math.log2(L / 4) * 0.62
-    f.rect(x + k * (w + 4), ly + 20 - hh, w, hh, KIND["ffn"][0], BLUE, 1, 2)
-    N(x + k * (w + 4) + w / 2, ly + 16 - hh, f"{L}K", BLUE, 9.5, "middle")
-N(x + 6 * 74 + 8, ly + 16, "8K → 128K 分 6 段、约 800B token，每段等短任务恢复、needle 满分再扩", BLUE, 10.5, weight="bold")
-N(x + 6 * 74 + 8, ly + 34, "M4：3 段、跨度 42.7 倍，并把轨迹学习前移进扩长", DARK, 10.5, weight="bold")
-
-# YaRN
-yy = ly + 62
-f.line(48, yy - 12, 1152, yy - 12, "#D5DAE1", 1, dash=True)
-H(60, yy + 8, "YaRN 缩放：每段都从原始频率按总倍数缩一次")
-ex_ = f.chain(60, yy + 22, ["24K", "× 42.67", "1M"], GREEN, 18, 11)
-f.verdict(ex_ - 8, yy + 39, True, "s = 1M / 24K", 11)
-ex_ = f.chain(60, yy + 58, ["24K", "× 8", "192K", "× 5.33", "1M"], RED, 18, 11)
-f.verdict(ex_ - 8, yy + 75, False, "叠乘", 11)
-N(60, yy + 96, "ramp 不满足结合律", RED, 10.5)
-N(60, yy + 116, "叠乘在中频产生误差，课程算例最大相对误差约 10%", RED, 10.5, weight="bold")
-
-# 长度桶
-BX = 470
-H(BX, yy + 8, "长度桶重采样：新解锁的长区间要拿到 token（示意）")
+    f.stacked(xs_[k] + 14, c + 298, stg[k][3] - 30, 22, mx, show_pct=False)
+# 长度桶：每段三个桶的 token 份额（示意，share ∝ w·n·ℓ）
 nb = np.array([1_000_000, 20_000, 500])
 lb = np.array([8e3, 80e3, 400e3])
-w_ = np.array([1, 2, 10])
-nat, res = nb * lb / (nb * lb).sum(), w_ * nb * lb / (w_ * nb * lb).sum()
+wts = [None, np.array([1, 2, 0]), np.array([1, 2, 10]), np.array([1, 2, 10])]
 bcols = ["#9AA3B2", BLUE, ORANGE]
-blab = ["≤24K", "24K–192K", "192K–1M"]
-for k, (nm, sh) in enumerate([("自然分布", nat), ("桶权重 1 : 2 : 10", res)]):
-    yb = yy + 24 + k * 32
-    N(BX + 110, yb + 15, nm, INK, 10.5, "end")
-    f.stacked(BX + 116, yb, 300, 22, [(float(s) * 100, bcols[i], f"{s * 100:.0f}%") for i, s in enumerate(sh)], show_pct=False)
-for i, lab in enumerate(blab):
-    f.rect(BX + 116 + i * 96, yy + 96, 10, 10, bcols[i], "none", 0, 2)
-    N(BX + 130 + i * 96, yy + 105, lab, MUTED, 10)
-N(BX, yy + 128, "share_b ∝ w_b · n_b · 平均长度_b；短桶仍保留，防短任务退化", MUTED, 10)
+for k, w_ in enumerate(wts):
+    x0 = xs_[k] + 22
+    sh = np.array([1.0, 0, 0]) if w_ is None else w_ * nb * lb / (w_ * nb * lb).sum()
+    for i, v in enumerate(sh):
+        hb = 56 * v
+        f.rect(x0 + i * 38, c + 408 - hb, 28, max(hb, 0.6), bcols[i], "none", 0, 2)
+        N(x0 + i * 38 + 14, c + 404 - hb, f"{v * 100:.0f}%", INK, 9.5, "middle", "bold")
+        N(x0 + i * 38 + 14, c + 421, ["短", "中", "长"][i], MUTED, 9.5, "middle")
+N(xs_[2] + 140, c + 364, "长桶权重 ×10：", ORANGE, 10, weight="bold")
+N(xs_[2] + 140, c + 378, "自然分布里只占 3%", ORANGE, 10)
+N(xs_[1] + 140, c + 364, "短 ≤24K · 中 24K–192K", MUTED, 9.5)
+N(xs_[1] + 140, c + 378, "长 192K–1M", MUTED, 9.5)
+# 优化器 / 接下来
+N(xs_[0] + 10, c + 456, "——", "#C3C9D3", 10)
+N(xs_[-1] + 10, c + 444, "为什么重置：", INK, 10, weight="bold")
+N(xs_[-1] + 10, c + 458, "m、v 是短序列的统计量", MUTED, 9.5)
+N(xs_[-1] + 10, c + 470, "同阶段断点续训则必须恢复", MUTED, 9.5)
+N(xs_[-1] + 10, c + 482, "否则 spike（PT.5.1）", MUTED, 9.5)
+for k, s_ in enumerate(["——", "自然长文同时做回放，防遗忘（PT.7.2）", "只重调长度分布", "后训练只需管轨迹质量与覆盖"]):
+    for j, ln in enumerate(wrap(s_, 10, stg[k][3] - 24, 2)):
+        N(xs_[k] + 12, c + 492 + j * 13, ln, MUTED if k else "#C3C9D3", 10)
+f.arrow(xs_[-1] + 4, c + 16, xs_[-1] + 64, c + 16, CP, 1.8)
+H(xs_[-1] + 10, c + 46, "SFT / RL", CP, 11.5)
+for j, ln in enumerate(["轨迹的格式、交互结构", "已在 mid-training 学会"]):
+    N(xs_[-1] + 10, c + 62 + j * 13, ln, MUTED, 9.5)
 
-# 退火评估
-AX = 930
-H(AX, yy + 8, "退火实验估数据价值（Llama 3）")
-f.bars(AX + 10, yy + 40, [24.0, 6.4], labels=["8B GSM8K", "8B MATH"], bw=44, gap=24, hmax=58, color=GREEN, fmt="+{:.1f}%")
-f.line(AX + 146, yy + 98, AX + 190, yy + 98, GREEN, 1.6)
-N(AX + 168, yy + 92, "≈ 0", GREEN, 9.5, "middle", "bold")
-N(AX + 168, yy + 111, "405B", MUTED, 9.5, "middle")
-N(AX + 10, yy + 128, "收益随规模递减；要对照“未退火 + 同 token 续训”", MUTED, 10)
-
-dy = yy + 150
-H(60, dy + 14, "M4 轨迹入混", INK, 11.5)
-f.chain(150, dy, ["过滤 敏感/有毒/低质", "精确 + 模糊去重", "评测去污染", "轨迹/轮次精修（坏轮次 mask）", "按领域/harness 重平衡"],
-        color("PT.6"), 18, 10.5)
+# 下方三个对照
+yy = c + 540
+f.line(48, yy - 10, 1152, yy - 10, "#D5DAE1", 1, dash=True)
+H(60, yy + 10, "同一件事别人怎么做：Llama 3 扩长更慢、更稳", INK, 12)
+x = 60
+for k, L in enumerate([8, 16, 32, 64, 96, 128]):
+    hh = 7 * math.log2(L / 4)
+    f.rect(x + k * 58, yy + 68 - hh, 52, hh, KIND["ffn"][0], BLUE, 1, 2)
+    N(x + k * 58 + 26, yy + 64 - hh, f"{L}K", BLUE, 9.5, "middle", "bold")
+N(60, yy + 88, "8K → 128K 分 6 段、共约 800B token", BLUE, 10.5, weight="bold")
+N(60, yy + 104, "每段要等短任务指标恢复、needle 满分才扩下一段", MUTED, 10)
+N(60, yy + 120, "M4：3 段、跨度 42.7 倍，轨迹学习前移进扩长", DARK, 10.5, weight="bold")
+N(60, yy + 136, "ProLong：代码仓库 + 书籍最好，混高质量短数据", MUTED, 10)
+N(60, yy + 150, "Fu 2024：1–5B token 长度上采样就能把 7B 扩到 128K", MUTED, 10)
+AX = 470
+H(AX, yy + 10, "轨迹入混前要过 5 道工序（M4 §5.1）", INK, 12)
+steps_ = ["过滤敏感 / 有毒 / 低质", "精确 + 模糊去重", "对评测集去污染", "轨迹级 / 轮次级精修", "按领域 / harness 重平衡"]
+for k, s_ in enumerate(steps_):
+    by_ = yy + 24 + k * 25
+    f.rect(AX, by_, 210, 20, "#F0FAF8", CP, 1, 4)
+    N(AX + 8, by_ + 14, f"{k + 1}. {s_}", INK, 10, weight="bold")
+    if k < 4:
+        f.arrow(AX + 105, by_ + 20, AX + 105, by_ + 25, CP, 1)
+N(AX + 220, yy + 38, "坏轮次不删整条", MUTED, 10)
+N(AX + 220, yy + 52, "而是从 loss 里 mask 掉", MUTED, 10)
+N(AX + 220, yy + 90, "6 大垂直 · 数十个 harness", MUTED, 10)
+N(AX + 220, yy + 104, "5 档推理力度 low→max", MUTED, 10)
+N(AX + 220, yy + 118, "（数据细节见 D2 · D.7）", CP, 10)
+BX = 860
+H(BX, yy + 10, "退火实验：用小成本估数据价值", INK, 12)
+N(BX, yy + 28, "8B 在 50% 进度处分叉，各退火一份候选数据", MUTED, 10)
+f.bars(BX + 10, yy + 46, [24.0, 6.4], labels=["8B GSM8K", "8B MATH"], bw=44, gap=26, hmax=54, color=GREEN, fmt="+{:.1f}%")
+f.line(BX + 160, yy + 100, BX + 206, yy + 100, GREEN, 1.6)
+N(BX + 183, yy + 94, "≈ 0", GREEN, 9.5, "middle", "bold")
+N(BX + 183, yy + 113, "405B", MUTED, 9.5, "middle")
+N(BX, yy + 136, "对照组：未退火 + 同 token 稳定续训", MUTED, 10)
+N(BX, yy + 150, "否则 lr 下降本身的收益被算进来", RED, 10)
 y = y0 + H5 + 20
+
+# ================= ⑥ YaRN =================
+H6Y = 740
+y0 = y
+c = f.section(y, H6Y, "⑥ YaRN 原理：按每对维度在 24K 里转了几圈分三段缩放，再给 logit 乘温度",
+              "PT.6.2 · A.5.4 · A.5.5（详见 A3）")
+d, th, L0, S = 128, 10000, 24576, 1048576 / 24576
+ii = np.arange(d // 2)
+lam = 2 * np.pi * th ** (2 * ii / d)
+r = L0 / lam
+al, be = 1, 32
+gam = np.clip((r - al) / (be - al), 0, 1)
+f_pi = np.full_like(r, 1 / S)
+f_ntk = S ** (-2 * ii / (d - 2))
+f_yarn = (1 - gam) / S + gam
+reg_col = np.where(r > be, BLUE, np.where(r < al, RED, ORANGE))
+H(60, c + 8, "a. 每对维度 i 的转速：旋转角 = 位置 × θ_{i}，24K 里转的圈数 r_{i} = 24K / 波长 λ_{i}（d = 128、θ = 10000，示意）")
+PX0, PX1, PY0, PY1 = 110, 640, c + 40, c + 200
+lg = lambda v: PY1 - (math.log10(v) + 1) / 5 * (PY1 - PY0)  # noqa: E731
+for v in [0.1, 1, 10, 100, 1000, 10000]:
+    f.line(PX0, lg(v), PX1, lg(v), "#EEF0F3", 0.8)
+    N(PX0 - 6, lg(v) + 4, f"{v:g}", MUTED, 9.5, "end")
+bw_ = (PX1 - PX0) / 64
+for k in range(64):
+    f.rect(PX0 + k * bw_, lg(r[k]), bw_ - 1.5, PY1 - lg(r[k]), reg_col[k], "none", 0, 1, op=0.8)
+for v, lab in [(be, "β = 32 圈"), (al, "α = 1 圈")]:
+    f.line(PX0, lg(v), PX1 + 6, lg(v), DARK, 1.2, dash=True)
+    N(PX1 + 10, lg(v) + 4, lab, DARK, 10, weight="bold")
+N(PX0 - 6, PY0 - 8, "圈数（对数）", MUTED, 9.5, "end")
+for k in (0, 32, 63):
+    N(PX0 + k * bw_ + bw_ / 2, PY1 + 14, f"i={k}", MUTED, 9.5, "middle")
+N(PX0 + 2, PY1 + 30, f"i=0：波长 {lam[0]:.1f} token，转 {r[0]:,.0f} 圈", BLUE, 10, weight="bold")
+N(PX0 + 250, PY1 + 30, f"i=63：波长 {lam[63]:,.0f} token，只转 {r[63]:.2f} 圈", RED, 10, weight="bold")
+nb_, nr_, nm_ = int((r > be).sum()), int(((r >= al) & (r <= be)).sum()), int((r < al).sum())
+N(PX0 + 2, PY1 + 46, f"高频 {nb_} 对 · 过渡 {nr_} 对 · 低频 {nm_} 对", MUTED, 10)
+# 角度圈
+CX, CY, RR = 840, c + 120, 62
+H(720, c + 30, "b. 低频维度为什么必须压缩（i = 63）", INK, 11.5)
+deg = 360 * r[63]
+f.ellipse(CX, CY, RR, RR, "none", "#E5E7EB", 6)
+a1 = math.radians(deg)
+f.path(f"M{CX + RR:.1f} {CY:.1f} A{RR} {RR} 0 0 0 {CX + RR * math.cos(a1):.1f} {CY - RR * math.sin(a1):.1f}", GREEN, 6)
+f.path(f"M{CX + RR * math.cos(a1):.1f} {CY - RR * math.sin(a1):.1f} A{RR} {RR} 0 1 0 {CX + RR:.1f} {CY + 0.1:.1f}", RED, 2.2, dash=True)
+N(CX, CY - 4, f"训练见过 0°–{deg:.0f}°", GREEN, 10, "middle", "bold")
+N(CX, CY + 12, f"1M 直接外推：转 {r[63] * S:.1f} 圈", RED, 10, "middle", "bold")
+N(CX, CY + 26, "大半角度没见过", RED, 9.5, "middle")
+N(930, c + 70, f"× 1/s（s = {S:.2f}）", DARK, 11, weight="bold")
+N(930, c + 88, f"1M 处的角度压回 {deg:.0f}° 以内", DARK, 10)
+N(930, c + 104, "= 位置插值 PI，模型只见熟角度", MUTED, 10)
+N(930, c + 140, "高频维度（i=0）反过来：", BLUE, 10, weight="bold")
+N(930, c + 156, "相邻 token 差 1 rad，靠它分清近邻", BLUE, 10)
+N(930, c + 172, f"也压 {S:.0f} 倍 → 只差 {1 / S:.3f} rad", RED, 10, weight="bold")
+N(930, c + 188, "近处分不清 = PI 的硬伤", RED, 10)
+# 三种缩放曲线
+QY0, QY1 = c + 300, c + 470
+H(60, c + 270, "c. 每对维度的频率乘子：PI 一刀切、NTK 平滑压、YaRN 按圈数分三段（s = 42.67，1M / 24K）")
+lq = lambda v: QY0 + (-math.log10(v)) / math.log10(S) * (QY1 - QY0)  # noqa: E731
+for v, lab in [(1, "1（不动）"), (1 / S, "1/s")]:
+    f.line(PX0, lq(v), PX1, lq(v), "#EEF0F3", 0.8)
+    N(PX0 - 6, lq(v) + 4, lab, MUTED, 9.5, "end")
+for k in range(64):
+    f.rect(PX0 + k * bw_, QY1 + 6, bw_ - 1.5, 5, reg_col[k], "none", 0, 0, op=0.8)
+for arr, col_, lab, dash in [(f_pi, RED, "PI", True), (f_ntk, PURPLE, "NTK-aware", True), (f_yarn, GREEN, "YaRN", False)]:
+    poly([(PX0 + k * bw_ + bw_ / 2, lq(v)) for k, v in enumerate(arr)], col_, 2.4 if lab == "YaRN" else 1.8, dash)
+N(PX0 + 8, lq(1 / S) - 6, "PI：全部 × 1/s", RED, 10, weight="bold")
+N(PX0 + 150, lq(f_ntk[20]) + 2, "NTK：基频 θ × s^{d/(d−2)}，越低频压越多", PURPLE, 10, weight="bold")
+N(PX0 + 8, lq(1) - 6, "YaRN：r > 32 圈不动", GREEN, 10, weight="bold")
+N(PX0 + 300, lq(f_yarn[36]) - 8, "1–32 圈线性过渡", GREEN, 10, weight="bold")
+N(PX0 + 410, lq(1 / S) + 16, "r < 1 圈 = PI", GREEN, 10, weight="bold")
+N(PX0, QY1 + 28, "底色 = a 里的分区：蓝 高频 · 橙 过渡 · 红 低频", MUTED, 9.5)
+# 温度
+TX = 720
+H(TX, c + 270, "d. 温度：扩长后 softmax 分摊到更多 token、熵变大", INK, 11.5)
+N(TX, c + 290, "√(1/t) = 0.1·ln s + 1，logit 整体乘 1/t 拉尖", DARK, 10.5, weight="bold")
+for k, (s_, lab) in enumerate([(8, "192K"), (16, "课程"), (S, "1M")]):
+    m = (0.1 * math.log(s_) + 1) ** 2
+    bx_ = TX + 10 + k * 82
+    hb = 70 * (m - 1) / 1
+    f.rect(bx_, c + 390 - hb, 46, hb, ORANGE, "none", 0, 2, op=0.8)
+    N(bx_ + 23, c + 386 - hb, f"×{m:.2f}", ORANGE, 10.5, "middle", "bold")
+    N(bx_ + 23, c + 404, f"s={s_:.4g}", MUTED, 9.5, "middle")
+    N(bx_ + 23, c + 417, lab, MUTED, 9.5, "middle")
+N(TX + 260, c + 330, "YaRN 原文：", INK, 10, weight="bold")
+N(TX + 260, c + 345, "只用 0.1% 预训练", MUTED, 10)
+N(TX + 260, c + 360, "数据微调", MUTED, 10)
+N(TX + 260, c + 375, "Llama 2 扩到 128K", GREEN, 10, weight="bold")
+# 改进
+ry = c + 520
+f.line(48, ry - 14, 1152, ry - 14, "#D5DAE1", 1, dash=True)
+H(60, ry + 4, "e. 之后的改进（每条都对着 YaRN 的一个弱点）")
+imp = [("LongRoPE 2024", "手工 α/β → 进化搜索每对维度的缩放 + 渐进扩展", "扩到 2048K", PURPLE),
+       ("Llama 3.1 2024", "同一思路写成配置：factor 8、low / high freq factor 1/4", "128K 成标配", BLUE),
+       ("M4 去温度 2026", "MSA2 每个 query 只在 2,048 个选中 token 上 softmax，熵上界 ln 2048 = 7.6 不随长度涨", "温度对长文 loss 无益，删掉", RED),
+       ("M4 相对原始长度 2026", "每段 s 都按 L_{k}/24K 算：24K × 42.67 ✓；24K × 8 × 5.33 ✗（ramp 不可结合）", "叠乘中频误差约 10%", RED),
+       ("M4 双分支共享频率 2026", "Main 与 Index 分支用同一张缩放后频率表；Index 是 top-k 硬选择，1M 时 65,536 块", "共享 ≥ 只缩 Main", RED)]
+for k, (nm, what, eff, col_) in enumerate(imp):
+    by_ = ry + 18 + k * 30
+    f.rect(60, by_, 168, 22, col_, "none", 0, 11, op=0.14)
+    N(70, by_ + 15, nm, col_, 10.5, weight="bold")
+    N(240, by_ + 15, what, INK, 10.5)
+    N(1140, by_ + 15, "→ " + eff, GREEN, 10.5, "end", "bold")
+y = y0 + H6Y + 20
 
 # ================= ⑥ 持续预训练 =================
 H6 = 410
 y0 = y
-c = f.section(y, H6, "⑥ 持续预训练：学习率再升温再衰减 + 回放旧数据；扩语言先扩词表，新词向量取子词均值", "PT.7.1 · PT.7.4 · PT.7.5 · PT.7.6")
+c = f.section(y, H6, "⑦ 持续预训练：学习率再升温再衰减 + 回放旧数据；扩语言先扩词表，新词向量取子词均值", "PT.7.1 · PT.7.4 · PT.7.5 · PT.7.6")
 H(60, c + 8, "从已退火 checkpoint 续训，学习率怎么走")
 lrs = [("小 lr 直接续训", [(0, 0.95), (0.45, 0.08), (1, 0.08)], False, "退火后 lr≈0，学不动新数据"),
        ("再升温 + 再衰减", [(0, 0.95), (0.45, 0.08), (0.55, 0.8), (1, 0.1)], True, "loss 先升，长期更好"),
@@ -497,7 +645,7 @@ y = y0 + H6 + 20
 # ================= ⑦ 遗忘 =================
 H7 = 410
 y0 = y
-c = f.section(y, H7, "⑦ 灾难性遗忘：SFT 给小概率词的梯度乘 1/p；回放 + KL 锚定防住，训坏了 OPD 几百步救回", "PT.7.2 · PT.7.3")
+c = f.section(y, H7, "⑧ 灾难性遗忘：SFT 给小概率词的梯度乘 1/p；回放 + KL 锚定防住，训坏了 OPD 几百步救回", "PT.7.2 · PT.7.3")
 H(60, c + 8, "同一个 prompt 的下一词分布（垂直数据 < 5k 条，数值示意）")
 cands = ["好的", "根据", "{", "我", "首先", "抱歉"]
 dists = [("原 Instruct", [0.30, 0.22, 0.05, 0.18, 0.15, 0.10], GRAY),
@@ -542,7 +690,7 @@ N(RX, c + 316, "L = L_{SFT} + β·KL(π_{θ} ‖ π_{ref})：学业务的同时�
 N(RX, c + 336, "Luo 2023：1B–7B 指令微调遗忘普遍，且随模型增大而加重", MUTED, 10.5)
 y = y0 + H7 + 20
 
-y = lineage_panel(f, y, "PT2", "⑧")
+y = lineage_panel(f, y, "PT2", "⑨")
 finish(f, y, "PT2", "账本：BF16 一格 2⁻⁷（1.0 附近）· Δ=1e-7 是半格的 1/39,000 · 每参数 16 B（7B→112 GB）· E4M3 最大 448 / E5M2 57,344 · "
        f"FP8 小值块误差 {ret.mean() * 100:.1f}% → {reb.mean() * 100:.1f}%（本例算得）· 累加误差 {ef:.3f}% → {ec:.4f}%（模拟）· MXFP4 4.25 / NVFP4 4.5 位 · "
        "24K→192K→1M，YaRN s=8 / 42.67 · Llama 3 6 段 800B · 退火 8B GSM8K +24.0% · 回放 5% / 25% · 1/p：p=0.002 → ×500；曲线、分布、长度桶为示意")
