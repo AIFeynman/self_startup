@@ -7,7 +7,7 @@ import torch
 
 from m4_draw_kit import *  # noqa: F403
 
-W, H = 1200, 2196
+W, H = 1200, 2351
 ORANGE, DARK, RED, GREEN, BLUE, PURPLE = "#E0893A", "#B45309", "#D92D20", "#3E9A5C", "#3F86CC", "#7C5CC4"
 HBM_BW, TFLOPS = 3.35e12, 989e12
 
@@ -111,16 +111,16 @@ text(W - 140, Y1 + 28, "每个方块 = 一张 GB300 的 288 GB HBM，涂色 = KV
 
 # ---------------- ② 搬运 vs 计算 ----------------
 Y2 = Y1 + 370
-section(Y2, 380, "② decode 一步、一层、读 2,048 个选中 token：时间花在搬运还是计算？", "MSA2-02")
+section(Y2, 520, "② decode 一步、一层、读 2,048 个选中 token：时间花在搬运还是计算？", "MSA2-02")
 text(48, Y2 + 52, "BF16；按 H100 SXM 估（HBM 3.35 TB/s，989 TFLOPS），只比相对大小。计算量 = 128 头 × 2,048 token × 2(d_{k}+d_{v})。", 11.5, color=MUTED)
 rows = [("MHA", 2 * 128 * 256 * 2, 128 * 2048 * 2 * 512, 128, "每个头搬自己的 K、V"),
         ("GQA（8 组）", 2 * 8 * 256 * 2, 128 * 2048 * 2 * 512, 8, "8 份 K、V，各被 16 头复用"),
         ("MSA2（M4）", 256 * 2, 128 * 2048 * 2 * 448, 1, "1 份 c_{j}，被 128 头复用")]
-ry = Y2 + 78
+ry = Y2 + 92
 for name, per_tok, flops, nkv, how in rows:
     m4 = name.startswith("MSA2")
     if m4:
-        rect(40, ry - 8, W - 80, 96, "#FFF7ED", ORANGE, 1.6, 8)
+        rect(40, ry - 14, W - 80, 128, "#FFF7ED", ORANGE, 1.6, 8)
     byts = per_tok * 2048
     t_rd, t_cp = byts / HBM_BW * 1e6, flops / TFLOPS * 1e6
     text(52, ry + 20, name, 14, "start", "bold")
@@ -133,12 +133,41 @@ for name, per_tok, flops, nkv, how in rows:
     pc = RED if mib > 10 else ORANGE
     rect(322, ry + 34 - pw / 2, 64, pw, pc, "none")
     out.append(f'<polygon points="386,{ry + 34 - pw / 2 - 5} 404,{ry + 34} 386,{ry + 34 + pw / 2 + 5}" fill="{pc}"/>')
-    rect(408, ry + 4, 150, 60, "#DCEBFA", BLUE, 1.2, 6)
+    SX0, SW0 = 408, 340
+    rect(SX0, ry - 4, SW0, 112, "#DCEBFA", BLUE, 1.2, 6)
+    text(SX0 + 8, ry + 9, "SRAM：一个 token 的 KV", 10.5, "start", "bold")
+    text(SX0 + SW0 - 8, ry + 9, "128 个 query 头：同色 = 读同一份", 10.5, "end", "bold")
+    DX, DY = SX0 + 178, ry + 18
+    groups = {128: 128, 8: 8, 1: 1}[nkv]
+    col = (lambda k: f"hsl({k * 360 / 128:.0f},70%,55%)") if nkv == 128 else ((lambda k: f"hsl({(k // 16) * 45:.0f},65%,50%)") if nkv == 8 else (lambda k: ORANGE))
     for k in range(128):
-        r_, c_ = divmod(k, 32)
-        dot(414 + c_ * 4.4, ry + 16 + r_ * 6.5, 1.4, ORANGE, ORANGE)
-    text(483, ry + 56, f"128 个 query 头 · {nkv} 份 KV", 10.5, "middle")
-    BXX, BWW = 600, 380
+        r_, c_ = divmod(k, 16)
+        dot(DX + c_ * 9.6, DY + r_ * 7.6, 2.6, col(k), "none")
+    KX = SX0 + 10
+    if nkv == 128:
+        for k in range(128):
+            r_, c_ = divmod(k, 16)
+            rect(KX + c_ * 8.6, DY - 3 + r_ * 7.6, 3.6, 5.6, col(k))
+            rect(KX + c_ * 8.6 + 3.8, DY - 3 + r_ * 7.6, 3.6, 5.6, col(k))
+        lab = "128 份（每份左 K 右 V）× 512 × 2 B = 128 KiB"
+    elif nkv == 8:
+        for g in range(8):
+            c = f"hsl({g * 45:.0f},65%,50%)"
+            rect(KX + 40, DY - 3 + g * 7.6, 50, 5.6, c)
+            rect(KX + 92, DY - 3 + g * 7.6, 50, 5.6, c)
+            line(KX + 144, DY + g * 7.6, DX - 5, DY + g * 7.6, c, 1)
+        lab = "8 份（左 K 右 V）× 512 × 2 B = 8 KiB"
+    else:
+        rect(KX + 40, DY - 3, 22, 59, ORANGE, DARK, 0.8)
+        rect(KX + 62, DY - 3, 66, 59, "#FDEBD3", DARK, 0.8)
+        text(KX + 51, DY + 30, "64", 10, "middle", "bold", rotate=-90)
+        text(KX + 95, DY + 30, "c^{N} 192", 10.5, "middle", "bold")
+        for g in range(8):
+            line(KX + 130, DY + 26, DX - 5, DY + g * 7.6, ORANGE, 0.9)
+        lab = "1 份 c_{j}（64 转 + 192 不转）× 2 B = 512 B"
+    text(SX0 + 8, ry + 100, lab, 10.5, "start", "bold", color=RED if nkv > 1 else DARK)
+    text(SX0 + SW0 - 8, ry + 100, f"每份被 {128 // nkv} 个头复用", 11, "end", "bold", color=DARK if nkv == 1 else "#1F2937")
+    BXX, BWW = 775, 250
     tot = t_rd + t_cp
     wr = BWW * t_rd / tot
     rect(BXX, ry + 14, wr, 30, "#F4A3A0", RED, 0.8)
@@ -150,11 +179,11 @@ for name, per_tok, flops, nkv, how in rows:
     inten = flops / byts
     text(BXX + BWW + 20, ry + 30, f"{inten:,.0f}", 20, "start", "bold", color=DARK if m4 else "#1F2937")
     text(BXX + BWW + 20, ry + 48, "FLOP / 字节", 11, "start", color=MUTED)
-    ry += 104
-text(BXX + BWW + 20, Y2 + 72, "算术强度", 12, "start", "bold")
+    ry += 140
+text(BXX + BWW + 20, Y2 + 62, "算术强度", 12, "start", "bold")
 
 # ---------------- ③ RoPE 只转 64 维 ----------------
-Y3 = Y2 + 400
+Y3 = Y2 + 540
 section(Y3, 360, "③ c_{j} 一身两用：前 64 维随位置旋转（只管远近），后 192 维不转（只管内容）", "MSA2-03")
 U = 1.9
 bx0, by0 = 64, Y3 + 64
@@ -183,14 +212,24 @@ for k, (pos_, ycell) in enumerate([(5, Y3 + 140), (105, Y3 + 186)]):
     text(vx, ycell + 16, f"位置 {pos_} 的 v", 11.5, "start")
     rect(vx + 90, ycell, 192 * 1.2, 22, "#FDEBD3", DARK, 1)
     text(vx + 90 + 96 * 1.2, ycell + 16, "c^{N}：同一段内容，同样的数", 11.5, "middle")
-text(vx, Y3 + 244, "输出 o = Σ p_{ij} c^{N}_{j} 只混合内容；", 12.5)
-text(vx, Y3 + 264, "若 v 也转过，输出里就混进了每个 j 的绝对角度。", 12.5)
-text(vx, Y3 + 296, "128 头 × 192 = 24,576 维 → W_{O} → d = 7,168", 12.5, "start", "bold")
-text(vx, Y3 + 322, "代价：value 少 64 维；key 仍是完整 256 维，KV 不增加", 11.5, color=MUTED)
+CA = 0.64
+for k, (lab, angs, col, verdict) in enumerate([("不转", (CA, CA), GREEN, "✓ 同方向"),
+                                               ("若转", (CA + 5 * TH, CA + 105 * TH), RED, "✗ 随位置乱转")]):
+    bx_ = vx + k * 275
+    text(bx_, Y3 + 252, lab, 12, "start", "bold", color=col)
+    for m, (pp, ang) in enumerate(zip((5, 105), angs)):
+        cx_ = bx_ + 60 + m * 58
+        plane(cx_, Y3 + 248, 18)
+        line(cx_, Y3 + 248, cx_ + 17 * math.cos(ang), Y3 + 248 - 17 * math.sin(ang), col, 2.2)
+        dot(cx_ + 17 * math.cos(ang), Y3 + 248 - 17 * math.sin(ang), 3, col, col)
+        text(cx_, Y3 + 280, f"位置 {pp}", 9.5, "middle", color=MUTED)
+    text(bx_ + 150, Y3 + 252, verdict, 11.5, "start", "bold", color=col)
+text(vx, Y3 + 308, "128 头 × 192 = 24,576 维 → W_{O} → d = 7,168", 12.5, "start", "bold")
+text(vx, Y3 + 330, "代价：value 少 64 维；key 仍是完整 256 维，KV 不增加", 11.5, color=MUTED)
 
 # ---------------- ④ VO-RoPE 舍入 ----------------
 Y4 = Y3 + 380
-section(Y4, 330, "④ 对照 VO-RoPE：value 也旋转，存一次 BF16 再转回来，小通道就坏了", "MSA2-03")
+section(Y4, 345, "④ 对照 VO-RoPE：value 也旋转，存一次 BF16 再转回来，小通道就坏了", "MSA2-03")
 v = torch.tensor([100.0, 0.3])
 a = 0.7
 R = torch.tensor([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
@@ -220,13 +259,30 @@ for k, (lab, t, c) in enumerate([("v 的同一对通道", v, "#FDEBD3"), ("存�
     text(x + 95, sy2 + 48, f"({t[0]:.2f}, {t[1]:.4f})", 17, "middle", "bold", color=GREEN if k else "#1F2937")
 arrow(sx + 192, sy2 + 32, sx + 228, sy2 + 32)
 text(sx + 230 + 95, sy2 + 86, f"小通道 0.30 → {free[1]:.4f}（+{(free[1] / 0.3 - 1) * 100:.1f}%）", 12.5, "middle", "bold", color=GREEN)
-text(sx + 480, sy2 + 20, "为什么：旋转把大值 100 的一部分搬进了小通道；", 12)
-text(sx + 480, sy2 + 40, "BF16 在 64 附近的刻度是 0.5，转回来时这 0.5 的误差", 12)
-text(sx + 480, sy2 + 60, "落到只有 0.3 的小通道上。（第 01 课：j = i 处误差，", 12)
-text(sx + 480, sy2 + 80, "BF16 7.6e-2 vs 1.4e-3；FP8 0.97 vs 2.2e-2）", 12, "start", "bold")
+NX, NW = sx + 480, 560
+for k, (lab, lo, hi, step, pt, snap, col) in enumerate([
+        ("旋转后 64.65 附近：BF16 刻度 0.5", 63.5, 65.5, 0.5, 64.65, 64.5, RED),
+        ("不转，0.3 附近：刻度 0.002", 0.294, 0.306, 0.001953125, 0.3, 0.30078, GREEN)]):
+    yy = sy2 + 4 + k * 56
+    text(NX, yy + 4, lab, 11.5, "start", "bold", color=col)
+    line(NX, yy + 24, NX + NW, yy + 24, "#8A94A6", 1)
+    t_ = lo - (lo % step)
+    while t_ <= hi + 1e-9:
+        if t_ >= lo - 1e-9:
+            xt = NX + NW * (t_ - lo) / (hi - lo)
+            line(xt, yy + 18, xt, yy + 30, "#8A94A6", 1)
+            if k == 0:
+                text(xt, yy + 42, f"{t_:g}", 9.5, "middle", color=MUTED)
+        t_ += step
+    xp, xs = NX + NW * (pt - lo) / (hi - lo), NX + NW * (snap - lo) / (hi - lo)
+    dot(xp, yy + 24, 4, "#FFFFFF", col)
+    dot(xs, yy + 24, 4, col, col)
+    text((xp + xs) / 2, yy + 14, f"{pt:g} → {snap:g}，差 {abs(pt - snap):.3g}", 10.5, "middle", "bold", color=col)
+text(NX, sy2 + 116, "空心 = 原值，实心 = 存下的值；差 0.15 转回后落进 0.3 的小通道 → 0.05", 10.5, color=MUTED)
+text(NX, sy2 + 134, "第 01 课实测 j = i 处误差：BF16 7.6e-2 vs 1.4e-3；FP8 0.97 vs 2.2e-2", 10.5, "start", "bold")
 
 # ---------------- ⑤ QK-Norm ----------------
-Y5 = Y4 + 350
+Y5 = Y4 + 365
 section(Y5, 470, "⑤ query 先 per-head 归一化、再做 partial RoPE：管住 logit，也不破坏相对位置", "MSA2-04")
 base = torch.tensor([1.0, 0.82, 0.7, 0.55, 0.4, 0.3, 0.15, 0.0])
 qx = 64

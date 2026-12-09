@@ -110,17 +110,64 @@ GX, GW = 700, 440
 box(GX, HY, GW, HH, "ffn", 10)
 text(GX + 16, HY + 26, "SM（计算单元）", 15, "start", "bold")
 text(GX + 16, HY + 46, "片上 SRAM + Tensor Core", 11.5, color=MUTED)
-steps = [
-    (HY + 70, "❶ 打分", "16 个 index 头 × 262,144 个压缩 key", "= 1.07 GFLOP → 65,536 个块分"),
-    (HY + 165, "❷ TopK", "65,536 → 128 个块 ID（+ sink + local）", "每个 ID 16 bit，共 256 B"),
-    (HY + 260, "❸ gather", "按 ID 只取 128 块 × 4 KiB", "= 512 KiB 进 SRAM，128 头共用"),
-    (HY + 355, "❹ 精确注意力", "q[128×256]·Kᵀ → softmax → ·V[2,048×192]", "= 235 MFLOP → O[128×192]"),
-]
-for y, name, l1, l2 in steps:
+def mm(x, y, w, h, kind, name, rl, cl):
+    grid(x, y, w, h, kind, 3, 3)
+    text(x + w / 2, y + h / 2 + 4, name, 10.5, "middle", "bold")
+    text(x - 4, y + h / 2, rl, 8.5, "middle", color=MUTED, rotate=-90)
+    text(x + w / 2, y + h + 10, cl, 8.5, "middle", color=MUTED)
+
+
+def op(x, y, s_):
+    text(x, y, s_, 13, "middle", "bold")
+
+
+SX = GX + 30
+for y, name, right in [(HY + 70, "❶ 打分", "1.07 GFLOP"), (HY + 165, "❷ TopK", "256 B 的块 ID"),
+                       (HY + 260, "❸ gather", "只读 512 KiB"), (HY + 355, "❹ 精确注意力", "235 MFLOP")]:
     rect(GX + 16, y, GW - 32, 78, "#FFFFFF", "#3F86CC", 1.2, 8)
-    text(GX + 30, y + 24, name, 14, "start", "bold")
-    text(GX + 30, y + 46, l1, 12)
-    text(GX + 30, y + 66, l2, 12, "start", "bold")
+    text(GX + 28, y + 17, name, 12.5, "start", "bold")
+    text(GX + GW - 28, y + 17, right, 12, "end", "bold", color=DARK)
+y = HY + 70
+mm(SX, y + 34, 24, 12, "idx", "", "16", "128")
+text(SX + 12, y + 30, "q^{I}", 10, "middle", "bold")
+op(SX + 36, y + 44, "·")
+mm(SX + 48, y + 28, 112, 24, "idx", "k^{c} ᵀ", "128", "262,144 个压缩 key")
+op(SX + 172, y + 44, "=")
+mm(SX + 184, y + 34, 112, 12, "idx", "", "16", "16 头 × 262,144 分")
+arrow(SX + 300, y + 40, SX + 322, y + 40, "#4B5563", 1.1)
+text(SX + 311, y + 33, "max", 9, "middle", color=MUTED)
+for k in range(12):
+    rect(SX + 326 + k * 5, y + 35, 4.4, 10, green(0.4 + 2.0 * (k in (3, 8))), GREEN, 0.3)
+text(SX + 356, y + 58, "65,536 块分", 9, "middle", color=MUTED)
+y = HY + 165
+rr = random.Random(3)
+for k in range(64):
+    hot = k in (5, 22, 37, 51)
+    rect(SX + k * 5.2, y + 30, 4.6, 14, "#F59E42" if hot else green(rr.random() * 0.9), "#C2410C" if hot else GREEN, 0.3)
+text(SX + 166, y + 58, "65,536 个块分（画 64 个）→ 选最高的 128 个 + sink + local", 9.5, "middle", color=MUTED)
+arrow(SX + 338, y + 37, SX + 356, y + 37, "#4B5563", 1.1)
+text(SX + 380, y + 41, "ID", 11, "middle", "bold", color=DARK)
+y = HY + 260
+for k in range(128):
+    r_, c_ = divmod(k, 32)
+    rect(SX + c_ * 6.4, y + 28 + r_ * 6.4, 5.4, 5.4, "#F59E42", "#C2410C", 0.3)
+text(SX + 102, y + 66, "128 块，每块 16 token × 256 B = 4 KiB", 9.5, "middle", color=MUTED)
+arrow(SX + 214, y + 40, SX + 240, y + 40, "#4B5563", 1.1)
+rect(SX + 246, y + 26, 130, 30, "#DCEBFA", "#3F86CC", 1, 4)
+text(SX + 311, y + 45, "SRAM：2,048 个 c_{j}", 10.5, "middle", "bold")
+text(SX + 311, y + 68, "128 个头都读这一份", 9.5, "middle", color=MUTED)
+y = HY + 355
+mm(SX, y + 32, 24, 18, "attn", "q", "128", "256")
+op(SX + 34, y + 46, "·")
+mm(SX + 44, y + 30, 70, 22, "attn", "Kᵀ", "256", "2,048")
+arrow(SX + 116, y + 41, SX + 131, y + 41, "#4B5563", 1.1)
+mm(SX + 142, y + 32, 66, 18, "attn", "S", "128", "2,048")
+text(SX + 173, y + 28, "softmax", 9, "middle", color=MUTED)
+op(SX + 218, y + 46, "·")
+mm(SX + 230, y + 26, 22, 34, "attn", "V", "2,048", "192")
+op(SX + 264, y + 46, "=")
+mm(SX + 278, y + 32, 22, 18, "attn", "O", "128", "192")
+text(SX + 340, y + 46, "精确 softmax", 10, "middle", color=MUTED)
 for y0, y1 in ((HY + 148, HY + 165), (HY + 243, HY + 260), (HY + 338, HY + 355)):
     arrow(GX + GW / 2, y0, GX + GW / 2, y1 - 1)
 path(f"M{HX + HW} {HY + 105} C {HX + HW + 60} {HY + 105}, {GX - 60} {HY + 100}, {GX + 14} {HY + 100}", GREEN, 2.6)
@@ -243,7 +290,7 @@ text(ax + 315, ay + 88, "平均", 10, "middle", color=MUTED)
 for c in range(6):
     v = [0.4, 2.4, 0.3, 1.0, 0.3, 0.4][c]
     rect(ax + 336 + c * 20, ay + 86, 19, 20, f'rgba(224,137,58,{v / 2.4:.2f})', ORANGE, 0.6)
-text(ax + 396, ay + 124, "按压缩窗口求和 → p̄_{h}", 11, "middle")
+text(ax + 396, ay + 124, "按压缩窗口求和 → P_{h}", 11, "middle")
 text(ax + 396, ay + 142, "（目标分布）", 10.5, "middle", color=MUTED)
 out.append(f'<line x1="{ax + 300}" y1="{ay + 178}" x2="{ax + 455}" y2="{ay + 178}" stroke="{RED}" stroke-width="2" stroke-dasharray="5 3"/>')
 text(ax + 378, ay + 198, "✕ stop-gradient：梯度不回主干", 12, "middle", "bold", color=RED)
@@ -254,17 +301,27 @@ text(bxx + 14, ay + 22, "Index Branch（学生）", 13, "start", "bold")
 for c in range(6):
     v = [0.5, 2.0, 0.4, 1.2, 0.5, 0.3][c]
     rect(bxx + 30 + c * 20, ay + 86, 19, 20, green(v), GREEN, 0.6)
-text(bxx + 90, ay + 124, "softmax_{W}(⟨q^{I}_{h}, k^{c}_{W}⟩/√d_{I})", 11.5, "middle")
+text(bxx + 90, ay + 124, "Q_{h} = softmax_{W}(⟨q^{I}_{h}, k^{c}_{W}⟩/√d_{I})", 11.5, "middle")
 text(bxx + 90, ay + 142, "（只在选中集合内）", 10.5, "middle", color=MUTED)
 path(f"M{ax + 460} {ay + 96} C {ax + 540} {ay + 40}, {bxx - 60} {ay + 40}, {bxx + 26} {ay + 90}", GREEN, 1.6)
-text(bxx - 30, ay + 44, "L_{I} = Σ_{h} KL( p̄_{h} ‖ q_{h} )", 14, "middle", "bold")
-text(bxx + 190, ay + 70, "为什么 detach：", 12.5, "start", "bold")
-text(bxx + 190, ay + 90, "不断开时，主干会为了“好被预测”", 12)
-text(bxx + 190, ay + 108, "改变自己的注意力——老师向学生妥协。", 12)
-text(bxx + 190, ay + 140, "盲区：", 12.5, "start", "bold")
-text(bxx + 190, ay + 160, "KL 只在选中集合内算，从没被选中的", 12)
-text(bxx + 190, ay + 178, "块拿不到梯度；初期靠必选块和全注意", 12)
-text(bxx + 190, ay + 196, "力预热让它见到更多块。", 12)
+text(bxx - 30, ay + 44, "L_{I} = Σ_{h} KL( P_{h} ‖ Q_{h} )", 14, "middle", "bold")
+RX = bxx + 235
+TP, ST, MIX = [0.4, 2.4, 0.3, 1.0, 0.3, 0.4], [0.5, 2.0, 0.4, 1.2, 0.5, 0.3], [0.6, 1.3, 0.6, 1.0, 0.6, 0.5]
+text(RX - 10, ay + 52, "为什么 detach：训练后老师 P 的形状（示意）", 11.5, "start", "bold")
+for row, (lab, vals, col, note) in enumerate([("断开", TP, DARK, "不变，尖峰还在"),
+                                              ("不断开", MIX, RED, "被拉平，迁就学生")]):
+    yy = ay + 64 + row * 34
+    text(RX + 30, yy + 15, lab, 11, "end", "bold", color=col)
+    for c, v in enumerate(vals):
+        rect(RX + 38 + c * 15, yy + 3, 14, 16, f'rgba(224,137,58,{v / 2.4:.2f})', ORANGE, 0.5)
+    text(RX + 132, yy + 15, note, 10.5, color=col)
+text(RX - 10, ay + 146, "盲区：梯度只流到被选中的块", 11.5, "start", "bold")
+for c in range(16):
+    sel = c in (0, 3, 9, 15)
+    rect(RX + c * 16, ay + 158, 14, 14, "#F59E42" if sel else "#E5E7EB", "#C2410C" if sel else "#9CA3AF", 0.5)
+    if sel:
+        arrow(RX + c * 16 + 7, ay + 190, RX + c * 16 + 7, ay + 175, GREEN, 1.2)
+text(RX + 130, ay + 204, "绿箭 = 有梯度；灰块没梯度，靠必选块 + 预热", 9.5, "middle", color=MUTED)
 
 # ---------------- ④ 粒度 ----------------
 Y4 = Y3 + 320
