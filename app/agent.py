@@ -53,6 +53,7 @@ PLATFORM_GUIDE = f"""
 
 
 READONLY_TOOLS = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"]
+CODEX_MCP_KEYS = ("env_vars", "tool_timeout_sec")  # 只有 Codex 认的 MCP 配置项
 
 
 def _skill_text(module: str) -> str:
@@ -106,7 +107,7 @@ def _claude_cmd(prompt: str, system: str, session: str, add_dirs: list[str], mod
         # 只读会话不改仓库：用户级 Stop hook（finish_check）会因仓库里别人留下的未推送提交拦下回复
         cmd += ["--settings", json.dumps({"disableAllHooks": True})]
         if mcp:
-            servers = {k: {f: v for f, v in srv.items() if f != "env_vars"} for k, srv in mcp.items()}   # Claude 继承环境变量，不认 env_vars
+            servers = {k: {f: v for f, v in srv.items() if f not in CODEX_MCP_KEYS} for k, srv in mcp.items()}   # Claude 继承环境变量，不认 env_vars
             cmd += ["--mcp-config", json.dumps({"mcpServers": servers}, ensure_ascii=False)]
     else:
         # 用户级配置开了沙箱时，Bash 连不上本机端口，任务里 curl 平台接口全失败；放行本机连接
@@ -199,7 +200,7 @@ def _agy_home(mcp: dict | None, readonly: bool, web: bool, lean: bool = False) -
     deny |= {"noweb": AGY_WEB_TOOLS} if not web else {}
     if not mcp and not deny and not lean:
         return ""
-    servers = {k: {f: v for f, v in srv.items() if f != "env_vars"} for k, srv in (mcp or {}).items()}
+    servers = {k: {f: v for f, v in srv.items() if f not in CODEX_MCP_KEYS} for k, srv in (mcp or {}).items()}
     key = json.dumps([servers, sorted(deny), lean], ensure_ascii=False, sort_keys=True)
     home = DATA_DIR / "agy-home" / hashlib.sha1(key.encode()).hexdigest()[:12]
     plugin = home / ".agents" / "plugins" / AGY_PLUGIN

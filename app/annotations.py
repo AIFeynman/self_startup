@@ -16,7 +16,7 @@ import threading
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from . import agent, db, kb, settings, usage
+from . import agent, db, image_gen_mcp, kb, settings, usage
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/annotations", tags=["annotations"])
@@ -68,7 +68,10 @@ SYSTEM = agent.PLATFORM_GUIDE + """
 ## 你现在的角色：阅读助手
 用户正在平台里读一份材料，对其中一段（或全文）提问。围绕这份材料回答：先直接回答，再补充必要的背景；
 引用原文时用「」标出；材料里没有、需要外部信息的可以联网查，给出来源和日期；不确定就说不确定。
-这是讨论，不要修改平台数据。回答用中文 markdown，一般 3–10 行，用户要求展开时再展开。"""
+这是讨论，不要修改平台数据。回答用中文 markdown，一般 3–10 行，用户要求展开时再展开。
+用户要你画图 / 生成图片（结构图、示意图、信息图等）时，调用 draw_figure 工具：prompt 里把要画进图的结构、文字、公式、数字原样写全；
+用户点名 Antigravity / Gemini 就传 engine="antigravity"，否则用 codex。拿到结果后把它给的 markdown 原样放进回答，再用几行文字说明图里画了什么。
+你自己仍然不能跑命令或写文件，也不要再用 Mermaid 代替出图（除非工具报错，那时先说明错误）。"""
 
 ASK_PROMPT = """材料：《{title}》{link}
 {quote_part}
@@ -312,7 +315,7 @@ def _answer(aid: int, mid: int, question: str, source: str) -> None:
         a = db.row("SELECT * FROM annotations WHERE id=?", [aid])
         engine = settings.get("engines.default", "claude")
         for ev in agent.run_stream(_prompt(a, question, source), engine=engine, system=SYSTEM,
-                                   session=a["engine_session"], add_dirs=[str(kb.KB_DIR)], readonly=True):
+                                   session=a["engine_session"], add_dirs=[str(kb.KB_DIR)], readonly=True, mcp=image_gen_mcp.server()):
             if ev["type"] == "session":
                 session = ev["id"]
             elif ev["type"] == "text":  # 边写边存，页面轮询时能看到进度

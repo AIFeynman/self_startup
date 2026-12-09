@@ -47,10 +47,23 @@ def upload(name: str, data: str) -> dict:
         raw = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error):
         raise ValueError("图片内容无效")
-    signatures = {"image/png": raw.startswith(b"\x89PNG\r\n\x1a\n"), "image/jpeg": raw.startswith(b"\xff\xd8\xff"),
-                  "image/webp": raw.startswith(b"RIFF") and raw[8:12] == b"WEBP"}
-    if not raw or len(raw) > MAX_BYTES or not signatures[mime]:
+    if not raw or len(raw) > MAX_BYTES or sniff(raw) != mime:
         raise ValueError("图片内容或大小无效")
+    return save(name, raw, mime)
+
+
+def sniff(raw: bytes) -> str:
+    """按文件头认图片类型；不是 PNG / JPEG / WebP 返回空串。"""
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+def save(name: str, raw: bytes, mime: str) -> dict:
     _init()
     img = {"id": uuid.uuid4().hex, "name": Path(name).name or "图片", "mime": mime, "created_at": db.now()}
     directory().mkdir(parents=True, exist_ok=True)

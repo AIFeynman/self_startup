@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import agent, chat_images, db, jobs, kb, modules, usage
+from . import agent, chat_images, db, image_gen, jobs, kb, modules, usage
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -45,6 +45,20 @@ class ImageIn(BaseModel):
 def upload_image(body: ImageIn):
     try:
         return chat_images.upload(body.name, body.data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class ImageGenIn(BaseModel):
+    prompt: str = Field(max_length=8000)
+    engine: str = "codex"   # codex / antigravity
+
+
+@router.post("/images/generate")
+def generate_image(body: ImageGenIn):
+    """调本机 Codex / Antigravity CLI 画一张图（1–3 分钟），阅读助手的 draw_figure 工具走这里。"""
+    try:
+        return image_gen.generate(body.prompt, body.engine)
     except ValueError as e:
         raise HTTPException(400, str(e))
 

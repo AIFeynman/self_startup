@@ -41,3 +41,41 @@ def test_image_only_input_and_upload_boundaries(client, monkeypatch):
     monkeypatch.setattr(chat_images, "MAX_BYTES", 16)
     assert client.post("/api/chat/images", json={"name": "big.png", "data": "data:image/png;base64," + PNG}).status_code == 400
     assert client.post("/api/chat/images", json={"name": "a.svg", "data": "data:image/svg+xml;base64," + PNG}).status_code == 400
+
+
+def test_generate_image_saves_cli_output_and_reports_failure(client, monkeypatch):
+    from pathlib import Path
+    from app import image_gen
+    calls = []
+    def fake_run(prompt, **kw):
+        calls.append(kw)
+        out = Path(prompt.split("复制到 ")[1].split("（")[0])
+        if kw["engine"] == "codex":
+            out.write_bytes(base64.b64decode(PNG))
+        return {"text": "完成", "log": ""}
+    monkeypatch.setattr(image_gen.agent, "run_once", fake_run)
+    img = client.post("/api/chat/images/generate", json={"prompt": "画一个圆", "engine": "codex"}).json()
+    assert img["engine"] == "codex" and client.get(img["url"]).content == base64.b64decode(PNG)
+    assert calls[0]["fallback"] is False and not Path(calls[0]["cwd"]).exists()
+    failed = client.post("/api/chat/images/generate", json={"prompt": "画一个圆", "engine": "antigravity"})
+    assert failed.status_code == 400 and "没有生成出图片" in failed.json()["detail"]
+    assert client.post("/api/chat/images/generate", json={"prompt": "画", "engine": "dalle"}).status_code == 400
+
+
+def test_reading_assistant_gets_draw_tool(client, monkeypatch):
+    from app import agent, image_gen_mcp
+    tools = image_gen_mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+    assert [t["name"] for t in tools] == ["draw_figure"]
+    seen = {}
+    def fake_stream(prompt, **kw):
+        seen.update(kw)
+        yield {"type": "done", "text": "好", "engine": "codex"}
+    monkeypatch.setattr(agent, "run_stream", fake_stream)
+    client.post("/api/annotations", json={"doc": "practice:c:l:1", "quote": "", "ask": True, "text": "画张图"})
+    import time
+    for _ in range(50):
+        if seen:
+            break
+        time.sleep(0.05)
+    assert "image_gen" in seen["mcp"] and seen["readonly"] is True
+    assert "tool_timeout_sec" not in agent._claude_cmd("q", "", "", [], readonly=True, mcp=seen["mcp"])[-1]
