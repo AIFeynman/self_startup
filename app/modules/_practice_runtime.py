@@ -1,7 +1,7 @@
 """实践 TAB 的运行环境：本机（CPU / Apple GPU）和阿里云 GPU（用时才开机，空闲或到花费上限自动释放）。
 
 两种运行环境都是「一个 Jupyter Server + 课程工作目录」：
-- 本机：data/practice/venv（uv 建，锁 torch 2.5.1——新版在 macOS 14 的 MPS 上会崩），jupyter server 绑 127.0.0.1。
+- 本机：cache/practice/venv（uv 建，锁 torch 2.5.1——新版在 macOS 14 的 MPS 上会崩），jupyter server 绑 127.0.0.1。
 - 阿里云：aliyun CLI（settings practice.cloud.profile）开 A10 抢占式实例，预装驱动 + CUDA 的 Ubuntu 镜像；
   RunInstances 带 AutoReleaseTime 兜底（平台挂了也会到点释放）；SSH 隧道把远端 8888 映射到本机端口，
   反向隧道把平台端口给云端，课程里 ss.llm() 一样能用本机 Claude。
@@ -32,7 +32,7 @@ from . import _practice_kernel as K
 
 log = logging.getLogger(__name__)
 
-ROOT = db.DATA_DIR / "practice"
+ROOT = db.CACHE_DIR / "practice"
 SRC = ROOT / "src"
 ASSETS = Path(__file__).resolve().parent.parent.parent / "practice"
 LOCAL_TORCH = "torch==2.5.1"
@@ -233,7 +233,7 @@ class Local:
             time.sleep(1)
         else:
             p.kill()
-            raise RuntimeError("Jupyter 没起来，见 data/practice/jupyter-local.log")
+            raise RuntimeError("Jupyter 没起来，见 cache/practice/jupyter-local.log")
         return {"port": port, "token": token, "info": {"pid": p.pid}}
 
     def install(self, course: dict, say) -> None:
@@ -543,7 +543,7 @@ class Colab:
         s = self._session_data()
         url, token = s.get("url", ""), s.get("token", "")
         if not url or not token:
-            raise RuntimeError("Colab 会话已创建但未读到 Jupyter URL/token，请检查 data/practice/colab-sessions.json")
+            raise RuntimeError("Colab 会话已创建但未读到 Jupyter URL/token，请检查 cache/practice/colab-sessions.json")
         say(f"Colab {gpu} 已分配，校验 Jupyter 连接…")
         srv = K.Server(url, token, colab=True)
         for _ in range(15):

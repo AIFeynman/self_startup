@@ -24,12 +24,12 @@ from urllib.parse import urlsplit
 import httpx
 
 from .. import agent, usage
-from ..db import DATA_DIR, ROOT
+from ..db import CACHE_DIR, DATA_DIR, ROOT
 from . import _absorb_run as ar
 from . import _feed_hn as hnd
 
 BASE = DATA_DIR / "absorb" / "hn"
-CACHE = BASE / "_cache"     # 跨天缓存：每天滚动 7 天，只对新帖和评论涨得多的帖花模型
+CACHE = CACHE_DIR / "absorb_hn"     # 跨天缓存：每天滚动 7 天，只对新帖和评论涨得多的帖花模型
 KB_JUDGMENTS = DATA_DIR / "kb" / "judgments"
 STAGES = ["collect", "relevance", "digest", "topics", "synth", "page"]
 STAGE_NAME = {"collect": "采集帖子", "relevance": "判断是否 AI 相关", "digest": "单帖提炼评论区", "topics": "聚成话题", "synth": "话题内综合", "page": "生成页面数据"}

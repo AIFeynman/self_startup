@@ -4,7 +4,6 @@
 // 路由：#kb（判断）#kb/judge/<问题线> #kb/graph #kb/topics #kb/stream #kb/source #kb/xart #kb/repo/<查询> #kb/demand/<查询> #kb/papers/<主题> · #kb/c/<概念> #kb/t/<主题> #kb/doc/<路径>
 import { softBreaks } from '../api.js';
 import { annotate, loadRatings, starFilter, starMark } from './_annotate.js';
-import { whyNotSection } from './_whynot.js';
 import { papersTab } from './_papermap.js';
 import { xartTab } from './_xart.js';
 import { repoTab } from './_repo.js';
@@ -32,9 +31,6 @@ const CSS = `
 .kb-cl a { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--text); font-size: 12.5px; background: var(--bg); }
 .kb-cl a:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
 .kb-cl a small { color: var(--muted); margin-left: 4px; }
-.kb-vf { border-left: 3px solid #3f7cac; }
-.kb-vsrc { margin: 4px 0; padding-left: 18px; font-size: 13px; }
-.kb-vsrc li { margin: 2px 0; }
 .kb-j { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); margin-bottom: 10px; transition: box-shadow .3s; }
 .kb-j.flash { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
 .kb-j .claim { font: 600 15.5px/1.55 var(--serif); margin: 4px 0; }
@@ -473,30 +469,15 @@ async function topicPage(el, ctx, name) {
 
 // ---------- 概念页 ----------
 async function conceptPage(el, ctx, name) {
-  const { api, h, ui, ask, toast } = ctx;
+  const { api, h, ui, ask } = ctx;
   el.append(h('a.kb-back', { href: '#kb' }, '← 知识库'));
   let c;
   try { c = await api.get(`/api/kb/concept?name=${enc(name)}`); } catch { c = null; }
-  if (!c) { el.append(ui.empty(`没有「${name}」这个概念`, '可能被合并、隐藏，或还没整理进来')); return; }
+  if (!c) { el.append(ui.empty(`没有「${name}」这个概念`, '可能还没整理进来')); return; }
   if (c.name !== name) history.replaceState(null, '', cLink(c.name));
 
-  const rename = async () => {
-    const dst = prompt('改名为（填一个已有概念名，就把它合并进去）', c.name)?.trim();
-    if (!dst || dst === c.name) return;
-    await api.post('/api/kb/concept/edit', { op: 'rename', src: c.name, dst });
-    toast('已改名，Obsidian 里的文件也同步了');
-    location.hash = cLink(dst);
-  };
-  const hide = async () => {
-    if (!confirm(`从图谱里隐藏「${c.name}」？不删任何原始记录，以后重新整理也不会再出现。`)) return;
-    await api.post('/api/kb/concept/edit', { op: 'hide', src: c.name });
-    toast('已隐藏');
-    location.hash = '#kb';
-  };
   el.append(ui.pageHead(c.name, '', [
     h('button.outline', { onclick: () => ask(`读知识库里概念「${c.name}」的页面（${c.path}），总结我对它的判断、还没想清楚的地方，以及接下来值得看什么。`) }, [ui.icon('chat'), '问 Agent']),
-    h('button.ghost', { onclick: rename, title: '改名，或合并到另一个概念' }, [ui.icon('edit'), '改名 / 合并']),
-    h('button.ghost', { onclick: hide, title: '不是我关心的概念' }, [ui.icon('x'), '隐藏']),
   ]));
   el.append(h('div.kb-meta', {}, [
     h('span.tag', {}, c.category),
@@ -629,9 +610,6 @@ async function judgeTab(body, ctx, focus = '') {
     body.append(h('div.card', {}, j.upcoming.map((c) => jRow(ctx, c, { today: j.today, lead: c.due.slice(5) }))));
   }
 
-  // 论文「为什么不」：命中率 + 最近的（在深读论文页里写）
-  body.append(...await whyNotSection(ctx));
-
   // 问题线：同一问题上的判断按时间排开，看立场怎么变
   if (j.threads.length) {
     body.append(ui.section('问题线', `${j.threads.length} 条 · 同一个问题上我的判断按时间排开`));
@@ -680,7 +658,7 @@ function sourcePicker(ctx) {
   const picked = [];
   const chips = h('div.sel');
   const hits = h('div.hits', { style: { display: 'none' } });
-  const q = h('input', { placeholder: '引用看过的材料：搜标题 / 关键词（深读、调研、读书、学习计划、收藏的信息）', style: { width: '100%' } });
+  const q = h('input', { placeholder: '引用看过的材料：搜标题 / 关键词（深读、调研、学习计划、收藏的信息）', style: { width: '100%' } });
   const own = h('input', { placeholder: '或自己指定源：贴链接 / 写一句出处，回车加入', style: { width: '100%' } });
   const draw = () => chips.replaceChildren(...(picked.length ? picked.map((x, i) => h('span.chip', { title: x.url || x.title }, [
     h('span', {}, (x.sub_name ? x.sub_name + ' · ' : x.sid ? '' : '自定 · ') + (x.title || x.url)),
@@ -748,36 +726,6 @@ function jDetail(ctx, c, today) {
     x.ask ? h('div.muted', {}, '问问自己：' + x.ask) : null,
   ]) : '');
   showAgent(a);
-  // 联网核验：派后台调研任务查之后的证据，带来源给参考结论（预测到期会自动派）
-  const verBox = h('div');
-  let verTimer = 0;
-  const showVer = (v) => {
-    clearTimeout(verTimer);
-    if (!v) { verBox.replaceChildren(); return; }
-    if (v.status === 'running') {
-      verBox.replaceChildren(h('div.kb-ag.kb-vf', {}, [h('b', {}, '联网核验中'), h('span.muted.dots', {}, ` ${v.trigger === 'auto' ? '到期自动派的' : ''}后台调研任务，通常 3–10 分钟`),
-        v.job_id ? h('a.muted', { href: `/api/jobs/${v.job_id}`, target: '_blank', style: { marginLeft: '8px' } }, `job ${v.job_id}`) : null]));
-      verTimer = setTimeout(async () => { if (verBox.isConnected) showVer(await api.get('/api/kb/judgments/verify?sid=' + encodeURIComponent(c.sid)).catch(() => v)); }, 8000);
-      return;
-    }
-    if (v.status === 'failed') { verBox.replaceChildren(h('div.kb-ag.kb-vf', {}, [h('b', {}, '联网核验没成：'), h('span', {}, v.summary || '未知原因'), ' ', h('a.muted', { href: `/api/kb/judgments/verify/${v.id}/report`, target: '_blank' }, '看报告')])); return; }
-    verBox.replaceChildren(h('div.kb-ag.kb-vf', {}, [
-      h('div', {}, [h('b', {}, `联网核验：${v.suggest}`), h('span.muted', {}, ` · ${(v.finished_at || v.created_at).slice(0, 10)} · ${v.trigger === 'auto' ? '到期自动核验' : '手动'} · 仅供参考，结论由你定`)]),
-      v.criterion ? h('div', {}, [h('span.muted', {}, '可判定标准：'), v.criterion]) : null,
-      v.summary ? h('div', {}, v.summary) : null,
-      v.sources?.length ? h('ul.kb-vsrc', {}, v.sources.map((x) => h('li', {}, [x.url ? h('a', { href: x.url, target: '_blank', rel: 'noopener' }, x.title || x.url) : x.title,
-        h('span.muted', {}, x.date ? ' · ' + x.date : ''), x.finding ? h('span', {}, '：' + x.finding) : null]))) : null,
-      v.ask ? h('div.muted', {}, '问问自己：' + v.ask) : null,
-      h('a.muted', { href: `/api/kb/judgments/verify/${v.id}/report`, target: '_blank', style: { fontSize: '12px' } }, '完整报告'),
-    ]));
-  };
-  showVer(c.verify);
-  const verify = async (btn) => {
-    btn.disabled = true;
-    try { await api.post('/api/kb/judgments/verify', { sid: c.sid }); showVer(await api.get('/api/kb/judgments/verify?sid=' + encodeURIComponent(c.sid))); toast('已派联网核验，完成后在这里看'); }
-    catch (err) { toast('没派成：' + (err.message || err), true); }
-    btn.disabled = false;
-  };
   const note = h('textarea', { placeholder: c.type === '疑问' ? '现在怎么想？想清楚了就写结论' : '复查笔记：为什么还成立 / 哪里要改 / 新的看法是什么（修正、推翻时必填，会作为新判断进问题线）' });
   const date = h('input', { type: 'date', title: '改到哪天再看' });
   const send = async (verdict) => {
@@ -800,7 +748,6 @@ function jDetail(ctx, c, today) {
     srcList(h, c.sources),
     e ? h('div.kb-ev', {}, [h('b', {}, `依据 ${e.strength}`), h('span', {}, e.basis), h('b', {}, '反方'), h('span', {}, e.counter), h('b', {}, '怎么验证'), h('span', {}, e.verify)]) : null,
     agentBox,
-    verBox,
     c.reviews.length ? h('ul.kb-hist', {}, c.reviews.map((r) => h('li', {}, `${r.at.slice(0, 10)} · ${r.verdict_name}${r.due ? ' → ' + r.due : ''}${r.note ? '：' + r.note : ''}`))) : null,
     h('div.row', { style: { flexWrap: 'wrap', gap: '4px 12px', marginTop: '6px', fontSize: '12.5px', color: 'var(--muted)' } }, [
       h('span', {}, [c.sub_name, ' · ', srcLink(h, c)]),
@@ -817,7 +764,6 @@ function jDetail(ctx, c, today) {
       date, h('button.ghost', { onclick: () => send('snooze') }, '改期'),
       h('button.ghost', { onclick: (ev) => recheck(ev.currentTarget) }, '让 Agent 对照新材料'),
       h('button.ghost', { title: '带着这条判断去「讨论」里接着想，想清楚后可以记下新判断', onclick: () => ctx.openChat({ module: 'talk', ref: 'judge:' + c.sid, title: '讨论 · 接着想', fresh: true, prefill: `接着想这条判断：${c.claim}\n` }) }, '接着想'),
-      c.type === '疑问' ? null : h('button.ghost', { title: '派后台调研任务联网查之后的证据，带来源给参考结论', onclick: (ev) => verify(ev.currentTarget) }, '联网核验'),
     ]),
   ]);
 }

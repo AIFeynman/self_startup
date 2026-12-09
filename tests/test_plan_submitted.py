@@ -89,18 +89,6 @@ def test_plan_states(client):
     assert all(x["link"] != f"#learn/plan/{archived}" for x in client.get("/api/plan/submitted").json()["items"])
 
 
-def test_book_states(client):
-    bid = db.insert("learn_books", {"url": "/a.pdf", "title": "书", "status": "ready", "cur_idx": 1, "created_at": db.now()})
-    for i in range(4):
-        db.insert("learn_book_chapters", {"book_id": bid, "idx": i, "title": f"c{i}"})
-    x, _ = _find(client, f"#learn/book/{bid}")
-    assert x["state"] == "ready" and x["pct"] == 50 and "2/4" in x["detail"]
-    bad = db.insert("learn_books", {"url": "/b.pdf", "status": "failed", "error": "打不开", "created_at": db.now()})
-    assert _find(client, f"#learn/book/{bad}")[0]["state"] == "needs"
-    parsing = db.insert("learn_books", {"url": "/c.pdf", "status": "ingesting", "created_at": db.now()})
-    assert _find(client, f"#learn/book/{parsing}")[0]["state"] == "running"
-
-
 def test_order_and_counts(client):
     d = client.get("/api/plan/submitted").json()
     order = ["needs", "running", "ready", "done"]

@@ -6,7 +6,7 @@
 用法（默认只预览，加 --apply 才写，写前自动备份 app.db）：
   uv run python scripts/shift_tz.py --before 2026-10-30T16:27:54 --hours 15
   uv run python scripts/shift_tz.py --before 2026-10-30T16:27:54 --hours 15 --apply
-切换点 = 服务按新时区重启的时刻（旧时区钟点），见 data/logs/server.log 的 supervisor 重启行。
+切换点 = 服务按新时区重启的时刻（旧时区钟点），见 cache/logs/server.log 的 supervisor 重启行。
 """
 from __future__ import annotations
 

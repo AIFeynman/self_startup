@@ -1,7 +1,7 @@
 """Muse 自动提问进程：python -m app.muse_bot <research_results id>（由调研板块以独立会话启动）。
 
 Muse 没有 API / CLI，这里用 Playwright 驱动本机 Google Chrome 打开网页版：
-- 浏览器配置放在 <DATA_DIR>/muse-browser，登录一次之后一直有效；
+- 浏览器配置放在 <CACHE_DIR>/muse-browser，登录一次之后一直有效；
 - 没登录（找不到输入框）时结果记为 awaiting_login，窗口保持打开，用户登录后自动继续提问；
 - 每次先点「新旁聊」开一个空对话（不混进主要聊天的旧内容），把 brief 填进输入框发送；
 - 回答取对话区（role=log）里最后一条「你：」提问之后的全部消息，文字连续一段时间不变视为答完；
@@ -20,7 +20,7 @@ import time
 from . import db, settings
 
 log = logging.getLogger("muse_bot")
-PROFILE = db.DATA_DIR / "muse-browser"
+PROFILE = db.CACHE_DIR / "muse-browser"
 INPUT = 'textarea[aria-label="消息"], textarea:not([aria-label="搜索"]), [contenteditable="true"]'
 NEW_CHAT = 'button[aria-label="新旁聊"], [data-testid="hatch-chat-compose"]'
 LOG = '[role="log"]'

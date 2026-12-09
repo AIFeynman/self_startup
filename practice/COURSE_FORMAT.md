@@ -1,6 +1,6 @@
 # 实践课格式
 
-一门课一个目录：`practice/courses/<id>/`（平台自带）或 `data/practice/courses/<id>/`（生成的）。
+一门课一个目录：`practice/courses/<id>/`（平台自带）或 `data/practice/courses/<id>/`（生成的；练习环境、源码、产物在 `cache/practice/`）。
 
 ## course.json
 

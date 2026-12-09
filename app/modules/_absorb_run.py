@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import agent, settings
-from ..db import DATA_DIR, DB_PATH, ROOT
+from ..db import CACHE_DIR, DATA_DIR, DB_PATH, ROOT
 
 BASE = DATA_DIR / "absorb"
 KB = DATA_DIR / "kb"
@@ -206,7 +206,7 @@ class Run:
             src.write_text(json.dumps(texts, ensure_ascii=False), "utf-8")
             cfg = settings.get("absorb", {}) or {}
             p = subprocess.run([cfg.get("embed_python") or sys.executable, str(ROOT / "scripts" / "absorb_embed.py"), str(src), str(out), str(max_len),
-                                cfg.get("embed_model") or "Qwen/Qwen3-Embedding-0.6B", str(BASE / "_emb_cache")], capture_output=True, text=True)
+                                cfg.get("embed_model") or "Qwen/Qwen3-Embedding-0.6B", str(CACHE_DIR / "absorb_emb")], capture_output=True, text=True)
             if p.returncode:
                 raise RuntimeError("算向量失败（检查设置 absorb.embed_python 和 absorb.embed_model）：" + p.stderr.strip()[-200:])
             src.unlink()
@@ -666,7 +666,7 @@ README = """# 吸收的中间结果：{topic}，{start} 至 {end}
 | reactions.json | | 你在页面上的表态（已知 / 采纳 / 不信 / 想试） |
 | run.log | | 从页面发起时的运行日志 |
 
-向量缓存在上一级的 _emb_cache/，按文本内容命中，换选题时重复出现的材料不用再算。
+向量缓存在缓存目录的 absorb_emb/，按文本内容命中，换选题时重复出现的材料不用再算。
 """
 
 

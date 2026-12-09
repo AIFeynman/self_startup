@@ -5,6 +5,7 @@
   每隔几秒问一次 /api/dev/status，对话都结束了才重启。
 - 改出语法错误导致服务起不来：不反复拉起，等下一次改动再试。
 - 前端（web/）改动不需要重启，页面自己会刷新（见 web/app.js watchUpdates）。
+- 每小时问一次 app.backup.due()，到点起子进程做当天的数据备份。
 """
 from __future__ import annotations
 
@@ -20,7 +21,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .db import DATA_DIR, ROOT
+from . import backup
+from .db import CACHE_DIR, DATA_DIR, ROOT
 
 PORT = int(os.environ.get("PORT", "8780"))
 WATCH = [ROOT / "app"]
@@ -29,6 +31,7 @@ FLAG = DATA_DIR / ".reload_pending"
 SERVER_LOG = os.environ.get("SERVER_LOG", "")
 LOG_MAX_BYTES = 20 * 1024 * 1024
 LOG_BACKUPS = 5
+BACKUP_EVERY = 3600
 sink: logging.Logger | None = None
 
 
@@ -117,6 +120,21 @@ def set_flag(files: list[str], b: dict | None) -> None:
                                 "busy": b or {}}, ensure_ascii=False), "utf-8")
 
 
+def backup_tick(running: subprocess.Popen | None) -> subprocess.Popen | None:
+    if running and running.poll() is None:
+        return running
+    if running:
+        log(f"数据备份结束（退出码 {running.returncode}）")
+    if not backup.due():
+        return None
+    log("开始当天的数据备份")
+    logs = CACHE_DIR / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    with open(logs / "backup.log", "ab") as out:
+        return subprocess.Popen([sys.executable, "-m", "app.backup", "run"], cwd=str(ROOT), stdin=subprocess.DEVNULL,
+                                stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+
+
 def main() -> None:
     global sink
     extra = sys.argv[1:]
@@ -128,6 +146,8 @@ def main() -> None:
     pending: list[str] = []
     stopping = False
     deaf = 0  # 有待重启改动时，服务连续没响应的次数
+    bk: subprocess.Popen | None = None
+    bk_at = 0.0
 
     def on_term(*_):
         nonlocal stopping
@@ -137,6 +157,12 @@ def main() -> None:
 
     while not stopping:
         time.sleep(POLL)
+        if time.time() - bk_at >= BACKUP_EVERY:
+            bk_at = time.time()
+            try:
+                bk = backup_tick(bk)
+            except Exception as e:  # noqa: BLE001
+                log(f"数据备份没起来：{e}")
         now = snapshot()
         diff = changed(seen, now)
         seen = now

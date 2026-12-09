@@ -1,4 +1,4 @@
-"""我提交的任务 · 规划页的总览：调研、深读、学习计划、读书提交过哪些、各到哪一步，点一行进到各自的页面。
+"""我提交的任务 · 规划页的总览：调研、深读、学习计划提交过哪些、各到哪一步，点一行进到各自的页面。
 
 只读各板块已有的表，不改状态。不直接用板块自己的 status：
     runner 被杀（reap）不回调板块，条目会一直停在 running —— 这里按 job 状态判断
@@ -156,31 +156,11 @@ def _plans(js: _Jobs) -> list[dict]:
     return out
 
 
-def _books(js: _Jobs) -> list[dict]:
-    out = []
-    rows = db.rows("SELECT b.id,b.url,b.title,b.status,b.error,b.overview_status,b.overview_job,b.cur_idx,b.created_at,"
-                   "(SELECT count(*) FROM learn_book_chapters c WHERE c.book_id=b.id) n FROM learn_books b ORDER BY b.id DESC LIMIT 100")
-    for b in rows:
-        link = f"#learn/book/{b['id']}"
-        n, at = b["n"] or 0, (b["cur_idx"] or 0) + 1
-        pct = round(100 * at / n) if n else None
-        if b["status"] == "failed":
-            state, detail = "needs", f"解析失败：{_clip(b['error'], 40)}"
-        elif b["status"] != "ready":
-            state, detail, pct = "running", "解析目录", None
-        elif b["overview_status"] == "generating" and (j := js.status(b["overview_job"])).get("status") in _LIVE:
-            state, detail, pct = "running", f"生成全书导读 · {js.brief(j)}", None
-        else:
-            state, detail = "ready", f"读到第 {at}/{n} 篇" if at > 1 else f"共 {n} 篇，从头开始"
-        out.append(_item("book", b["id"], "读书", b["title"] or b["url"], state, detail, link, b["created_at"], pct))
-    return out
-
-
 def collect() -> dict:
     """全部提交过的任务，按 等你处理 → 进行中 → 可以看了 → 已看完，同组新提交的在前。已关闭的带 closed，不计入各组。"""
     js = _Jobs()
     closed = {r["key"] for r in db.rows("SELECT key FROM plan_submitted_closed")}
-    items = [*_research(js), *_deep_reads(js), *_plans(js), *_books(js)]
+    items = [*_research(js), *_deep_reads(js), *_plans(js)]
     for x in items:
         x["closed"] = x["key"] in closed and x["state"] != "running"
     items.sort(key=lambda x: x["created_at"], reverse=True)

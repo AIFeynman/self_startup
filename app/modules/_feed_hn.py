@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .. import usage
-from ..db import DATA_DIR
+from ..db import CACHE_DIR
 from ._feed_gist import fit
 
 ALGOLIA = "https://hn.algolia.com/api/v1/items/{}"
@@ -67,13 +67,13 @@ SYSTEM = (
 
 # ---------- 跨天缓存（HN 吸收写，信息推荐的 HN 精读读） ----------
 
-CACHE_DIR = DATA_DIR / "absorb" / "hn" / "_cache" / "digests"
+DIGESTS = CACHE_DIR / "absorb_hn" / "digests"
 
 
 def cache_get(oid: str, comments: int) -> dict | None:
     """HN 吸收已提炼过的帖子（带逐字原话和链接意图）。评论没涨到 1.5 倍且多 30 条以上就直接用，不重复调模型。"""
     try:
-        e = json.loads((CACHE_DIR / f"{oid}.json").read_text("utf-8"))
+        e = json.loads((DIGESTS / f"{oid}.json").read_text("utf-8"))
     except (OSError, ValueError):
         return None
     old = int(e.get("n") or 0)
@@ -81,10 +81,10 @@ def cache_get(oid: str, comments: int) -> dict | None:
 
 
 def cache_put(oid: str, d: dict, comments: int) -> None:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = CACHE_DIR / f"{oid}.json.tmp"
+    DIGESTS.mkdir(parents=True, exist_ok=True)
+    tmp = DIGESTS / f"{oid}.json.tmp"
     tmp.write_text(json.dumps({"d": d, "n": comments}, ensure_ascii=False), "utf-8")
-    tmp.replace(CACHE_DIR / f"{oid}.json")
+    tmp.replace(DIGESTS / f"{oid}.json")
 
 
 # ---------- 评论 ----------

@@ -11,9 +11,8 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 
-import re
 
-from .. import db, kb, kb_graph, kb_judge, kb_verify, kb_whynot
+from .. import db, kb, kb_graph, kb_judge
 from . import _paper_add as paper_add, _paper_label as paper_label, _paper_maintain as paper_maintain, _paper_map as paper_map, _paper_orgs
 
 TITLE = "知识库"
@@ -113,22 +112,6 @@ def graph_refresh(force: bool = False):
 @router.get("/graph/status")
 def graph_status():
     return kb_graph.status()
-
-
-class ConceptEdit(BaseModel):
-    op: str          # rename（目标已存在即合并）/ hide / unhide
-    src: str
-    dst: str = ""
-
-
-@router.post("/concept/edit")
-def concept_edit(body: ConceptEdit):
-    try:
-        kb_graph.edit(body.op, body.src, body.dst)
-    except ValueError:
-        raise HTTPException(400, "bad edit")
-    kb.sync(refresh_graph=False)
-    return {"ok": True, "name": body.dst if body.op == "rename" else body.src}
 
 
 @router.get("/list")
@@ -269,33 +252,6 @@ class RecheckIn(BaseModel):
     sid: str
 
 
-@router.post("/judgments/verify")
-def judgment_verify(body: RecheckIn):
-    """联网核验：派一个后台调研任务（走 jobs，完成后 on_job_done 回填）。"""
-    try:
-        vid = kb_verify.start(body.sid)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    return {"ok": True, "id": vid}
-
-
-@router.get("/judgments/verify")
-def judgment_verify_get(sid: str):
-    kb_verify._init()
-    return kb_verify.latest().get(sid)
-
-
-@router.get("/judgments/verify/{vid}/report", response_class=PlainTextResponse)
-def judgment_verify_report(vid: int):
-    return kb_verify.report(vid)
-
-
-def on_job_done(job: dict) -> None:
-    m = re.fullmatch(r"kbverify:(\d+)", job.get("ref") or "")
-    if m:
-        kb_verify.finish(int(m.group(1)), job)
-
-
 @router.post("/judgments/recheck")
 def judgment_recheck(body: RecheckIn):
     if not kb_graph.has_llm():
@@ -304,45 +260,6 @@ def judgment_recheck(body: RecheckIn):
     if r is None:
         raise HTTPException(404, "not found")
     return r
-
-
-# ---------- 论文「为什么不 XX」（逻辑在 app/kb_whynot.py） ----------
-
-@router.get("/whynot")
-def whynot_list(item_id: int = 0):
-    """item_id 给了 = 这篇论文下的；不给 = 判断页用的计分 + 最近的。"""
-    return kb_whynot.of_item(item_id) if item_id else kb_whynot.overview()
-
-
-class WhyNotIn(BaseModel):
-    item_id: int
-    alt: str                # 替代方案 XX
-    guess: str = "说不准"    # 我猜 XX 比论文做法：更好 / 差不多 / 更差 / 说不准
-    confidence: str = ""
-    reason: str = ""
-
-
-@router.post("/whynot")
-def whynot_add(body: WhyNotIn):
-    if not kb_graph.has_llm():
-        raise HTTPException(400, "未配置 DEEPSEEK_API_KEY")
-    try:
-        wid = kb_whynot.add(body.item_id, body.alt, body.guess, body.confidence, body.reason)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    kb_graph.schedule_refresh()       # 同时进了判断台账：归类 + Agent 评价在后台跑
-    return {"ok": True, "id": wid}
-
-
-@router.post("/whynot/{wid}/recheck")
-def whynot_recheck(wid: int, layer: str = ""):
-    if not kb_graph.has_llm():
-        raise HTTPException(400, "未配置 DEEPSEEK_API_KEY")
-    kb_whynot._init()
-    if not kb_whynot.db.row("SELECT 1 FROM kb_whynot WHERE id=?", [wid]):
-        raise HTTPException(404, "not found")
-    kb_whynot.start_check(wid, (layer,) if layer in ("paper", "followup") else ("paper", "followup"))
-    return {"ok": True}
 
 
 # ---------- 论文脉络（逻辑在 app/modules/_paper_map.py） ----------

@@ -888,7 +888,7 @@ def runs(date: str = "", task_id: int = 0):
 
 @router.get("/submitted")
 def submitted():
-    """规划页「我提交的任务」：调研、深读、学习计划、读书的进展，不分日期。"""
+    """规划页「我提交的任务」：调研、深读、学习计划的进展，不分日期。"""
     from . import _submitted
     return _submitted.collect()
 

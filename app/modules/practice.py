@@ -1,6 +1,6 @@
 """实践：把知识讲解和可运行代码放在一起，边学边跑（类 Colab，所见即所得）。
 
-课程 = practice/courses/<id>/（平台自带）或 data/practice/courses/<id>/（按主题 / 仓库生成）：
+课程 = practice/courses/<id>/（平台自带）或 <DATA_DIR>/practice/courses/<id>/（按主题 / 仓库生成，要备份）：
   course.json：id / title / summary / repo（要学的仓库）/ pip（依赖）/ runtime（cloud=阿里云 GPU，local=本机）/ know（相关知识）
   NN-xxx.md：一课。`## ` 分步；每步是「讲解 markdown + ```python 代码格 + > 思考：问题」，代码格信息串可带 long / cloud。
 运行：默认都在本机（Mac 的 CPU / Apple GPU）；只有标了 cloud 的格子（全量训练这类本机跑不动的）才开阿里云 GPU，
@@ -40,7 +40,7 @@ INSERT OR IGNORE INTO practice_course_done (course, at) SELECT course, at FROM p
 router = APIRouter()
 
 BUILTIN = RT.ASSETS / "courses"
-MINE = RT.ROOT / "courses"
+MINE = db.DATA_DIR / "practice" / "courses"
 
 
 # ---------- 课程 ----------

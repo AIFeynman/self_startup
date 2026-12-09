@@ -52,7 +52,7 @@ def running() -> dict | None:
 
 
 def _spawn(rid: int) -> None:
-    logs = db.DATA_DIR / "logs"
+    logs = db.CACHE_DIR / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     with open(logs / "oss.log", "ab") as out:
         subprocess.Popen([sys.executable, "-m", "app.modules._oss_run", str(rid)], cwd=str(db.ROOT),

@@ -1,4 +1,4 @@
-// 我提交的任务（规划页）：调研、深读、学习计划、读书提交过哪些、各到哪一步，点一行进到各自的页面。不分日期。
+// 我提交的任务（规划页）：调研、深读、学习计划提交过哪些、各到哪一步，点一行进到各自的页面。不分日期。
 // 用法：import { submitted } from './_submitted.js'; el.append(submitted(ctx))
 const TABS = [['needs', '等你处理'], ['running', '进行中'], ['ready', '可以看了'], ['done', '已看完'], ['all', '全部'], ['closed', '已关闭']];
 const TAG = { needs: 'warn', running: 'ok', ready: 'line', done: 'gray' };
@@ -45,7 +45,7 @@ export function submitted(ctx) {
     if (!tab || !n(tab)) tab = TABS.find(([k]) => n(k))?.[0] || 'all';
     const list = d.items.filter((x) => (tab === 'closed' ? x.closed : !x.closed && (tab === 'all' || x.state === tab)));
     box.replaceChildren(
-      h('div.sb-top', {}, [h('b.sb-h', {}, '我提交的任务'), h('span.muted', {}, '调研、深读、学习计划、读书，点一行进入')]),
+      h('div.sb-top', {}, [h('b.sb-h', {}, '我提交的任务'), h('span.muted', {}, '调研、深读、学习计划，点一行进入')]),
       h('div.tabs.sb-tabs', {}, TABS.filter(([k]) => k === 'all' || n(k)).map(([k, name]) => h('button' + (tab === k ? '.active' : ''),
         { onclick: () => { tab = k; shown = PAGE; render(d); } }, [name, h('span.sb-n' + (k === 'needs' ? '.warn' : ''), {}, String(n(k)))]))),
       list.length ? h('div.sb-list', {}, list.slice(0, shown).map(row))

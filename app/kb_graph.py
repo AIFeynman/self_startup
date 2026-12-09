@@ -10,7 +10,7 @@
 我要 Agent 回应 / 点评的内容（作答、对话、判断台账）照常走。
 
 流程：signals() 收集信号 → DeepSeek 按批给每条信号抽 1–4 个概念（判断另浓缩一句 claim）→ 全部概念名合并同义词、
-归类 → 应用我在页面上做的改名 / 合并 / 删除（kb_concept_edit，只追加，重建不覆盖）→ 输出 concepts/<概念>.md
+归类 → 输出 concepts/<概念>.md
 （[[双链]]，Obsidian 可直接打开）和图谱 JSON。LLM 结果按内容 hash 缓存在 SQLite，只有新增 / 改动的信号才重新抽。
 """
 from __future__ import annotations
@@ -30,20 +30,13 @@ log = logging.getLogger(__name__)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS kb_sig_cache (sid TEXT PRIMARY KEY, hash TEXT, concepts TEXT DEFAULT '[]', claim TEXT DEFAULT '', at TEXT);
 CREATE TABLE IF NOT EXISTS kb_llm_cache (key TEXT PRIMARY KEY, hash TEXT, data TEXT, at TEXT);
-CREATE TABLE IF NOT EXISTS kb_concept_edit (
-    id   INTEGER PRIMARY KEY AUTOINCREMENT,
-    op   TEXT NOT NULL,              -- rename（目标已存在即合并）/ hide 从图谱删除 / unhide
-    src  TEXT NOT NULL,
-    dst  TEXT DEFAULT '',
-    at   TEXT
-);
 """
 
 SUB_NAMES = {
     "note": "复盘经验", "annotation": "批注", "answer": "学习作答", "quiz": "测试反馈", "feedback": "步骤反馈",
     "thought": "感想", "ask": "追问", "verdict": "论文判断", "product": "产品体验", "mynote": "深读笔记",
     "research": "调研", "paper": "论文深读", "repo": "项目解读", "article": "文章深读", "plan": "学习计划",
-    "book": "读书", "hn": "HN 讨论", "feed": "看过的信息", "mine": "我记的判断", "revise": "复查时的新看法",
+    "hn": "HN 讨论", "feed": "看过的信息", "mine": "我记的判断", "revise": "复查时的新看法",
 }
 CATEGORIES = ["领域", "方法", "产品", "项目", "论文", "数据集", "人物", "公司", "其他"]
 MAX_SUMMARIES = 40         # 每次刷新最多重写几个概念的「我的理解」
@@ -248,11 +241,6 @@ def _s_materials() -> list[dict]:
             steps = [s["title"] for s in db.rows("SELECT title FROM learn_steps WHERE plan_id=? ORDER BY stage, ord, id", [p["id"]])]
             out.append(_sig(f"plan:{p['id']}", "material", "plan", p["topic"], context=_clip(f"{p['goal']}；步骤：{'；'.join(steps)}", 400),
                             date=p["created_at"], doc=f"plan:{p['id']}", link=f"#learn/plan/{p['id']}"))
-    if _has("learn_books"):
-        for b in db.rows("SELECT id, title, url, overview, created_at FROM learn_books WHERE status='ready'"):
-            ov = _j(b["overview"], {}) if (b.get("overview") or "").startswith("{") else {}
-            out.append(_sig(f"book:{b['id']}", "material", "book", b["title"] or b["url"], context=ov.get("one_line", ""),
-                            date=b["created_at"], doc=f"book:{b['id']}", link=f"#learn/book/{b['id']}", url=b["url"]))
     return out
 
 
@@ -399,30 +387,6 @@ def topic_map(m: dict | None = None) -> dict:
 
 # ---------- 组装图谱 ----------
 
-def _edits() -> tuple[dict[str, str], set[str]]:
-    ren, hidden = {}, set()
-    for e in db.rows("SELECT * FROM kb_concept_edit ORDER BY id"):
-        if e["op"] == "rename" and e["dst"] and e["dst"] != e["src"]:
-            if ren.get(e["dst"]) == e["src"]:  # 改回原名 = 撤销上一次改名
-                del ren[e["dst"]]
-                continue
-            ren[e["src"]] = e["dst"]
-            hidden.discard(e["dst"])
-        elif e["op"] == "hide":
-            hidden.add(e["src"])
-        elif e["op"] == "unhide":
-            hidden.discard(e["src"])
-    return ren, hidden
-
-
-def _resolve(name: str, ren: dict[str, str]) -> str:
-    seen = set()
-    while name in ren and name not in seen:
-        seen.add(name)
-        name = ren[name]
-    return name
-
-
 def model(sigs: list[dict] | None = None) -> dict:
     """{concepts: {name: {...}}, sigs: {sid: sig+claim+concepts}, stale: n}。只读缓存，不调 LLM。"""
     _init()
@@ -442,14 +406,13 @@ def model(sigs: list[dict] | None = None) -> dict:
     norm = _cache_get("normalize", _h(sorted(raw_counts))) or {}
     if raw_counts and not norm:
         stale += 1
-    ren, hidden = _edits()
     concepts: dict[str, dict] = {}
     for s in sigs:
         names = []
         for n in s["raw"]:
             g = norm.get(n) or {"name": n, "category": "其他"}
-            final = _resolve(g["name"], ren)
-            if final in hidden or final in names:
+            final = g["name"]
+            if final in names:
                 continue
             names.append(final)
             c = concepts.setdefault(final, {"name": final, "category": g["category"], "aliases": set(), "judgments": [], "materials": []})
@@ -597,16 +560,6 @@ def status() -> dict:
     return {**_status, "running": _running, "llm": has_llm()}
 
 
-# ---------- 编辑（只追加） ----------
-
-def edit(op: str, src: str, dst: str = "") -> None:
-    _init()
-    src, dst = src.strip(), dst.strip()
-    if op not in ("rename", "hide", "unhide") or not src or (op == "rename" and not dst):
-        raise ValueError("bad edit")
-    db.execute("INSERT INTO kb_concept_edit(op, src, dst, at) VALUES (?,?,?,?)", [op, src, dst, db.now()])
-
-
 # ---------- 输出：markdown（Obsidian）与 JSON ----------
 
 def fname(name: str) -> str:
@@ -721,8 +674,6 @@ def _paths() -> dict[str, str]:
 
 def concept_json(name: str) -> dict | None:
     m = model()
-    ren, _ = _edits()
-    name = _resolve(name, ren)
     c = m["concepts"].get(name)
     if not c:
         return None

@@ -47,25 +47,6 @@ def test_refresh_builds_concepts_and_obsidian_files(client, monkeypatch):
     assert any(h["type"] == "concept" for h in hits)
 
 
-def test_edits_rename_undo_hide(client, monkeypatch):
-    _setup(monkeypatch)
-    assert client.post("/api/kb/concept/edit", json={"op": "rename", "src": "甲概念", "dst": "丙概念"}).status_code == 200
-    c = client.get("/api/kb/concept", params={"name": "甲概念"}).json()
-    assert c["name"] == "丙概念" and "甲概念" in c["aliases"]
-    assert (kb.KB_DIR / "concepts/丙概念.md").exists() and not (kb.KB_DIR / "concepts/甲概念.md").exists()
-    # 改回原名 = 撤销
-    client.post("/api/kb/concept/edit", json={"op": "rename", "src": "丙概念", "dst": "甲概念"})
-    assert client.get("/api/kb/concept", params={"name": "甲概念"}).json()["name"] == "甲概念"
-    # 编辑只追加，重刷不会丢
-    kb_graph.refresh()
-    assert db.row("SELECT count(*) AS n FROM kb_concept_edit")["n"] >= 2
-    client.post("/api/kb/concept/edit", json={"op": "hide", "src": "乙概念"})
-    ids = {n["id"] for n in client.get("/api/kb/graph").json()["nodes"]}
-    assert "乙概念" not in ids and "甲概念" in ids
-    client.post("/api/kb/concept/edit", json={"op": "unhide", "src": "乙概念"})
-    assert "乙概念" in {n["id"] for n in client.get("/api/kb/graph").json()["nodes"]}
-
-
 def test_my_notes_and_comments_stay_local(client, monkeypatch):
     """我写的便签、文档评论不发给大模型；系统记的问题与经验照旧。"""
     sent = []

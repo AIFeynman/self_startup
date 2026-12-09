@@ -115,7 +115,7 @@ print("环境准备完成，当前工作目录：", os.getcwd())
 def _download_code(course: dict) -> str:
     cid = course["id"]
     return f"""# 可选：把本次训练产出的权重（out/*.pth）或日志（out/*.jsonl）下载回本机
-# 下载后，在本地学习平台该格点「上传权重回本机」（或手动放到 data/practice/work/{cid}/out/cloud_<文件名>）
+# 下载后，在本地学习平台该格点「上传权重回本机」（或手动放到 cache/practice/work/{cid}/out/cloud_<文件名>）
 from pathlib import Path
 
 out_dir = Path("out")

@@ -1,5 +1,7 @@
 """SQLite 存储：一个文件 data/app.db。
 
+DATA_DIR 放不能重建的数据（要备份）；CACHE_DIR 放能重新生成的（练习环境、浏览器配置、日志、向量缓存），不备份。
+
 核心表在这里定义；每个板块模块可以在自己的文件里声明 SCHEMA（CREATE TABLE IF NOT EXISTS ...），
 启动时由 app.modules 统一执行，不需要改本文件。
 """
@@ -15,6 +17,7 @@ from typing import Any, Iterable
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("SELF_STARTUP_DATA") or ROOT / "data")
+CACHE_DIR = Path(os.environ.get("SELF_STARTUP_CACHE") or ROOT / "cache")
 DB_PATH = DATA_DIR / "app.db"
 
 CORE_SCHEMA = """

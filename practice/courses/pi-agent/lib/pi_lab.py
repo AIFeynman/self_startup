@@ -61,7 +61,7 @@ def src(rel_path: str, anchor: str = "", lines: int = 35, title: str = "") -> An
     """读取当前仓库（earendil-works/pi v1.8.0）的真实源码并用 ss.code 高亮展示。"""
     p = Path(rel_path)
     if not p.exists():
-        alt = Path("/Users/libiao/project/test_feynman/self_startup/data/practice/src/pi-agent") / rel_path
+        alt = Path("/Users/libiao/project/test_feynman/self_startup/cache/practice/src/pi-agent") / rel_path
         if alt.exists():
             p = alt
     text = p.read_text(encoding="utf-8")

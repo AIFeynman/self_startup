@@ -1,4 +1,5 @@
-data/
+/data
+/cache
 __pycache__/
 .venv
 *.pyc

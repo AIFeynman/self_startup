@@ -150,7 +150,7 @@ def start_kicker() -> None:
 
 
 def _spawn(jid: int) -> None:
-    logs = db.DATA_DIR / "logs"
+    logs = db.CACHE_DIR / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     with open(logs / "jobs.log", "ab") as out:
         _children.append(subprocess.Popen([sys.executable, "-m", "app.jobrun", str(jid)], cwd=str(db.ROOT),

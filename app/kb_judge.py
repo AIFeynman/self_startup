@@ -296,14 +296,7 @@ def refresh_llm(m: dict, status: dict | None = None) -> str:
                 rc += 1
             except Exception:  # noqa: BLE001
                 log.exception("kb_judge recheck %s", card["sid"])
-    st["msg"] = "到期预测派联网核验…"
-    try:
-        from . import kb_verify
-        vmsg = kb_verify.auto([c for c in ledger(m)["cards"] if not m["sigs"].get(c["sid"], {}).get("local")])
-    except Exception:  # noqa: BLE001
-        log.exception("kb_verify auto")
-        vmsg = ""
-    return f"判断台账：新归类 {n} 条，参考结论 {rc} 条" + (f"，{vmsg}" if vmsg else "")
+    return f"判断台账：新归类 {n} 条，参考结论 {rc} 条"
 
 
 # ---------- 复查节奏与台账 ----------
@@ -349,8 +342,6 @@ def ledger(m: dict | None = None, paths: dict[str, str] | None = None) -> dict:
     manual = {f"my:{r['id']}": r for r in db.rows("SELECT * FROM kb_judgments")} if _has("kb_judgments") else {}
     threads = _threads()
     t_of = {sid: t["question"] for t in threads for sid in t["sids"]}
-    from .kb_verify import latest as verify_latest
-    ver = verify_latest()
     cards, pending = [], 0
     for s in m["sigs"].values():
         if s["kind"] != "judgment":
@@ -369,7 +360,7 @@ def ledger(m: dict | None = None, paths: dict[str, str] | None = None) -> dict:
                       "reviews": [{"id": r["id"], "verdict": r["verdict"], "verdict_name": VERDICTS.get(r["verdict"], r["verdict"]),
                                    "note": r["note"], "due": r["due"], "at": r["at"]} for r in rs],
                       "agent": _agent_cached(s["sid"], m, cls, rs) if due else None, "thread": t_of.get(s["sid"], ""),
-                      "sources": _j(mr.get("sources"), []), "verify": ver.get(s["sid"])})
+                      "sources": _j(mr.get("sources"), [])})
     cards.sort(key=lambda x: x["date"], reverse=True)
     return {"cards": cards, "threads": threads, "pending": pending}
 
@@ -446,7 +437,7 @@ def _sources_text(sources: list[dict]) -> str:
 
 
 def materials(q: str = "", limit: int = 20) -> list[dict]:
-    """记判断时选引用：看过的材料（深读 / 调研 / 读书 / 学习计划 / 收藏的信息），按关键词筛，最新的在前。"""
+    """记判断时选引用：看过的材料（深读 / 调研 / 学习计划 / 收藏的信息），按关键词筛，最新的在前。"""
     from .kb_graph import signals as all_signals
     terms = [t for t in q.lower().split() if t]
     ms = [s for s in all_signals() if s["kind"] == "material"

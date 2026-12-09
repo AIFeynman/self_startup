@@ -115,7 +115,7 @@ def test_rel_label_thresholds():
 
 
 def test_digest_post_uses_light_model_and_checks_quotes(monkeypatch, tmp_path):
-    monkeypatch.setattr(hn.hnd, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(hn.hnd, "DIGESTS", tmp_path)
     comments = [{"id": 5, "depth": 0, "author": "u", "text": "I tried it and it saved us a lot of time", "replies": 0}]
     monkeypatch.setattr(hn.hnd, "fetch_thread", lambda pid, c: ("op", comments))
     seen = {}
@@ -139,7 +139,7 @@ def test_daily_window_ends_yesterday():
 
 
 def test_cache_reuses_until_comments_grow(tmp_path, monkeypatch):
-    monkeypatch.setattr(hn.hnd, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(hn.hnd, "DIGESTS", tmp_path)
     assert hn.hnd.cache_get("1", 100) is None
     hn.hnd.cache_put("1", {"tldr": "x"}, 100)
     assert hn.hnd.cache_get("1", 120)["tldr"] == "x"      # 涨得不够
@@ -151,7 +151,7 @@ def test_cache_reuses_until_comments_grow(tmp_path, monkeypatch):
 
 
 def test_digest_post_hits_cache_without_model(tmp_path, monkeypatch):
-    monkeypatch.setattr(hn.hnd, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(hn.hnd, "DIGESTS", tmp_path)
     hn.hnd.cache_put("7", {"tldr": "cached", "opinions": []}, 90)
 
     class R:
