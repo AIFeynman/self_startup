@@ -10,6 +10,7 @@ SPINE = 330  # 主干 x
 # ---------- 标题 ----------
 text(W / 2, 44, "MiniMax-M4 单层结构与矩阵形状", 28, "middle", "bold")
 text(W / 2, 72, "d = 7,168 · 68 层（前 4 层 Dense FFN + 后 64 层 MoE）· 每层都是 MSA2 稀疏注意力 · 矩阵块长宽按维度的对数比例画", 13, "middle", color=MUTED)
+text(W - 30, 44, "ARCH-01", 11.5, "end", color=MUTED)
 
 # ---------- 顶部：输出 ----------
 text(SPINE, 104, "下一个 token 的概率 ∈ ℝ^{200,064}", 14, "middle")
