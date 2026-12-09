@@ -135,6 +135,12 @@ export function md(text) {
     if (kb) a.setAttribute('href', kb);
     else if (!a.getAttribute('href')?.startsWith('#')) { a.target = '_blank'; a.rel = 'noopener'; }
   });
+  div.querySelectorAll('img').forEach((img) => {
+    if (img.closest('a')) return;
+    const a = Object.assign(document.createElement('a'), { href: img.getAttribute('src'), target: '_blank', rel: 'noopener', title: '点开看原图' });
+    img.replaceWith(a);
+    a.append(img);
+  });
   return div;
 }
 
