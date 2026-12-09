@@ -1,8 +1,10 @@
-"""调本机 Codex / Antigravity CLI 生成图片（两者都自带生图工具），存进对话图片库，返回可在页面里显示的链接。
+"""两种出图，都存进对话图片库、返回可在页面里显示的链接：调本机 Codex / Antigravity CLI 生图（两者都自带生图工具）；或把助手写的 SVG 渲染成 PNG。
 只读的阅读助手通过 image_gen_mcp 调平台接口用它：生图的 CLI 只在一次性的临时目录里写文件。"""
 from __future__ import annotations
 
+import re
 import shutil
+import subprocess
 import threading
 import uuid
 
@@ -52,3 +54,39 @@ def _generate(prompt: str, engine: str) -> dict:
         return chat_images.save(f"{ENGINES[engine]}-{prompt.strip()[:20]}.png", raw, mime) | {"engine": engine}
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+# ---------- 代码画图：助手写 SVG，平台渲染成 PNG（文字、数字由代码写死，适合结构图 / 矩阵图 / 流程图）----------
+SVG_MAX = 400_000
+_SVG_BAD = re.compile(r"<!DOCTYPE|<!ENTITY|<script|<foreignObject|\bon\w+\s*=|@import", re.I)
+_SVG_HREF = re.compile(r"""(?:xlink:)?href\s*=\s*["']\s*([^"']*)""", re.I)
+_SVG_URL = re.compile(r"url\(\s*['\"]?\s*([^)'\"]*)", re.I)
+
+
+def render_svg(svg: str, title: str = "图") -> dict:
+    """SVG → PNG 存进对话图片库。只渲染自包含的 SVG：外链、脚本、实体一律拒绝（rsvg 会去读 href 指向的本机文件）。"""
+    svg = svg.strip()
+    if not svg.startswith("<svg") or not svg.endswith("</svg>"):
+        raise ValueError("要给一段完整的 <svg …>…</svg>")
+    if len(svg) > SVG_MAX:
+        raise ValueError(f"SVG 太大（上限 {SVG_MAX // 1000} KB）")
+    if _SVG_BAD.search(svg):
+        raise ValueError("SVG 里不能有 DOCTYPE / 实体 / 脚本 / foreignObject / 事件属性")
+    if any(not (u.startswith("#") or u.startswith("data:image/")) for u in _SVG_HREF.findall(svg) + _SVG_URL.findall(svg)):
+        raise ValueError("SVG 只能引用自身的 #id 或 data:image，不能引用外部文件或网址")
+    raw = b""
+    for zoom in ("1.5", "1"):
+        try:
+            p = subprocess.run(["rsvg-convert", "-z", zoom, "-f", "png"], input=svg.encode(), capture_output=True, timeout=60)
+        except FileNotFoundError:
+            raise ValueError("本机没有 rsvg-convert（brew install librsvg）")
+        except subprocess.TimeoutExpired:
+            raise ValueError("SVG 渲染超时")
+        if p.returncode:
+            raise ValueError("SVG 渲染失败：" + p.stderr.decode(errors="replace")[-400:])
+        raw = p.stdout
+        if len(raw) <= chat_images.MAX_BYTES:
+            break
+    if chat_images.sniff(raw) != "image/png" or len(raw) > chat_images.MAX_BYTES:
+        raise ValueError("渲染出的图片无效或超过 8 MB")
+    return chat_images.save(f"{title.strip()[:30] or '图'}.png", raw, "image/png") | {"engine": "svg"}

@@ -65,7 +65,7 @@ def test_generate_image_saves_cli_output_and_reports_failure(client, monkeypatch
 def test_reading_assistant_gets_draw_tool(client, monkeypatch):
     from app import agent, image_gen_mcp
     tools = image_gen_mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
-    assert [t["name"] for t in tools] == ["draw_figure"]
+    assert [t["name"] for t in tools] == ["draw_diagram", "draw_figure"]
     seen = {}
     def fake_stream(prompt, **kw):
         seen.update(kw)
@@ -89,3 +89,18 @@ def test_course_asset_served_only_from_assets_dir(client):
         assert client.get(f"/api/practice/courses/minimax-m4/assets/{files[0].name}").status_code == 200
     assert client.get("/api/practice/courses/minimax-m4/assets/00-map-and-lab.md").status_code == 404
     assert client.get("/api/practice/courses/minimax-m4/assets/..%2Fcourse.json").status_code == 404
+
+
+def test_svg_diagram_renders_and_rejects_external_refs(client):
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80"><rect width="200" height="80" fill="#fff"/>'
+           '<text x="10" y="40" font-family="PingFang SC">W<tspan dy="4" font-size="10">Q</tspan></text></svg>')
+    img = client.post("/api/chat/images/svg", json={"svg": svg, "title": "矩阵"}).json()
+    raw = client.get(img["url"]).content
+    assert img["engine"] == "svg" and raw.startswith(b"\x89PNG")
+    for bad in ['<svg xmlns="http://www.w3.org/2000/svg"><image href="file:///etc/passwd"/></svg>',
+                '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://x.test/a)"/></svg>',
+                '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>',
+                '<!DOCTYPE svg [<!ENTITY a "b">]><svg></svg>', "<p>不是 svg</p>"]:
+        assert client.post("/api/chat/images/svg", json={"svg": bad}).status_code == 400, bad
+    ok_ref = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><defs><marker id="a"/></defs><path d="M0 0L5 5" marker-end="url(#a)"/></svg>'
+    assert client.post("/api/chat/images/svg", json={"svg": ok_ref}).status_code == 200

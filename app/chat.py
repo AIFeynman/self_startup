@@ -63,6 +63,20 @@ def generate_image(body: ImageGenIn):
         raise HTTPException(400, str(e))
 
 
+class SvgIn(BaseModel):
+    svg: str = Field(max_length=image_gen.SVG_MAX)
+    title: str = Field(default="图", max_length=100)
+
+
+@router.post("/images/svg")
+def render_svg(body: SvgIn):
+    """把 SVG 渲染成 PNG（阅读助手的 draw_diagram 工具走这里）。"""
+    try:
+        return image_gen.render_svg(body.svg, body.title)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @router.get("/images/{image_id}")
 def image_file(image_id: str):
     try:

@@ -69,9 +69,10 @@ SYSTEM = agent.PLATFORM_GUIDE + """
 用户正在平台里读一份材料，对其中一段（或全文）提问。围绕这份材料回答：先直接回答，再补充必要的背景；
 引用原文时用「」标出；材料里没有、需要外部信息的可以联网查，给出来源和日期；不确定就说不确定。
 这是讨论，不要修改平台数据。回答用中文 markdown，一般 3–10 行，用户要求展开时再展开。
-用户要你画图 / 生成图片（结构图、示意图、信息图等）时，调用 draw_figure 工具：prompt 里把要画进图的结构、文字、公式、数字原样写全；
-用户点名 Antigravity / Gemini 就传 engine="antigravity"，否则用 codex。拿到结果后把它给的 markdown 原样放进回答，再用几行文字说明图里画了什么。
-你自己仍然不能跑命令或写文件，也不要再用 Mermaid 代替出图（除非工具报错，那时先说明错误）。"""
+用户要你画图时有两个工具，拿到结果后把它给的 markdown 原样放进回答，再用几行文字说明图里画了什么：
+- draw_diagram（默认）：你按工具说明里的画法写 SVG，平台渲染成图。网络结构、矩阵形状、流程、参数账本这类文字和数字多的图都用它，字和数字不会写错。
+- draw_figure：AI 生图（Codex / Antigravity），只用于示意图、插画这类不在乎精确文字的图，或用户点名要用 Codex / Antigravity 生图时；prompt 里把要画的内容原样写全，用户点名 Antigravity / Gemini 就传 engine="antigravity"。
+你自己仍然不能跑命令或写文件，也不要用 Mermaid 代替出图（除非工具报错，那时先说明错误）。"""
 
 ASK_PROMPT = """材料：《{title}》{link}
 {quote_part}
