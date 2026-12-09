@@ -74,6 +74,29 @@ details.sd>summary::-webkit-details-marker{display:none}
 .b.m4{color:var(--m4);border-color:color-mix(in srgb,var(--m4) 40%,var(--line))}
 .b.dim{color:var(--fg)}
 .tag{font-size:11.5px;background:var(--chip);border:1px solid var(--line);border-radius:5px;padding:0 6px}
+/* 图解 */
+.figs-top{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:10px 0 22px}
+.figs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin:8px 0 18px}
+.fcard{border:1px solid var(--line);border-top:3px solid var(--pc,var(--acc));border-radius:10px;background:var(--card);cursor:pointer;overflow:hidden;display:flex;flex-direction:column}
+.fcard:hover{box-shadow:0 4px 16px #0002}
+.fcard .th{height:150px;overflow:hidden;background:#fff;border-bottom:1px solid var(--line)}
+.fcard .th img{width:100%;display:block}
+.figs-top .fcard .th{height:260px}
+.fcard .ft{padding:8px 10px 10px;font-size:13px;line-height:1.45}
+.fcard .ft b{color:var(--pc,var(--acc));margin-right:6px}
+.fcard .fs{font-size:11.5px;color:var(--mut);margin-top:3px}
+.fcard.miss{opacity:.45;cursor:default}
+.figpil{margin:14px 0 2px;font-size:15px;color:var(--pc)}
+.figchip{display:inline-block;margin:6px 6px 0 0;padding:3px 10px;border-radius:999px;border:1px solid var(--pc,var(--acc));color:var(--pc,var(--acc));font-size:12.5px;cursor:pointer;background:var(--card)}
+.lb{position:fixed;inset:0;background:#000c;z-index:80;display:none;flex-direction:column}
+.lb.on{display:flex}
+.lb .bar2{display:flex;gap:8px;align-items:center;padding:8px 12px;color:#fff;font-size:14px}
+.lb .bar2 .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb .bar2 button{background:#fff2;color:#fff;border:1px solid #fff5;border-radius:6px;padding:4px 10px;cursor:pointer}
+.lb .sc{flex:1;overflow:auto;text-align:center;background:#fff}
+.lb .sc img{width:min(1200px,100%);display:block;margin:0 auto}
+.lb .sc.zoom img{width:1800px;max-width:none}
+@media (max-width:720px){.figs-top{grid-template-columns:1fr}.figs-grid{grid-template-columns:1fr 1fr}.fcard .th{height:110px}}
 /* drawer */
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);background:var(--card);border-left:1px solid var(--line);box-shadow:-8px 0 30px #0002;z-index:50;transform:translateX(105%);transition:transform .18s;overflow:auto;padding:18px 20px 40px}
 .drawer.on{transform:none}
@@ -179,6 +202,7 @@ html.embed header{display:none}
 <div class="bar">
  <div class="tabs" id="tabs">
   <button class="tab on" data-v="tree">总图</button>
+  <button class="tab" data-v="figs">图解</button>
   <button class="tab" data-v="detail">细节</button>
   <button class="tab" data-v="index">映射索引</button>
   <button class="tab" data-v="place">论文落位</button>
@@ -194,6 +218,7 @@ html.embed header{display:none}
   <div class="note">点支柱 / 子方向展开或收起，点知识点看细节与改进点。<button class="btn" id="expAll">全部展开</button> <button class="btn" id="colAll">收到子方向</button></div>
   <div class="treewrap"><svg id="svg"></svg></div>
  </section>
+ <section class="view" id="v-figs"></section>
  <section class="view" id="v-detail"></section>
  <section class="view" id="v-index"></section>
  <section class="view" id="v-place">
@@ -214,6 +239,7 @@ html.embed header{display:none}
  </section>
 </main>
 <aside class="drawer" id="drawer"></aside>
+<div class="lb" id="lb"><div class="bar2"><button data-k="prev">‹</button><span class="t"></span><button data-k="zoom">放大</button><button data-k="next">›</button><button data-k="close">✕</button></div><div class="sc"><img alt=""></div></div>
 <script>
 const D=/*__DATA__*/null;
 const $=s=>document.querySelector(s);
@@ -283,7 +309,7 @@ function drawDetail(){
  $('#v-detail').innerHTML=P.map(p=>{
   const subs=p.subs.map(s=>{const pts=s.points.filter(t=>!st.match||st.match.has(t.id));if(st.match&&!pts.length)return '';
    return `<details class="sd" style="--pc:${p.color}" ${st.match?'open':''}><summary><span class="sid">${s.id}</span><span class="sname">${esc(s.name)}</span><span class="en">${esc(s.en||'')}</span><span class="meta">${st.match?pts.length+'/':''}${s.points.length} 知识点</span></summary>
-   <div class="sdb"><p class="psum" style="margin:8px 0 0">${esc(s.summary||'')}</p>${s.lineage?`<div class="lineage"><b>演进：</b>${esc(s.lineage)}</div>`:''}
+   <div class="sdb">${figChip(s.id)}<p class="psum" style="margin:8px 0 0">${esc(s.summary||'')}</p>${s.lineage?`<div class="lineage"><b>演进：</b>${esc(s.lineage)}</div>`:''}
    <div class="taxs">${(s.tax||[]).map(c=>`<span class="tag">论文分类 ${c} · ${esc(D.tax[c]?.name||'')}</span>`).join('')}</div>
    <div class="grid">${pts.map(ptCard).join('')}</div></div></details>`}).join('');
   if(st.match&&!subs.trim())return '';
@@ -316,7 +342,7 @@ function showPoint(id){const t=PT[id],s=t._s,p=t._p;
  const groups={};L('details').forEach(d=>{const tag=(d&&d.tag)||'';(groups[tag]=groups[tag]||[]).push(d.text||d)});
  const dr=$('#drawer');dr.style.setProperty('--pc',p.color);
  dr.innerHTML=`<button class="btn x" onclick="document.getElementById('drawer').classList.remove('on')">✕</button>
- <div class="crumb">${p.id} ${esc(p.name)} › ${s.id} ${esc(s.name)}</div><h3>${t.id} ${esc(t.name)}</h3>
+ <div class="crumb">${p.id} ${esc(p.name)} › ${s.id} ${esc(s.name)}</div><h3>${t.id} ${esc(t.name)}</h3>${figChip(s.id)}
  <div class="badges">${L('dims').map(d=>`<span class="b dim">${d}</span>`).join('')}${L('m4').length?`<span class="b m4">M4 ×${t.m4.length}</span>`:''}${t.deep?'':'<span class="pending">待深化：内容仍为 v2 合并稿</span>'}</div>
  ${plainTop(t)}${t.essence?'<details class="deep"><summary>展开：完整推导、数字、自测、出处</summary>':''}
  <p class="lead">${esc(t.core)}</p>
@@ -375,6 +401,32 @@ function render(){computeMatch();drawTree();drawDetail()}
 let tm;$('#q').addEventListener('input',e=>{clearTimeout(tm);tm=setTimeout(()=>{st.q=e.target.value.trim().toLowerCase();render()},150)});
 $('#dims').addEventListener('click',e=>{const b=e.target.closest('[data-d]');if(!b)return;st.dim=st.dim===b.dataset.d?null:b.dataset.d;document.querySelectorAll('#dims .btn').forEach(x=>x.classList.toggle('on',x.dataset.d===st.dim));render()});
 $('#m4only').onclick=()=>{st.m4=!st.m4;$('#m4only').classList.toggle('on',st.m4);render()};
+
+// ---------- 图解 ----------
+const FIGS=D.figs||[],FIG={},FIG_OF_SUB={};
+const FIGBASE=location.protocol==='file:'?'ai-master-map/figures/':'techmap-figures/';
+FIGS.forEach(g=>{FIG[g.id]=g;(g.subs||[]).forEach(s=>FIG_OF_SUB[s]=g.id)});
+function figColor(g){return g.subs&&g.subs.length?PIL[g.subs[0].split('.')[0]].color:'var(--acc)'}
+function figCard(g){const ok=g.exists;return `<div class="fcard${ok?'':' miss'}" data-fig="${ok?g.id:''}" style="--pc:${figColor(g)}"><div class="th">${ok?`<img loading="lazy" src="${FIGBASE}${g.file}" alt="${esc(g.title)}">`:''}</div>
+ <div class="ft"><b>${g.id}</b>${esc(g.title)}<div class="fs">${(g.subs||[]).length?g.subs.join(' · '):'全图'}${ok?'':' · 未生成'}</div></div></div>`}
+function figChip(sid){const g=FIG[FIG_OF_SUB[sid]];return g&&g.exists?`<span class="figchip" data-fig="${g.id}">看图解 ${g.id}</span>`:''}
+function drawFigs(){
+ const top=FIGS.filter(g=>!(g.subs||[]).length);
+ $('#v-figs').innerHTML=`<p class="note">${FIGS.filter(g=>g.exists).length} 张代码生成的原理长图：先看总图和总脉络，再按支柱进子图。每张子图 = ① 体系（全部知识点）+ 原理 / 对比面板 + 脉络（全部演进节点与文献）。点图看大图，← → 翻页。</p>
+ <div class="figs-top">${top.map(figCard).join('')}</div>`+
+ P.map(p=>{const gs=FIGS.filter(g=>(g.subs||[]).length&&g.subs[0].split('.')[0]===p.id);if(!gs.length)return '';
+  return `<h3 class="figpil" style="--pc:${p.color}">${p.id} ${esc(p.name)}</h3><div class="figs-grid">${gs.map(figCard).join('')}</div>`}).join('')}
+let lbIdx=0;const LBL=()=>FIGS.filter(g=>g.exists);
+function openFig(id){const L=LBL();lbIdx=Math.max(0,L.findIndex(g=>g.id===id));showLb()}
+function showLb(){const L=LBL();const g=L[(lbIdx+L.length)%L.length];if(!g)return;const lb=$('#lb');
+ lb.querySelector('.t').textContent=`${g.id} · ${g.title}（${(lbIdx+L.length)%L.length+1}/${L.length}）`;
+ lb.querySelector('img').src=FIGBASE+g.file;lb.querySelector('.sc').scrollTop=0;lb.classList.add('on')}
+$('#lb').addEventListener('click',e=>{const k=e.target.closest('button')?.dataset.k;if(!k)return;
+ if(k==='close')$('#lb').classList.remove('on');else if(k==='zoom')$('#lb .sc').classList.toggle('zoom');else{lbIdx+=k==='next'?1:-1;showLb()}});
+document.addEventListener('keydown',e=>{if(!$('#lb').classList.contains('on'))return;if(e.key==='Escape')$('#lb').classList.remove('on');
+ if(e.key==='ArrowRight'){lbIdx++;showLb()}if(e.key==='ArrowLeft'){lbIdx--;showLb()}});
+document.addEventListener('click',e=>{const c=e.target.closest('[data-fig]');if(c&&c.dataset.fig){e.stopPropagation();openFig(c.dataset.fig)}},true);
+drawFigs();
 $('#tabs').onclick=e=>{const b=e.target.closest('.tab');if(!b)return;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+b.dataset.v))};
 render();drawIndex();
 function openHash(){const id=decodeURIComponent(location.hash.slice(1));if(PT[id])(window.katex?showPoint(id):addEventListener('load',()=>showPoint(id),{once:true}))}

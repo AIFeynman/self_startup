@@ -21,6 +21,7 @@ V1 = DATA_DIR / "v1_details.json"
 TAX = ROOT / "app/modules/paper_taxonomy.json"
 HTML = ROOT / "docs/designs/2026-12-06-ai-master-map.html"
 TEMPLATE = DATA_DIR / "template.html"
+FIGS = DATA_DIR / "figures"
 
 COLORS = {
     "F": "#64748b", "A": "#2563eb", "D": "#059669", "PT": "#0d9488", "PO": "#7c3aed",
@@ -191,6 +192,7 @@ def build():
         "pillars": pillars, "rules": doc.get("rules", []), "stats": st, "lessons": les, "tax": tax,
         "m4": {k: {"sec": v["sec"], "title": v["title"]} for k, v in m4.items()},
         "coverage": {k: [totals[k] - len(v), totals[k]] for k, v in missing.items()},
+        "figs": [{**g, "exists": (FIGS / g["file"]).is_file()} for g in json.loads((FIGS / "plan.json").read_text(encoding="utf-8"))],
     }
     blob = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
     HTML.write_text(TEMPLATE.read_text(encoding="utf-8").replace("/*__DATA__*/null", blob), encoding="utf-8")

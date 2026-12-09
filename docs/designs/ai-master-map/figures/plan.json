@@ -1,0 +1,392 @@
+[
+ {
+  "id": "T0",
+  "title": "AI 技术体系总图：15 个支柱怎么连成一条从数据到产品的链",
+  "subs": [],
+  "file": "fig-t0.png"
+ },
+ {
+  "id": "T1",
+  "title": "AI 技术脉络总图：2017–2026 每个支柱的关键转折",
+  "subs": [],
+  "file": "fig-t1.png"
+ },
+ {
+  "id": "F1",
+  "title": "Tokenizer 与资源账本：文本怎么变 token，一次训练 / 推理花多少算力、显存、带宽",
+  "subs": [
+   "F.1",
+   "F.2"
+  ],
+  "file": "fig-f1.png"
+ },
+ {
+  "id": "F2",
+  "title": "Scaling Law 与数值格式：多大模型配多少数据，低精度怎么存数",
+  "subs": [
+   "F.3",
+   "F.4"
+  ],
+  "file": "fig-f2.png"
+ },
+ {
+  "id": "A1",
+  "title": "Transformer 主干与注意力头：一个块里发生什么，KV 怎么压小",
+  "subs": [
+   "A.1",
+   "A.2"
+  ],
+  "file": "fig-a1.png"
+ },
+ {
+  "id": "A2",
+  "title": "稀疏注意力与线性 / SSM：长上下文怎么不付 O(n²)",
+  "subs": [
+   "A.3",
+   "A.4"
+  ],
+  "file": "fig-a2.png"
+ },
+ {
+  "id": "A3",
+  "title": "位置编码与 MoE：模型怎么知道位置，参数怎么变多而算力不变",
+  "subs": [
+   "A.5",
+   "A.6"
+  ],
+  "file": "fig-a3.png"
+ },
+ {
+  "id": "D1",
+  "title": "预训练数据管线：采集 → 过滤 → 去重 → 配比",
+  "subs": [
+   "D.1",
+   "D.2",
+   "D.3",
+   "D.4"
+  ],
+  "file": "fig-d1.png"
+ },
+ {
+  "id": "D2",
+  "title": "专项与合成数据：领域数据、合成数据、Agent 轨迹和数据治理",
+  "subs": [
+   "D.5",
+   "D.6",
+   "D.7",
+   "D.8"
+  ],
+  "file": "fig-d2.png"
+ },
+ {
+  "id": "PT1",
+  "title": "预训练算法：目标函数、优化器、学习率与 batch",
+  "subs": [
+   "PT.1",
+   "PT.2",
+   "PT.3"
+  ],
+  "file": "fig-pt1.png"
+ },
+ {
+  "id": "PT2",
+  "title": "预训练工程：低精度、稳定性、Mid-training 与持续学习",
+  "subs": [
+   "PT.4",
+   "PT.5",
+   "PT.6",
+   "PT.7"
+  ],
+  "file": "fig-pt2.png"
+ },
+ {
+  "id": "PO1",
+  "title": "后训练流程与 SFT：选什么方法、数据怎么做、目标怎么训",
+  "subs": [
+   "PO.1",
+   "PO.2",
+   "PO.3"
+  ],
+  "file": "fig-po1.png"
+ },
+ {
+  "id": "PO2",
+  "title": "PEFT、偏好优化与对齐：少改参数、学偏好、守规则",
+  "subs": [
+   "PO.4",
+   "PO.5",
+   "PO.6"
+  ],
+  "file": "fig-po2.png"
+ },
+ {
+  "id": "PO3",
+  "title": "蒸馏与模型合并：大模型能力怎么搬到小模型、多个模型怎么合成一个",
+  "subs": [
+   "PO.7",
+   "PO.8"
+  ],
+  "file": "fig-po3.png"
+ },
+ {
+  "id": "RL1",
+  "title": "RL 基础与策略优化：从 PPO 到 GRPO，优势、KL 与 off-policy 修正",
+  "subs": [
+   "RL.1",
+   "RL.2",
+   "RL.3"
+  ],
+  "file": "fig-rl1.png"
+ },
+ {
+  "id": "RL2",
+  "title": "RL 数值、奖励与推理 RL：奖励从哪来、为什么会崩、长思考怎么练",
+  "subs": [
+   "RL.4",
+   "RL.5",
+   "RL.6"
+  ],
+  "file": "fig-rl2.png"
+ },
+ {
+  "id": "RL3",
+  "title": "可验证环境与 Agentic RL：任务怎么合成、多轮怎么训",
+  "subs": [
+   "RL.7",
+   "RL.8"
+  ],
+  "file": "fig-rl3.png"
+ },
+ {
+  "id": "SYS1",
+  "title": "GPU、Kernel 与注意力 Kernel：算子为什么慢、怎么融合",
+  "subs": [
+   "SYS.1",
+   "SYS.2",
+   "SYS.3"
+  ],
+  "file": "fig-sys1.png"
+ },
+ {
+  "id": "SYS2",
+  "title": "分布式训练：并行切分、通信、负载均衡、显存与集群容错",
+  "subs": [
+   "SYS.4",
+   "SYS.5",
+   "SYS.6",
+   "SYS.7"
+  ],
+  "file": "fig-sys2.png"
+ },
+ {
+  "id": "SYS3",
+  "title": "RL 训练引擎与训推一致：rollout 和训练怎么共用一批卡",
+  "subs": [
+   "SYS.8",
+   "SYS.9"
+  ],
+  "file": "fig-sys3.png"
+ },
+ {
+  "id": "INF1",
+  "title": "模型压缩：PTQ、QAT 与剪枝",
+  "subs": [
+   "INF.1",
+   "INF.2",
+   "INF.3"
+  ],
+  "file": "fig-inf1.png"
+ },
+ {
+  "id": "INF2",
+  "title": "推理服务：引擎调度、KV Cache 管理与 PD 分离",
+  "subs": [
+   "INF.4",
+   "INF.5",
+   "INF.6"
+  ],
+  "file": "fig-inf2.png"
+ },
+ {
+  "id": "INF3",
+  "title": "解码加速与推理时计算：结构化输出、投机解码、多想一会儿",
+  "subs": [
+   "INF.7",
+   "INF.8",
+   "INF.9"
+  ],
+  "file": "fig-inf3.png"
+ },
+ {
+  "id": "AG1",
+  "title": "Agent 核心：循环、规划反思、工具协议与上下文工程",
+  "subs": [
+   "AG.1",
+   "AG.2",
+   "AG.3",
+   "AG.4"
+  ],
+  "file": "fig-ag1.png"
+ },
+ {
+  "id": "AG2",
+  "title": "Agent 落地：记忆、权限沙箱、运维、领域 Agent 与产品形态",
+  "subs": [
+   "AG.5",
+   "AG.6",
+   "AG.7",
+   "AG.8",
+   "AG.9"
+  ],
+  "file": "fig-ag2.png"
+ },
+ {
+  "id": "AG3",
+  "title": "多 Agent 与可观测：怎么分工协作、怎么评估归因",
+  "subs": [
+   "AG.10",
+   "AG.11"
+  ],
+  "file": "fig-ag3.png"
+ },
+ {
+  "id": "AG4",
+  "title": "自进化：提示与 Harness 自改进，到开放式进化",
+  "subs": [
+   "AG.12",
+   "AG.13"
+  ],
+  "file": "fig-ag4.png"
+ },
+ {
+  "id": "EV1",
+  "title": "评测基础：基准分类、统计严谨性与污染检测",
+  "subs": [
+   "EV.1",
+   "EV.2",
+   "EV.3"
+  ],
+  "file": "fig-ev1.png"
+ },
+ {
+  "id": "EV2",
+  "title": "评测方法：LLM 裁判、执行型 / Agent 评测与真实工作流",
+  "subs": [
+   "EV.4",
+   "EV.5",
+   "EV.6"
+  ],
+  "file": "fig-ev2.png"
+ },
+ {
+  "id": "EV3",
+  "title": "评测框架与可解释性：发布门禁和看进模型内部",
+  "subs": [
+   "EV.7",
+   "EV.8"
+  ],
+  "file": "fig-ev3.png"
+ },
+ {
+  "id": "SAF1",
+  "title": "攻击与对齐：越狱红队、安全对齐与 Agent 安全",
+  "subs": [
+   "SAF.1",
+   "SAF.2",
+   "SAF.3"
+  ],
+  "file": "fig-saf1.png"
+ },
+ {
+  "id": "SAF2",
+  "title": "可信：隐私遗忘、水印、偏见与前沿风险评测",
+  "subs": [
+   "SAF.4",
+   "SAF.5",
+   "SAF.6",
+   "SAF.7"
+  ],
+  "file": "fig-saf2.png"
+ },
+ {
+  "id": "KR1",
+  "title": "检索与 RAG：检索模型、索引分块、RAG 管线与多模态文档",
+  "subs": [
+   "KR.1",
+   "KR.2",
+   "KR.3",
+   "KR.4"
+  ],
+  "file": "fig-kr1.png"
+ },
+ {
+  "id": "KR2",
+  "title": "知识与事实性：知识编辑、幻觉、引用与校准",
+  "subs": [
+   "KR.5",
+   "KR.6",
+   "KR.7"
+  ],
+  "file": "fig-kr2.png"
+ },
+ {
+  "id": "MM1",
+  "title": "视觉表征：图像怎么变 token，图文怎么对齐",
+  "subs": [
+   "MM.1",
+   "MM.2"
+  ],
+  "file": "fig-mm1.png"
+ },
+ {
+  "id": "MM2",
+  "title": "视觉语言模型：架构、训练、视频、token 效率与视觉任务",
+  "subs": [
+   "MM.3",
+   "MM.4",
+   "MM.5",
+   "MM.6",
+   "MM.7"
+  ],
+  "file": "fig-mm2.png"
+ },
+ {
+  "id": "MM3",
+  "title": "生成：图像、视频、3D 与世界模型",
+  "subs": [
+   "MM.8",
+   "MM.10"
+  ],
+  "file": "fig-mm3.png"
+ },
+ {
+  "id": "MM4",
+  "title": "语音与具身：听说一体与机器人",
+  "subs": [
+   "MM.9",
+   "MM.11"
+  ],
+  "file": "fig-mm4.png"
+ },
+ {
+  "id": "REC",
+  "title": "推荐系统：工业链路、序列 / 图推荐到生成式推荐",
+  "subs": [
+   "REC.1",
+   "REC.2",
+   "REC.3"
+  ],
+  "file": "fig-rec.png"
+ },
+ {
+  "id": "ML",
+  "title": "经典机器学习：CV、NLP 编码器、图学习与深度强化学习",
+  "subs": [
+   "ML.1",
+   "ML.2",
+   "ML.3",
+   "ML.4"
+  ],
+  "file": "fig-ml.png"
+ }
+]

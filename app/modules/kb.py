@@ -1,5 +1,6 @@
 """知识库板块：检索 / 阅读 data/kb/ 下自动同步的 markdown 知识树（逻辑在 app/kb.py）。"""
 import json
+import re
 import subprocess
 import threading
 from pathlib import Path
@@ -23,6 +24,16 @@ router = APIRouter()
 @router.get("/techmap")
 def techmap():
     return FileResponse(db.ROOT / "docs/designs/2026-12-06-ai-master-map.html", media_type="text/html")
+
+
+@router.get("/techmap-figures/{name}")
+def techmap_figure(name: str):
+    if not re.fullmatch(r"[\w.-]+\.png", name):
+        raise HTTPException(404, "not found")
+    f = db.ROOT / "docs/designs/ai-master-map/figures" / name
+    if not f.is_file():
+        raise HTTPException(404, "not found")
+    return FileResponse(f, media_type="image/png")
 
 
 @router.get("/search")
