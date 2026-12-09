@@ -12,6 +12,7 @@ API = os.environ.get("SELF_STARTUP_API", "http://127.0.0.1:8780")
 TIMEOUT_S = 900
 DIAGRAM_GUIDE = """把你写的一段完整 SVG 渲染成 PNG，返回图片链接。图里的每个字、每个数字都由你写死，不会出错，所以结构图、网络结构、矩阵形状、流程、表格、公式推导这类文字和数字多的图优先用它（draw_figure 是 AI 生图，小字常写错）。
 画法（照这个风格画）：
+- 图要自己讲清原理：先想好要揭示的步骤、因果、数量变化，用一个贯穿的具体例子（真实数字：向量取值、字节数、微秒、被选中的元素）串起来；对的做法和错的做法并排画、让数字差异一眼可见；涉及硬件就画出数据在 CPU / GPU / HBM / SRAM / SSD 的哪里、搬多少字节、花多久（时间条）。不要画“几个方框 + 一段说明文字”，文字只做一行以内的短标注。
 - 根元素 <svg xmlns="http://www.w3.org/2000/svg" width=".." height=".." viewBox="0 0 .. ..">，宽 900–1200；先画一个白底 rect。只用 rect / line / path / circle / polygon / text / tspan / g / defs / marker，不要 <image>、外部链接、脚本。
 - 字体：每个 text 写 font-family="PingFang SC, Helvetica, sans-serif"；正文 12–15px，标题 24–28px 加粗；次要说明用灰色 #5B6474。文字加白色描边防止压线：stroke="#fff" stroke-width="3" paint-order="stroke"，并把所有 text 放在最后画（在线和框的上面）。
 - 下标 / 上标用 tspan：<tspan dy="4" font-size="10">q</tspan> 之后再用 dy="-4" 回到基线；不要在一个下标里再套下标。
