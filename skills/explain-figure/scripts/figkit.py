@@ -110,8 +110,13 @@ class Fig:
         if label:
             self.text(0.25 * x1 + 0.5 * cx + 0.25 * x2, 0.25 * y1 + 0.5 * cy + 0.25 * y2 - 6, label, lsize, "middle", "bold", color)
 
-    def path(self, d, color="#4B5563", sw=1.6, fill="none"):
-        self.out.append(f'<path d="{d}" fill="{fill}" stroke="{color}" stroke-width="{sw}"/>')
+    def path(self, d, color="#4B5563", sw=1.6, fill="none", dash=False):
+        da = ' stroke-dasharray="6 4"' if dash else ""
+        self.out.append(f'<path d="{d}" fill="{fill}" stroke="{color}" stroke-width="{sw}"{da}/>')
+
+    def ellipse(self, cx, cy, rx, ry, fill="none", stroke=BLUE, sw=1.6, dash=False):
+        da = ' stroke-dasharray="6 4"' if dash else ""
+        self.out.append(f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" rx="{rx:.1f}" ry="{ry:.1f}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"{da}/>')
 
     def dot(self, x, y, r=5, fill="#fff", stroke=ORANGE, sw=1.4):
         self.out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"/>')
