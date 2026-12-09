@@ -18,6 +18,7 @@ import threading
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from .. import agent, db, jobs
@@ -144,6 +145,15 @@ def course(cid: str):
     fin = db.row("SELECT at FROM practice_course_done WHERE course=?", [cid])
     return {k: v for k, v in c.items() if k != "dir"} | {"done": done, "summary_doc": dict(srow) if srow else None,
                                                        "summary_busy": cid in _summary_busy, "completed_at": fin["at"] if fin else None}
+
+
+@router.get("/courses/{cid}/assets/{name}")
+def course_asset(cid: str, name: str):
+    """课文里引用的图片：课程目录 assets/ 下的文件，md 里写成 ![](/api/practice/courses/<课程>/assets/<文件名>)。"""
+    f = load_course(cid)["dir"] / "assets" / name
+    if not re.fullmatch(r"[\w.-]+\.(png|jpe?g|webp)", name) or not f.is_file():
+        raise HTTPException(404, "没有这张图")
+    return FileResponse(f)
 
 
 @router.post("/courses/{cid}/lessons/{lid}/done")

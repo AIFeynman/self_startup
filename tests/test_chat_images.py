@@ -79,3 +79,13 @@ def test_reading_assistant_gets_draw_tool(client, monkeypatch):
         time.sleep(0.05)
     assert "image_gen" in seen["mcp"] and seen["readonly"] is True
     assert "tool_timeout_sec" not in agent._claude_cmd("q", "", "", [], readonly=True, mcp=seen["mcp"])[-1]
+
+
+def test_course_asset_served_only_from_assets_dir(client):
+    from app.modules import practice
+    c = practice.load_course("minimax-m4")
+    files = sorted((c["dir"] / "assets").glob("*.png")) if (c["dir"] / "assets").exists() else []
+    if files:
+        assert client.get(f"/api/practice/courses/minimax-m4/assets/{files[0].name}").status_code == 200
+    assert client.get("/api/practice/courses/minimax-m4/assets/00-map-and-lab.md").status_code == 404
+    assert client.get("/api/practice/courses/minimax-m4/assets/..%2Fcourse.json").status_code == 404

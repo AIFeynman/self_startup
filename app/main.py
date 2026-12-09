@@ -9,7 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import agent, annotations, chat, db, jobs, kb, modules, notify, settings, tasks, usage, voice, voice_call, voice_record
+from . import agent, annotations, chat, db, image_gen, jobs, kb, modules, notify, settings, tasks, usage, voice, voice_call, voice_record
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -76,7 +76,7 @@ def busy() -> dict:
     n = (db.row("SELECT count(*) AS n FROM jobs WHERE status IN ('queued','running')") or {}).get("n", 0)
     # 阅读批注里问 Claude、GrokBot 投递（request_id 落库前）也在服务进程里跑
     research = mods.get("research")
-    return {"jobs": n, "chats": chat.active + annotations.active + len(getattr(research, "_sending", ()))}
+    return {"jobs": n, "chats": chat.active + annotations.active + image_gen.active + len(getattr(research, "_sending", ()))}
 
 
 def static_version() -> float:

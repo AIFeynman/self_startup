@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import shutil
+import threading
 import uuid
 
 from . import agent, chat_images, db
 
 ENGINES = {"codex": "Codex", "antigravity": "Antigravity"}
+active = 0  # 正在出图的请求数；自动重启要等它归零，否则请求被打断、图白画
+_lock = threading.Lock()
 PROMPT = """用你自带的图片生成工具生成一张图，要求如下：
 <<<要求
 {prompt}
@@ -22,6 +25,17 @@ def generate(prompt: str, engine: str = "codex") -> dict:
         raise ValueError(f"engine 只能是 {' / '.join(ENGINES)}")
     if not prompt.strip():
         raise ValueError("先写要画什么")
+    global active
+    with _lock:
+        active += 1
+    try:
+        return _generate(prompt, engine)
+    finally:
+        with _lock:
+            active -= 1
+
+
+def _generate(prompt: str, engine: str) -> dict:
     work = (db.DATA_DIR / "workspace" / "imagegen").resolve() / uuid.uuid4().hex   # data 是软链，Codex 沙箱不让往含软链的路径写
     work.mkdir(parents=True)
     out = work / "out.png"
