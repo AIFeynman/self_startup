@@ -1,18 +1,20 @@
-"""画 Shared-KV MQA 图（第 01 课用）：KV 账本演进、c_j 一身两用与 VO-RoPE 对照、算术强度、QK-Norm 顺序。
+"""画 Shared-KV MQA 图（第 01 课用）：显存装不装得下、每步搬运与计算、RoPE 只转 64 维、VO-RoPE 舍入、QK-Norm。
+每个面板用一个算得出的例子：KV 字节、H100 上的微秒、旋转后的向量取值、BF16 舍入后的数。
 数字来自课文“论文数字 vs 本课结果”表与 spec/points.json（MSA2-02/03/04）。运行后用 rsvg-convert -z 1.5 转 PNG。"""
 import math
 
-import m4_draw_kit as K
+import torch
+
 from m4_draw_kit import *  # noqa: F403
 
-W, H = 1200, 2030
-ORANGE, DARK, RED, PURPLE = "#E0893A", "#B45309", "#D92D20", "#7C5CC4"
+W, H = 1200, 2196
+ORANGE, DARK, RED, GREEN, BLUE, PURPLE = "#E0893A", "#B45309", "#D92D20", "#3E9A5C", "#3F86CC", "#7C5CC4"
+HBM_BW, TFLOPS = 3.35e12, 989e12
 
 
-def rect(x, y, w, h, fill, stroke="none", sw=1.0, r=0, op=1.0, dash=False):
+def rect(x, y, w, h, fill, stroke="none", sw=1.0, r=0, dash=False):
     d = ' stroke-dasharray="4 3"' if dash else ""
-    out.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" stroke="{stroke}" '
-               f'stroke-width="{sw}" fill-opacity="{op}"{d}/>')
+    out.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"{d}/>')
 
 
 def line(x1, y1, x2, y2, color="#9AA3B2", sw=1.0, dash=False):
@@ -30,184 +32,263 @@ def section(y, h, title, ids):
     text(W - 48, y + 28, ids, 11.5, "end", color=MUTED)
 
 
-text(W / 2, 44, "Shared-KV MQA：128 个 query 头只缓存一个 256 维向量", 26, "middle", "bold")
-text(W / 2, 72, "每 token 每层只存 c_{j} ∈ ℝ^{256}：前 64 维加 RoPE 只当 key，后 192 维不旋转、既当 key 又当 value", 13, "middle", color=MUTED)
+def vec(cx, cy, ang, ln, color, label="", sw=2.4):
+    x2, y2 = cx + ln * math.cos(ang), cy - ln * math.sin(ang)
+    out.append(f'<line x1="{cx}" y1="{cy}" x2="{x2}" y2="{y2}" stroke="{color}" stroke-width="{sw}" marker-end="url(#ah)"/>')
+    if label:
+        text(x2 + 8 * math.cos(ang), y2 - 8 * math.sin(ang) + 4, label, 12, "middle", "bold", color=color)
 
-# ---------------- ① KV 账本 ----------------
+
+def plane(cx, cy, r):
+    out.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#FFFFFF" stroke="#C3C9D3" stroke-width="1"/>')
+    line(cx - r - 6, cy, cx + r + 6, cy, "#E3E6EB")
+    line(cx, cy - r - 6, cx, cy + r + 6, "#E3E6EB")
+
+
+text(W / 2, 44, "Shared-KV MQA：128 个 query 头共用一份 256 维的 KV", 26, "middle", "bold")
+text(W / 2, 72, "M4 每 token 每层只缓存 c_{j} ∈ ℝ^{256}：前 64 维加 RoPE 只当 key，后 192 维不旋转、既当 key 又当 value", 13, "middle", color=MUTED)
+
+# ---------------- ① 装不装得下 ----------------
 Y1 = 96
-section(Y1, 680, "① KV 账本：一个 token、一层，要缓存多少个数？", "MSA2-02")
-text(48, Y1 + 52, "同一把尺子：都按 128 个 query 头、头维 256、FP8（1 B/元素）、68 层、1M = 2^{20} 上下文算；MLA 用 DeepSeek-V2 的 512 + 64；GQA 取 8 组（灰色为假设）。", 12, color=MUTED)
-cols = [
-    ("MHA", "Vaswani 2017", "mha", 65536, "2 × 128 × 256", "每个头一份 K、一份 V", None),
-    ("GQA", "Ainslie 2023", "gqa", 4096, "2 × 8 × 256", "16 个头共用一组 K、V", "8 组为假设"),
-    ("MQA", "Shazeer 2019", "mqa", 512, "2 × 256", "所有头共用一组 K、V", None),
-    ("MLA", "DeepSeek-V2 2024", "mla", 576, "512 + 64", "存潜向量，用时上投影", None),
-    ("MSA2（M4）", "MiniMax 2026", "m4", 256, "1 × 256", "K 和 V 是同一个向量", None),
-]
-CX0, CWD = 60, 216
-BASE = Y1 + 600
-for i, (name, who, kind, n, formula, how, note) in enumerate(cols):
+section(Y1, 350, "① 1M 上下文的 KV，一张卡装得下吗？（单个请求，68 层，FP8）", "MSA2-02")
+CARD_GIB = 288e9 / 2**30
+cols = [("MHA", "Vaswani 2017", "mha", 65536, "每头一份 K、V"),
+        ("GQA（8 组）", "Ainslie 2023", "gqa", 4096, "16 头共用一组"),
+        ("MQA", "Shazeer 2019", "mqa", 512, "全部头共用一组"),
+        ("MLA", "DeepSeek-V2 2024", "mla", 576, "存 512+64 潜向量"),
+        ("MSA2（M4）", "MiniMax 2026", "m4", 256, "K、V 是同一个向量")]
+CX0, CWD = 52, 222
+for i, (name, who, kind, n, how) in enumerate(cols):
     x = CX0 + i * CWD
-    cx = x + CWD / 2 - 8
+    cx = x + CWD / 2 - 6
     if kind == "m4":
-        rect(x - 6, Y1 + 70, CWD - 10, 600, "#FFF7ED", ORANGE, 1.8, 10)
-    text(cx, Y1 + 92, name, 16, "middle", "bold")
-    text(cx, Y1 + 110, who, 11, "middle", color=MUTED)
-    qy, ky = Y1 + 134, Y1 + 186
-    qs = [cx - 70 + j * 20 for j in range(8)]
+        rect(x, Y1 + 44, CWD - 12, 296, "#FFF7ED", ORANGE, 1.8, 10)
+    text(cx, Y1 + 66, name, 15, "middle", "bold")
+    text(cx, Y1 + 83, who, 10.5, "middle", color=MUTED)
+    qy, ky = Y1 + 100, Y1 + 140
+    qs = [cx - 63 + j * 18 for j in range(8)]
     for q in qs:
-        dot(q, qy)
+        dot(q, qy, 4.5)
     if kind == "mha":
         for q in qs:
-            line(q, qy + 5, q, ky, ORANGE, 1)
-            rect(q - 4, ky, 8, 14, "#DCEBFA", "#3F86CC", 0.9)
+            line(q, qy + 5, q, ky, ORANGE)
+            rect(q - 4, ky, 8, 12, "#DCEBFA", BLUE, 0.9)
     elif kind == "gqa":
         for g in range(2):
-            gx = cx - 40 + g * 80
+            gx = cx - 36 + g * 72
             for q in qs[g * 4:(g + 1) * 4]:
-                line(q, qy + 5, gx, ky, ORANGE, 1)
-            rect(gx - 7, ky, 14, 14, "#DCEBFA", "#3F86CC", 1)
-    elif kind == "mqa":
-        for q in qs:
-            line(q, qy + 5, cx, ky, ORANGE, 1)
-        rect(cx - 8, ky, 16, 14, "#DCEBFA", "#3F86CC", 1)
+                line(q, qy + 5, gx, ky, ORANGE)
+            rect(gx - 7, ky, 14, 12, "#DCEBFA", BLUE, 1)
     elif kind == "mla":
         for q in qs:
-            line(q, qy + 5, q, ky - 10, PURPLE, 0.9, dash=True)
-            rect(q - 3, ky - 12, 6, 8, "#EEE8FB", PURPLE, 0.6)
-            line(q, ky - 4, cx, ky + 14, PURPLE, 0.7)
-        rect(cx - 14, ky + 14, 28, 12, "#E6DDFA", PURPLE, 1.1)
-        text(cx + 22, ky + 24, "c^{KV}", 10.5, "start", color=PURPLE)
+            line(q, qy + 5, q, ky - 8, PURPLE, 0.9, dash=True)
+            line(q, ky - 8, cx, ky + 2, PURPLE, 0.7)
+        rect(cx - 14, ky + 2, 28, 11, "#E6DDFA", PURPLE, 1.1)
     else:
         for q in qs:
-            line(q, qy + 5, cx, ky, ORANGE, 1)
-        rect(cx - 16, ky, 8, 14, ORANGE, DARK, 0.9)
-        rect(cx - 8, ky, 24, 14, "#FDEBD3", DARK, 0.9)
-        text(cx + 22, ky + 12, "c_{j}", 11, "start", "bold")
-    text(cx, ky + 44, how, 11.5, "middle")
-    h = 22 * math.log2(n / 64)
-    color = ORANGE if kind == "m4" else ("#C9B8F0" if kind == "mla" else "#A9C8EA")
-    rect(cx - 30, BASE - h - 40, 60, h, color, "#4B5563", 0.8, 3)
-    text(cx, BASE - h - 66, f"{n:,} 个数", 15, "middle", "bold", color=DARK if kind == "m4" else "#1F2937")
-    text(cx, BASE - h - 48, formula, 11.5, "middle", color=MUTED)
+            line(q, qy + 5, cx, ky, ORANGE)
+        if kind == "m4":
+            rect(cx - 14, ky, 7, 12, ORANGE, DARK, 0.9)
+            rect(cx - 7, ky, 21, 12, "#FDEBD3", DARK, 0.9)
+        else:
+            rect(cx - 8, ky, 16, 12, "#DCEBFA", BLUE, 1)
+    text(cx, ky + 32, how, 11.5, "middle")
     gib = n * 68 / 1024
-    text(cx, BASE - 18, f"1M 上下文 {gib:,.0f} GiB" if gib >= 100 else f"1M 上下文 {gib:.1f} GiB", 12.5, "middle", "bold")
-    if note:
-        text(cx, BASE + 2, note, 10.5, "middle", color="#8A94A6")
-text(CX0 + 2 * CWD + CWD / 2 - 8, BASE + 22, "柱高按个数的对数比例", 10.5, "middle", color=MUTED)
-text(CX0 + 4 * CWD + CWD / 2 - 8, BASE + 2, "比 MSA（1,024）再降 4×", 11, "middle", "bold", color=DARK)
+    cards = gib / CARD_GIB
+    gy0 = Y1 + 196
+    full, frac = int(cards), cards - int(cards)
+    tot = full + (1 if frac > 0.005 else 0)
+    for k in range(tot):
+        r_, c_ = divmod(k, 6)
+        x0, y0 = cx - 78 + c_ * 27, gy0 + r_ * 38
+        rect(x0, y0, 22, 32, "#FFFFFF", "#4B5563", 1, 3)
+        f = 1 if k < full else frac
+        rect(x0 + 2, y0 + 30 - 28 * f, 18, 28 * f, ORANGE if kind == "m4" else "#F4A3A0", "none")
+    lab = f"{gib:,.0f} GiB" if gib >= 100 else f"{gib:.1f} GiB"
+    text(cx, Y1 + 318, lab, 15, "middle", "bold", color=DARK if kind == "m4" else ("#B42318" if cards > 1 else "#1F2937"))
+    text(cx, Y1 + 334, f"≈ {cards:.1f} 张卡" if cards >= 1 else f"占一张卡的 {cards * 100:.0f}%", 11.5, "middle", color=MUTED)
+text(W - 140, Y1 + 28, "每个方块 = 一张 GB300 的 288 GB HBM，涂色 = KV 占用", 11, "end", color=MUTED)
 
-# ---------------- ② c_j 一身两用 ----------------
-Y2 = Y1 + 700
-section(Y2, 470, "② c_{j} 一身两用：只转 64 维，value 不带位置", "MSA2-03")
-U = 2.6
-bx0, by0 = 70, Y2 + 70
-text(bx0, by0 - 6, "缓存的 c_{j}（256 维）", 13, "start", "bold")
-rect(bx0, by0 + 4, 64 * U, 24, ORANGE, DARK, 1)
-rect(bx0 + 64 * U, by0 + 4, 192 * U, 24, "#FDEBD3", DARK, 1)
-text(bx0 + 32 * U, by0 + 21, "c^{R}：64", 12, "middle", "bold")
-text(bx0 + 160 * U, by0 + 21, "c^{N}：192，不旋转", 12, "middle", "bold")
-ky2 = by0 + 76
-text(bx0, ky2 - 6, "用作 key：k_{j} = [ R_{j} c^{R} ; c^{N} ]（256 维，前 64 维按位置 j 旋转）", 12.5, "start", "bold")
-rect(bx0, ky2 + 4, 64 * U, 24, ORANGE, DARK, 1)
-rect(bx0 + 64 * U, ky2 + 4, 192 * U, 24, "#FDEBD3", DARK, 1)
-text(bx0 + 32 * U, ky2 + 21, "R_{j}·c^{R}", 12, "middle", "bold")
-text(bx0 + 160 * U, ky2 + 21, "c^{N}", 12, "middle", "bold")
-vy = ky2 + 76
-text(bx0, vy - 6, "用作 value：v_{j} = c^{N}（只取 192 个不旋转的维度）", 12.5, "start", "bold")
-rect(bx0 + 64 * U, vy + 4, 192 * U, 24, "#FDEBD3", DARK, 1)
-rect(bx0, vy + 4, 64 * U, 24, "#FFFFFF", "#C3C9D3", 1, dash=True)
-text(bx0 + 32 * U, vy + 21, "不用", 11.5, "middle", color=MUTED)
-text(bx0 + 160 * U, vy + 21, "c^{N}", 12, "middle", "bold")
-path(f"M{bx0 + 64 * U + 4} {by0 + 30} L{bx0 + 64 * U + 4} {ky2 + 2}", "#9AA3B2", 1.1)
-path(f"M{bx0 + 200 * U} {ky2 + 30} L{bx0 + 200 * U} {vy + 2}", "#9AA3B2", 1.1)
-qy2 = vy + 80
-text(bx0, qy2 - 6, "query 头 h：q_{h,i} = [ R_{i} q^{R} ; q^{N} ]，打分 = 位置项 + 内容项", 12.5, "start", "bold")
-text(bx0, qy2 + 18, "q_{h,i}·k_{j} = (R_{i}q^{R})·(R_{j}c^{R})  +  q^{N}·c^{N}", 15)
-text(bx0, qy2 + 42, "                 ↑ 只依赖 i − j（相对位置）          ↑ 只看内容", 12, color=MUTED)
-text(bx0, qy2 + 74, "输出 o_{h,i} = Σ p_{ij} c^{N}_{j} 只混合内容，不带绝对位置；", 12.5)
-text(bx0, qy2 + 94, "128 头 × 192 = 24,576 维拼起来经 W_{O} 投回 d = 7,168。", 12.5)
+# ---------------- ② 搬运 vs 计算 ----------------
+Y2 = Y1 + 370
+section(Y2, 380, "② decode 一步、一层、读 2,048 个选中 token：时间花在搬运还是计算？", "MSA2-02")
+text(48, Y2 + 52, "BF16；按 H100 SXM 估（HBM 3.35 TB/s，989 TFLOPS），只比相对大小。计算量 = 128 头 × 2,048 token × 2(d_{k}+d_{v})。", 11.5, color=MUTED)
+rows = [("MHA", 2 * 128 * 256 * 2, 128 * 2048 * 2 * 512, 128, "每个头搬自己的 K、V"),
+        ("GQA（8 组）", 2 * 8 * 256 * 2, 128 * 2048 * 2 * 512, 8, "8 份 K、V，各被 16 头复用"),
+        ("MSA2（M4）", 256 * 2, 128 * 2048 * 2 * 448, 1, "1 份 c_{j}，被 128 头复用")]
+ry = Y2 + 78
+for name, per_tok, flops, nkv, how in rows:
+    m4 = name.startswith("MSA2")
+    if m4:
+        rect(40, ry - 8, W - 80, 96, "#FFF7ED", ORANGE, 1.6, 8)
+    byts = per_tok * 2048
+    t_rd, t_cp = byts / HBM_BW * 1e6, flops / TFLOPS * 1e6
+    text(52, ry + 20, name, 14, "start", "bold")
+    text(52, ry + 40, how, 11, color=MUTED)
+    rect(230, ry + 4, 90, 60, "#F6F7F9", "#8A94A6", 1.2, 6)
+    text(275, ry + 24, "HBM", 12, "middle", "bold")
+    mib = byts / 2**20
+    text(275, ry + 44, f"{mib:,.0f} MiB" if mib >= 1 else f"{byts / 1024:.0f} KiB", 12, "middle", "bold", color=RED if mib > 10 else DARK)
+    pw = max(3, 3 * math.log2(byts / 2**19))
+    pc = RED if mib > 10 else ORANGE
+    rect(322, ry + 34 - pw / 2, 64, pw, pc, "none")
+    out.append(f'<polygon points="386,{ry + 34 - pw / 2 - 5} 404,{ry + 34} 386,{ry + 34 + pw / 2 + 5}" fill="{pc}"/>')
+    rect(408, ry + 4, 150, 60, "#DCEBFA", BLUE, 1.2, 6)
+    for k in range(128):
+        r_, c_ = divmod(k, 32)
+        dot(414 + c_ * 4.4, ry + 16 + r_ * 6.5, 1.4, ORANGE, ORANGE)
+    text(483, ry + 56, f"128 个 query 头 · {nkv} 份 KV", 10.5, "middle")
+    BXX, BWW = 600, 380
+    tot = t_rd + t_cp
+    wr = BWW * t_rd / tot
+    rect(BXX, ry + 14, wr, 30, "#F4A3A0", RED, 0.8)
+    rect(BXX + wr, ry + 14, BWW - wr, 30, "#9CD3A9", GREEN, 0.8)
+    pr, pcp = t_rd / tot * 100, t_cp / tot * 100
+    fmt = lambda v_: f"{v_:.1f}%" if v_ < 1 or v_ > 99 else f"{v_:.0f}%"
+    text(BXX, ry + 8, f"等搬运 {t_rd:.2f} µs（{fmt(pr)}）", 11.5, "start", "bold", color=RED)
+    text(BXX + BWW, ry + 62, f"在计算 {t_cp:.2f} µs（{fmt(pcp)}）", 11.5, "end", "bold", color=GREEN)
+    inten = flops / byts
+    text(BXX + BWW + 20, ry + 30, f"{inten:,.0f}", 20, "start", "bold", color=DARK if m4 else "#1F2937")
+    text(BXX + BWW + 20, ry + 48, "FLOP / 字节", 11, "start", color=MUTED)
+    ry += 104
+text(BXX + BWW + 20, Y2 + 72, "算术强度", 12, "start", "bold")
 
-RX = 760
-text(RX, by0 - 6, "对照：value 也复用旋转后的 k（VO-RoPE）", 13, "start", "bold")
-text(RX, by0 + 14, "输出带上了绝对位置，要再乘 R^{-1}_{i} 转回来。", 12)
-text(RX, by0 + 32, "精确算术下抵消干净；但中间结果按 BF16 / FP8 存时，", 12)
-text(RX, by0 + 50, "旋转对里的大值（outlier）通道舍入后转不回去，", 12)
-text(RX, by0 + 68, "误差集中在 j = i（自己看自己）这个位置。", 12)
-text(RX, by0 + 104, "j = i 处相对误差（第 01 课，outlier 幅度 A = 100）", 12, "start", "bold")
-bars = [("BF16", 7.6e-2, 1.4e-3), ("FP8", 0.97, 2.2e-2)]
-gy = by0 + 300
-for k, (fmt, vo, free) in enumerate(bars):
-    gx = RX + 30 + k * 190
-    for m, (v, c, lab) in enumerate([(vo, "#F4A3A0", "VO-RoPE"), (free, ORANGE, "M4")]):
-        hh = 42 * (math.log10(v) + 3.3)
-        rect(gx + m * 62, gy - hh, 48, hh, c, "#4B5563", 0.8, 3)
-        text(gx + m * 62 + 24, gy - hh - 8, f"{v:.1e}" if v < 0.5 else f"{v:.2f}", 11.5, "middle", "bold")
-        text(gx + m * 62 + 24, gy + 16, lab, 11, "middle")
-    text(gx + 55, gy + 36, fmt + " 存储", 12.5, "middle", "bold")
-line(RX + 10, gy, RX + 400, gy, "#4B5563", 1)
-text(RX, gy + 64, "rotary-free value 的误差 ≈ 存储格式自身的舍入；", 12, color=MUTED)
-text(RX, gy + 82, "代价：value 少 64 维，但 key 仍是完整 256 维、KV 不变。", 12, color=MUTED)
+# ---------------- ③ RoPE 只转 64 维 ----------------
+Y3 = Y2 + 400
+section(Y3, 360, "③ c_{j} 一身两用：前 64 维随位置旋转（只管远近），后 192 维不转（只管内容）", "MSA2-03")
+U = 1.9
+bx0, by0 = 64, Y3 + 64
+rect(bx0, by0, 64 * U, 22, ORANGE, DARK, 1)
+rect(bx0 + 64 * U, by0, 192 * U, 22, "#FDEBD3", DARK, 1)
+text(bx0 + 32 * U, by0 + 16, "c^{R}：64 维", 11.5, "middle", "bold")
+text(bx0 + 160 * U, by0 + 16, "c^{N}：192 维", 11.5, "middle", "bold")
+text(bx0 + 256 * U + 10, by0 + 16, "缓存的 c_{j}", 12, "start", "bold")
+text(bx0, by0 + 48, "当 key：c^{R} 按位置 j 旋转", 12, "start", "bold", color=DARK)
+text(bx0 + 64 * U + 140, by0 + 48, "当 value：只取 c^{N}，不旋转", 12, "start", "bold", color=DARK)
+TH = 0.3
+cases = [(8, 5), (108, 105)]
+for n_, (i, j) in enumerate(cases):
+    pcx, pcy = 120 + n_ * 220, Y3 + 220
+    plane(pcx, pcy, 62)
+    ai, aj = (i * TH) % (2 * math.pi), (j * TH) % (2 * math.pi)
+    vec(pcx, pcy, aj, 56, BLUE, "k")
+    vec(pcx, pcy, ai, 56, ORANGE, "q")
+    text(pcx, pcy - 82, f"query 在 {i}，key 在 {j}", 12, "middle", "bold")
+    text(pcx, pcy + 84, f"夹角 = ({i}−{j})·θ = 0.9 rad", 11.5, "middle")
+    text(pcx, pcy + 102, f"位置项 = cos 0.9 = {math.cos(0.9):.2f}", 12, "middle", "bold", color=GREEN)
+text(230, Y3 + 340, "两个位置都转了，但夹角只看距离 3：同样的分数", 12, "middle", "bold", color=GREEN)
+vx = 590
+text(vx, Y3 + 120, "value 不带位置：", 13, "start", "bold")
+for k, (pos_, ycell) in enumerate([(5, Y3 + 140), (105, Y3 + 186)]):
+    text(vx, ycell + 16, f"位置 {pos_} 的 v", 11.5, "start")
+    rect(vx + 90, ycell, 192 * 1.2, 22, "#FDEBD3", DARK, 1)
+    text(vx + 90 + 96 * 1.2, ycell + 16, "c^{N}：同一段内容，同样的数", 11.5, "middle")
+text(vx, Y3 + 244, "输出 o = Σ p_{ij} c^{N}_{j} 只混合内容；", 12.5)
+text(vx, Y3 + 264, "若 v 也转过，输出里就混进了每个 j 的绝对角度。", 12.5)
+text(vx, Y3 + 296, "128 头 × 192 = 24,576 维 → W_{O} → d = 7,168", 12.5, "start", "bold")
+text(vx, Y3 + 322, "代价：value 少 64 维；key 仍是完整 256 维，KV 不增加", 11.5, color=MUTED)
 
-# ---------------- ③ 算术强度 ----------------
-Y3 = Y2 + 490
-section(Y3, 380, "③ 为什么 128 个头共用一份 KV 反而更快：每读 1 字节做的计算多了", "MSA2-02")
-ax0, ay0, aw, ah = 110, Y3 + 300, 470, 220
-line(ax0, ay0, ax0 + aw, ay0, "#4B5563", 1.2)
-line(ax0, ay0, ax0, ay0 - ah, "#4B5563", 1.2)
-text(ax0 + aw / 2, ay0 + 34, "算术强度（FLOP / 读 1 字节 KV，对数轴）", 12, "middle")
-text(ax0 - 22, ay0 - ah / 2, "可达吞吐", 12, "middle", rotate=-90)
-
-
-def lx(v):
-    return ax0 + aw * math.log10(v) / math.log10(1000)
-
-
-ridge = 120
-path(f"M{lx(1)} {ay0 - 8} L{lx(ridge)} {ay0 - ah + 20} L{ax0 + aw} {ay0 - ah + 20}", "#3F86CC", 2.2, end=False)
-text(lx(1.6), ay0 - 36, "带宽受限：读多少算多少", 11.5, "start", color="#3F86CC", rotate=-30)
-text(lx(ridge) + 10, ay0 - ah + 12, "算力受限（平顶）", 11.5, "start", color="#3F86CC")
-for v, lab, c in [(14, "G = 8（常见 GQA）：14", "#8A94A6"), (224, "G = 128（M4）：224", ORANGE)]:
-    yv = ay0 - 8 - (ah - 28) * min(1, math.log10(v) / math.log10(ridge))
-    dot(lx(v), yv, 7, c, "#4B5563")
-    text(lx(v) + (0 if v > 100 else 16), yv + (26 if v > 100 else 6), lab, 12, "middle" if v > 100 else "start", "bold", color=DARK if v > 100 else "#4B5563")
-for v in (1, 10, 100, 1000):
-    text(lx(v), ay0 + 16, str(v), 10.5, "middle", color=MUTED)
-text(ax0, Y3 + 62, "示意：拐点位置因 GPU 而异，这里只看相对位置。", 11, color=MUTED)
-FX = 640
-text(FX, Y3 + 70, "强度 ≈ 2G(d_{k} + d_{v}) / s_{KV}", 15, "start", "bold")
-text(FX, Y3 + 96, "G = 一份 KV 被多少个 query 头共用；d_{k} = 256，d_{v} = 192；", 12.5)
-text(FX, Y3 + 116, "s_{KV} = 每个 token 的 KV 字节（BF16 共享向量 512 B）。", 12.5)
-text(FX, Y3 + 150, "G 从 8 到 128：14 → 224 FLOP/B，16 倍（论文：一个数量级以上）", 13, "start", "bold", color=DARK)
-text(FX, Y3 + 184, "直觉：128 个读者共看一本笔记。", 13, "start", "bold")
-text(FX, Y3 + 206, "笔记（c_{j}）从显存搬一次，128 个头各自拿去算；", 12.5)
-text(FX, Y3 + 226, "decode 从“等搬运”变成“在计算”。", 12.5)
-text(FX, Y3 + 260, "代价：KV 只有一份，容量靠 d_{h} = 256 补回来；", 12.5)
-text(FX, Y3 + 280, "G < 16 时矩阵单元的行要补零，小 G 拿不到这份好处。", 12.5)
-text(FX, Y3 + 300, "MQA 掉点多因 KV 容量不足——M4 用宽头 + 128 头弥补。", 12.5)
-
-# ---------------- ④ QK-Norm ----------------
-Y4 = Y3 + 400
-section(Y4, 240, "④ query 先做 per-head 归一化，再做 partial RoPE", "MSA2-04")
-px0, py0 = 70, Y4 + 70
-steps = [("q_{h,i}", "attn"), ("RMSNorm（逐头，γ 可学）", "norm"), ("partial RoPE（前 64 维）", "attn"), ("和 k_{j} 打分", "gray")]
-x = px0
-for k, (s, kind) in enumerate(steps):
-    w = 70 if k == 0 else 196
-    label_box(x + w / 2, py0, w, 34, kind, s, 12.5)
+# ---------------- ④ VO-RoPE 舍入 ----------------
+Y4 = Y3 + 380
+section(Y4, 330, "④ 对照 VO-RoPE：value 也旋转，存一次 BF16 再转回来，小通道就坏了", "MSA2-03")
+v = torch.tensor([100.0, 0.3])
+a = 0.7
+R = torch.tensor([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+rot = R @ v
+rb = rot.to(torch.bfloat16).float()
+back = R.T @ rb
+free = v.to(torch.bfloat16).float()
+stages = [("v 的一对旋转通道", v, "#FDEBD3"), ("× R(0.7)，旋转", rot, "#FDEBD3"),
+          ("存成 BF16（8 位尾数）", rb, "#FCE3C8"), ("× R(−0.7)，转回来", back, "#FCD5D3")]
+sx, sy = 64, Y4 + 70
+text(sx, sy - 10, "VO-RoPE", 13, "start", "bold", color=RED)
+for k, (lab, t, c) in enumerate(stages):
+    x = sx + k * 230
+    rect(x, sy, 190, 64, c, "#8A94A6", 1, 6)
+    text(x + 95, sy + 20, lab, 11.5, "middle", color=MUTED)
+    bad = k == 3
+    text(x + 95, sy + 48, f"({t[0]:.2f}, {t[1]:.2f})", 17, "middle", "bold", color=RED if bad else "#1F2937")
     if k < 3:
-        arrow(x + w + 2, py0 + 17, x + w + 26, py0 + 17)
-    x += w + 30
-text(px0, py0 + 64, "为什么要 norm：未归一化时 logit 随训练漂大，softmax 变尖、出现 loss 尖峰；norm 后初始上界 √d_{h} = 16，只能经 γ 慢慢变大。", 12.5)
-text(px0, py0 + 86, "为什么先 norm 后 RoPE：逐通道 γ 和旋转不交换，顺序反了会破坏“只依赖 i − j”的相对位置性质。", 12.5)
-text(px0, py0 + 118, "第 01 课冒烟（大学习率、200 步）：max logit 开 11.5 / 关 47.4；val bpb 开 0.305 / 关 0.384。论文没给数字，只比方向。", 12.5, color=MUTED)
-text(px0, py0 + 146, "对照：Gemma 2 等用 logit soft-capping 截顶；M4 用 per-head QK-Norm，并对 QK-Norm 参数加 weight decay（见 A7）。", 12.5, color=MUTED)
+        arrow(x + 192, sy + 32, x + 228, sy + 32)
+text(sx + 3 * 230 + 95, sy + 86, f"小通道 0.30 → {back[1]:.2f}（{(back[1] / 0.3 - 1) * 100:.0f}%）", 12.5, "middle", "bold", color=RED)
+sy2 = sy + 120
+text(sx, sy2 - 10, "M4：value 不旋转", 13, "start", "bold", color=GREEN)
+for k, (lab, t, c) in enumerate([("v 的同一对通道", v, "#FDEBD3"), ("存成 BF16", free, "#DFF3E4")]):
+    x = sx + k * 230
+    rect(x, sy2, 190, 64, c, "#8A94A6", 1, 6)
+    text(x + 95, sy2 + 20, lab, 11.5, "middle", color=MUTED)
+    text(x + 95, sy2 + 48, f"({t[0]:.2f}, {t[1]:.4f})", 17, "middle", "bold", color=GREEN if k else "#1F2937")
+arrow(sx + 192, sy2 + 32, sx + 228, sy2 + 32)
+text(sx + 230 + 95, sy2 + 86, f"小通道 0.30 → {free[1]:.4f}（+{(free[1] / 0.3 - 1) * 100:.1f}%）", 12.5, "middle", "bold", color=GREEN)
+text(sx + 480, sy2 + 20, "为什么：旋转把大值 100 的一部分搬进了小通道；", 12)
+text(sx + 480, sy2 + 40, "BF16 在 64 附近的刻度是 0.5，转回来时这 0.5 的误差", 12)
+text(sx + 480, sy2 + 60, "落到只有 0.3 的小通道上。（第 01 课：j = i 处误差，", 12)
+text(sx + 480, sy2 + 80, "BF16 7.6e-2 vs 1.4e-3；FP8 0.97 vs 2.2e-2）", 12, "start", "bold")
+
+# ---------------- ⑤ QK-Norm ----------------
+Y5 = Y4 + 350
+section(Y5, 470, "⑤ query 先 per-head 归一化、再做 partial RoPE：管住 logit，也不破坏相对位置", "MSA2-04")
+base = torch.tensor([1.0, 0.82, 0.7, 0.55, 0.4, 0.3, 0.15, 0.0])
+qx = 64
+text(qx, Y5 + 62, "(a) 不归一化，训练中 |q| 越长越大，softmax 变成独热", 13, "start", "bold")
+for k, (scale, lab, col, title) in enumerate([(47.4, "关 norm：max logit 47.4", RED, "第 01 课冒烟，200 步"),
+                                              (11.5, "开 norm：max logit 11.5", GREEN, "|q| ≤ √256 = 16（再乘 γ）")]):
+    gx0 = qx + k * 300
+    p = torch.softmax(base * scale, 0)
+    text(gx0, Y5 + 90, lab, 12.5, "start", "bold", color=col)
+    text(gx0, Y5 + 108, title, 11, color=MUTED)
+    for m in range(8):
+        hgt = 110 * p[m].item()
+        rect(gx0 + m * 30, Y5 + 240 - hgt, 22, hgt, col if m == 0 else ("#F4A3A0" if col == RED else "#9CD3A9"), "none")
+        text(gx0 + m * 30 + 11, Y5 + 256, f"k{m + 1}", 10, "middle", color=MUTED)
+    text(gx0 + 116, Y5 + 278, f"最大概率 {p[0].item():.2f}，其余 7 个合计 {1 - p[0].item():.2f}", 11.5, "middle", "bold", color=col)
+text(qx, Y5 + 302, "同一组相对分数（示意），只是尺度不同：尺度越大，梯度只流向一个 key，训练易出尖峰。", 11.5, color=MUTED)
+
+ox = 680
+g = torch.tensor([2.0, 0.5])
+
+
+def Rm(p_):
+    a_ = p_ * 0.5
+    return torch.tensor([[math.cos(a_), -math.sin(a_)], [math.sin(a_), math.cos(a_)]])
+
+
+e1 = torch.tensor([1.0, 0.0])
+pairs = [(1, 0), (3, 2), (6, 5)]
+good = [((Rm(i) @ (g * e1)) @ (Rm(j) @ (g * e1))).item() for i, j in pairs]
+badv = [((g * (Rm(i) @ e1)) @ (g * (Rm(j) @ e1))).item() for i, j in pairs]
+text(ox, Y5 + 62, "(b) 顺序：逐通道 γ =(2, 0.5) 与旋转不交换", 13, "start", "bold")
+text(ox, Y5 + 82, "同样相距 1 个位置的三对 (i, j)，分数应该相同", 11.5, color=MUTED)
+for k, (vals, lab, col) in enumerate([(good, "先 norm 再 RoPE（M4）", GREEN), (badv, "先 RoPE 再 norm", RED)]):
+    gx0 = ox + k * 240
+    text(gx0, Y5 + 112, lab, 12.5, "start", "bold", color=col)
+    for m, v_ in enumerate(vals):
+        hgt = 34 * v_
+        rect(gx0 + m * 62, Y5 + 250 - hgt, 40, hgt, col if k == 0 else "#F4A3A0", "#4B5563", 0.6, 3)
+        text(gx0 + m * 62 + 20, Y5 + 244 - hgt, f"{v_:.2f}", 12, "middle", "bold")
+        text(gx0 + m * 62 + 20, Y5 + 268, f"({pairs[m][0]},{pairs[m][1]})", 10.5, "middle", color=MUTED)
+    text(gx0 + 82, Y5 + 290, "只看距离 ✓" if k == 0 else "随绝对位置乱变 ✗", 12.5, "middle", "bold", color=col)
+pcx, pcy = 800, Y5 + 392
+plane(pcx, pcy, 50)
+out.append(f'<ellipse cx="{pcx}" cy="{pcy}" rx="100" ry="25" fill="none" stroke="{RED}" stroke-width="1.4" stroke-dasharray="5 3"/>')
+text(pcx + 116, pcy - 30, "先旋转再乘 γ：圆被压扁，", 12, "start", "bold", color=RED)
+text(pcx + 116, pcy - 12, "转同样 1 步，量出的长度随角度变", 12, "start")
+text(pcx + 116, pcy + 18, "先乘 γ 再旋转：", 12, "start", "bold", color=GREEN)
+text(pcx + 116, pcy + 36, "q·k 只看角度差", 12, "start")
+text(qx, Y5 + 340, "M4 的顺序", 13, "start", "bold")
+for k, (s_, kind) in enumerate([("q_{h,i}", "attn"), ("per-head RMSNorm（γ）", "norm"), ("partial RoPE 前 64 维", "attn"), ("与 k_{j} 打分", "gray")]):
+    w = 74 if k == 0 else 160
+    xx = qx + [0, 100, 286, 472][k]
+    label_box(xx + w / 2, Y5 + 356, w, 30, kind, s_, 12)
+    if k < 3:
+        arrow(xx + w + 2, Y5 + 371, [100, 286, 472][k] + qx - 2, Y5 + 371)
+text(qx, Y5 + 420, "对照：Gemma 2 用 logit soft-capping 截顶；M4 用 per-head QK-Norm，并给 QK-Norm 的 γ 加 weight decay（A7）。", 11.5, color=MUTED)
 
 # ---------------- 账本 ----------------
-LY = Y4 + 260
+LY = Y5 + 490
 out.append(f'<rect x="30" y="{LY}" width="{W - 60}" height="92" rx="10" fill="#FFFFFF" stroke="#9AA3B2" stroke-width="1.4"/>')
 text(48, LY + 26, "账本", 14, "start", "bold")
-text(48, LY + 50, "H_{q} = 128 · H_{kv} = 1 · d_{h} = 256 = d_{R} 64 + 192 · W_{KV}：[7,168 × 256] ≈ 1.8M / 层 · 每 token 每层 256 个数（FP8 256 B）", 12.5)
-text(48, LY + 72, "1M 上下文：MHA 4,352 GiB → MSA 68 GiB → MSA2 17.0 GiB（加索引 19.1 GiB）· 强度 G=8 → 128：14 → 224 FLOP/B", 12.5)
+text(48, LY + 50, "H_{q} = 128 · H_{kv} = 1 · d_{h} = 256 = d_{R} 64 + 192 · W_{KV}：[7,168 × 256] ≈ 1.8M / 层 · 每 token 每层 256 个数（FP8 256 B，BF16 512 B）", 12.5)
+text(48, LY + 72, "1M 上下文：MHA 4,352 GiB → MSA 68 GiB → MSA2 17.0 GiB（加索引 19.1 GiB）· 相对 MSA KV 降 4× · 算术强度提升一个数量级以上", 12.5)
 
 save("m4-shared-kv.svg", W, H)

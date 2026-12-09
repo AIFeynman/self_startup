@@ -5,14 +5,18 @@ import random
 import m4_draw_kit as K
 from m4_draw_kit import *  # noqa: F403
 
-W, H = 1200, 2512
+W, H = 1200, 3146
 X0, CW, NB = 250, 28, 32
-GREEN, ORANGE, RED = "#3E9A5C", "#E0893A", "#D92D20"
+GREEN, ORANGE, RED, DARK = "#3E9A5C", "#E0893A", "#D92D20", "#B45309"
 
 
 def rect(x, y, w, h, fill, stroke="none", sw=1.0, r=0, op=1.0):
     out.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" stroke="{stroke}" '
                f'stroke-width="{sw}" fill-opacity="{op}"/>')
+
+
+def line(x1, y1, x2, y2, color="#9AA3B2", sw=1.0):
+    out.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{color}" stroke-width="{sw}"/>')
 
 
 def section(y, h, title, ids, kind="gray"):
@@ -30,109 +34,170 @@ def green(v):
     return f'rgba(62,154,92,{a:.2f})'
 
 
-text(W / 2, 44, "MSA2 稀疏注意力：每个 query 只看 2,048 个 token，看哪些？", 26, "middle", "bold")
+text(W / 2, 44, "MSA2 稀疏注意力：生成一个 token 时，到底读了哪些历史、花了多少", 26, "middle", "bold")
 text(W / 2, 72, "Index Branch 按块打分挑块 → Main Branch 只在选中 token 上做精确 softmax · 128 个 query 头共用一次选块和一次读取", 13, "middle", color=MUTED)
 
-# ---------------- ① 双分支 ----------------
+# ---------------- ① 场景：选哪些块 ----------------
 Y1 = 96
-section(Y1, 680, "① 双分支：先挑块，再精确算", "MSA2-01 · PT-04")
-SEL = {4, 9, 12, 17, 22, 26}
-FORCE = {0, NB - 1}
-score = [0.6, 0.3, 0.5, 0.4, 2.1, 0.2, 0.6, 0.3, 0.4, 1.9, 0.5, 0.3, 2.4, 0.6, 0.2, 0.4,
-         0.5, 1.7, 0.3, 0.2, 0.6, 0.4, 1.8, 0.5, 0.3, 0.6, 2.0, 0.4, 0.3, 0.5, 0.7, 0.9]
+section(Y1, 370, "① 一个例子：上下文已有 1,048,576 个 token，模型正在写 “cfg = parse_config(”", "MSA2-01 · PT-04")
+BX, BW = 90, 1020
+BY = Y1 + 150
 
-ry = Y1 + 70
-text(48, ry + 17, "因果上下文", 14, "start", "bold")
-text(48, ry + 35, "每格 = 1 块 = 16 token", 11.5, color=MUTED)
-for b in range(NB):
-    rect(bx(b), ry, CW - 3, 26, "#FFFFFF", "#8A94A6", 1.1, 2)
-    for t in range(1, 4):
-        out.append(f'<line x1="{bx(b) + t * (CW - 3) / 4}" y1="{ry + 18}" x2="{bx(b) + t * (CW - 3) / 4}" y2="{ry + 26}" stroke="#C3C9D3" stroke-width="0.8"/>')
-text(bx(0) + 12, ry - 6, "块 0", 10.5, "middle", color=MUTED)
-text(bx(NB - 1) + 12, ry - 6, "query i 所在块", 10.5, "middle", color=MUTED)
-text(bx(16), ry - 6, "1M 上下文共 65,536 块，这里画 32 块", 10.5, "middle", color=MUTED)
 
-# Index Branch band
-IB = ry + 44
-box(40, IB, W - 80, 226, "idx", 10)
-text(56, IB + 24, "Index Branch", 15, "start", "bold")
-text(56, IB + 44, "只打分、不做注意力", 11.5, color=MUTED)
-text(56, IB + 76, "压缩 index key k^{c}", 12.5, "start", "bold")
-text(56, IB + 93, "每块 4 个 × d_{I}=128", 11, color=MUTED)
-for b in range(NB):
-    for w in range(4):
-        rect(bx(b) + 1 + w * 6, IB + 70, 5, 14, "#B7E1C2", GREEN, 0.7)
-text(56, IB + 126, "块分数 score(i, b)", 12.5, "start", "bold")
-text(56, IB + 143, "q^{I}_{i}：16 头 × 128，见 ②", 11, color=MUTED)
-for b in range(NB):
-    rect(bx(b), IB + 112, CW - 3, 26, green(score[b]), GREEN, 0.8, 2)
-    text(bx(b) + 12.5, IB + 129, f"{score[b]:.1f}", 9.5, "middle")
-text(56, IB + 176, "TopK 选 k 块", 12.5, "start", "bold")
-text(56, IB + 192, "+ 两个必选块", 11, color=MUTED)
-for b in range(NB):
-    if b in SEL:
-        rect(bx(b), IB + 160, CW - 3, 26, "#F59E42", "#C2410C", 1.2, 3)
-    elif b in FORCE:
-        rect(bx(b), IB + 160, CW - 3, 26, "#F59E42", "#1F6B3A", 3.0, 3)
-    else:
-        rect(bx(b), IB + 160, CW - 3, 26, "#FFFFFF", "#C3C9D3", 0.8, 3)
-for b in range(NB):
-    arrow(bx(b) + 12.5, IB + 140, bx(b) + 12.5, IB + 158, "#9AA3B2", 0.8) if b in SEL else None
-text(bx(0) + 12, IB + 212, "sink", 11, "middle", "bold", color="#1F6B3A")
-text(bx(NB - 1) + 12, IB + 212, "local", 11, "middle", "bold", color="#1F6B3A")
-text(bx(14), IB + 212, "橙 = 选中；深绿粗框 = 必选（首块 sink + query 所在的 local 块）；M4：k = 128 块 × 16 = 2,048 token", 11.5, "middle")
+def pos(t):
+    return BX + BW * t / 1_048_576
 
-# gather
-GY = IB + 246
-rect(X0, GY, NB * CW - 3, 30, "#FFFFFF", ORANGE, 1.4, 6)
-text(X0 + (NB * CW) / 2, GY + 20, "gather：按块 ID 取出选中 token 的 c_{j}（FP8，每 token 256 B，每块正好 4 KiB）—— 一次读取，128 个头共用", 12.5, "middle")
-for b in sorted(SEL | FORCE):
-    arrow(bx(b) + 12.5, IB + 188, bx(b) + 12.5, GY - 2, ORANGE, 1.1)
 
-# Main Branch band
-MB = GY + 46
-box(40, MB, W - 80, 268, "attn", 10)
-text(56, MB + 24, "Main Branch", 15, "start", "bold")
-text(56, MB + 44, "标准注意力，只是 key 变少", 11.5, color=MUTED)
-K.S = 14
-mx, my = 300, MB + 70
-w1, h1 = matrix(mx, my, 128, 256, "attn", "q", "H_{q}=128", "256")
-text(mx + w1 + 14, my + h1 / 2 + 5, "×", 18, "middle")
-w2, h2 = matrix(mx + w1 + 32, my, 256, 2048, "attn", "K^{T}", "256", "2,048")
-text(mx + w1 + 32 + w2 + 22, my + h2 / 2 + 5, "→", 18, "middle")
-x3 = mx + w1 + w2 + 84
-w3, h3 = matrix(x3, my, 128, 2048, "attn", "S", "128", "2,048")
-text(x3 + w3 / 2, my - 10, "softmax(·/√256)", 11.5, "middle", color=MUTED)
-text(x3 + w3 + 14, my + h3 / 2 + 5, "×", 18, "middle")
-x4 = x3 + w3 + 32
-w4, h4 = matrix(x4, my, 2048, 192, "attn", "V", "2,048", "192")
-text(x4 + w4 + 14, my + h4 / 2 + 5, "=", 18, "middle")
-x5 = x4 + w4 + 32
-w5, h5 = matrix(x5, my, 128, 192, "attn", "O", "128", "192")
-K.S = 8
-text(x5 + w5 + 20, my + 14, "K、V 都来自同一个 c_{j}（见 A2）", 12, color=MUTED)
-text(x5 + w5 + 20, my + 34, "V 只取 192 个不旋转的维度", 12, color=MUTED)
-text(270, MB + 206, "o_{h,i} = Σ_{j∈S_i} softmax_{j}( q_{h,i}·k_{j} / √d_{h} ) v_{j}，  S_{i} = 选中块里 j ≤ i 的 token", 14)
-text(270, MB + 232, "选中 token 上是精确 softmax：误差只来自“漏选”，不来自近似。", 13, "start", "bold", color="#B45309")
-text(270, MB + 254, "从 24K 预训练第一步就这样训（PT-04）：24K 时看 8.3% 的 token，1M 时只看 0.2%。", 12.5, color=MUTED)
+regions = [(0, 6_000, "#FBDDE6", "系统提示"), (6_000, 900_000, "#E8EEF6", "代码仓库（几千个文件）"),
+           (900_000, 1_000_000, "#EEF7F0", "对话与工具输出"), (1_000_000, 1_048_576, "#FFF4C2", "最近几轮")]
+for a, b, c, name in regions:
+    rect(pos(a), BY, pos(b) - pos(a), 34, c, "#8A94A6", 0.8)
+    if b - a > 400_000:
+        text((pos(a) + pos(b)) / 2, BY + 22, name, 12, "middle", color=MUTED)
+text(pos(950_000), BY + 22, "对话/工具", 11, "middle", color=MUTED)
+rng = random.Random(7)
+picks = sorted(rng.sample(range(0, 65_536), 116))
+key = [(0, "sink：系统提示开头", "#1F6B3A"), (7_520, "def parse_config(path):", DARK),
+       (32_000, "config.yaml: db_host: 10.0.0.5", DARK), (61_900, "Traceback … KeyError: 'db_host'", DARK),
+       (65_535, "local：当前所在块", "#1F6B3A")]
+for b in picks:
+    rect(pos(b * 16), BY - 10, 1.4, 54, "#F59E42")
+SY = BY - 22
+pts = []
+for k in range(0, 1021, 3):
+    t = k / 1020 * 1_048_576
+    v = 0.25 + 0.2 * math.sin(k * 0.7) ** 2
+    for kb, *_ in key[1:4]:
+        v += 2.6 * math.exp(-((t - kb * 16) / 6000) ** 2)
+    pts.append(f"{BX + k},{SY - 18 * v}")
+out.append(f'<polyline points="{" ".join(pts)}" fill="none" stroke="{GREEN}" stroke-width="1.6"/>')
+text(BX, SY - 66, "Index Branch 给 65,536 个块打的分（绿线）", 12, "start", "bold", color=GREEN)
+for i, (b, label, c) in enumerate(key):
+    x = pos(b * 16)
+    rect(x - 1.5, BY - 12, 3.5, 58, c)
+    row = 0 if 0 < i < 4 else 1
+    ly_ = BY + 96 + row * 46
+    w = 13 * len(label) * (0.56 if label.isascii() else 0.9) + 24
+    bx_ = min(max(x - w / 2, BX), BX + BW - w)
+    line(x, BY + 46, x, ly_ - 18, c, 1.2)
+    rect(bx_, ly_ - 18, w, 26, "#FFFFFF", c, 1.3, 5)
+    text(bx_ + w / 2, ly_ - 1, label, 12, "middle", "bold", color=c)
+text(BX + BW / 2, Y1 + 346, "橙色细线 = 被选中的 128 个块（每块 16 token）：一共 2,048 个 token，只占上下文的 0.2%；首块（sink）和当前块（local）必选", 12.5, "middle", "bold")
 
-# ---------------- ② 块打分 ----------------
-Y2 = Y1 + 700
-section(Y2, 330, "② 块打分：两层 max（推理只做 matmul 和 max，不算 exp）", "MSA2-08")
+# ---------------- ② GPU 里的四步 ----------------
+Y2a = Y1 + 390
+section(Y2a, 530, "② 在 GPU 里：这一层这一步只读 32 MiB 索引 + 0.5 MiB KV，全注意力要读 256 MiB", "MSA2-01")
+HX, HY, HW, HH = 60, Y2a + 60, 520, 450
+box(HX, HY, HW, HH, "gray", 10)
+text(HX + 16, HY + 26, "HBM（显存）", 15, "start", "bold")
+text(HX + 16, HY + 46, "这一层缓存的全部历史", 11.5, color=MUTED)
+text(HX + 16, HY + 86, "Index key cache：每 16 token 4 个压缩 key × 128 维", 12.5, "start", "bold", color=GREEN)
+for k in range(64):
+    rect(HX + 16 + k * 7.6, HY + 96, 6.4, 18, "#B7E1C2", GREEN, 0.5)
+text(HX + 16, HY + 132, "1M × 32 B = 32 MiB / 层", 12, color=GREEN)
+text(HX + 16, HY + 186, "Main KV cache c_{j}：每 token 256 B（FP8）", 12.5, "start", "bold", color=DARK)
+selb = {3, 11, 12, 20, 29, 35, 44, 51, 58, 63, 70, 77, 89, 95}
+for k in range(96):
+    r, c = divmod(k, 32)
+    fill = "#F59E42" if k in selb else "#FDEBD3"
+    rect(HX + 16 + c * 15.2, HY + 196 + r * 22, 13.4, 19, fill, ORANGE, 0.6)
+text(HX + 16, HY + 280, "1M × 256 B = 256 MiB / 层（× 68 层 = 17 GiB）", 12, color=DARK)
+text(HX + 16, HY + 300, "每格 = 1 块 = 16 × 256 B = 4 KiB；深橙 = 被选中的块", 11, color=MUTED)
+text(HX + 16, HY + 350, "全注意力：每生成 1 个 token，每层要把这 256 MiB 全读一遍。", 12.5, "start", "bold", color=RED)
+text(HX + 16, HY + 372, "MSA2：只读 32 MiB 索引 + 512 KiB 选中块。", 12.5, "start", "bold", color=GREEN)
+
+GX, GW = 700, 440
+box(GX, HY, GW, HH, "ffn", 10)
+text(GX + 16, HY + 26, "SM（计算单元）", 15, "start", "bold")
+text(GX + 16, HY + 46, "片上 SRAM + Tensor Core", 11.5, color=MUTED)
+steps = [
+    (HY + 70, "❶ 打分", "16 个 index 头 × 262,144 个压缩 key", "= 1.07 GFLOP → 65,536 个块分"),
+    (HY + 165, "❷ TopK", "65,536 → 128 个块 ID（+ sink + local）", "每个 ID 16 bit，共 256 B"),
+    (HY + 260, "❸ gather", "按 ID 只取 128 块 × 4 KiB", "= 512 KiB 进 SRAM，128 头共用"),
+    (HY + 355, "❹ 精确注意力", "q[128×256]·Kᵀ → softmax → ·V[2,048×192]", "= 235 MFLOP → O[128×192]"),
+]
+for y, name, l1, l2 in steps:
+    rect(GX + 16, y, GW - 32, 78, "#FFFFFF", "#3F86CC", 1.2, 8)
+    text(GX + 30, y + 24, name, 14, "start", "bold")
+    text(GX + 30, y + 46, l1, 12)
+    text(GX + 30, y + 66, l2, 12, "start", "bold")
+for y0, y1 in ((HY + 148, HY + 165), (HY + 243, HY + 260), (HY + 338, HY + 355)):
+    arrow(GX + GW / 2, y0, GX + GW / 2, y1 - 1)
+path(f"M{HX + HW} {HY + 105} C {HX + HW + 60} {HY + 105}, {GX - 60} {HY + 100}, {GX + 14} {HY + 100}", GREEN, 2.6)
+text((HX + HW + GX) / 2, HY + 92, "读 32 MiB", 12.5, "middle", "bold", color=GREEN)
+path(f"M{GX + 14} {HY + 210} C {GX - 50} {HY + 210}, {HX + HW + 40} {HY + 230}, {HX + HW - 20} {HY + 232}", "#4B5563", 1.4)
+text((HX + HW + GX) / 2, HY + 206, "块 ID（256 B）", 12, "middle", color=MUTED)
+path(f"M{HX + HW} {HY + 250} C {HX + HW + 60} {HY + 250}, {GX - 60} {HY + 295}, {GX + 14} {HY + 295}", ORANGE, 1.6)
+text((HX + HW + GX) / 2, HY + 300, "只读 512 KiB", 12.5, "middle", "bold", color=DARK)
+
+# ---------------- ③ 时间账 ----------------
+Y3a = Y2a + 550
+section(Y3a, 380, "③ 时间账：主 KV 少读 512 倍，时间大头从注意力变成了索引器", "MSA2-01")
+text(48, Y3a + 52, "按 H100 SXM 估的理想下限（HBM 3.35 TB/s，BF16 989 TFLOPS；batch 1、一层、带宽和算力都打满）。只比相对大小，不是 M4 实测。", 11.5, color=MUTED)
+TX, TW = 250, 860
+
+
+def tx(us, scale=125):
+    return TX + TW * us / scale
+
+
+tr = Y3a + 80
+for us in range(0, 126, 25):
+    line(tx(us), tr, tx(us), tr + 120, "#E3E6EB", 1)
+    text(tx(us), tr + 136, f"{us} µs", 10.5, "middle", color=MUTED)
+text(48, tr + 30, "全注意力", 13.5, "start", "bold")
+rect(tx(0), tr + 12, tx(80.1) - TX, 18, "#F4A3A0", RED, 0.8)
+text(tx(80.1) + 6, tr + 26, "读 256 MiB：80 µs", 11.5, "start", "bold", color=RED)
+rect(tx(0), tr + 34, tx(121.6) - TX, 18, "#FCD9B6", ORANGE, 0.8)
+text(tx(121.6) - 6, tr + 48, "算 120 GFLOP：122 µs", 11.5, "end", "bold", color=DARK)
+text(48, tr + 92, "MSA2", 13.5, "start", "bold")
+segs = [(10.0, "#B7E1C2", GREEN), (1.1, "#7CC68F", GREEN), (0.16, "#F59E42", ORANGE), (0.24, "#E0893A", DARK)]
+x = TX
+for v, f, s in segs:
+    rect(x, tr + 80, TW * v / 125, 18, f, s, 0.8)
+    x += TW * v / 125
+text(x + 8, tr + 94, "≈ 11.5 µs（约快 10 倍）", 12, "start", "bold")
+ZX, ZY, ZW = 250, tr + 168, 860
+text(48, ZY + 16, "放大 MSA2", 12.5, "start", "bold")
+text(48, ZY + 34, "（0–12 µs）", 11, color=MUTED)
+x = ZX
+for (v, f, s), lab in zip(segs, ["❶ 读索引 32 MiB：10.0 µs", "❶ 打分 1.1 µs", "", ""]):
+    w = ZW * v / 12
+    rect(x, ZY, w, 28, f, s, 0.8)
+    if w > 120:
+        text(x + w / 2, ZY + 19, lab, 12, "middle", "bold")
+    elif lab:
+        text(x + w / 2, ZY + 46, lab, 11.5, "middle", "bold")
+    x += w
+text(x, ZY - 8, "❸ gather 0.16 µs · ❹ 注意力 0.24 µs", 11.5, "end", "bold", color=DARK)
+text(ZX, ZY + 92, "索引器占约 96% →", 12.5, "start", "bold", color=GREEN)
+chain = ["key 压缩 4×", "索引用 FP4", "提前两层算", "SSD 上靠它预取"]
+cx_ = ZX + 150
+for c in chain:
+    w = 13 * len(c) + 24
+    label_box(cx_ + w / 2, ZY + 74, w, 28, "idx", c, 12)
+    cx_ += w + 22
+    if c != chain[-1]:
+        arrow(cx_ - 20, ZY + 88, cx_ - 4, ZY + 88)
+
+# ---------------- ④ 块打分 ----------------
+Y2 = Y3a + 400
+section(Y2, 330, "④ 块打分为什么取 max：定义所在的块只有一处强命中", "MSA2-08")
 heat = {
-    "块 4：处处中等": [[0.9 + 0.25 * ((h * 7 + w * 3) % 5) / 4 for w in range(4)] for h in range(16)],
-    "块 12：一处强命中": [[2.6 if (h, w) == (5, 2) else 0.2 + 0.2 * ((h + w) % 3) / 2 for w in range(4)] for h in range(16)],
-    "块 20：都很弱": [[0.15 + 0.25 * ((h * 3 + w) % 4) / 3 for w in range(4)] for h in range(16)],
+    "parse_config 定义块": [[2.6 if (h, w) == (5, 2) else 0.2 + 0.2 * ((h + w) % 3) / 2 for w in range(4)] for h in range(16)],
+    "普通代码块": [[0.9 + 0.25 * ((h * 7 + w * 3) % 5) / 4 for w in range(4)] for h in range(16)],
+    "无关日志块": [[0.15 + 0.25 * ((h * 3 + w) % 4) / 3 for w in range(4)] for h in range(16)],
 }
-hx = 60
+hx = 90
+res = []
 for name, g in heat.items():
     hy = Y2 + 64
-    text(hx + 30, hy - 8, name, 12.5, "middle", "bold")
+    text(hx + 86, hy - 8, name, 12.5, "middle", "bold")
     for h in range(16):
         for w in range(4):
             rect(hx + w * 15, hy + h * 11, 14, 10, green(g[h][w]), GREEN, 0.4)
     text(hx - 6, hy + 88, "16 个 index 头", 10.5, "middle", color=MUTED, rotate=-90)
-    text(hx + 30, hy + 192, "4 个压缩 key", 10.5, "middle", color=MUTED)
+    text(hx + 30, hy + 192, "块内 4 个压缩 key", 10.5, "middle", color=MUTED)
     rowmax = [max(r) for r in g]
     arrow(hx + 64, hy + 88, hx + 88, hy + 88, "#4B5563", 1.2)
     text(hx + 76, hy + 80, "max", 10, "middle", color=MUTED)
@@ -140,27 +205,29 @@ for name, g in heat.items():
         rect(hx + 92, hy + h * 11, 14, 10, green(rowmax[h]), GREEN, 0.4)
     arrow(hx + 110, hy + 88, hx + 134, hy + 88, "#4B5563", 1.2)
     text(hx + 122, hy + 80, "max", 10, "middle", color=MUTED)
-    mval = max(rowmax)
-    mean = sum(sum(r) for r in g) / 64
+    mval, mean = max(rowmax), sum(sum(r) for r in g) / 64
+    res.append((name, mval, mean))
     rect(hx + 138, hy + 74, 34, 28, green(mval), GREEN, 1.2, 3)
     text(hx + 155, hy + 93, f"{mval:.1f}", 12, "middle", "bold")
-    text(hx + 155, hy + 122, f"mean {mean:.1f}", 10.5, "middle", color=MUTED)
-    hx += 215
-FX = 700
-text(FX, Y2 + 70, "score(i,b) = max_{h≤16} max_{W⊂B_b} ⟨q^{I}_{h,i}, k^{c}_{W}⟩ / √d_{I}", 14.5)
-text(FX, Y2 + 96, "A_{i} = TopK_{b}( score(i,b), k = 128 ) ∪ { sink 块, local 块 }", 14.5)
-text(FX, Y2 + 136, "为什么用 max 不用 mean？", 13, "start", "bold")
-text(FX, Y2 + 158, "按 max，块 12 得分最高（2.6）；按 mean，它只有 0.3，远远排在块 4（1.0）后面——", 12.5)
-text(FX, Y2 + 178, "一根“针”被 63 个普通格子平均掉了。检索要的正是稀有的强信号。", 12.5)
-text(FX, Y2 + 210, "为什么不用 logsumexp？", 13, "start", "bold")
-text(FX, Y2 + 232, "训练时和 max 差不多，但推理要算 exp，长上下文里很贵。", 12.5)
-text(FX, Y2 + 264, "为什么要必选块？", 13, "start", "bold")
-text(FX, Y2 + 286, "sink 承接“无处可去”的注意力；local 保住语法和短程依赖，", 12.5)
-text(FX, Y2 + 306, "索引器只需专心找远处的东西。", 12.5)
+    hx += 195
+RX2 = 690
+text(RX2, Y2 + 64, "只剩 1 个名额时，两种打分各选谁：", 13, "start", "bold")
+for col, (title, idx) in enumerate([("max（M4）", 1), ("mean", 2)]):
+    cx0 = RX2 + col * 240
+    text(cx0, Y2 + 92, title, 13, "start", "bold", color=GREEN if idx == 1 else RED)
+    for r, (name, mv, me) in enumerate(sorted(res, key=lambda t: -t[idx])):
+        v = (mv, me)[idx - 1]
+        win = r == 0
+        text(cx0, Y2 + 114 + r * 44, f"{name} {v:.1f}", 11.5, "start", "bold" if win else "normal")
+        rect(cx0, Y2 + 120 + r * 44, 12 + 70 * v, 16, green(v * 1.3), GREEN, 1.4 if win else 0.6, 3)
+    ok = sorted(res, key=lambda t: -t[idx])[0][0].startswith("parse")
+    text(cx0, Y2 + 240, "✓ 选中定义" if ok else "✗ 选了普通代码", 13, "start", "bold", color=GREEN if ok else RED)
+text(RX2, Y2 + 276, "推理时只做 matmul + max，不算 exp（logsumexp 要算）", 12, color=MUTED)
+text(RX2, Y2 + 296, "score(i,b) = max_{h} max_{W⊂B_b} ⟨q^{I}_{h,i}, k^{c}_{W}⟩ / √d_{I}", 12.5)
 
 # ---------------- ③ 索引器训练 ----------------
 Y3 = Y2 + 350
-section(Y3, 300, "③ 索引器怎么学：主干 detach，KL 对齐组内 8 个 query 头", "MSA2-09")
+section(Y3, 300, "⑤ 索引器怎么学：主干 detach，KL 对齐组内 8 个 query 头", "MSA2-09")
 ax, ay = 60, Y3 + 60
 box(ax, ay, 470, 220, "attn", 10)
 text(ax + 14, ay + 22, "Main Branch 的注意力（老师）", 13, "start", "bold")
@@ -201,7 +268,7 @@ text(bxx + 190, ay + 196, "力预热让它见到更多块。", 12)
 
 # ---------------- ④ 粒度 ----------------
 Y4 = Y3 + 320
-section(Y4, 410, "④ 选块粒度：同样的预算，块越小越能盖住分散的相关 token", "MSA2-05")
+section(Y4, 410, "⑥ 选块粒度：同样的预算，块越小越能盖住分散的相关 token", "MSA2-05")
 text(48, Y4 + 54, "小算例（第 02 课）：4,096 个 token、预算 512、4 根针散在相距几百 token 的 4 个块里，query 在末尾。", 12.5)
 LX0, LW_ = 250, 880
 needles = [700, 1500, 2300, 3100]
@@ -253,7 +320,7 @@ for i, row in enumerate(data):
 
 # ---------------- ⑤ 对比 ----------------
 Y5 = Y4 + 430
-section(Y5, 486, "⑤ 和前人比：query i 能看到哪些 token（每行预算相同：64 格里看 16 格，全注意力除外）", "MSA2-01 · MSA2-05")
+section(Y5, 486, "⑦ 和前人比：query i 能看到哪些 token（每行预算相同：64 格里看 16 格，全注意力除外）", "MSA2-01 · MSA2-05")
 N, CWX = 64, 7.6
 SX = 290
 lines = [
