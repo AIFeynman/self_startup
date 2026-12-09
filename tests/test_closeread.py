@@ -114,3 +114,31 @@ def test_closeread_api_and_finish_callback(client, monkeypatch):
     lst = client.get("/api/learn/closereads").json()
     assert any(x["id"] == doc_id and x["sections_ready"] == 1 for x in lst)
     assert client.delete(f"/api/learn/closereads/{doc_id}").status_code == 200
+
+
+def test_closeread_figures_attach_to_sections(client):
+    r = client.post("/api/learn/closereads", json={
+        "title": "Fig Article",
+        "text": "# 2.1. Sparse Attention\nFirst paragraph with more than twenty five characters for testing.\n\n"
+                "# 3.2.1. Redundant Experts\nSecond paragraph also long enough to be preserved cleanly.",
+    })
+    doc_id = r.json()["id"]
+    import time
+    for _ in range(30):
+        if client.get(f"/api/learn/closereads/{doc_id}").json()["status"] == "ready":
+            break
+        time.sleep(0.05)
+    figdir = learn._cr_dir(doc_id) / "figures"
+    figdir.mkdir(parents=True)
+    (figdir / "m4-a3.png").write_bytes(b"\x89PNG fake")
+    (figdir / "figures.json").write_text(json.dumps([
+        {"id": "A3", "title": "选块", "file": "m4-a3.png", "secs": ["2.1"]},
+        {"id": "S1", "title": "并行", "file": "m4-s1.png", "secs": ["3.2", "9.9"]},
+    ]), encoding="utf-8")
+
+    d = client.get(f"/api/learn/closereads/{doc_id}/all").json()
+    figs = {f["id"]: f for f in d["figures"]}
+    assert figs["A3"]["sec_idx"] == [0]
+    assert figs["S1"]["sec_idx"] == [1]
+    assert client.get(figs["A3"]["url"]).status_code == 200
+    assert client.get(f"/api/learn/closereads/{doc_id}/figures/..%2Fsecret.png").status_code == 404

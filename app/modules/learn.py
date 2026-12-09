@@ -3110,11 +3110,38 @@ def create_closeread(body: CloseReadIn):
     return _cr_summary(_cr_doc(doc_id), [])
 
 
+def _cr_figures(doc_id: int, secs: list[dict]) -> list[dict]:
+    """图解：closereads/<id>/figures/figures.json 列出的原理长图，按 secs（如 "2.1"、"Abstract"）挂到对应章节。"""
+    f = _cr_dir(doc_id) / "figures" / "figures.json"
+    if not f.is_file():
+        return []
+    nums = [(s["idx"], (m[1] if (m := re.match(r"(\d+(?:\.\d+)*|[A-Za-z]+)", s["title"] or "")) else "")) for s in secs]
+    out = []
+    for g in _loads(f.read_text(encoding="utf-8"), []):
+        idxs = []
+        for k in map(str, g.get("secs", [])):
+            hit = next((i for i, n in nums if n == k), None)
+            if hit is None:
+                hit = next((i for i, n in nums if n.startswith(k + ".")), None)
+            if hit is not None and hit not in idxs:
+                idxs.append(hit)
+        out.append({**g, "url": f"/api/learn/closereads/{doc_id}/figures/{g['file']}", "sec_idx": idxs})
+    return out
+
+
 @router.get("/closereads/{doc_id}")
 def get_closeread(doc_id: int):
     d = _cr_doc(doc_id)
     secs = _cr_sections(doc_id)
-    return {**_cr_summary(d, secs), "sections": secs}
+    return {**_cr_summary(d, secs), "sections": secs, "figures": _cr_figures(doc_id, secs)}
+
+
+@router.get("/closereads/{doc_id}/figures/{name}")
+def closeread_figure(doc_id: int, name: str):
+    p = _cr_dir(doc_id) / "figures" / name
+    if not re.fullmatch(r"[\w.-]+\.png", name) or not p.is_file():
+        raise HTTPException(404, "图解不存在")
+    return FileResponse(p, media_type="image/png")
 
 
 def _cr_followups(doc_id: int) -> dict[str, list[dict]]:
@@ -3175,6 +3202,7 @@ def get_closeread_all(doc_id: int):
         **_cr_summary(d, secs),
         "prereqs": _loads(d.get("prereqs"), None),
         "sections": secs,
+        "figures": _cr_figures(doc_id, secs),
         "followups": _cr_followups(doc_id),
     }
 

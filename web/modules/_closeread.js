@@ -270,6 +270,23 @@ body.cr-dragging { cursor: col-resize !important; user-select: none !important; 
   .cr-orig { padding-right: 0; padding-bottom: 12px; border-right: 0; border-bottom: 1px dashed var(--line); }
   .cr-ask-btn { opacity: 1; }
 }
+/* 图解：原理长图画廊 + 每节开头的图解缩略条 */
+.cr-figs > summary .pl::after { content: '展开图解'; }
+.cr-figs[open] > summary .pl::after { content: '收起图解'; }
+.cr-fig-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; padding: 14px 16px; }
+.cr-fig-card { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); cursor: zoom-in; overflow: hidden; display: flex; flex-direction: column; }
+.cr-fig-card:hover { border-color: var(--accent); box-shadow: 0 2px 10px rgba(0,0,0,.08); }
+.cr-fig-card img { width: 100%; height: 150px; object-fit: cover; object-position: top; background: #fff; border-bottom: 1px solid var(--line); }
+.cr-fig-card .fc-t { padding: 7px 9px 2px; font-size: 13px; font-weight: 600; color: var(--text); }
+.cr-fig-card .fc-q { padding: 0 9px 8px; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+.cr-fig-strip { display: flex; gap: 8px; flex-wrap: wrap; margin: 2px 0 10px; }
+.cr-fig-chip { display: flex; align-items: center; gap: 8px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 8px;
+  background: var(--panel); padding: 5px 9px 5px 5px; cursor: zoom-in; max-width: 100%; }
+.cr-fig-chip:hover { border-color: var(--accent); }
+.cr-fig-chip img { width: 64px; height: 44px; object-fit: cover; object-position: top; border-radius: 4px; border: 1px solid var(--line); background: #fff; }
+.cr-fig-chip span { font-size: 12.5px; color: var(--text); }
+.cr-fig-chip b { color: var(--accent); margin-right: 4px; }
+@media (max-width: 720px) { .cr-fig-grid { grid-template-columns: 1fr 1fr; padding: 10px; gap: 8px; } .cr-fig-card img { height: 110px; } }
 `;
 
 const VIS_KEY = 'cr-vis';
@@ -482,6 +499,50 @@ function openLightbox(h, docId, startPage, totalPages) {
       h('button', { onclick: () => { pct = Math.min(240, pct + 20); paint(); } }, '+ 放大'),
       h('button', { onclick: () => { pct = 100; paint(); } }, '100%'),
       h('button', { onclick: () => { pct = 150; paint(); } }, '150%'),
+      h('button', { onclick: close }, '关闭 (Esc)'),
+    ]),
+    body,
+  ]);
+  document.addEventListener('keydown', onKey);
+  paint();
+  document.body.append(lb);
+}
+
+// ---------- 图解长图灯箱（上一张 / 下一张、缩放） ----------
+function openFigLightbox(h, figs, start) {
+  let i = start;
+  let pct = 100;
+  const img = h('img', { style: { maxWidth: 'none' } });
+  const title = h('b');
+  const zmSpan = h('span', { style: { fontVariantNumeric: 'tabular-nums' } });
+  const body = h('div.cr-lb-body', { onclick: (e) => { if (e.target === body) close(); } }, [img]);
+  const paint = () => {
+    const f = figs[i];
+    img.src = f.url;
+    img.style.width = `min(${pct * 12}px, ${pct}%)`;
+    title.textContent = `图解 ${i + 1} / ${figs.length} · ${f.id} ${f.title}`;
+    zmSpan.textContent = `${pct}%`;
+    body.scrollTop = 0;
+  };
+  const step = (d) => { i = (i + d + figs.length) % figs.length; paint(); };
+  const close = () => { document.removeEventListener('keydown', onKey); lb.remove(); };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+    if (e.key === 'ArrowLeft') step(-1);
+    if (e.key === 'ArrowRight') step(1);
+    if (e.key === '+' || e.key === '=') { pct = Math.min(200, pct + 20); paint(); }
+    if (e.key === '-') { pct = Math.max(40, pct - 20); paint(); }
+  };
+  const lb = h('div.cr-lightbox', {}, [
+    h('div.cr-lb-bar', {}, [
+      title,
+      h('button', { onclick: () => step(-1) }, '← 上一张'),
+      h('button', { onclick: () => step(1) }, '下一张 →'),
+      h('span', { style: { flex: 1 } }),
+      h('button', { onclick: () => { pct = Math.max(40, pct - 20); paint(); } }, '− 缩小'),
+      zmSpan,
+      h('button', { onclick: () => { pct = Math.min(200, pct + 20); paint(); } }, '+ 放大'),
+      h('button', { onclick: () => window.open(figs[i].url, '_blank') }, '原图'),
       h('button', { onclick: close }, '关闭 (Esc)'),
     ]),
     body,
@@ -792,6 +853,28 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
     prBody,
   ]);
 
+  const figs = doc.figures || [];
+  const figStrip = (secIdx) => {
+    const list = figs.map((f, k) => [f, k]).filter(([f]) => (f.sec_idx || []).includes(secIdx));
+    return list.length ? h('div.cr-fig-strip', {}, list.map(([f, k]) => h('div.cr-fig-chip', {
+      title: f.q, onclick: (ev) => { ev.stopPropagation(); openFigLightbox(h, figs, k); },
+    }, [h('img', { src: f.url, loading: 'lazy', alt: f.title }), h('span', {}, [h('b', {}, `图解 ${f.id}`), f.title])]))) : null;
+  };
+  const figPanel = figs.length ? h('details.cr-prereq.cr-figs', {}, [
+    h('summary', {}, [
+      h('span.chev', {}, '▸'),
+      h('b', {}, '图解：一张图看懂一个机制'),
+      h('span.tag.ok', { style: { fontSize: '11px' } }, `${figs.length} 张原理长图`),
+      h('span.grow'),
+      h('span.pl'),
+    ]),
+    h('div.cr-fig-grid', {}, figs.map((f, k) => h('div.cr-fig-card', { title: '点击放大', onclick: () => openFigLightbox(h, figs, k) }, [
+      h('img', { src: f.url, loading: 'lazy', alt: f.title }),
+      h('div.fc-t', {}, `${f.id} · ${f.title}`),
+      h('div.fc-q', {}, f.q),
+    ]))),
+  ]) : null;
+
   const paintPrereqs = () => {
     if (doc.prereqs_status === 'generating') {
       prBody.replaceChildren(h('div.muted.dots', { style: { padding: '8px 0' } }, '正在深入梳理全文按章节顺序的前置知识、痛点与演进脉络…'));
@@ -874,6 +957,10 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
       title: '展开/跳转到顶部的按章节前置知识与背景脉络',
       onclick: () => { prPanel.open = true; prPanel.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
     }, `前置知识${prTotalConcepts ? ` (${prTotalConcepts})` : ''}`),
+    figPanel ? h('button.cr-toc-btn', {
+      title: '展开全部图解（原理长图）',
+      onclick: () => { figPanel.open = true; figPanel.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
+    }, `图解 (${figs.length})`) : null,
     h('span.cr-title-inline', { title: doc.title }, doc.title),
     h('span.cr-sep'),
     modeBar,
@@ -885,7 +972,7 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
     pendingCount > 0 ? h('button.sm.outline', { title: `还有 ${pendingCount} 节未生成精读，点击批量后台生成`, onclick: triggerGenAll }, [ui.icon('spark'), `生成全文 (${pendingCount}节)`]) : null,
     doc.has_pdf ? h('button.sm.ghost', { onclick: () => window.open(`/api/learn/closereads/${docId}/pdf`, '_blank') }, '原PDF') : null,
     h('button.sm.primary', { onclick: () => chatDoc(0) }, [ui.icon('chat'), '追问']),
-  ]), prPanel);
+  ]), prPanel, figPanel || '');
 
   const paintStage = () => {
     pageElMap.clear();
@@ -984,6 +1071,8 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
               ]);
               secElMap.set(s.idx, banner);
               marginItems.push(banner);
+              const strip = figStrip(s.idx);
+              if (strip) marginItems.push(strip);
             }
             const pTurns = followups[key] || [];
             const asker = makeAsker(key, s, p, pg);
@@ -1053,6 +1142,8 @@ export async function renderCloseRead(el, ctx, docId, secIdxArg, { back, refresh
       ]);
       secElMap.set(s.idx, secHead);
       allNodes.push(secHead);
+      const strip = figStrip(s.idx);
+      if (strip) allNodes.push(strip);
       for (const p of (s.paragraphs || [])) {
         const a = annoMap.get(Number(p.idx));
         const key = `${s.idx}:${p.idx}`;
