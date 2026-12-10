@@ -4,14 +4,12 @@ doc 是材料的稳定标识：research:<id>:synth / research:<id>:r<结果id> /
 learn:plan:<id> / learn:step:<id> / kb:<相对路径> /
 intel:event:<id> / intel:company:<slug> / intel:growth:<id> / review:<日期>:improve|check|reflection /
 practice:<课程>:<课>:<步骤序号|intro>（实践课的一步，source 带讲解 + 代码 + 最新输出） /
-techfig:<图号>（技术地图图解的一张图，quote = 针对的面板标题；source 由后端从图的 SVG 抽出全部文字）。一条批注 = 一段划线（quote 为空表示针对全文）+ 一串讨论；
+techfig:<图号>（技术地图图解的一张图，quote = 针对的面板标题，prefix = 框选区域；source 由后端从图的 SVG 抽，见 techfig.py）。一条批注 = 一段划线（quote 为空表示针对全文）+ 一串讨论；
 每份材料可以打 1–5 星（doc_ratings，按 doc 一条），深读条目的星级同步回 learn_items.rating。
 问 Claude 时在后台线程里跑 claude -p，第一问带上全文和划线，追问续接同一个会话。讨论同步进知识库 annotations/。
 """
 from __future__ import annotations
 
-import html
-import json
 import logging
 import re
 import threading
@@ -19,7 +17,7 @@ import threading
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from . import agent, db, image_gen_mcp, kb, settings, usage
+from . import agent, db, image_gen_mcp, kb, settings, techfig, usage
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/annotations", tags=["annotations"])
@@ -91,12 +89,6 @@ PRACTICE_RULE = """
 - 展示一律用 ss 库（ss.kv / table / bars / line / heat / compare / code / note），内核里没有 matplotlib、ipywidgets，页面也显示不了 ipywidgets 控件。
 - 想要「拖动参数、看曲线跟着变」用 ss.sweep(fn, values, param="β", x="Δ", y="损失")：fn(值) 返回 {曲线名: [(x, y), ...]}，可以返回 (曲线, "读数说明")。
 - 前面课程格子里的变量可能还在，但别依赖；需要的 import 和数据自己准备，1 分钟内跑完。"""
-TECHFIG_RULE = """
-这是技术地图图解里的一张代码生成长图（SVG 渲染），材料是图上全部文字按绘制顺序抽出来的；用户的备注和讨论用来记录问题、后面修改。
-- 讨论图对不对、讲没讲清：数字和 map.json / 论文对不上、算法本质差异没画出来、面板之间重复或缺环节，都直接指出。
-- 给修改建议时写成能照着改的：哪个面板、改成什么、数字依据，必要时给图元草图（同一坐标画哪几条线）。
-- 画图脚本和图片在 docs/designs/ai-master-map/figures/（draw_<图号小写>.py、fig-<图号小写>.png），需要时可以读；你不能改文件。"""
-TECHFIG_DIR = db.ROOT / "docs/designs/ai-master-map/figures"
 DEFAULT_QUESTION = "解释这段：在说什么、为什么重要、有什么容易误解或需要注意的地方。"
 MAX_SOURCE = 60000
 
@@ -120,24 +112,6 @@ def counts(prefix: str):
     rows = db.rows("SELECT doc, sum(status='open') AS open, count(*) AS total FROM annotations WHERE doc LIKE ? GROUP BY doc",
                    [prefix.replace("%", "") + "%"])
     return {r["doc"]: {"open": r["open"], "total": r["total"]} for r in rows}
-
-
-def techfig_source(fid: str) -> str:
-    """技术地图图解：图号 → 给 Claude 的材料（标题、脚本位置、图上全部文字）。"""
-    plan = {g["id"]: g for g in json.loads((TECHFIG_DIR / "plan.json").read_text("utf-8"))} if (TECHFIG_DIR / "plan.json").is_file() else {}
-    g = plan.get(fid, {})
-    head = [f"# 技术地图图解 {fid}：{g.get('title', '')}",
-            f"负责的子方向：{'、'.join(g.get('subs', [])) or '（总图）'}",
-            f"画图脚本：docs/designs/ai-master-map/figures/draw_{fid.lower()}.py；图片：fig-{fid.lower()}.png", ""]
-    svg = TECHFIG_DIR / f"fig-{fid.lower()}.svg"
-    if not svg.is_file():
-        return "\n".join(head + ["（图还没生成）"])
-    lines = []
-    for m in re.finditer(r'<text[^>]*font-size="([\d.]+)"[^>]*>(.*?)</text>', svg.read_text("utf-8")):
-        t = html.unescape(re.sub(r"<[^>]+>", "", m[2])).strip()
-        if t:
-            lines.append(("\n## " + t) if float(m[1]) >= 17 else t)
-    return "\n".join(head + ["## 图上全部文字（按绘制顺序）"] + lines)
 
 
 @router.get("/recent")
@@ -213,6 +187,7 @@ class NewIn(BaseModel):
     suffix: str = ""
     text: str = ""
     ask: bool = False        # 要 Claude 回答
+    edit: bool = False       # 图解：要 Claude 直接改图（techfig.py）
     source: str = ""         # 材料全文（markdown），第一次提问时作为上下文
     note_kind: str = ""      # 评论或提问同时贴到便签，这是便签类型；空 = 不贴
 
@@ -221,19 +196,28 @@ class NewIn(BaseModel):
 def create(body: NewIn):
     if not body.doc.strip():
         raise HTTPException(400, "缺少 doc")
-    if not body.text.strip() and not body.ask:
+    if not body.text.strip() and not body.ask and not body.edit:
         raise HTTPException(400, "写点评论，或者问 Claude")
+    if body.edit:
+        _edit_fig(body.doc)
     now = db.now()
     aid = db.insert("annotations", {"doc": body.doc, "title": body.title[:200], "link": body.link, "quote": body.quote[:2000],
                                     "prefix": body.prefix[-200:], "suffix": body.suffix[:200], "created_at": now, "updated_at": now})
-    _post(aid, body.text, body.ask, body.source)
+    _post(aid, body.text, body.ask, body.source, techfig.start_edit(aid, _edit_fig(body.doc), body.prefix) if body.edit else 0)
     _to_note(aid, body.text, body.note_kind)
     return _thread(aid)
+
+
+def _edit_fig(doc: str) -> str:
+    if not doc.startswith("techfig:"):
+        raise HTTPException(400, "只有技术地图图解能让 Claude 直接改")
+    return doc.split(":", 1)[1]
 
 
 class MsgIn(BaseModel):
     text: str = ""
     ask: bool = False
+    edit: bool = False
     source: str = ""
     note_kind: str = ""
 
@@ -241,11 +225,12 @@ class MsgIn(BaseModel):
 @router.post("/{aid}/msgs")
 def reply(aid: int, body: MsgIn):
     a = _thread(aid)
-    if not body.text.strip() and not body.ask:
+    if not body.text.strip() and not body.ask and not body.edit:
         raise HTTPException(400, "内容为空")
     if any(m["status"] == "pending" for m in a["msgs"]):
         raise HTTPException(400, "Claude 还在回答上一个问题")
-    _post(aid, body.text, body.ask, body.source)
+    eid = techfig.start_edit(aid, _edit_fig(a["doc"]), a["prefix"]) if body.edit else 0
+    _post(aid, body.text, body.ask, body.source, eid)
     _to_note(aid, body.text, body.note_kind)
     return _thread(aid)
 
@@ -285,7 +270,9 @@ def _to_note(aid: int, text: str, kind: str) -> None:
         notes.from_comment(a, notes.asked_text(a), kind)
 
 
-def _post(aid: int, text: str, ask: bool, source: str) -> None:
+def _post(aid: int, text: str, ask: bool, source: str, eid: int = 0) -> None:
+    """eid：图解改图（techfig_edits 的 id），回答完把 Claude 给的替换落到画图脚本。"""
+    ask = ask or bool(eid)
     now = db.now()
     text = text.strip()
     if text:
@@ -295,7 +282,7 @@ def _post(aid: int, text: str, ask: bool, source: str) -> None:
     db.update("annotations", aid, {"updated_at": now})
     if ask:
         mid = db.insert("annotation_msgs", {"annotation_id": aid, "role": "assistant", "status": "pending", "created_at": now})
-        threading.Thread(target=_answer, args=(aid, mid, text or DEFAULT_QUESTION, source), daemon=True,
+        threading.Thread(target=_answer, args=(aid, mid, text or DEFAULT_QUESTION, source, eid), daemon=True,
                          name=f"annotation-{aid}").start()
     doc = db.row("SELECT doc FROM annotations WHERE id=?", [aid])["doc"]
     if doc.startswith("learn:item:") and doc.rsplit(":", 1)[1].isdigit():  # 在深读文档上划线讨论也算读完
@@ -307,14 +294,15 @@ def _post(aid: int, text: str, ask: bool, source: str) -> None:
 def _prompt(a: dict, question: str, source: str) -> str:
     if a["engine_session"]:
         return FOLLOW_PROMPT.format(quote_ref=f"，划线：「{a['quote'][:200]}」" if a["quote"] else "", question=question)
-    quote_part = (f"用户划线的段落：「{a['quote']}」\n（前文：…{a['prefix'][-80:]}　后文：{a['suffix'][:80]}…）\n"
+    quote_part = (f"用户针对：{a['quote'] or '整张图'}\n" if a["doc"].startswith("techfig:") else
+                  f"用户划线的段落：「{a['quote']}」\n（前文：…{a['prefix'][-80:]}　后文：{a['suffix'][:80]}…）\n"
                   if a["quote"] else "用户针对全文提问。\n")
     cut = len(source) > MAX_SOURCE
     return ASK_PROMPT.format(title=a["title"] or a["doc"], link=f"（平台链接 {a['link']}）" if a["link"] else "",
                              quote_part=quote_part, cut="，太长已截断" if cut else "",
                              source=(source[:MAX_SOURCE] if source else "（没有提供全文，只根据划线和你能查到的资料回答）"),
                              question=question) + (PRACTICE_RULE if a["doc"].startswith("practice:") else "") + \
-        (TECHFIG_RULE if a["doc"].startswith("techfig:") else "")
+        (techfig.RULE if a["doc"].startswith("techfig:") else "")
 
 
 def _enter(mid: int) -> None:
@@ -342,7 +330,7 @@ def _leave() -> None:
         _slots.notify_all()
 
 
-def _answer(aid: int, mid: int, question: str, source: str) -> None:
+def _answer(aid: int, mid: int, question: str, source: str, eid: int = 0) -> None:
     global active
     with _lock:
         active += 1
@@ -352,10 +340,16 @@ def _answer(aid: int, mid: int, question: str, source: str) -> None:
         a = db.row("SELECT * FROM annotations WHERE id=?", [aid])
         engine = settings.get("engines.default", "claude")
         dirs = [str(kb.KB_DIR)]
+        prompt = ""
         if a["doc"].startswith("techfig:"):
-            source = source or techfig_source(a["doc"].split(":", 1)[1])
-            dirs.append(str(TECHFIG_DIR))
-        for ev in agent.run_stream(_prompt(a, question, source), engine=engine, system=SYSTEM,
+            fid = a["doc"].split(":", 1)[1]
+            source = source or techfig.source(fid, techfig.parse_region(a["prefix"]))
+            dirs += [str(techfig.FIGDIR), str(techfig.WORK)]
+            if eid:
+                prompt = techfig.edit_prompt(a, question, with_region=bool(a["engine_session"]))
+                if not a["engine_session"]:
+                    prompt = _prompt(a, "（见文末改图要求）", source) + "\n\n" + prompt
+        for ev in agent.run_stream(prompt or _prompt(a, question, source), engine=engine, system=SYSTEM,
                                    session=a["engine_session"], add_dirs=dirs, readonly=True, mcp=image_gen_mcp.server()):
             if ev["type"] == "session":
                 session = ev["id"]
@@ -371,10 +365,15 @@ def _answer(aid: int, mid: int, question: str, source: str) -> None:
                 final = ev["text"]
                 usage.record("annotate", ev.get("usage"), ref=f"annotation:{aid}", engine=ev.get("engine", ""))
         status = "done" if final else "failed"
+        if eid and final:
+            db.update("annotation_msgs", mid, {"content": final + "\n\n（正在把修改落到画图脚本并重跑出图…）"})
+            final += "\n\n" + techfig.apply(eid, mid, final)
     except Exception as e:  # noqa: BLE001
         log.exception("annotation %s answer failed", aid)
         errors.append(str(e))
     finally:
+        if eid and db.row("SELECT status FROM techfig_edits WHERE id=?", [eid])["status"] == "running":
+            techfig.fail(eid, errors[-1] if errors else "Claude 没有给出回答")
         content = final or "\n\n".join(texts) or "（没有得到回答：" + (errors[-1] if errors else "Claude 没有输出") + "）"
         db.update("annotation_msgs", mid, {"content": content, "status": status,
                                            "log": "\n".join(tools[-30:] + [f"[error] {x}" for x in errors[-5:]])})

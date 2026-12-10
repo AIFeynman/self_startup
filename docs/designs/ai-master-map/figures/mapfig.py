@@ -19,7 +19,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT / "skills/explain-figure/scripts"))
-from figkit import MUTED, INK, Fig, text_width  # noqa: E402,F401
+from figkit import MUTED, INK, text_width  # noqa: E402,F401
+from figkit import Fig as _Fig  # noqa: E402
 
 MAP = json.loads((HERE.parent / "map.json").read_text(encoding="utf-8"))
 PLAN = {g["id"]: g for g in json.loads((HERE / "plan.json").read_text(encoding="utf-8"))}
@@ -92,6 +93,28 @@ def wrap(s: str, size: float, maxw: float, max_lines: int = 3) -> list[str]:
         lines = lines[:max_lines]
         lines[-1] = lines[-1][:-1] + "…"
     return lines
+
+
+class _Traced(list):
+    """每个图元记下画它的 draw_*.py 行号（外层调用在前），平台框选一块图时按行号定位到要改的代码。"""
+
+    def append(self, el: str) -> None:
+        lines, fr = [], sys._getframe(1)
+        while fr:
+            if Path(fr.f_code.co_filename).name.startswith("draw_"):
+                lines.append(fr.f_lineno)
+            fr = fr.f_back
+        if lines:
+            i = el.index(">")
+            i -= el[i - 1] == "/"
+            el = f'{el[:i]} data-l="{",".join(map(str, dict.fromkeys(reversed(lines))))}"{el[i:]}'
+        super().append(el)
+
+
+class Fig(_Fig):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.out = _Traced(self.out)
 
 
 def start(fig: str, subtitle: str = "") -> tuple[Fig, int]:

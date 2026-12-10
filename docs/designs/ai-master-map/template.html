@@ -94,8 +94,12 @@ details.sd>summary::-webkit-details-marker{display:none}
 .lb .bar2 .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lb .bar2 button{background:#fff2;color:#fff;border:1px solid #fff5;border-radius:6px;padding:4px 10px;cursor:pointer}
 .lb .sc{flex:1;overflow:auto;text-align:center;background:#fff}
-.lb .sc img{width:min(1200px,100%);display:block;margin:0 auto}
-.lb .sc.zoom img{width:1800px;max-width:none}
+.lb .iw{position:relative;width:min(1200px,100%);margin:0 auto}
+.lb .iw img{width:100%;display:block}
+.lb .sc.zoom .iw{width:1800px;max-width:none}
+.lb .rg{position:absolute;display:none;border:2px solid #D92D20;background:#D92D2014;border-radius:3px;pointer-events:none}
+.lb.selm .iw{cursor:crosshair;touch-action:none}
+.lb.selm .iw img{user-select:none;-webkit-user-drag:none}
 .lb .body{flex:1;display:flex;min-height:0}
 .lb .body .sc{min-width:0}
 .lb .disc{display:none;width:400px;flex:none;background:var(--card,#fff);color:var(--ink,#1f2937);border-left:1px solid #d0d5dd;overflow:auto;padding:12px 14px;font-size:13.5px;line-height:1.55}
@@ -118,6 +122,20 @@ details.sd>summary::-webkit-details-marker{display:none}
 .disc .m code{background:#eef1f5;padding:0 3px;border-radius:3px;font-size:12px}
 .disc .ops{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
 .disc .ops textarea{min-height:40px;margin-top:0}
+.disc img.crop{display:block;max-width:100%;max-height:160px;margin-top:6px;border:1px solid #e3e7ed;border-radius:6px;cursor:zoom-in}
+.disc .rgi{font-size:12px;color:var(--mut,#667085)}
+.disc .rgi a{color:var(--acc,#3b5bdb);cursor:pointer;margin-left:4px}
+.disc .warn{background:#FEF3C7;border:1px solid #F59E0B55;border-radius:6px;padding:6px 8px;font-size:12.5px;margin-bottom:8px}
+.disc .ed{margin-top:6px;border:1px solid #c7d7f5;background:#f6f9ff;border-radius:6px;padding:6px 8px;font-size:12.5px}
+.disc .ed.accepted{border-color:#3E9A5C66;background:#f2fbf4}
+.disc .ed.reverted,.disc .ed.failed{opacity:.7}
+.disc .ba{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+.disc .ba figure{margin:0}
+.disc .ba img{width:100%;border:1px solid #e3e7ed;border-radius:4px;background:#fff}
+.disc .ba figcaption{font-size:11px;color:var(--mut,#667085);text-align:center}
+.disc .df{white-space:pre-wrap;font-size:11px;background:#fff;border:1px solid #e3e7ed;border-radius:4px;padding:4px;max-height:260px;overflow:auto}
+.disc .df ins{background:#e6f6ea;text-decoration:none}
+.disc .df del{background:#fde8e8;text-decoration:none}
 .disc .empty{color:var(--mut,#667085);margin-top:12px;font-size:12.5px}
 .fcard{position:relative}
 .fcard .nb{position:absolute;top:6px;right:6px;background:#D92D20;color:#fff;border-radius:999px;font-size:11px;padding:1px 7px;font-weight:bold}
@@ -266,7 +284,7 @@ html.embed header{display:none}
  </section>
 </main>
 <aside class="drawer" id="drawer"></aside>
-<div class="lb" id="lb"><div class="bar2"><button data-k="prev">‹</button><span class="t"></span><button data-k="zoom">放大</button><button data-k="disc" hidden>💬 讨论</button><button data-k="next">›</button><button data-k="close">✕</button></div><div class="body"><div class="sc"><img alt=""></div><div class="disc"></div></div></div>
+<div class="lb" id="lb"><div class="bar2"><button data-k="prev">‹</button><span class="t"></span><button data-k="zoom">放大</button><button data-k="disc" hidden>💬 讨论</button><button data-k="next">›</button><button data-k="close">✕</button></div><div class="body"><div class="sc"><div class="iw"><img alt=""><div class="rg"></div></div></div><div class="disc"></div></div></div>
 <script>
 const D=/*__DATA__*/null;
 const $=s=>document.querySelector(s);
@@ -448,7 +466,7 @@ function openFig(id){const L=LBL();lbIdx=Math.max(0,L.findIndex(g=>g.id===id));s
 function curFig(){const L=LBL();return L[(lbIdx+L.length)%L.length]}
 function showLb(){const L=LBL();const g=curFig();if(!g)return;const lb=$('#lb');
  lb.querySelector('.t').textContent=`${g.id} · ${g.title}（${(lbIdx+L.length)%L.length+1}/${L.length}）`;
- lb.querySelector('img').src=FIGBASE+g.file;lb.querySelector('.sc').scrollTop=0;lb.classList.add('on');discBtn();if(lb.classList.contains('dis'))loadDisc()}
+ lb.querySelector('.iw img').src=FIGBASE+g.file+(figStamp[g.id]?'?v='+encodeURIComponent(figStamp[g.id]):'');showRegion('');lb.querySelector('.sc').scrollTop=0;lb.classList.add('on');discBtn();if(lb.classList.contains('dis'))loadDisc()}
 function closeLb(){$('#lb').classList.remove('on');if(location.hash.startsWith('#fig='))history.replaceState(null,'',location.pathname+location.search)}
 $('#lb').addEventListener('click',e=>{const k=e.target.closest('.bar2 button')?.dataset.k;if(!k)return;
  if(k==='close')closeLb();else if(k==='zoom')$('#lb .sc').classList.toggle('zoom');
@@ -456,51 +474,87 @@ $('#lb').addEventListener('click',e=>{const k=e.target.closest('.bar2 button')?.
  else{lbIdx+=k==='next'?1:-1;showLb()}});
 document.addEventListener('keydown',e=>{if(!$('#lb').classList.contains('on'))return;if(e.target.closest('textarea,input,select'))return;if(e.key==='Escape')closeLb();
  if(e.key==='ArrowRight'){lbIdx++;showLb()}if(e.key==='ArrowLeft'){lbIdx--;showLb()}});
-// ---------- 图解讨论与备注（存平台批注库，doc = techfig:<图号>） ----------
-const ANN=location.protocol!=='file:',ANN_API='/api/annotations';let FIGN={},discAll=false,discTimer=null;
+// ---------- 图解讨论与备注（存平台批注库，doc = techfig:<图号>，prefix = 框选区域；改图见 app/techfig.py） ----------
+const ANN=location.protocol!=='file:',ANN_API='/api/annotations',TF_API='/api/techfig';let FIGN={},discAll=false,discTimer=null,selRegion='',selMode=false,figStamp={};
 const fdoc=id=>'techfig:'+id;
 function figBadge(id){const n=FIGN[fdoc(id)];return n?`<span class="nb${n.open?'':' done'}" title="未解决 ${n.open} / 共 ${n.total} 条讨论">💬 ${n.open||n.total}</span>`:''}
 async function loadCounts(){if(!ANN)return;try{FIGN=await (await fetch(ANN_API+'/counts?prefix=techfig:')).json()}catch(e){return}drawFigs();discBtn()}
 function discBtn(){const b=$('#lb .bar2 [data-k=disc]');if(!ANN)return;b.hidden=false;const g=curFig(),n=g&&FIGN[fdoc(g.id)];b.textContent='💬 讨论'+(n&&n.open?` (${n.open})`:'')}
 function md(t){return esc(t).replace(/```([\s\S]*?)```/g,(_,c)=>`<pre style="white-space:pre-wrap;background:#eef1f5;padding:6px;border-radius:6px;font-size:12px">${c}</pre>`)
- .replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>').replace(/^#{1,4} (.+)$/gm,'<b>$1</b>').replace(/\$([^$\n]+)\$/g,(m,c)=>{if(!window.katex)return m;try{return katex.renderToString(c.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&'),{throwOnError:false})}catch(e){return m}}).replace(/\n/g,'<br>')}
+ .replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>').replace(/^#{1,4} (.+)$/gm,'<b>$1</b>')
+ .replace(/\$([^$\n]+)\$/g,(m,c)=>{if(!window.katex)return m;try{return katex.renderToString(c.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&'),{throwOnError:false})}catch(e){return m}}).replace(/\n/g,'<br>')}
 const shortPanel=t=>t.split('：')[0];
+const imgScale=()=>{const img=$('#lb .iw img');return img.clientWidth/1200};
 function panelSel(g){return `<select class="pn"><option value="">针对：整张图</option>${(g.panels||[]).map(([t])=>`<option value="${esc(t)}">${esc(t.length>46?t.slice(0,46)+'…':t)}</option>`).join('')}</select>`}
-function jumpPanel(q){const g=curFig();const p=(g.panels||[]).find(([t])=>t===q);if(!p)return;const sc=$('#lb .sc'),img=sc.querySelector('img');sc.scrollTop=Math.max(0,(p[1]-30)*img.clientWidth/1200)}
-function msgHtml(m){if(m.role==='user')return `<div class="m"><span class="who">我</span>${md(m.content||'')}</div>`;
- if(m.status==='pending')return `<div class="m ai"><span class="who">Claude</span>思考中…（读图上文字和画图脚本，一般 1–3 分钟）</div>`;
- return `<div class="m ai ${m.status}"><span class="who">Claude${m.status==='failed'?' · 失败':''}</span>${md(m.content||'')}</div>`}
-function threadHtml(a){const res=a.status==='resolved';
+function jumpY(y){$('#lb .sc').scrollTop=Math.max(0,(y-30)*imgScale())}
+function jumpPanel(q){const p=(curFig().panels||[]).find(([t])=>t===q);if(p)jumpY(p[1])}
+function panelAt(y){let hit='';(curFig().panels||[]).forEach(([t,py])=>{if(py-30<=y)hit=t});return hit}
+function showRegion(r){const box=$('#lb .rg');if(!r){box.style.display='none';return}const [x,y,w,h]=r.split(',').map(Number),s=imgScale();
+ Object.assign(box.style,{display:'block',left:x*s+'px',top:y*s+'px',width:w*s+'px',height:h*s+'px'})}
+const cropUrl=(fid,r)=>`${TF_API}/crop?fig=${fid}&r=${r}&v=${encodeURIComponent(figStamp[fid]||'')}`;
+function msgHtml(m,a,eds){if(m.role==='user')return `<div class="m"><span class="who">我</span>${md(m.content||'')}</div>`;
+ const ed=eds.find(e=>e.msg_id===m.id),run=eds.find(e=>e.annotation_id===a.id&&e.status==='running');
+ if(m.status==='pending')return `<div class="m ai"><span class="who">Claude</span>${m.content?md(m.content):run?'改图中…（读框选的代码、给出修改，平台再重跑出图检查，一般 2–4 分钟）':'思考中…（读图上文字和画图脚本，一般 1–3 分钟）'}</div>`;
+ return `<div class="m ai ${m.status}"><span class="who">Claude${m.status==='failed'?' · 失败':''}</span>${md((m.content||'').replace(/```edits[\s\S]*?```/,'（替换明细见下方「看代码改动」）'))}</div>${ed?editHtml(ed):''}`}
+function editHtml(e){const st={applied:'改好了，等你采用',accepted:`已采用 · 提交 ${esc(e.commit_sha)}`,reverted:'已撤销，图已恢复',failed:'没有改成',running:'改图中'}[e.status]||e.status;
+ const shots=e.status==='failed'||e.status==='running'?'':`<div class="ba">${['before','after'].map((k,i)=>{const u=`${TF_API}/edits/${e.id}/${k}.png?v=${encodeURIComponent(e.updated_at)}`;return `<figure><a href="${u}" target="_blank"><img src="${u}"></a><figcaption>${i?'改后':'改前'}（点开看大图）</figcaption></figure>`}).join('')}</div>`;
+ return `<div class="ed ${e.status}" data-eid="${e.id}"><b>✎ ${st}</b>${e.summary?` · ${esc(e.summary)}`:''}${shots}
+  ${e.diff?`<details><summary>看代码改动</summary><pre class="df">${esc(e.diff).split('\n').map(l=>l.startsWith('+')&&!l.startsWith('+++')?`<ins>${l}</ins>`:l.startsWith('-')&&!l.startsWith('---')?`<del>${l}</del>`:l).join('\n')}</pre></details>`:''}
+  ${e.status==='applied'?`<div class="ops"><button data-op="accept" class="pri">✓ 采用（提交这处修改）</button><button data-op="revert">撤销</button></div>`:''}</div>`}
+function threadHtml(a,eds){const res=a.status==='resolved';
  return `<div class="th1${res?' res':''}" data-aid="${a.id}">${a.quote?`<span class="q" data-q="${esc(a.quote)}" title="${esc(a.quote)}">${esc(shortPanel(a.quote))}</span>`:'<span class="q" style="cursor:default">整张图</span>'}
   <span style="font-size:11px;color:var(--mut,#667085);margin-left:6px">${esc((a.created_at||'').slice(5,16))}</span>
-  ${a.msgs.map(msgHtml).join('')}
-  <div class="ops"><textarea placeholder="追问或补充备注…"></textarea></div>
-  <div class="ops"><button data-op="note">记一笔</button><button data-op="ask" class="pri">问 Claude</button><button data-op="${res?'open':'resolve'}" style="margin-left:auto">${res?'重新打开':'✓ 标记已解决'}</button></div></div>`}
+  ${a.prefix?`<img class="crop" data-r="${esc(a.prefix)}" src="${cropUrl(curFig().id,a.prefix)}" title="点一下在图上定位">`:''}
+  ${a.msgs.map(m=>msgHtml(m,a,eds)).join('')}
+  <div class="ops"><textarea placeholder="追问、补充备注，或写清要怎么改…"></textarea></div>
+  <div class="ops"><button data-op="note">记一笔</button><button data-op="ask">问 Claude</button><button data-op="edit" class="pri">✎ 让 Claude 改</button><button data-op="${res?'open':'resolve'}" style="margin-left:auto">${res?'重新打开':'✓ 已解决'}</button></div></div>`}
+function setSel(on){selMode=on;$('#lb').classList.toggle('selm',on);const b=$('#lb .disc [data-op=sel]');if(b)b.textContent=on?'在图上拖一个框…（再点取消）':'⬚ 框选一块'}
 async function loadDisc(){const g=curFig(),box=$('#lb .disc');if(!g||!ANN)return;clearTimeout(discTimer);
- const keep=box.dataset.cur===g.id?{t:box.querySelector('.new textarea')?.value||'',p:box.querySelector('.new .pn')?.value||''}:{t:'',p:''};
- let ts=[];try{ts=await (await fetch(ANN_API+'?doc='+encodeURIComponent(fdoc(g.id)))).json()}catch(e){box.innerHTML='<div class="empty">讨论服务连不上</div>';return}
+ const same=box.dataset.cur===g.id;
+ const keep=same?{t:box.querySelector('.new textarea')?.value||'',p:box.querySelector('.new .pn')?.value||'',open:[...box.querySelectorAll('details[open]')].map(d=>d.closest('[data-eid]')?.dataset.eid)}:{t:'',p:'',open:[]};
+ if(!same){selRegion='';setSel(false)}
+ let ts=[],eds=[];try{[ts,eds]=await Promise.all([fetch(ANN_API+'?doc='+encodeURIComponent(fdoc(g.id))).then(r=>r.json()),fetch(TF_API+'/edits?fig='+g.id).then(r=>r.json())])}catch(e){box.innerHTML='<div class="empty">讨论服务连不上</div>';return}
  if(curFig()!==g)return;
- const open=ts.filter(a=>a.status!=='resolved'),shown=(discAll?ts:open).slice().reverse();
+ const stamp=eds.map(e=>e.updated_at||'').sort().pop()||'';
+ if((figStamp[g.id]||'')!==stamp){const first=figStamp[g.id]===undefined;figStamp[g.id]=stamp;if(!first)$('#lb .iw img').src=FIGBASE+g.file+'?v='+encodeURIComponent(stamp)}
+ const open=ts.filter(a=>a.status!=='resolved'),shown=(discAll?ts:open).slice().reverse(),wait=eds.find(e=>e.status==='applied');
  box.dataset.cur=g.id;
- box.innerHTML=`<h4>讨论与备注 · ${g.id}</h4>
-  <div class="new">${panelSel(g)}<textarea placeholder="记下这张图的问题或修改想法；问 Claude 时它会读图上全部文字和画图脚本">${esc(keep.t)}</textarea>
-  <div class="row"><button data-op="new-note">记备注</button><button data-op="new-ask" class="pri">问 Claude</button>
+ box.innerHTML=`<h4>讨论与备注 · ${g.id}</h4>${wait?`<div class="warn">有一处修改等你采用或撤销（${esc(wait.summary)}），定了才能再改这张图</div>`:''}
+  <div class="new">${panelSel(g)}
+  <div class="row"><button data-op="sel">⬚ 框选一块</button>${selRegion?`<span class="rgi">已框选 <a data-op="showsel">${selRegion.split(',').map(Number).map(Math.round).join(', ')}</a> <a data-op="clrsel">清除</a></span>`:''}</div>
+  ${selRegion?`<img class="crop" data-r="${selRegion}" src="${cropUrl(g.id,selRegion)}">`:''}
+  <textarea placeholder="记下问题或修改想法。框选一块再「让 Claude 改」，它只读这块对应的代码，改完给你看改前改后">${esc(keep.t)}</textarea>
+  <div class="row"><button data-op="new-note">记备注</button><button data-op="new-ask">问 Claude</button><button data-op="new-edit" class="pri">✎ 让 Claude 改</button>
   <span class="flt" data-op="flt">${discAll?'只看未解决':'显示全部'}（未解决 ${open.length} / 共 ${ts.length}）</span></div></div>
-  ${shown.map(threadHtml).join('')||`<div class="empty">${ts.length?'没有未解决的讨论':'还没有讨论。选个面板，记下问题，或者直接问 Claude。'}</div>`}`;
- box.querySelector('.new .pn').value=keep.p;
+  ${shown.map(a=>threadHtml(a,eds)).join('')||`<div class="empty">${ts.length?'没有未解决的讨论':'还没有讨论。框选一块或选个面板，记下问题，或者直接让 Claude 改。'}</div>`}`;
+ box.querySelector('.new .pn').value=keep.p;keep.open.forEach(id=>{const d=box.querySelector(`[data-eid="${id}"] details`);if(d)d.open=true});
+ setSel(selMode);showRegion(selRegion);
  if(ts.some(a=>a.msgs.some(m=>m.status==='pending')))discTimer=setTimeout(()=>{if($('#lb').classList.contains('dis')&&$('#lb').classList.contains('on'))loadDisc()},3000)}
 async function annPost(url,body,method='POST'){const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||r.status);return r.json()}
 $('#lb .disc').addEventListener('click',async e=>{const q=e.target.closest('.q[data-q]');if(q){jumpPanel(q.dataset.q);return}
+ const c=e.target.closest('img.crop');if(c){showRegion(c.dataset.r);jumpY(+c.dataset.r.split(',')[1]);return}
  const b=e.target.closest('[data-op]');if(!b)return;const op=b.dataset.op,g=curFig();if(!g)return;
  if(op==='flt'){discAll=!discAll;loadDisc();return}
+ if(op==='sel'){setSel(!selMode);return}
+ if(op==='clrsel'){selRegion='';showRegion('');loadDisc();return}
+ if(op==='showsel'){showRegion(selRegion);jumpY(+selRegion.split(',')[1]);return}
  const th=b.closest('.th1'),wrapEl=th||b.closest('.new'),ta=wrapEl.querySelector('textarea'),text=(ta?.value||'').trim();
  try{b.disabled=true;
-  if(op==='new-note'||op==='new-ask'){if(op==='new-note'&&!text){ta.focus();return}
-   await annPost(ANN_API,{doc:fdoc(g.id),title:`技术地图图解 ${g.id}：${g.title}`,link:'/api/kb/techmap#fig='+g.id,quote:wrapEl.querySelector('.pn').value,text,ask:op==='new-ask'});ta.value=''}
-  else if(op==='note'||op==='ask'){if(op==='note'&&!text){ta.focus();return}await annPost(`${ANN_API}/${th.dataset.aid}/msgs`,{text,ask:op==='ask'})}
+  if(op==='accept'||op==='revert'){if(op==='revert'||confirm('采用后会把这处修改提交到仓库（只提交这一个画图脚本），确定？'))await annPost(`${TF_API}/edits/${b.closest('[data-eid]').dataset.eid}/${op}`,{})}
+  else if(op.startsWith('new-')){const kind=op.slice(4);if(kind!=='ask'&&!text){ta.focus();ta.placeholder=kind==='edit'?'写清要怎么改，例如：这个标签和曲线重叠了，挪到右边':'先写点内容';return}
+   await annPost(ANN_API,{doc:fdoc(g.id),title:`技术地图图解 ${g.id}：${g.title}`,link:'/api/kb/techmap#fig='+g.id,quote:wrapEl.querySelector('.pn').value,prefix:selRegion,text,ask:kind==='ask',edit:kind==='edit'});
+   ta.value='';selRegion='';showRegion('')}
+  else if(op==='note'||op==='ask'||op==='edit'){if(op!=='ask'&&!text){ta.focus();return}await annPost(`${ANN_API}/${th.dataset.aid}/msgs`,{text,ask:op==='ask',edit:op==='edit'})}
   else if(op==='resolve'||op==='open')await annPost(`${ANN_API}/${th.dataset.aid}`,{status:op==='open'?'open':'resolved'},'PATCH');
-  await loadDisc();loadCounts()}catch(err){alert('没存上：'+err.message)}finally{b.disabled=false}});
+  await loadDisc();loadCounts()}catch(err){alert('没成功：'+err.message)}finally{b.disabled=false}});
 $('#lb .disc').addEventListener('change',e=>{if(e.target.matches('.new .pn')&&e.target.value)jumpPanel(e.target.value)});
+(()=>{const iw=$('#lb .iw');let st=null;
+ const pt=e=>{const r=iw.getBoundingClientRect(),s=imgScale();return [(e.clientX-r.left)/s,(e.clientY-r.top)/s]};
+ iw.addEventListener('pointerdown',e=>{if(!selMode)return;e.preventDefault();st=pt(e);iw.setPointerCapture(e.pointerId)});
+ iw.addEventListener('pointermove',e=>{if(!st)return;const [x,y]=pt(e);showRegion([Math.min(x,st[0]),Math.min(y,st[1]),Math.abs(x-st[0]),Math.abs(y-st[1])].map(v=>Math.max(0,v).toFixed(0)).join(','))});
+ iw.addEventListener('pointerup',e=>{if(!st)return;const [x,y]=pt(e),r=[Math.min(x,st[0]),Math.min(y,st[1]),Math.abs(x-st[0]),Math.abs(y-st[1])].map(v=>Math.round(Math.max(0,v)));st=null;
+  if(r[2]<12||r[3]<12){showRegion(selRegion);return}
+  selRegion=r.join(',');setSel(false);const p=panelAt(r[1]);loadDisc().then(()=>{if(p)$('#lb .disc .new .pn').value=p})})})();
 document.addEventListener('click',e=>{const c=e.target.closest('[data-fig]');if(c&&c.dataset.fig){e.stopPropagation();openFig(c.dataset.fig)}},true);
 drawFigs();loadCounts();
 $('#tabs').onclick=e=>{const b=e.target.closest('.tab');if(!b)return;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+b.dataset.v))};
