@@ -72,7 +72,7 @@ def node_title(t: dict) -> str:
 
 def wrap(s: str, size: float, maxw: float, max_lines: int = 3) -> list[str]:
     """按宽度折行；英文单词、数字不从中间断开（单词本身超宽时才硬断）。"""
-    toks = re.findall(r"[A-Za-z0-9_.+\-/'’]+|\s+|.", s)
+    toks = re.findall(r"[A-Za-z0-9_.,+\-/'’]+|\s+|.", s)
     lines, cur = [], ""
     for tk in toks:
         if text_width(cur + tk, size) <= maxw or (cur and tk in "，。；：、）」』！？,.;:)"):
