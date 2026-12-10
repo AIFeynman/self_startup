@@ -59,7 +59,7 @@ def ref_short(r: str) -> str:
     """文献短名：取括号里的「作者 年份」，没有就取名字本身（截到 26 字）。"""
     m = re.search(r"\(([^()]*\d{4}[^()]*)\)\s*$", r)
     if not m:
-        return r[:26]
+        return re.sub(r"\s*\([^)]*$", "", r[:40]).strip()
     inner = m.group(1).strip()
     if re.search(r"[A-Za-z\u4e00-\u9fff]", re.sub(r"\d{4}[a-z]?", "", inner)):
         return inner
@@ -279,9 +279,9 @@ def lineage_panel(f: Fig, y: int, fig: str, num: str = "") -> int:
     return y + h + 20
 
 
-def finish(f: Fig, y: int, fig: str, ledger: str = "") -> Path:
+def finish(f: Fig, y: int, fig: str, ledger: str | list[str] = "") -> Path:
     if ledger:
-        lines = wrap(ledger, 12, 540, 8)
+        lines = [ln for part in ([ledger] if isinstance(ledger, str) else ledger) for ln in wrap(part, 12, 540, 8)]
         h = 30 + 20 * len(lines)
         f.rect(30, y, W - 60, h, "#F6F7F9", "#8A94A6", 1.2, 10)
         for i, s in enumerate(lines):

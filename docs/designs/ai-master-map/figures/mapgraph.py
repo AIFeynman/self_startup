@@ -23,8 +23,8 @@ KINDS = {"solve": ("#3E9A5C", False, True, "解决"), "cause": ("#D92D20", False
 
 
 def _card(k, w):
-    name = wrap(f"{k['id']} {k['name']}", 11.5, w - 18, 2)
-    ess = wrap(k.get("essence") or k["core"][:40], 10, w - 18, 3)
+    name = wrap(f"{k['id']} {k['name']}", 11.5, w - 26, 3)
+    ess = wrap(k.get("essence") or k["core"][:40], 10, w - 26, 3)
     return name, ess
 
 
