@@ -223,8 +223,9 @@ def lineage_panel(f: Fig, y: int, fig: str, num: str = "") -> int:
         idw = text_width(k["id"], 11) + 16
         f.rect(L, yy + 2, idw, 20, c, "none", 0, 10)
         f.text(L + idw / 2, yy + 16, k["id"], 11, "middle", "bold", "#FFFFFF", halo=False)
-        f.text(L + idw + 8, yy + 17, k["name"], 12.5, "start", "bold", INK)
-        nw = text_width(k["name"], 12.5) * 1.05
+        nm = k["name"] if len(k["name"]) <= 56 else k["name"][:55] + "…"
+        f.text(L + idw + 8, yy + 17, nm, 12.5, "start", "bold", INK)
+        nw = text_width(nm, 12.5) * 1.05
         ess = wrap("— " + (k.get("essence") or ""), 10.5, W - 2 * L - idw - nw - 24, 1)
         if ess and k.get("essence"):
             f.text(L + idw + nw + 18, yy + 17, ess[0], 10.5, "start", "normal", MUTED)
