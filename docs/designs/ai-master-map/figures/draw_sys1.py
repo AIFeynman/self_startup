@@ -6,11 +6,29 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mapfig import *  # noqa: E402,F403
+from mapgraph import graph_panel  # noqa: E402
+import random  # noqa: E402
 from figkit import BLUE, DARK, GREEN, KIND, ORANGE, PURPLE, RED  # noqa: E402
 
 GRAY = "#8A94A6"
 f, y = start("SYS1", "贯穿例子：H100 上 4,096 token 的一层注意力 + 一次 loss（词表 151,936）；稀疏部分用 M4 的 1M 上下文")
-y = system_panel(f, y, "SYS1")
+y = graph_panel(
+    f, y, "SYS1", "① 图谱：硬件层次决定瓶颈（带宽 / exp / 发射 / 功耗），编程层逐级封装，注意力 kernel 把这些约束一次用满",
+    lanes=[("硬件：瓶颈在哪", 0, 1), ("编程：怎么写 kernel", 1, 3), ("注意力 kernel：稠密", 3, 4), ("注意力 kernel：稀疏", 4, 5)],
+    pos={"SYS.1.1": (0, 0), "SYS.1.2": (0, 1), "SYS.1.3": (0, 2), "SYS.1.4": (0, 3), "SYS.1.5": (0, 4),
+         "SYS.2.1": (1, 0), "SYS.2.2": (1, 1), "SYS.2.5": (1, 2), "SYS.2.6": (1, 3),
+         "SYS.2.3": (2, 0), "SYS.2.4": (2, 1), "SYS.2.7": (2, 3),
+         "SYS.3.1": (3, 0), "SYS.3.2": (3, 1), "SYS.3.8": (3, 2),
+         "SYS.3.3": (4, 0), "SYS.3.4": (4, 1), "SYS.3.5": (4, 2), "SYS.3.6": (4, 3), "SYS.3.7": (4, 4)},
+    edges=[("SYS.1.1", "SYS.2.1", "直接编程这套层次", "use"), ("SYS.2.1", "SYS.2.2", "线程映射交编译器", "evo"),
+           ("SYS.2.2", "SYS.2.5", "Liger 用 Triton", "use"), ("SYS.2.2", "SYS.2.3", "极限性能用 CuTe", "evo"),
+           ("SYS.2.3", "SYS.2.4", "其他 tile DSL", "evo"), ("SYS.2.6", "SYS.2.7", "更激进去发射", "evo"),
+           ("SYS.1.3", "SYS.2.6", "launch-bound 药方", "solve"), ("SYS.1.4", "SYS.1.5", "接受降频后的配套", "solve"),
+           ("SYS.1.1", "SYS.1.2", "算力 vs exp", "pair"), ("SYS.3.1", "SYS.3.2", "追新硬件", "evo"),
+           ("SYS.3.2", "SYS.3.8", "split-KV 解码", "evo"), ("SYS.3.3", "SYS.3.4", "G=128 凑形状", "solve"),
+           ("SYS.3.4", "SYS.3.5", "反向也看 G", "use"), ("SYS.3.5", "SYS.3.6", "同一套选块", "pair"),
+           ("SYS.3.6", "SYS.3.7", "四负载横评", "use"), ("SYS.2.3", "SYS.3.2", "FA3 用 CuTe 写", "use")],
+    cols=5, rows=5, card_w=178, row_gap=60, ids="SYS.1–SYS.3 · 20 个知识点")
 
 
 def T(x, y_, s, size=11, anchor="start", weight="normal", color=INK):
@@ -123,9 +141,9 @@ T(60, by + 152, "估算：SFU 按每 SM 每周期 16 次 × 132 SM × 1.98 GHz �
 y = y0 + H2 + 20
 
 # ================= ③ FlashAttention =================
-H3 = 525
+H3 = 784
 y0 = y
-y = f.section(y, H3, "③ FlashAttention：分数只在片上存一小块，HBM 流量 132 → 4 MiB；在线 softmax 边读边更新 m、ℓ",
+y = f.section(y, H3, "③ FlashAttention：分数只在片上存一小块，HBM 流量 132 → 4 MiB；之后每代都在让 Tensor Core 少等",
               "SYS.3.1 · SYS.3.2 · SYS.3.8")
 N, d = 4096, 128
 MiB = 2 ** 20
@@ -216,11 +234,81 @@ T(530, ry2 + 15, "不更新 m、不 rescale，直接累加", 11, "start", "bold"
 T(760, ry2 + 15, f"→ O = {os_ / ls:.3f}（相同）", 12, "start", "bold", GREEN)
 T(930, ry + 15, "softmax 对参考值 m 不变", 10.5, color=MUTED)
 T(930, ry2 + 15, "decode 约 +10%；违例就回退", 10.5, "start", "bold", GREEN)
-# FA 代际
+# FA 代际：同一时间轴
 cy = ry2 + 44
-T(60, cy + 16, "每一代追新硬件：", 11.5, weight="bold")
-f.chain(170, cy, ["FA1 IO 感知分块", "FA2 外循环改 Q 块：A100 50–73% 峰值", "FA3 warp 专用化 + FP8：H100 740 TF / 1.2 PF",
-                  "FA4 TMEM + 2-CTA + 软件 exp"], BLUE, gap=18, size=10.5)
+dashed_h(cy - 8)
+T(60, cy + 10, "FA1 → FA4 同一时间轴：同样处理 3 个 K/V 块，各单元什么时候在忙（单位时间为示意）", 12, weight="bold")
+LANES = [("搬运", "#9AA3B2"), ("Tensor Core", BLUE), ("SFU exp", ORANGE), ("FMA 多项式", PURPLE)]
+
+
+def sched(g, e, serial, split=False, orew=False):
+    ops = []
+    for j in range(3):
+        ops.append((f"L{j}", 0, 1.0, ()))
+    order = []
+    for j in range(3):
+        order += [f"S{j}", f"E{j}", f"P{j}"]
+        if orew:
+            order.append(f"W{j}")
+    if not serial:
+        order = ["S0", "S1", "E0", "P0", "S2", "E1", "P1", "E2", "P2"]
+    spec = {}
+    for j in range(3):
+        spec[f"L{j}"] = (0, 1.0, ())
+        spec[f"S{j}"] = (1, g, (f"L{j}",))
+        spec[f"E{j}"] = (2, e / 2 if split else e, (f"S{j}",))
+        spec[f"P{j}"] = (1, g, (f"E{j}",) + ((f"F{j}",) if split else ()))
+        spec[f"F{j}"] = (3, e / 2, (f"S{j}",))
+        spec[f"W{j}"] = (0, 1.0, (f"P{j}",))
+    if split:
+        order = [o for x in order for o in ([x, "F" + x[1]] if x[0] == "E" else [x])]
+    if serial:
+        seq = []
+        for j in range(3):
+            seq += [f"L{j}", f"S{j}", f"E{j}", f"P{j}"] + ([f"W{j}"] if orew else [])
+        order = seq
+    else:
+        order = ["L0", "L1", "L2"] + order
+    lane_free, fin, out, prev = [0.0] * 4, {}, [], 0.0
+    for o in order:
+        ln, d, deps = spec[o]
+        st = max([lane_free[ln]] + [fin[x] for x in deps if x in fin] + ([prev] if serial else []))
+        fin[o] = st + d
+        lane_free[ln] = st + d
+        prev = st + d
+        out.append((ln, st, d, o[0]))
+    span = max(fin.values())
+    tc = sum(d for ln, _, d, _ in out if ln == 1)
+    return out, span, tc / span
+
+
+rows_fa = [("FA1", "外循环 KV，O 每轮写回 HBM", sched(2, 1.5, True, orew=True), "GPT-2 端到端约 3×"),
+           ("FA2", "外循环改 Q 块，少非矩阵运算", sched(2, 1.2, True), "A100 50–73% 峰值，约 2×"),
+           ("FA3 BF16", "生产者 warp TMA + 两组乒乓", sched(2, 1.5, False), "H100 约 740 TFLOPS（75%）"),
+           ("FA3 FP8", "GEMM 快一倍，exp 不变", sched(1, 1.5, False), "约 1.2 PFLOPS，但 exp 成瓶颈"),
+           ("FA4", "exp 一半交给 FMA 多项式", sched(1, 1.5, False, split=True), "TMEM + 2-CTA，跟上 Blackwell")]
+UX, US = 330, 24.0
+for k, (nm, why, (ops, span, util), eff) in enumerate(rows_fa):
+    ry_ = cy + 26 + k * 44
+    T(60, ry_ + 14, nm, 11.5, weight="bold", color=[GRAY, BLUE, GREEN, ORANGE, PURPLE][k])
+    T(60, ry_ + 30, why, 9.5, color=MUTED)
+    nl = 4 if k == 4 else 3
+    for li in range(nl):
+        f.rect(UX, ry_ + li * 10, span * US, 9, "#F6F7F9", "none", 0, 0)
+    for ln, st, d, kind in ops:
+        if ln >= nl:
+            continue
+        col = "#C3C9D3" if kind == "L" else (RED if kind == "W" else LANES[ln][1])
+        f.rect(UX + st * US + 0.5, ry_ + ln * 10, d * US - 1, 9, col, "none", 0, 1, op=0.9)
+    T(UX + span * US + 8, ry_ + 14, f"{span:.1f} 单位 · TC 泳道占用 {util * 100:.0f}%", 10.5, "start", "bold", INK)
+    T(UX + span * US + 8, ry_ + 30, eff, 10, color=GREEN if k != 3 else RED)
+lx = UX
+for li, (nm, col) in enumerate(LANES + [("O 写回 HBM", RED)]):
+    f.rect(lx, cy + 250, 12, 9, col if li else "#C3C9D3", "none", 0, 1)
+    T(lx + 16, cy + 259, nm, 10, color=MUTED)
+    lx += 110
+T(60, cy + 259, "每行 3–4 条泳道：", 10, color=MUTED)
+T(60, cy + 280, "占用率为示意排程（不含同步开销），绿字为实测；FP8 后 exp 泳道排满，FA4 分给 FMA 追回", 10, color=MUTED)
 y = y0 + H3 + 20
 
 # ================= ④ 融合与发射 =================
@@ -386,7 +474,7 @@ T(820, dy + 88, "FA3、MSA 开源内核（SM100）", 9.5, "middle", color=MUTED)
 y = y0 + H5 + 20
 
 # ================= ⑥ 块稀疏注意力 kernel =================
-H6 = 600
+H6 = 820
 y0 = y
 y = f.section(y, H6, "⑥ 稀疏注意力：65,536 块里挑 TopK，128 个头共用一份块拼成大 tile；反向选 Q-outer 少读 8×",
               "SYS.3.3 · SYS.3.4 · SYS.3.5 · SYS.3.6 · SYS.3.7")
@@ -465,6 +553,39 @@ for k, (nm, v, bn) in enumerate(wl):
     T(xx + 56, base - 26, nm, 11.5, "start", "bold")
     T(xx + 56, base - 10, f"瓶颈：{bn}", 10, color=MUTED)
 f.line(100, base, 1120, base, GRAY, 0.8)
+# 四种选块方式：同一串 KV 块
+sy = base + 40
+dashed_h(sy - 14)
+T(60, sy + 4, "同一串 16 个 KV 块、同一批 16 个 query 头：四种稀疏方案各读哪些块（选块示意）", 12, weight="bold")
+rng2 = random.Random(9)
+schemes = [("MoBA 每头路由", "每头各选 4 块", [sorted(rng2.sample(range(16), 4)) for _ in range(16)], 1, RED),
+           ("NSA 组内共享", "GQA 8 头一组共选", [[1, 5, 9, 12]] * 8 + [[3, 5, 10, 14]] * 8, 8, ORANGE),
+           ("DSA token 级", "indexer 挑散 token", None, 1, PURPLE),
+           ("MSA2 G=128", "128 头共用一批块", [[2, 6, 11, 13]] * 16, 128, GREEN)]
+SX, CWb = 330, 26
+for k, (nm, how, sel, reuse, col) in enumerate(schemes):
+    yy = sy + 20 + k * 40
+    T(60, yy + 14, nm, 11.5, weight="bold", color=col)
+    T(60, yy + 29, how, 9.5, color=MUTED)
+    cnt = [0] * 16
+    if sel:
+        for s_ in sel:
+            for b in s_:
+                cnt[b] += 1
+    for b in range(16):
+        f.rect(SX + b * CWb, yy + 4, CWb - 3, 24, "#F6F7F9", "#D5DAE1", 0.6, 2)
+        if sel and cnt[b]:
+            f.rect(SX + b * CWb, yy + 4, CWb - 3, 24, col, "none", 0, 2, op=0.25 + 0.75 * cnt[b] / 16)
+    if sel is None:
+        for t in rng2.sample(range(16 * 16), 40):
+            xx = SX + (t // 16) * CWb + (t % 16) * (CWb - 3) / 16
+            f.line(xx, yy + 6, xx, yy + 26, col, 1.2)
+    uniq = sum(1 for c in cnt if c) if sel else 16
+    T(SX + 16 * CWb + 12, yy + 14, f"触到 {uniq} 块" if sel else "40 个散 token：头间共享，但逐 token gather", 10.5, weight="bold", color=col)
+    T(SX + 16 * CWb + 12, yy + 29, f"每块被 {reuse} 行复用 → MMA M = {reuse}" if reuse > 1 else
+      ("访存不规则，块级 tile 难对齐" if sel is None else "每头单独读，M 太小凑不满 MMA（Hopper M ≥ 64）"),
+      10, color=GREEN if reuse >= 64 else (ORANGE if sel is None else RED))
+T(SX, sy + 186, "色深 = 读这个块的头数；强度 F/IO ≈ 2G(d_{k}+d_{v})/s_{KV}：复用行数 G 越大越靠近算力屋顶", 10, color=MUTED)
 y = y0 + H6 + 20
 
 # ================= ⑦ 功耗墙 =================
@@ -546,7 +667,7 @@ y = y0 + H7 + 20
 
 y = lineage_panel(f, y, "SYS1", "⑧")
 finish(f, y, "SYS1",
-       "账本：H100 SXM 132 SM · HBM3 3.35 TB/s · L2 50 MB · SMEM 228 KB/SM · BF16 989 / FP8 1,979 TFLOPS · 屋脊 295 FLOP/B · "
+       "账本：H100 SXM 132 SM · HBM3 3.35 TB/s · L2 50 MB · SMEM 228 KB/SM · 算力 BF16 989、FP8 1,979 TFLOPS · 屋脊每字节 295 次运算 · "
        "G=8 → 16 FLOP/B，G=128 → 256 FLOP/B · SFU 4.2 T exp/s（估算）· 一头 N=4,096 朴素 132 MiB vs FA 4 MiB · "
        "CE 4.98 GB → 0.62 GB（chunk 512 示意）· 136 kernel/步 · 835 / 4,550 tok/s · 65,536 块、32 位 key、4 KiB 页 · "
-       "读放大 G/B_k = 8 · 3.98× / 1.54× / 4.48× / 8.00× · 占位下游 −10% · 锁频 +60–150% · E_op 调优 −6% · κ=2.5 示意")
+       "FA 代际泳道为示意（FA2 50–73%、FA3 740 TFLOPS / FP8 1.2 PFLOPS 为实测）· 读放大 G/B_k = 8 · 3.98× / 1.54× / 4.48× / 8.00× · 占位下游 −10% · 锁频 +60–150% · E_op 调优 −6% · κ=2.5 示意")

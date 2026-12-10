@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mapfig import *  # noqa: E402,F403
 from figkit import BLUE, DARK, GREEN, KIND, ORANGE, PURPLE, RED  # noqa: E402
+from mapgraph import graph_panel  # noqa: E402
 
 GRAY = "#8A94A6"
 
@@ -25,10 +26,38 @@ def acell(x, y, v, w=56, h=24, vmax=2.1, fmt="{:+.2f}"):
 
 
 f, y = start("RL1", "贯穿例子：一道 GSM8K 题采 n = 6 条回答，只有第 1 条答对，长度 9 / 14 / 6 / 11 / 16 / 8 token")
-y = system_panel(f, y, "RL1")
+y = graph_panel(
+    f, y, "RL1", "① 图谱：策略梯度 → 减基线 → 限步长三条主线；LLM 上 Critic 被组基线取代，裁剪被截断 / 软门控取代",
+    lanes=[("RL 基础", 0, 1), ("LLM 范式 · 优势怎么算", 1, 2), ("比率怎么裁（目标函数）", 2, 3), ("分布健康与诊断", 3, 4),
+           ("off-policy 修正", 4, 5)],
+    pos={"RL.1.1": (0, 0), "RL.1.2": (0, 1), "RL.1.3": (0, 2), "RL.2.5": (0, 3),
+         "RL.2.1": (1, 0), "RL.2.2": (1, 1), "RL.2.3": (1, 2), "RL.3.1": (1, 3),
+         "RL.1.4": (2, 0), "RL.2.4": (2, 1), "RL.2.7": (2, 2), "RL.2.6": (2, 3), "RL.2.8": (2, 4),
+         "RL.3.2": (3, 0), "RL.3.3": (3, 1), "RL.3.4": (3, 2), "RL.3.8": (3, 3),
+         "RL.3.5": (4, 0), "RL.3.6": (4, 1), "RL.3.7": (4, 2)},
+    edges=[("RL.1.1", "RL.1.2", "回报 → 梯度估计", "use"), ("RL.1.2", "RL.1.3", "V(s) 当基线", "evo"),
+           ("RL.1.3", "RL.2.5", "修好 Critic 用回", "evo"), ("RL.1.1", "RL.2.1", "token 级 MDP", "use"),
+           ("RL.2.1", "RL.2.2", "去掉 Critic", "evo"), ("RL.2.2", "RL.2.3", "除 std 有偏", "cause"),
+           ("RL.3.1", "RL.2.3", "放大少数派", "cause"), ("RL.2.1", "RL.1.4", "PPO-clip 当优化器", "use"),
+           ("RL.1.4", "RL.2.4", "Clip-Higher", "evo"), ("RL.2.4", "RL.2.7", "截断不清零", "evo"),
+           ("RL.2.7", "RL.2.6", "越界的另一种处理", "pair"), ("RL.2.6", "RL.2.8", "硬裁 → 软门控", "evo"),
+           ("RL.2.4", "RL.3.4", "治熵坍缩", "solve"), ("RL.3.3", "RL.3.4", "分布健康", "pair"),
+           ("RL.3.4", "RL.3.8", "诊断第一层", "use"), ("RL.3.2", "RL.2.4", "动态采样", "evo"),
+           ("RL.3.5", "RL.3.6", "训推差也是 off-policy", "cause"), ("RL.3.7", "RL.3.6", "TIS 同治陈旧", "use")],
+    cols=5, rows=5, card_w=178, row_gap=62, ids="RL.1–RL.3 · 20 个知识点")
+
+
+def improve(yy, rows, x0=60, nw=186):
+    for k, (nm, what, eff, col_) in enumerate(rows):
+        by_ = yy + k * 28
+        f.rect(x0, by_, nw, 21, col_, "none", 0, 10, op=0.14)
+        f.text(x0 + 10, by_ + 15, nm, 10.5, "start", "bold", col_, halo=False)
+        f.text(x0 + nw + 12, by_ + 15, what, 10.5, "start", "normal", INK)
+        f.text(1140, by_ + 15, "→ " + eff, 10.5, "end", "bold", GREEN)
+    return yy + len(rows) * 28
 
 # ================= ② 怎么做：组采样 → 优势 → token 梯度 =================
-H2 = 478
+H2 = 660
 y0 = y
 y = f.section(y0, H2, "② 怎么做：同题采 6 条，只在 EOS 给分；减组内基线得优势，整条回答的每个 token 共用它",
               "RL.1.1 · RL.1.2 · RL.2.2 · RL.2.3 · RL.3.1")
@@ -125,6 +154,15 @@ f.rect(LX2, BY + 74, 12, 12, ORANGE)
 f.text(LX2 + 16, BY + 84, f"按 token 平均 1/{tot} = {tokw:.4f}", 10.5)
 f.text(LX2, BY + 110, f"错的长回答单 token 罚重 {tokw / seqw[4]:.1f}×", 11, "start", "bold", RED)
 f.text(LX2, BY + 128, "Dr.GRPO：除固定 L_{max}", 10.5, "start", color=MUTED)
+EY2 = BY + 190
+f.line(48, EY2 - 14, 1152, EY2 - 14, "#D5DAE1", 1, dash=True)
+f.text(60, EY2 + 4, "之后的改进：每一步都在改“基线 / 归一化”的一个毛病", 12, "start", "bold")
+improve(EY2 + 18, [
+    ("ReMax 2023", "PPO 的 Critic 占显存、难训 → 同题贪心解码的奖励当基线", "去掉 Critic，显存省约一半", PURPLE),
+    ("GRPO 2024", "要无 Critic 且尺度稳定的基线 → 组均值减基线、组 std 归一", "DeepSeekMath / R1 默认", BLUE),
+    ("RLOO 2024", "GRPO 基线含自身、略有偏 → 留一均值", "严格无偏", GREEN),
+    ("REINFORCE++ 2025", "小组统计噪声大、n=1 不能分组 → 全局 batch 白化 + token 级 KL", "支持 n = 1", ORANGE),
+    ("Dr.GRPO / token-mean 2025", "除 std 放大少数派 2.4×、长错回答罚得轻 → 去 std、按 token 平均", "回答长度不再无谓增长", RED)])
 y = y0 + H2 + 20
 
 # ================= ③ PPO 四模型 vs GRPO，GAE =================
@@ -215,7 +253,7 @@ f.text(GX, y + 324, "Qwen2.5-32B AIME24：DAPO 50 → VAPO 60.4（多训一个�
 y = y0 + H3 + 20
 
 # ================= ④ 对比：裁剪家族 =================
-H4 = 550
+H4 = 760
 y0 = y
 y = f.section(y0, H4, "④ 同一条回答里的越界 token：PPO / DAPO 把梯度清零，CISPO 只截断，GSPO 整条进出，SAPO 平滑衰减",
               "RL.1.4 · RL.2.4 · RL.2.6 · RL.2.7 · RL.2.8")
@@ -329,10 +367,20 @@ f.text(660, QY + 86, "MoE → GSPO / SAPO，别用纯 token 硬裁剪", 10.5, "s
 f.text(660, QY + 106, "异步 / 高 off-policy → CISPO 或 SAPO + TIS", 10.5, "start")
 f.verdict(940, QY + 66, True, "M1：CISPO 比 DAPO 快 ≈ 2×", 11)
 f.verdict(940, QY + 88, True, "M4：28 个赛道都用 CISPO", 11)
+EY4 = QY + 136
+f.line(48, EY4 - 14, 1152, EY4 - 14, "#D5DAE1", 1, dash=True)
+f.text(60, EY4 + 4, "之后的改进：每一行对着前者的一个弱点（同左图的曲线）", 12, "start", "bold")
+improve(EY4 + 18, [
+    ("Dual-clip PPO 2020", "A < 0 时 r 无界增大、损失爆炸 → 加下界 c 封顶", "verl clip_ratio_c = 3", GRAY),
+    ("Clip-Higher 2025", "对称 0.2 卡死低概率 token 上涨 → 上界放到 0.28", "AIME24 50，步数减半", ORANGE),
+    ("CISPO 2025", "越界 token 梯度清零、分叉 token 学不到 → 截断 IS 权重 + stop-grad", "M1 相对 DAPO ≈ 2× 加速", GREEN),
+    ("GSPO 2025", "MoE 路由抖动让 token 比率震荡 → 序列级几何平均比率 + 序列级裁剪", "Qwen3 MoE RL 稳定", BLUE),
+    ("SAPO 2025", "硬裁剪边界梯度断崖 → sigmoid 软门控 + 正负非对称温度", "去断崖，负优势离群更快压", PURPLE),
+    ("M4 CISPO + FP4 2026", "2.74T、28 赛道、FP4 rollout 训推失配 → 沿用 CISPO，截断吸收失配", "所有专家赛道的基础算法", RED)])
 y = y0 + H4 + 20
 
 # ================= ⑤ off-policy：三个策略、三段比率 =================
-H5 = 430
+H5 = 600
 y0 = y
 y = f.section(y0, H5, "⑤ 三处让概率比偏离 1：多 mini-batch 更新、训推两套引擎、异步陈旧；拆成两段比率分别截断",
               "RL.3.5 · RL.3.6 · RL.3.7")
@@ -390,10 +438,17 @@ for k, (nm, v, col, lab) in enumerate([("token 硬裁剪，步差 ≥ 2", 0.40, 
     f.text(RX + 168, yy + 13, nm, 10.5, "end")
     f.rect(RX + 176, yy, max(v * 500, 2), 18, col, "none", 0, 3)
     f.text(RX + 182 + v * 500, yy + 13, lab, 10.5, "start", "bold", col)
-f.text(RX, y + 206, "补偿与对齐（越往右越从源头）", 12, "start", "bold")
-f.chain(RX, y + 216, ["TIS C=2~5", "MIS 掩码", "Routing Replay"], RED, 18, 10.5)
-f.chain(RX, y + 248, ["BF16 → FP16", "训推逐位对齐（M4）"], GREEN, 18, 10.5)
-f.text(RX, y + 296, "生产：网关落盘采样时的 logprob，不事后重算", 10.5, "start", "bold", DARK)
+f.text(RX, y + 216, "生产：网关落盘采样时的 logprob，不事后重算", 10.5, "start", "bold", DARK)
+f.text(RX, y + 236, "同卡同步无陈旧偏差；异卡异步吞吐稳但要控 staleness + TIS", 10.5, "start", color=MUTED)
+EY5 = y + 378
+f.line(48, EY5 - 14, 1152, EY5 - 14, "#D5DAE1", 1, dash=True)
+f.text(60, EY5 + 4, "之后的改进：从“事后补偿”走到“从源头对齐”", 12, "start", "bold")
+improve(EY5 + 18, [
+    ("TIS 2025", "训推分离后暗中 off-policy → 梯度乘截断的训推概率比，C 取 2~5", "显著稳定训练", RED),
+    ("MIS / IcePop 2025", "截断仍让极端 token 进梯度 → 比率落在 [1/α, α] 外直接 mask", "更保守，Ring-1T 采用", ORANGE),
+    ("Routing Replay 2025", "MoE 训推激活不同专家 → 训练时重放 rollout 记录的路由", "消除路由不一致", PURPLE),
+    ("BF16 → FP16 2025", "BF16 尾数只有 7 位、舍入差累积 → 训推都用 FP16（10 位尾数）", "直接缩小失配", BLUE),
+    ("解耦 PPO / 逐位对齐", "异步时行为策略 ≠ 近端策略 → 拆两段比率；batch invariance 共用 kernel", "AReaL 稳定；M4 日常配置", GREEN)])
 y = y0 + H5 + 20
 
 # ================= ⑥ 信号密度、KL、熵、诊断 =================
@@ -454,5 +509,5 @@ y = y0 + H6 + 20
 
 y = lineage_panel(f, y, "RL1", "⑦")
 finish(f, y, "RL1", "账本：n = 6、1/6 对 → GRPO 优势 +2.04 / −0.41，不除 std +0.83；6 条共 64 token；ε 0.2 / 0.28，CISPO c = 1.28（课程取值）；"
-       "AIME24 DAPO 50、VAPO 60.4；M1 CISPO ≈ 2× DAPO；TIS C 2~5，健康 max ratio < 1.5；步差 ≥ 2 硬裁剪 > 40%；"
+       "AIME24 DAPO 50、VAPO 60.4；M1 CISPO ≈ 2× DAPO；TIS C 2~5，健康 max ratio 低于 1.5；步差 ≥ 2 硬裁剪 > 40%；"
        "熵 0.53 → 0.06；β_KL 0.001~0.05。示意：token 长度、V 值、各 token 比率、熵值、三个策略的概率")

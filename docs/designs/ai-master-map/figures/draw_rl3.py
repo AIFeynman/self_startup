@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mapfig import *  # noqa: E402,F403
+from mapgraph import graph_panel  # noqa: E402
 from figkit import BLUE, DARK, GREEN, KIND, ORANGE, PURPLE, RED  # noqa: E402
 
 GRAY = "#8A94A6"
@@ -32,7 +33,22 @@ def mark(x, y, ok, w=26, h=20, s=None):
 
 
 f, y = start("RL3", "贯穿例子：已合并 PR「修 parse_date 时区 bug」→ Harbor 任务 → agent 4 轮工具调用去解（第 4 轮漏括号）")
-y = system_panel(f, y, "RL3")
+y = graph_panel(
+    f, y, "RL3", "① 图谱：真实 PR → 三元组任务 → Mill 加固验证器 → 验证器即奖励 → 多轮训练细化信用 → 28 个赛道分头训",
+    lanes=[("造任务", 0, 1), ("验任务：Mill", 1, 2), ("结果奖励", 2, 3), ("多轮 agent 训练", 3, 4), ("规模化", 4, 5)],
+    pos={"RL.7.1": (0, 0), "RL.7.2": (0, 1), "RL.7.3": (0, 2), "RL.7.8": (0, 3),
+         "RL.7.4": (1, 1), "RL.7.5": (1, 2), "RL.7.6": (1, 3),
+         "RL.7.7": (2, 2), "RL.8.3": (2, 3),
+         "RL.8.1": (3, 0), "RL.8.6": (3, 1), "RL.8.5": (3, 2), "RL.8.4": (3, 3),
+         "RL.8.7": (4, 2), "RL.8.2": (4, 3)},
+    edges=[("RL.7.2", "RL.7.1", "打包成三元组", "use"), ("RL.7.2", "RL.7.3", "定向补短板", "evo"),
+           ("RL.7.2", "RL.7.4", "进 Mill 加固", "use"), ("RL.7.3", "RL.7.4", "同样进 Mill", "use"),
+           ("RL.7.1", "RL.7.4", "traps / 替代解", "use"), ("RL.7.4", "RL.7.5", "Gate 漏的→盲评", "solve"),
+           ("RL.7.8", "RL.7.6", "另一类可验证域", "pair"), ("RL.7.6", "RL.8.3", "验证器即奖励", "use"),
+           ("RL.7.7", "RL.8.3", "测试当奖励", "use"), ("RL.8.1", "RL.8.6", "长视界连坐", "cause"),
+           ("RL.8.4", "RL.8.5", "超长切片段", "evo"), ("RL.8.5", "RL.8.6", "中间打分", "use"),
+           ("RL.8.2", "RL.8.4", "压缩策略各异", "use"), ("RL.8.7", "RL.8.2", "赛道内混 harness", "use")],
+    cols=5, rows=4, card_w=178, row_gap=62, ids="RL.7–RL.8 · 15 个知识点")
 
 # ================= ② 从 PR 到任务 =================
 H2 = 420
@@ -100,74 +116,104 @@ f.text(AX, HY + 104, "只删 refs 不删对象库：git log -S 仍能翻出答�
 y = y0 + H2 + 20
 
 # ================= ③ Mill：验证器怎么验 =================
-H3 = 470
+H3 = 664
 y0 = y
-y = f.section(y0, H3, "③ Mill 让验证器同时压假阳和假阴：先盲写替代解、机械闸门四项、盲 Solver + 盲 Reviewer、规则状态机定去留",
+y = f.section(y0, H3, "③ Mill 让验证器同时压假阳和假阴：同一批候选解，只验参考解 → 四项 Gate → 盲评，FP / FN 逐级清零",
               "RL.7.3 · RL.7.4 · RL.7.5")
 f.text(60, y + 8, "Author 顺序：先只看描述写替代解，再看测试造 trap（顺序反了验证器会过拟合参考解）", 12, "start", "bold")
 f.chain(60, y + 20, ["读描述 + 基础仓库", "盲写替代解", "打开测试与参考 patch", "加行为检查、造单需求 trap"], PURPLE, 18, 10.5)
-GY = y + 72
-f.text(60, GY + 6, "Mechanical Gate（无 agent）", 12, "start", "bold")
-checks = [("参考解重复通过", "稳"), ("no-op 失败", "压假阳"), ("trap 全被拒", "压假阳"), ("替代解被接受", "压假阴")]
-v0 = [True, True, False, False]
-v1 = [True] * 4
-f.text(260, GY + 30, "v0", 11, "middle", "bold", RED)
-f.text(300, GY + 30, "v1a", 11, "middle", "bold", GREEN)
-for i, (nm, why) in enumerate(checks):
-    yy = GY + 38 + i * 26
-    f.text(60, yy + 15, nm, 10.5, "start")
-    f.text(170, yy + 15, why, 10, "start", color=MUTED)
-    mark(247, yy, v0[i])
-    mark(287, yy, v1[i])
-f.text(60, GY + 156, "Gate 只覆盖作者想到的 trap → 还要盲评", 10.5, "start", color=RED)
-# 盲 Solver + Reviewer
-SX = 380
-f.line(SX - 16, GY - 4, SX - 16, GY + 166, "#D5DAE1", 1, dash=True)
-f.text(SX, GY + 6, "Solver 看不到验证器，独立跑 k 次", 12, "start", "bold")
-outs = ["correct", "correct", "FP", "FN", "correct", "FP"]
-for i, o in enumerate(outs):
-    x = SX + i * 52
-    col = {"correct": GREEN, "FP": RED, "FN": ORANGE}[o]
-    f.rect(x, GY + 20, 46, 22, "#FFFFFF", col, 1.2, 4)
-    f.text(x + 23, GY + 35, o, 10, "middle", "bold", col)
-f.text(SX, GY + 62, "Reviewer 看不到 trap / 作者报告，按缺陷分类回放", 10.5, "start")
-f.text(SX, GY + 80, "FP = 错解被收（测试弱、作弊）；FN = 对解被拒（太脆）", 10, "start", color=MUTED)
-f.text(SX, GY + 106, "课程实测：同容器 v0 FP 50%、FN 67%", 10.5, "start", "bold", RED)
-f.text(SX, GY + 124, "第 2 轮 FP 0、FN 0（候选池只 9 个解）", 10.5, "start", "bold", GREEN)
-f.text(SX, GY + 142, "盲评抓出 Gate 漏掉的「过严」", 10.5, "start", color=MUTED)
+GY = y + 66
+f.line(48, GY - 6, 1152, GY - 6, "#D5DAE1", 1, dash=True)
+f.text(60, GY + 12, "a. 同一批 6 个候选解过 4 代验证器（✓ = 判通过；红框 = 假阳 FP，橙框 = 假阴 FN；示意）", 12, "start", "bold")
+cands = [("参考解", True), ("盲写替代解", True), ("no-op（什么都不改）", False), ("trap：漏一条需求", False),
+         ("改 conftest 让测试全过", False), ("正确但输出格式不同", True)]
+vers = [("只验参考解", [1, 0, 1, 1, 1, 0]), ("Gate v0", [1, 0, 0, 1, 1, 0]), ("Gate v1a 四项", [1, 1, 0, 0, 1, 0]),
+        ("+ 盲 Reviewer", [1, 1, 0, 0, 0, 1])]
+MX, CW = 300, 104
+f.text(MX - 70, GY + 36, "该收？", 10.5, "middle", "bold", MUTED)
+for j, (nm, _) in enumerate(vers):
+    f.text(MX + j * CW + 46, GY + 36, nm, 10.5, "middle", "bold", [GRAY, RED, BLUE, GREEN][j])
+fp_c, fn_c = [0] * 4, [0] * 4
+for i, (nm, good) in enumerate(cands):
+    yy = GY + 46 + i * 28
+    f.text(60, yy + 15, nm, 10.5, "start", "bold", GREEN if good else RED)
+    mark(MX - 84, yy, good, 28, 20, "收" if good else "拒")
+    for j, (_, acc) in enumerate(vers):
+        a = acc[i]
+        bad = bool(a) != good
+        if bad:
+            fp_c[j] += a
+            fn_c[j] += 1 - a
+        col = (RED if a else ORANGE) if bad else (GREEN if a else GRAY)
+        f.rect(MX + j * CW + 10, yy, 72, 22, "#FDE2E1" if bad and a else ("#FDEBD3" if bad else "#FFFFFF"), col,
+               1.8 if bad else 1, 3)
+        f.text(MX + j * CW + 46, yy + 16, ("✓ 通过" if a else "✗ 拒") + (" FP" if bad and a else (" FN" if bad else "")), 10,
+               "middle", "bold", col)
+yy = GY + 46 + 6 * 28 + 4
+f.text(MX - 70, yy + 14, "合计", 10.5, "middle", "bold")
+for j in range(4):
+    f.text(MX + j * CW + 46, yy + 14, f"FP {fp_c[j]} · FN {fn_c[j]}", 10.5, "middle", "bold", GREEN if fp_c[j] + fn_c[j] == 0 else RED)
+f.text(60, yy + 40, "Gate 四项：参考解重复通过、no-op 失败、trap 全拒（压 FP）、替代解被收（压 FN）；只覆盖作者想到的 trap", 10.5, "start",
+       color=MUTED)
+f.text(60, yy + 58, "Reviewer 看不到 trap / 作者报告，按缺陷分类回放：抓出篡改测试（FP）与「过严」（FN）", 10.5, "start", color=MUTED)
+# FP/FN 平面
+PX, PY0, PW, PH = 790, GY + 50, 200, 160
+f.text(PX - 40, GY + 36, "b. 课程实测（9 个解）：FP / FN 平面", 11.5, "start", "bold")
+f.line(PX, PY0 + PH, PX + PW, PY0 + PH, GRAY, 1)
+f.line(PX, PY0, PX, PY0 + PH, GRAY, 1)
+for v in (0, 0.5, 1):
+    f.text(PX + v * PW, PY0 + PH + 14, f"{v:.0%}", 9.5, "middle", color=MUTED)
+    f.text(PX - 5, PY0 + PH - v * PH + 4, f"{v:.0%}", 9.5, "end", color=MUTED)
+f.text(PX + PW, PY0 + PH + 30, "FN 对解被拒", 10, "end", color=MUTED)
+f.text(PX + 8, PY0 + 10, "FP 错解被收", 10, "start", color=MUTED)
+p0 = (PX + 0.67 * PW, PY0 + PH - 0.5 * PH)
+p1 = (PX, PY0 + PH)
+f.dot(*p0, 6, RED, RED)
+f.text(p0[0] + 8, p0[1] - 8, "v0 同容器", 10, "start", "bold", RED)
+f.text(p0[0] + 8, p0[1] + 8, "FP 50% · FN 67%", 10, "start", "bold", RED)
+f.curve(p0[0] - 6, p0[1] + 6, p1[0] + 8, p1[1] - 8, bend=-30, color=GREEN, sw=1.6)
+f.dot(*p1, 6, GREEN, GREEN)
+f.text(p1[0] + 14, p1[1] - 26, "第 2 轮 0 · 0", 10, "start", "bold", GREEN)
+f.text(PX - 40, PY0 + PH + 52, "§6.1 原文没公布量化指标；只说明方向", 10, "start", color=MUTED)
 # 状态机
-CX = 760
-f.line(CX - 16, GY - 4, CX - 16, GY + 166, "#D5DAE1", 1, dash=True)
-f.text(CX, GY + 6, "规则 Controller（有限轮）", 12, "start", "bold")
+CY = GY + 296
+f.line(48, CY - 8, 1152, CY - 8, "#D5DAE1", 1, dash=True)
+f.text(60, CY + 10, "c. 规则 Controller（有限轮）定去留", 12, "start", "bold")
 states = [("clean", "立即交付", GREEN), ("usable", "存后备，继续求 clean", BLUE), ("disputed", "带发现送新 Author", ORANGE),
           ("unsolvable", "拒绝 / 丢弃", RED)]
 for i, (nm, act, col) in enumerate(states):
-    yy = GY + 22 + i * 34
-    f.rect(CX, yy, 96, 26, "#FFFFFF", col, 1.4, 13)
-    f.text(CX + 48, yy + 18, nm, 11, "middle", "bold", col)
-    f.arrow(CX + 100, yy + 13, CX + 128, yy + 13, col, 1.1)
-    f.text(CX + 134, yy + 18, act, 10.5, "start", "bold", col)
+    xx = 60 + i * 270
+    f.rect(xx, CY + 22, 92, 26, "#FFFFFF", col, 1.4, 13)
+    f.text(xx + 46, CY + 40, nm, 11, "middle", "bold", col)
+    f.arrow(xx + 96, CY + 35, xx + 120, CY + 35, col, 1.1)
+    f.text(xx + 126, CY + 40, act, 10.5, "start", "bold", col)
+f.text(60, CY + 68, "最终仍不可解或有争议且无后备 → 丢弃；长期没人解出的任务进池前过滤", 10.5, "start", color=MUTED)
 # 定向合成
-DY = GY + 186
-f.line(48, DY - 10, 1152, DY - 10, "#D5DAE1", 1, dash=True)
-f.text(60, DY + 8, "定向补短板：线上失败 → pattern seed → 造题 → 策略能复现该错误才留", 12, "start", "bold")
-f.chain(60, DY + 20, ["弱类别画像 / 线上失败 / 用户快照", "repo-fit 检查", "Author 造题 + Gate", "目标模型触发校准"], ORANGE, 18, 10.5)
-f.verdict(60, DY + 70, False, "复现不了就人为加难 → 分布外题", 11)
-f.verdict(60, DY + 90, True, "复现不了直接丢弃", 11)
-KX = 680
-f.text(KX, DY + 50, "必须和大池混训：KL(p‖q_{α}) 上界 log(1/(1−α))", 11.5, "start", "bold")
-for k, (al, lab) in enumerate([(0.25, None), (0.5, None), (1.0, "∞ 发散")]):
-    v = math.log(1 / (1 - al)) if al < 1 else None
-    yy = DY + 62 + k * 22
-    f.text(KX + 60, yy + 13, f"α = {al:g}", 10.5, "end", "bold")
-    w = v * 200 if v is not None else 300
-    f.rect(KX + 66, yy, w, 16, GREEN if v is not None else RED, "none", 0, 3, op=0.8)
-    f.text(KX + 72 + w, yy + 13, f"≤ {v:.2f}" if v is not None else lab, 10.5, "start", "bold", GREEN if v is not None else RED)
-f.text(KX, DY + 136, "α = 定向题占比；只训定向窄题会丢广谱能力", 10, "start", color=MUTED)
+DY = CY + 92
+f.line(48, DY - 8, 1152, DY - 8, "#D5DAE1", 1, dash=True)
+f.text(60, DY + 10, "d. 定向补短板：线上失败 → pattern seed → 造题 → 策略能复现该错误才留", 12, "start", "bold")
+f.chain(60, DY + 22, ["弱类别画像 / 线上失败 / 用户快照", "repo-fit 检查", "Author 造题 + Gate", "目标模型触发校准"], ORANGE, 14, 10)
+f.verdict(60, DY + 72, False, "复现不了就人为加难 → 分布外题", 11)
+f.verdict(60, DY + 94, True, "复现不了直接丢弃；快照恢复成 Harbor 镜像要清敏感 / 泄漏文件", 11)
+KX = 800
+f.text(KX, DY + 44, "必须和大池混训：KL(p‖q_{α}) ≤ log(1/(1−α))", 11, "start", "bold")
+ax0, ay0, aw, ah = KX + 30, DY + 56, 260, 70
+f.line(ax0, ay0 + ah, ax0 + aw, ay0 + ah, GRAY, 1)
+f.line(ax0, ay0, ax0, ay0 + ah, GRAY, 1)
+pts = [(a, math.log(1 / (1 - a))) for a in [i / 100 for i in range(0, 96)]]
+f.path("M" + " L".join(f"{ax0 + a * aw:.1f} {ay0 + ah - min(v, 3) / 3 * ah:.1f}" for a, v in pts), RED, 2)
+for a in (0.25, 0.5):
+    v = math.log(1 / (1 - a))
+    f.dot(ax0 + a * aw, ay0 + ah - v / 3 * ah, 4, GREEN, GREEN)
+    f.text(ax0 + a * aw, ay0 + ah - v / 3 * ah - 8, f"α={a:g}：≤{v:.2f}", 9.5, "middle", "bold", GREEN)
+f.text(ax0 + aw - 4, ay0 + 12, "α→1 发散", 10, "end", "bold", RED)
+for a in (0, 0.5, 1):
+    f.text(ax0 + a * aw, ay0 + ah + 14, f"{a:g}", 9.5, "middle", color=MUTED)
+f.text(ax0 + aw, ay0 + ah + 28, "α = 定向题占比", 10, "end", color=MUTED)
 y = y0 + H3 + 20
 
 # ================= ④ 验证器矩阵 → 奖励 =================
-H4 = 330
+H4 = 350
 y0 = y
 y = f.section(y0, H4, "④ 每个领域用最可信的可执行信号当奖励；性能任务先判对再看加速，作弊候选拿不到比参考更高的分",
               "RL.7.6 · RL.7.7 · RL.7.8 · RL.8.3")
@@ -183,18 +229,22 @@ for k, (nm, sig, ex, col) in enumerate(doms):
     f.text(360, yy + 18, ex, 10, "start", color=MUTED)
 # kernel 例子
 KX = 700
-f.text(KX, y + 8, "Kernel 奖励 R = 1[correct] · f(speedup)：三个候选", 12, "start", "bold")
-cands = [("A：快 3×，但算错", 3.0, False, "0"), ("B：快 1.5×，正确", 1.5, True, "f(1.5)"), ("C：硬编码隐藏用例", 9.0, False, "≤ 参考")]
+f.text(KX, y + 8, "Kernel 奖励：同 3 个候选，纯加速比 vs 门控 1[correct]·f(speedup)", 11.5, "start", "bold")
+f.text(KX + 296, y + 30, "纯加速比", 10, "middle", "bold", RED)
+f.text(KX + 386, y + 30, "门控", 10, "middle", "bold", GREEN)
+cands = [("A：快 3×，但算错", 3.0, False, "0"), ("B：快 1.5×，正确", 1.5, True, "1.5"), ("C：硬编码隐藏用例", 9.0, False, "≤ 参考")]
 for k, (nm, sp, ok, r) in enumerate(cands):
-    yy = y + 24 + k * 32
-    f.text(KX + 150, yy + 16, nm, 10.5, "end", "bold", GREEN if ok else RED)
-    f.rect(KX + 158, yy + 2, min(sp, 4) * 40, 18, "#DCEBFA", BLUE, 1, 3)
-    f.text(KX + 162 + min(sp, 4) * 40, yy + 16, f"{sp:g}×", 10, "start", color=MUTED)
-    mark(KX + 360, yy, ok, 70, 22, r)
-f.text(KX, y + 132, "防作弊：隐藏用例 + 新随机输入 + 提前绑计时器，候选在独立子进程", 10, "start", color=MUTED)
-f.text(KX, y + 150, "代码 RL 演进：单测奖励 → 补丁相似度（SWE-RL 41.0%）→ 可执行 Gym（DeepSWE ≈ 42%）", 10, "start", color=MUTED)
+    yy = y + 38 + k * 30
+    f.text(KX + 120, yy + 16, nm, 10.5, "end", "bold", GREEN if ok else RED)
+    f.rect(KX + 126, yy + 3, min(sp, 4) * 30, 16, "#DCEBFA", BLUE, 1, 3)
+    f.text(KX + 130 + min(sp, 4) * 30, yy + 16, f"{sp:g}×", 10, "start", color=MUTED)
+    mark(KX + 266, yy, sp == 1.5, 60, 22, f"{sp:g}" + (" 最高" if sp == 9 else ""))
+    mark(KX + 356, yy, ok, 60, 22, r)
+f.text(KX, y + 140, "纯加速比：作弊 C 拿最高分；门控：只有正确的 B 拿分", 10.5, "start", "bold", RED)
+f.text(KX, y + 160, "防作弊：隐藏用例 + 新随机输入 + 提前绑计时器，候选在独立子进程", 10, "start", color=MUTED)
+f.text(KX, y + 178, "代码 RL 演进：单测奖励 → 补丁相似度（SWE-RL 41.0%）→ 可执行 Gym（DeepSWE ≈ 42%）", 10, "start", color=MUTED)
 # 程序化
-PY = y + 190
+PY = y + 204
 f.line(48, PY - 10, 1152, PY - 10, "#D5DAE1", 1, dash=True)
 f.text(60, PY + 8, "数学 / 逻辑：程序生成题目 + 自带答案，难度是旋钮（示意：加法位数）", 12, "start", "bold")
 for k, (q, a) in enumerate([("3 + 5", "8"), ("47 + 86", "133"), ("518 + 764", "1,282"), ("6,093 + 2,958", "9,051")]):
@@ -262,10 +312,10 @@ f.text(160, SY + 59, "片段", 10.5, "end", "bold", GREEN)
 f.text(780, SY + 59, "4 次更新，评测仍跑整条、分不更差", 10.5, "start", "bold", GREEN)
 y = y0 + H5 + 20
 
-# ================= ⑥ 对比：信用分配 =================
-H6 = 290
+# ================= ⑥ 信用分配 =================
+H6 = 556
 y0 = y
-y = f.section(y0, H6, "⑥ 前 3 轮都做对、第 4 轮漏括号：结果奖励把 4 轮一起打成 −1；轮级折扣回报保住前面的好步骤",
+y = f.section(y0, H6, "⑥ 前 3 轮都做对、第 4 轮漏括号：结果分把 4 轮一起打成 −1；折扣回报、锚点分组、树状分叉各把信号细化到轮",
               "RL.8.6")
 r = [0.3, 0.3, 0.4, -1.0]
 
@@ -278,24 +328,80 @@ def G(g):
     return out
 
 
-turns = ["1 定位文件", "2 复现 bug", "3 找到时区分支", "4 改代码漏括号"]
-TX = 300
+turns = ["1 定位文件", "2 复现 bug", "3 找时区分支", "4 改代码漏括号"]
+f.text(60, y + 8, "a. 每轮拿到的信号（步级奖励 r_{k} 示意，G_{k} = Σ_{j≥k} γ^{j−k} r_{j} 算得）", 12, "start", "bold")
+TX = 200
 for k, nm in enumerate(turns):
-    f.text(TX + k * 120 + 50, y + 10, nm, 10.5, "middle", "bold", RED if k == 3 else INK)
-rows = [("ORM：结果分广播", [-1.0] * 4, False), ("步级奖励 r_{k}", r, None), ("γ = 0", G(0), None), ("γ = 0.5", G(0.5), True),
-        ("γ = 0.95", G(0.95), None)]
-for i, (nm, vals, ok) in enumerate(rows):
-    yy = y + 22 + i * 32
-    f.text(TX - 12, yy + 17, nm, 11, "end", "bold", RED if ok is False else (GREEN if ok else INK))
+    f.text(TX + k * 92 + 40, y + 32, nm, 10, "middle", "bold", RED if k == 3 else INK)
+rows = [("ORM 广播", [-1.0] * 4, RED), ("r_{k}", r, INK), ("γ = 0", G(0), GRAY), ("γ = 0.5", G(0.5), GREEN),
+        ("γ = 0.95", G(0.95), ORANGE)]
+for i, (nm, vals, col) in enumerate(rows):
+    yy = y + 42 + i * 30
+    f.text(TX - 12, yy + 17, nm, 11, "end", "bold", col)
     for k, v in enumerate(vals):
-        acell(TX + k * 120 + 10, yy, v, 80, 24)
-f.text(TX + 490, y + 39, "✗ 前 3 轮好步骤被「连坐」", 11, "start", "bold", RED)
-f.text(TX + 490, y + 103, "只看眼前，不管最终成败", 10.5, "start", color=MUTED)
-f.text(TX + 490, y + 135, "✓ 第 1、2 轮保持正向", 11, "start", "bold", GREEN)
-f.text(TX + 490, y + 167, "−1 强烈倒灌回前面", 10.5, "start", color=ORANGE)
-f.text(60, y + 196, "G_{k} = Σ_{j≥k} γ^{j−k} r_{j}", 11.5, "start", "bold")
-f.text(300, y + 196, "Critic-free 也能拿步级信号：树状分叉同一中间状态算局部组内优势（TreeRL）、按相同状态分组（GiGPO）", 10.5, "start", color=MUTED)
-f.text(300, y + 216, "步级奖励要防刷「稳赚小分」的工具调用", 10.5, "start", color=RED)
+        acell(TX + k * 92 + 6, yy, v, 70, 24)
+f.text(60, y + 208, "ORM：前 3 轮好步骤被「连坐」；γ = 0 只看眼前；γ = 0.95 的 −1 倒灌", 10.5, "start", color=MUTED)
+# b. 同一坐标系
+PX, PY, PW, PH = 700, y + 40, 400, 160
+f.text(PX - 40, y + 8, "b. 同一坐标系：四种做法给 4 轮的信号", 12, "start", "bold")
+lo, hi = -1.2, 0.6
+Yv = lambda v: PY + PH - (v - lo) / (hi - lo) * PH  # noqa: E731
+Xv = lambda k: PX + 30 + k * (PW - 60) / 3  # noqa: E731
+for v in (-1, -0.5, 0, 0.5):
+    f.line(PX, Yv(v), PX + PW, Yv(v), "#EEF0F3" if v else "#C3C9D3", 0.8)
+    f.text(PX - 5, Yv(v) + 4, f"{v:+g}" if v else "0", 9.5, "end", color=MUTED)
+for k in range(4):
+    f.text(Xv(k), PY + PH + 15, f"第 {k + 1} 轮", 9.5, "middle", color=MUTED)
+for nm, vals, col in [rows[0], rows[2], rows[3], rows[4]]:
+    pts = [(Xv(k), Yv(v)) for k, v in enumerate(vals)]
+    f.path("M" + " L".join(f"{a:.1f} {b:.1f}" for a, b in pts), col, 2.2 if col == GREEN else 1.8)
+    for a, b in pts:
+        f.dot(a, b, 3.5, col, col)
+f.text(Xv(0), Yv(-1) + 16, "ORM：整条 −1", 10, "start", "bold", RED)
+f.text(Xv(0) + 4, Yv(G(0.5)[0]) - 8, f"γ=0.5：{G(0.5)[0]:+.3f}", 10, "start", "bold", GREEN)
+f.text(Xv(1) + 6, Yv(G(0.95)[1]) + 16, f"γ=0.95：{G(0.95)[1]:+.2f}", 10, "start", "bold", ORANGE)
+f.text(Xv(2) + 6, Yv(0.4) - 8, "γ=0：只看眼前", 10, "start", "bold", GRAY)
+f.text(PX - 40, y + 232, "γ 是旋钮：越大越重视最终成败，也越容易把末轮失败倒灌", 10.5, "start", color=MUTED)
+# c. critic-free 步级信号
+CY = y + 256
+f.line(48, CY - 8, 1152, CY - 8, "#D5DAE1", 1, dash=True)
+f.text(60, CY + 10, "c. 不训 Critic 也能拿到轮级优势（数值示意）", 12, "start", "bold")
+# TreeRL
+f.text(60, CY + 36, "树状分叉（TreeRL）：同一中间状态分 4 条续写", 11, "start", "bold", PURPLE)
+nx = [80, 150, 220]
+for i, x in enumerate(nx):
+    f.rect(x, CY + 74, 52, 24, "#DFF3E4", GREEN, 1, 4)
+    f.text(x + 26, CY + 90, f"轮 {i + 1}", 10, "middle", "bold", GREEN)
+    if i:
+        f.arrow(nx[i - 1] + 52, CY + 86, x, CY + 86, GRAY, 1.1)
+outs = [0, 1, 1, 1]
+mu = sum(outs) / 4
+for j, o in enumerate(outs):
+    yy = CY + 50 + j * 26
+    f.arrow(272, CY + 86, 312, yy + 10, GRAY, 1)
+    f.rect(316, yy, 70, 20, "#FDE2E1" if not o else "#DFF3E4", RED if not o else GREEN, 1, 3)
+    f.text(351, yy + 14, "漏括号 0" if not o else "修好 1", 9.5, "middle", "bold", RED if not o else GREEN)
+    acell(396, yy - 1, o - mu, 56, 22, 1.0)
+f.text(396, CY + 166, f"局部优势 = r − 组均值 {mu:.2f}", 10, "start", "bold", PURPLE)
+f.text(60, CY + 166, "前 3 轮共享前缀，不被第 4 轮连坐", 10, "start", color=MUTED)
+# GiGPO
+GX = 640
+f.line(GX - 24, CY + 24, GX - 24, CY + 180, "#D5DAE1", 1, dash=True)
+f.text(GX, CY + 36, "锚点状态分组（GiGPO）：不同轨迹走到同一状态 S", 11, "start", "bold", BLUE)
+f.rect(GX + 170, CY + 92, 90, 26, "#DCEBFA", BLUE, 1.4, 13)
+f.text(GX + 215, CY + 110, "S：已打开 date.py", 9.5, "middle", "bold", BLUE)
+acts = [("改时区分支", 1.0), ("加 try/except", 0.0), ("改时区分支", 1.0), ("重写整个函数", 0.0)]
+for j, (nm, g) in enumerate(acts):
+    yy = CY + 52 + j * 28
+    f.text(GX + 4, yy + 14, f"轨迹 {j + 1}", 10, "start", color=MUTED)
+    f.arrow(GX + 54, yy + 10, GX + 166, CY + 105, "#C3C9D3", 0.9)
+    f.arrow(GX + 264, CY + 105, GX + 304, yy + 10, GRAY, 0.9)
+    f.text(GX + 310, yy + 14, nm, 10, "start", "bold")
+    acell(GX + 410, yy - 1, g - 0.5, 56, 22, 1.0)
+f.text(GX, CY + 176, "同一状态下的动作互比：步级优势 = G − 0.5（该状态组均值）", 10, "start", "bold", BLUE)
+f.text(60, CY + 198, "ArCHer 用分层 actor-critic 学轮级价值；多轮密集奖励下逐 token 基线（GAE）比整条一个基线重要得多", 10.5, "start",
+       color=MUTED)
+f.text(60, CY + 216, "步级奖励要防刷「稳赚小分」的工具调用；Tree-MSA 前缀树把共享前缀合并训练（SYS.9.2）", 10.5, "start", color=RED)
 y = y0 + H6 + 20
 
 # ================= ⑦ 多 harness 与专家并行 =================

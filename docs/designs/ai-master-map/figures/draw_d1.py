@@ -1,16 +1,42 @@
-"""D1 预训练数据管线。数字照抄 map.json（D.1–D.4）；LSH 候选概率、温度采样份额用 Python 算；
-语言 token 量（1000B/200B/50B/2B）、RegMix 散点、示例页面元素为示意，图上标出。"""
+"""D1 预训练数据管线（D.1–D.4）。数字照抄 map.json；LSH 候选概率、温度采样份额、DoReMi 乘性更新用 Python 现算；
+各关相对成本、4 篇文档的打分、5 对文档的去重判定、领域自然 token 量与超额损失、RegMix 散点、示例页面元素为示意，图上标出。"""
 import math
+import random
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mapfig import *  # noqa: E402,F403
+from mapgraph import graph_panel  # noqa: E402
 from figkit import KIND, GREEN, RED, BLUE, ORANGE, PURPLE, DARK  # noqa: E402
 
 GRAY = "#8A94A6"
 f, y = start("D1", "贯穿例子：一个 Common Crawl 网页从 WARC 走到训练窗口——每关砍掉什么、留下多少、按什么比例喂")
-y = system_panel(f, y, "D1")
+y = graph_panel(
+    f, y, "D1", "① 图谱：数据从左往右流——先用便宜的闸按源和语言砍，再用贵的闸按质量和重复砍，最后定配比、拼窗口",
+    lanes=[("采集 · 抽取", 0, 1), ("便宜的闸：源 · 语言 · 规则", 1, 2), ("贵的闸：质量打分", 2, 3), ("去重 · 去污染", 3, 4), ("配比 · 成窗", 4, 5)],
+    pos={"D.1.1": (0, 0), "D.1.2": (0, 1), "D.1.3": (0, 2), "D.1.7": (0, 3),
+         "D.1.5": (1, 0), "D.1.4": (1, 1), "D.2.1": (1, 2), "D.2.5": (1, 3),
+         "D.2.2": (2, 1), "D.2.3": (2, 2), "D.2.4": (2, 3),
+         "D.3.1": (3, 0), "D.3.2": (3, 1), "D.3.3": (3, 2), "D.3.4": (3, 3), "D.3.5": (3, 4),
+         "D.4.1": (4, 0), "D.4.2": (4, 1), "D.4.3": (4, 2), "D.4.4": (4, 3), "D.4.5": (4, 4), "D.1.6": (4, 5)},
+    edges=[("D.1.1", "D.1.2", "从 WARC 重抽", "use"), ("D.1.2", "D.1.3", "PDF 要版面与 OCR", "evo"),
+           ("D.1.3", "D.1.7", "PDF 图文也清洗", "use"), ("D.1.1", "D.1.5", "先按源砍", "use"),
+           ("D.1.4", "D.2.2", "分语言后算 PPL", "use"), ("D.1.4", "D.2.1", "阈值按语言定", "use"),
+           ("D.2.1", "D.2.3", "补内容空洞", "solve"), ("D.2.2", "D.2.3", "生成式 → 判别式", "evo"),
+           ("D.2.3", "D.2.4", "多维 / 目标导向", "evo"), ("D.3.1", "D.3.2", "补近重复漏报", "solve"),
+           ("D.3.2", "D.3.3", "改写靠语义", "evo"), ("D.3.3", "D.2.4", "多样性选择", "use"),
+           ("D.3.4", "D.4.4", "好数据回采样", "use"), ("D.4.1", "D.4.2", "代理模型自动学", "evo"),
+           ("D.4.2", "D.4.3", "回归外推", "evo")],
+    cols=5, rows=6, card_w=178, row_gap=58, ids="D.1–D.4 · 22 个知识点")
+
+
+def N(x, yy, s, col=MUTED, size=10.5, anchor="start", weight="normal"):
+    f.text(x, yy, s, size, anchor, weight, col)
+
+
+def hsep(yy):
+    f.line(48, yy, 1152, yy, "#D5DAE1", 1, dash=True)
 
 
 def page(x, y_, w=92, h=104, nav=True, ad=True, body=6, dim=False, mark=None):
@@ -28,89 +54,90 @@ def page(x, y_, w=92, h=104, nav=True, ad=True, body=6, dim=False, mark=None):
         f.text(x + w / 2, y_ + h / 2 + 10, mark, 34, "middle", "bold", RED)
 
 
-# ---------------- ② 管线 ----------------
-H2 = 480
+# ---------------- ② 管线：阶段列 × 属性行 ----------------
+H2 = 665
 y0 = y
-y = f.section(y, H2, "② 一个网页过 8 关：先砍便宜的（URL、语言），再砍贵的（去重、分类器）", "D.1.1 · D.1.2 · D.1.3 · D.1.4 · D.1.5 · D.2.1 · D.2.3 · D.2.5 · D.3.2")
-CW = 137
-stages = ["① 采集 WARC", "② URL 过滤", "③ 正文抽取", "④ 语言识别", "⑤ 启发式规则", "⑥ 模糊去重", "⑦ 质量分类器", "⑧ 毒性 / PII"]
+y = f.section(y, H2, "② 一个网页过 8 关：先砍便宜的（源、语言、规则），再砍贵的（去重、分类器）；每关只管一类坏样本",
+              "D.1.1–D.1.5 · D.2.1 · D.2.3 · D.2.5 · D.3.2")
+X0, CW = 160, 124
+stages = ["采集", "URL 过滤", "正文抽取", "语言识别", "启发式规则", "模糊去重", "质量分类器", "毒性 / PII"]
+CP = color("D.1")
 for i, nm in enumerate(stages):
-    x = 56 + i * CW
-    f.text(x + 58, y + 10, nm, 12, "middle", "bold")
-    if i < 7:
-        f.arrow(x + 118, y + 80, x + CW - 4, y + 80, INK, 1.2)
-oy = y + 24
-# 1 采集
-x = 56
-page(x + 12, oy)
-f.text(x + 58, oy + 124, "CC 每月一快照", 10.5, "middle", "bold")
-f.text(x + 58, oy + 140, "WARC 原始 HTML", 10, "middle", color=MUTED)
-f.text(x + 58, oy + 154, "WAT 元数据 · WET 纯文本", 10, "middle", color=MUTED)
-# 2 URL
-x = 56 + CW
+    x0 = X0 + i * CW
+    pts_ = [(x0 + 2, y), (x0 + CW - 10, y), (x0 + CW, y + 14), (x0 + CW - 10, y + 28), (x0 + 2, y + 28), (x0 + 12, y + 14)]
+    f.out.append(f'<polygon points="{" ".join(f"{a:.1f},{b:.1f}" for a, b in pts_)}" fill="{CP}" fill-opacity="{0.10 + 0.05 * i:.2f}" stroke="{CP}"/>')
+    f.text(x0 + CW / 2 + 4, y + 19, nm, 11, "middle", "bold")
+ROWS = [("图元", 40), ("砍掉什么", 170), ("单篇成本（示意）", 206), ("关键参数", 252), ("代表与数字", 286), ("坑", 320)]
+for nm, dy in ROWS:
+    N(X0 - 12, y + dy + 14, nm, INK, 11, "end", "bold")
+    f.line(60, y + dy - 6, X0 + 8 * CW, y + dy - 6, "#EEF0F3", 0.8)
+oy = y + 44
+# 采集
+x = X0 + 4
+page(x + 12, oy, h=110)
+# URL
+x = X0 + CW + 4
 for k, (dom, ok) in enumerate([("wikipedia.org", True), ("arxiv.org", True), ("casino-xx.biz", False), ("题库站点", False)]):
     yy = oy + 6 + k * 26
-    f.rect(x + 4, yy, 112, 20, *(KIND["idx"] if ok else ("#FDE2E1", RED)), 1, 10)
-    f.text(x + 60, yy + 14, ("↑ " if ok else "✗ ") + dom, 10, "middle", "bold", GREEN if ok else RED)
-f.text(x + 58, oy + 124, "UT1 黑名单 ≈ 460 万域名", 10.5, "middle", "bold")
-f.text(x + 58, oy + 140, "好域名上采样 2–3 epoch", 10, "middle", color=MUTED)
-f.text(x + 58, oy + 154, "评测题库域名先屏蔽", 10, "middle", color=MUTED)
-# 3 抽取
-x = 56 + 2 * CW
-page(x + 12, oy, nav=False, ad=False)
-f.text(x + 58, oy + 124, "trafilatura / resiliparse", 10.5, "middle", "bold")
-f.text(x + 58, oy + 140, "从 WARC 重抽 > 直接用 WET", 10, "middle", color=GREEN)
-f.text(x + 58, oy + 154, "PDF：Nougat / MinerU", 10, "middle", color=MUTED)
-# 4 LID
-x = 56 + 3 * CW
+    f.rect(x + 2, yy, 112, 20, *(KIND["idx"] if ok else ("#FDE2E1", RED)), 1, 10)
+    f.text(x + 58, yy + 14, ("↑ " if ok else "✗ ") + dom, 10, "middle", "bold", GREEN if ok else RED)
+# 抽取
+x = X0 + 2 * CW + 4
+page(x + 2, oy, w=52, h=110, body=6)
+f.arrow(x + 56, oy + 55, x + 66, oy + 55, INK, 1)
+page(x + 68, oy, w=46, h=110, nav=False, ad=False, body=6)
+# LID
+x = X0 + 3 * CW + 4
 for k, (lab, v, ok) in enumerate([("en", 0.92, True), ("混杂", 0.41, False)]):
     yy = oy + 14 + k * 40
-    f.text(x + 4, yy + 12, lab, 10.5, "start", "bold")
-    f.rect(x + 30, yy, 86 * v, 18, GREEN if ok else RED, "none", 0, 3, op=0.85)
-    f.text(x + 34 + 86 * v, yy + 32, f"{v}", 10, "end", "bold", GREEN if ok else RED)
-f.line(x + 30 + 86 * 0.65, oy + 4, x + 30 + 86 * 0.65, oy + 100, RED, 1.2, dash=True)
-f.text(x + 30 + 86 * 0.65, oy + 112, "阈值 0.65", 10, "middle", "bold", RED)
-f.text(x + 58, oy + 124, "fastText lid.176", 10.5, "middle", "bold")
-f.text(x + 58, oy + 140, "GlotLID 1600+ 语言", 10, "middle", color=MUTED)
-f.text(x + 58, oy + 154, "低资源逐语言定阈值", 10, "middle", color=MUTED)
-# 5 规则
-x = 56 + 4 * CW
-for k, (lab, ok) in enumerate([("词数 50–100,000", True), ("符号/词 < 0.1", True), ("≥ 2 个停用词", True), ("90% 行是项目符号", False)]):
-    yy = oy + 6 + k * 26
-    f.text(x + 4, yy + 14, ("✓ " if ok else "✗ ") + lab, 10, "start", "bold", GREEN if ok else RED)
-f.text(x + 58, oy + 124, "Gopher + C4 规则", 10.5, "middle", "bold")
-f.text(x + 58, oy + 140, "FineWeb 每条用 1.8B 消融", 10, "middle", color=MUTED)
-f.text(x + 58, oy + 154, "C4 花括号规则误杀代码", 10, "middle", color=RED)
-# 6 去重
-x = 56 + 5 * CW
-page(x + 8, oy + 4, w=70, h=80, body=5)
-page(x + 30, oy + 16, w=70, h=80, body=5, dim=True, mark="✗")
-f.text(x + 58, oy + 124, "MinHash-LSH 近重复", 10.5, "middle", "bold")
-f.text(x + 58, oy + 140, "5-gram · 112 哈希 = 14×8", 10, "middle", color=MUTED)
-f.text(x + 58, oy + 154, "逐快照去重（不跨 96 快照）", 10, "middle", color=MUTED)
-# 7 分类器
-x = 56 + 6 * CW
+    f.text(x, yy + 12, lab, 10.5, "start", "bold")
+    f.rect(x + 28, yy, 84 * v, 18, GREEN if ok else RED, "none", 0, 3, op=0.85)
+    f.text(x + 32 + 84 * v, yy + 32, f"{v}", 10, "end", "bold", GREEN if ok else RED)
+f.line(x + 28 + 84 * 0.65, oy + 4, x + 28 + 84 * 0.65, oy + 100, RED, 1.2, dash=True)
+f.text(x + 28 + 84 * 0.65, oy + 112, "阈值 0.65", 10, "middle", "bold", RED)
+# 规则
+x = X0 + 4 * CW + 4
+for k, (lab, ok) in enumerate([("词数 50–10 万", True), ("符号/词 < 0.1", True), ("≥ 2 个停用词", True), ("90% 行是项目符号", False)]):
+    f.text(x, oy + 20 + k * 26, ("✓ " if ok else "✗ ") + lab, 10, "start", "bold", GREEN if ok else RED)
+# 去重
+x = X0 + 5 * CW + 4
+page(x + 4, oy + 4, w=70, h=84, body=5)
+page(x + 34, oy + 18, w=70, h=84, body=5, dim=True, mark="✗")
+# 分类器
+x = X0 + 6 * CW + 4
 for k in range(6):
-    xx = x + 6 + k * 18
+    xx = x + 4 + k * 18
     f.rect(xx, oy + 30, 16, 40, *(KIND["idx"] if k >= 3 else ("#FDE2E1", RED)), 1, 2)
     f.text(xx + 8, oy + 56, str(k), 11, "middle", "bold", GREEN if k >= 3 else RED)
 f.text(x + 58, oy + 20, "教育价值 0–5", 10, "middle", color=MUTED)
 f.text(x + 58, oy + 90, "≥ 3 留下", 10.5, "middle", "bold", GREEN)
-f.text(x + 58, oy + 124, "FineWeb-Edu / DCLM", 10.5, "middle", "bold")
-f.text(x + 58, oy + 140, "LLM 标 45 万篇 → 蒸馏", 10, "middle", color=MUTED)
-f.text(x + 58, oy + 154, "成小分类器跑全量", 10, "middle", color=MUTED)
-# 8 PII
-x = 56 + 7 * CW
-f.text(x + 2, oy + 20, "a.li@mail.com", 10, "start", "bold", RED)
-f.text(x + 2, oy + 38, "→ <EMAIL>", 10.5, "start", "bold", GREEN)
-f.text(x + 2, oy + 64, "sk-…私钥", 10, "start", "bold", RED)
-f.text(x + 2, oy + 82, "→ 整条丢", 10.5, "start", "bold", RED)
-f.text(x + 58, oy + 124, "Jigsaw 毒性分类器", 10.5, "middle", "bold")
-f.text(x + 58, oy + 140, "删 → 占位替换", 10, "middle", color=MUTED)
-f.text(x + 58, oy + 154, "过度删伤毒性识别", 10, "middle", color=RED)
+# PII
+x = X0 + 7 * CW + 4
+f.text(x, oy + 20, "a.li@mail.com", 10, "start", "bold", RED)
+f.text(x, oy + 38, "→ <EMAIL>", 10.5, "start", "bold", GREEN)
+f.text(x, oy + 64, "sk-…私钥", 10, "start", "bold", RED)
+f.text(x, oy + 82, "→ 整条丢", 10.5, "start", "bold", RED)
+for i in range(7):
+    f.arrow(X0 + i * CW + CW - 6, oy + 55, X0 + (i + 1) * CW + 2, oy + 55, INK, 1)
+cut = ["—（只决定来源）", "成人 / 赌博 / 垃圾站", "菜单 / 广告 / 模板", "错语言 / 多语混杂", "太短 / 符号多 / 模板页", "跨快照转载", "格式正常但空洞", "密钥 / 邮箱 / 毒性"]
+cost = [0, 1, 3, 2, 2, 4, 5, 3]
+par = ["WARC / WAT / WET", "UT1 ≈ 460 万域名", "WARC 重抽 > WET", "lid ≥ 0.65", "Gopher + C4 规则", "5-gram · 14×8", "分数 ≥ 3", "正则 + 分类器"]
+rep = ["CC 每月一快照", "好域名 2–3 epoch", "trafilatura", "fastText lid.176", "每条 1.8B 消融", "MinHash-LSH", "FineWeb-Edu", "Jigsaw fastText"]
+pit = ["单快照多样性差", "误杀医学、性教育", "公式 / 代码丢结构", "低资源要逐语言定", "花括号误杀代码", "跨 96 快照去重更差", "只取高分主题塌缩", "过度删伤毒性识别"]
+for i in range(8):
+    x = X0 + i * CW + 6
+    N(x, y + 170 + 14, cut[i], RED if i else MUTED, 10, weight="bold")
+    if cost[i]:
+        f.rect(x, y + 206 + 2, 15 * cost[i], 14, ORANGE, "none", 0, 3, op=0.25 + 0.12 * cost[i])
+    N(x + 15 * cost[i] + 4 if cost[i] else x, y + 206 + 14, ["", "很低", "低", "中", "高", "最高"][cost[i]] or "—", ORANGE, 9.5)
+    N(x, y + 252 + 14, par[i], DARK, 10, weight="bold")
+    N(x, y + 286 + 14, rep[i], INK, 10, weight="bold")
+    N(x, y + 320 + 14, pit[i], RED, 9.5)
+N(X0 + 6, y + 356, "成本 = 每篇的计算量：看 URL → fastText → 112 个哈希 → 嵌入分类器，越贵越往后放", MUTED, 10)
+N(X0 + 6, y + 372, "PDF 另走抽取：Nougat / olmOCR / MinerU；M4 让所有文本管线都过图像四步（D.1.7）", MUTED, 10)
 # 漏斗
-fy = oy + 186
-f.line(50, fy - 12, 1150, fy - 12, "#D5DAE1", 1, dash=True)
+fy = y + 400
+hsep(fy - 12)
 f.text(60, fy + 8, "最后剩多少（条长 = token 量，线性）", 12.5, "start", "bold")
 funnel = [("DCLM-Pool", 240, "DCLM-Baseline（分类器前 ≈10%）", 4, "7B × 2.6T token → MMLU ≈ 64%"),
           ("FineWeb（96 快照）", 15, "FineWeb-Edu（分 ≥ 3）", 1.3, "MMLU / ARC 显著优于 FineWeb"),
@@ -128,40 +155,61 @@ f.text(60, fy + 196, "第 1 行按 240T 缩放，第 2、3 行按 15T 缩放", 1
 y = y0 + H2 + 20
 
 # ---------------- ③ 质量打分 ----------------
-H3 = 370
+H3 = 520
 y0 = y
-y = f.section(y, H3, "③ 质量打分：困惑度只问「像不像维基」，分类器问「有没有教育价值」，DSIR 问「像不像目标分布」", "D.2.2 · D.2.3 · D.2.4")
-docs = [("维基式百科段", 120, 4.1, BLUE), ("论坛长讨论", 610, 3.2, ORANGE), ("广告堆砌页", 380, 0.6, RED), ("口语问答", 820, 3.6, PURPLE)]
-f.text(60, y + 8, "同 4 篇文档两种打分（示意数）", 12.5, "start", "bold")
-f.text(60, y + 32, "KenLM 困惑度（低 = 留）", 11.5, "start", "bold", MUTED)
-f.text(620, y + 32, "教育价值分类器（≥ 3 = 留）", 11.5, "start", "bold", MUTED)
-for k, (nm, ppl, sc_, col) in enumerate(docs):
-    yy = y + 46 + k * 34
-    keep_p = ppl < 400
-    keep_c = sc_ >= 3
-    f.text(170, yy + 14, nm, 11, "end", "bold", col)
-    f.rect(180, yy + 2, ppl * 0.38, 16, GREEN if keep_p else RED, "none", 0, 3, op=0.75)
-    f.text(186 + ppl * 0.38, yy + 15, f"{ppl}" + ("" if keep_p else "  ✗"), 10.5, "start", "bold", GREEN if keep_p else RED)
-    f.rect(740, yy + 2, sc_ * 60, 16, GREEN if keep_c else RED, "none", 0, 3, op=0.75)
-    f.text(746 + sc_ * 60, yy + 15, f"{sc_}" + ("" if keep_c else "  ✗"), 10.5, "start", "bold", GREEN if keep_c else RED)
-f.line(180 + 400 * 0.38, y + 40, 180 + 400 * 0.38, y + 184, RED, 1, dash=True)
-f.line(740 + 180, y + 40, 740 + 180, y + 184, RED, 1, dash=True)
-f.text(180 + 400 * 0.38, y + 196, "阈值 400", 10, "middle", "bold", RED)
-f.text(920, y + 196, "阈值 3", 10, "middle", "bold", RED)
-f.verdict(60, y + 220, False, "困惑度把论坛、口语都删了：文风变窄（CCNet 按 PPL 切 head / middle / tail）", 11.5)
-f.verdict(620, y + 220, True, "分类器留下论坛与问答，只删广告", 11.5)
-f.chain(60, y + 236, ["Llama-3-70B 标 45 万篇 0–5 分", "嵌入 + 回归头", "全量打分", "≥ 3 → 1.3T"], GREEN, 22, 11)
-f.text(60, y + 276, "DCLM：正例 = OpenHermes-2.5 + ELI5 高赞，fastText 二分类 → 正例选择 > 模型复杂度", 11, "start", "bold", DARK)
-f.text(60, y + 292, "DSIR：w(x) = p̂_{target}/p̂_{raw}，按 hashed n-gram 重要性重采样", 10.5, color=MUTED)
-f.text(620, y + 292, "QuRating 两两比 4 维；MATES 按对当前模型的影响挑", 10.5, color=MUTED)
+y = f.section(y, H3, "③ 同 4 篇文档、4 种打分：规则只抓格式，困惑度只问像不像维基，分类器问有没有用，DSIR 问像不像目标",
+              "D.2.1 · D.2.2 · D.2.3 · D.2.4")
+f.text(60, y + 8, "a. 每格 = 该方法给的分 + 留 / 删；红框 = 和「该不该留」不一致（4 篇文档与分数为示意）", 12, "start", "bold")
+docs = [("维基式百科段", True, BLUE), ("论坛长讨论（有干货）", True, ORANGE), ("广告堆砌页", False, RED), ("口语问答（有干货）", True, PURPLE)]
+meths = [("启发式规则", "符号/词 < 0.1 留", [0.02, 0.04, 0.18, 0.05], lambda v: v < 0.1, 0.25, "{:.2f}"),
+         ("KenLM 困惑度", "PPL < 400 留", [120, 610, 380, 820], lambda v: v < 400, 900, "{:g}"),
+         ("教育价值分类器", "分 ≥ 3 留", [4.1, 3.2, 0.6, 3.6], lambda v: v >= 3, 5, "{:g}"),
+         ("DSIR 重要性权重", "w = p̂_{目标}/p̂_{原始}，按 w 抽", [2.4, 0.9, 0.2, 0.7], lambda v: v >= 0.5, 3, "{:g}")]
+MX0, MCW = 330, 205
+N(60, y + 44, "文档", INK, 11, weight="bold")
+N(250, y + 44, "该不该留", INK, 11, "middle", "bold")
+for j, (nm, rule, vals, keep, vmax, fmt) in enumerate(meths):
+    x = MX0 + j * MCW
+    N(x, y + 36, nm, INK, 11, weight="bold")
+    N(x, y + 52, rule, MUTED, 9.5)
+wrong = [0] * 4
+for i, (dn, truth, col) in enumerate(docs):
+    yy = y + 66 + i * 40
+    N(60, yy + 20, dn, col, 10.5, weight="bold")
+    N(250, yy + 20, "留" if truth else "删", GREEN if truth else RED, 11, "middle", "bold")
+    for j, (nm, rule, vals, keep, vmax, fmt) in enumerate(meths):
+        x = MX0 + j * MCW
+        k_ = keep(vals[i])
+        bad = k_ != truth
+        wrong[j] += bad
+        f.rect(x - 4, yy + 2, MCW - 14, 30, "#FFFFFF", RED if bad else "#E3E7ED", 2 if bad else 0.8, 5)
+        f.rect(x + 2, yy + 9, 110 * min(vals[i] / vmax, 1), 16, GREEN if k_ else RED, "none", 0, 3, op=0.7)
+        N(x + 118, yy + 22, fmt.format(vals[i]) + ("  留" if k_ else "  删"), GREEN if k_ else RED, 10.5, weight="bold")
+for j in range(4):
+    N(MX0 + j * MCW, y + 66 + 4 * 40 + 18, f"错 {wrong[j]} / 4", RED if wrong[j] else GREEN, 11, weight="bold")
+N(60, y + 66 + 4 * 40 + 18, "DSIR 实际按 w 重采样，这里按 w ≥ 0.5 近似", MUTED, 9.5)
+by = y + 270
+hsep(by - 10)
+f.text(60, by + 8, "b. 一步步改的是前者哪个弱点", 12, "start", "bold")
+imp = [("规则 → 困惑度", "规则管不了「格式正常但内容空洞」→ 维基上训的 KenLM 打 PPL，CCNet 切 head / middle / tail", "代价：论坛、口语被删，文风变窄", ORANGE),
+       ("困惑度 → 分类器", "只问像不像维基 → Llama-3-70B 标 45 万篇 0–5 分，蒸馏成小分类器跑全量", "FineWeb-Edu 1.3T，MMLU / ARC 显著优于 FineWeb", GREEN),
+       ("分类器 → 正例选择", "DCLM：正例 = OpenHermes-2.5 + ELI5 高赞，fastText 二分类，留前约 10%", "4T；7B × 2.6T token MMLU ≈ 64%", GREEN),
+       ("只取高分 → 分档回收", "只留高分会主题塌缩 → Nemotron-CC 3 个分类器分 20 档，低档合成改写", "6.3T（其中 1.9T 合成）", GREEN),
+       ("阈值 → 目标导向", "DSIR 按 hashed n-gram 重要性重采样；QuRating 两两比 4 维；MATES 按对当前模型的影响", "价值取决于目标与训练阶段", PURPLE)]
+for k, (nm, what, eff, col) in enumerate(imp):
+    yy = by + 22 + k * 30
+    f.rect(60, yy, 160, 22, col, "none", 0, 11, op=0.14)
+    N(70, yy + 15, nm, col, 10.5, weight="bold")
+    N(232, yy + 15, what, INK, 10.5)
+    N(1140, yy + 15, eff, GREEN if col != ORANGE else RED, 10, "end", "bold")
 y = y0 + H3 + 20
 
 # ---------------- ④ 去重 ----------------
-H4 = 505
+H4 = 690
 y0 = y
-y = f.section(y, H4, "④ MinHash-LSH：K 个最小哈希估 Jaccard，切 b 段 × r 行分桶；(b, r) 决定拐点，配错就漏掉一大半", "D.3.1 · D.3.2 · D.3.3 · D.3.4 · D.1.7")
-f.text(60, y + 8, "两篇近重复网页 → 5-gram shingle 集合 → 签名", 12.5, "start", "bold")
-A = [1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1]
+y = f.section(y, H4, "④ 去重：同 5 对文档、4 种去重——哈希只抓逐字，MinHash 抓近重复，子串抓样板句，语义抓改写；都可能删过头",
+              "D.3.1 · D.3.2 · D.3.3 · D.3.4 · D.1.7")
+f.text(60, y + 8, "a. MinHash：两篇近重复网页 → 5-gram shingle 集合 → 签名", 12, "start", "bold")
 f.text(60, y + 40, "A 的 shingle", 10.5, "start", "bold")
 f.text(60, y + 66, "B 的 shingle", 10.5, "start", "bold")
 for k in range(12):
@@ -169,57 +217,80 @@ for k in range(12):
     f.rect(140 + k * 22, y + 52, 20, 18, *(KIND["ffn"] if k != 10 else ("#FDE2E1", RED)), 1, 2)
 f.text(140 + 12 * 22 + 10, y + 52, "J = 11/13 ≈ 0.85", 11.5, "start", "bold", BLUE)
 f.text(60, y + 96, "Pr[min h(A) = min h(B)] = J；K = 112 个哈希，标准差 √(J(1−J)/K)", 10.5, color=MUTED)
-sig = [7, 3, 9, 2, 5, 5, 8, 1]
 f.text(60, y + 124, "签名 112 格 → 14 段 × 8 行：任一段 8 行全等 → 候选对", 11.5, "start", "bold")
 for bnd in range(14):
     for r_ in range(8):
         same = bnd in (0, 3, 4, 7, 9, 12) or r_ != 3
-        f.rect(60 + bnd * 30 + 0, y + 136 + r_ * 9, 26, 8, BLUE if same else RED, "none", 0, 1, op=0.75 if same else 0.9)
+        f.rect(60 + bnd * 30, y + 136 + r_ * 9, 26, 8, BLUE if same else RED, "none", 0, 1, op=0.75 if same else 0.9)
     if bnd in (0, 3, 4, 7, 9, 12):
         f.rect(59 + bnd * 30, y + 135, 28, 74, "none", GREEN, 1.6, 2)
 f.text(60, y + 228, "绿框 = 8 行全等的段（命中一段就进候选），红 = 有一行不同", 10.5, color=MUTED)
-# S 曲线
 SX, SY, SW, SH = 640, y + 20, 360, 200
-f.rect(SX, SY, SW, SH, "#FFFFFF", "#C3C9D3", 1)
+f.text(SX - 30, y + 8, "b. 同一坐标系：三组 (b, r) 的候选概率曲线", 12, "start", "bold")
+f.rect(SX, SY + 14, SW, SH - 14, "#FFFFFF", "#C3C9D3", 1)
 for v_ in (0, 0.5, 1):
-    f.text(SX - 6, SY + SH * (1 - v_) + 4, f"{v_:g}", 9.5, "end", color=MUTED)
+    f.text(SX - 6, SY + 14 + (SH - 14) * (1 - v_) + 4, f"{v_:g}", 9.5, "end", color=MUTED)
     f.text(SX + SW * v_, SY + SH + 14, f"{v_:g}", 9.5, "middle", color=MUTED)
-f.text(SX + SW / 2, SY + SH + 30, "两篇的 Jaccard s", 10.5, "middle", color=MUTED)
-f.text(SX - 6, SY - 8, "成为候选的概率 1−(1−s^{r})^{b}", 10.5, "start", "bold")
+f.text(SX + SW / 2, SY + SH + 30, "两篇的 Jaccard s；纵轴 = 成为候选的概率 1−(1−s^{r})^{b}", 10, "middle", color=MUTED)
 for (b, r, col, lab) in [(14, 8, BLUE, "FineWeb 14×8"), (32, 4, GREEN, "32×4"), (16, 8, RED, "16×8")]:
-    d = " ".join(f"{'M' if i == 0 else 'L'}{SX + SW * i / 100:.1f} {SY + SH * (1 - (1 - (1 - (i / 100) ** r) ** b)):.1f}" for i in range(101))
+    d = " ".join(f"{'M' if i == 0 else 'L'}{SX + SW * i / 100:.1f} {SY + 14 + (SH - 14) * (1 - (1 - (1 - (i / 100) ** r) ** b)):.1f}" for i in range(101))
     f.path(d, col, 2)
     knee = (1 / b) ** (1 / r)
     if b == 32:
-        f.text(SX + SW * 0.08, SY + SH * 0.12, f"{lab} 拐点 {knee:.2f}", 10.5, "start", "bold", col)
+        f.text(SX + SW * 0.06, SY + 40, f"{lab} 拐点 {knee:.2f}", 10.5, "start", "bold", col)
     else:
         f.text(SX + SW - 6, SY + SH * (0.72 if b == 14 else 0.84), f"{lab} 拐点 {knee:.2f}", 10.5, "end", "bold", col)
-f.line(SX + SW * 0.6, SY, SX + SW * 0.6, SY + SH, ORANGE, 1, dash=True)
+f.line(SX + SW * 0.6, SY + 14, SX + SW * 0.6, SY + SH, ORANGE, 1, dash=True)
 f.text(SX + SW * 0.6 + 4, SY + SH - 8, "阈值 0.6", 10, "start", "bold", ORANGE)
-f.text(SX + SW + 10, SY + 20, "J = 0.6 时：", 11, "start", "bold")
-f.text(SX + SW + 10, SY + 40, "32×4 → 0.99", 11, "start", "bold", GREEN)
-f.text(SX + SW + 10, SY + 60, "16×8 → 0.24", 11, "start", "bold", RED)
-f.text(SX + SW + 10, SY + 80, "（轨迹去重）", 10, "start", color=MUTED)
-# 下排：其他去重
-dy = y + 270
-f.line(50, dy - 8, 1150, dy - 8, "#D5DAE1", 1, dash=True)
-items = [("精确子串（后缀数组 ≥ 50 token）", "C4 一句 61 词重复 6 万+ 次；去重后逐字背诵降到 ≈ 1/10", BLUE),
-         ("语义去重 SemDeDup", "嵌入聚类，LAION 删 ≈ 50%，几乎不掉点、训练快 ≈ 2×；D4 再 +20% 效率", PURPLE),
-         ("图片 pHash（M4 图像感知管线）", "32×32 DCT → 64 位，汉明 ≤ 12 判重；MD5 查全 10/30 ≈ 0.33", ORANGE)]
+p32 = 1 - (1 - 0.6 ** 4) ** 32
+p16 = 1 - (1 - 0.6 ** 8) ** 16
+f.text(SX + SW + 10, SY + 34, "J = 0.6 时：", 11, "start", "bold")
+f.text(SX + SW + 10, SY + 54, f"32×4 → {p32:.2f}", 11, "start", "bold", GREEN)
+f.text(SX + SW + 10, SY + 74, f"16×8 → {p16:.2f}", 11, "start", "bold", RED)
+f.text(SX + SW + 10, SY + 94, "（轨迹去重）", 10, "start", color=MUTED)
+# c. 同 5 对文档
+cy = y + 272
+hsep(cy - 10)
+f.text(60, cy + 8, "c. 同 5 对文档 × 4 种去重（示意）：✓ 抓到该删的 · – 漏掉 · ✗ 删了不该删的", 12, "start", "bold")
+pairs = [("整页转载（逐字相同）", "该删"), ("换了导航 / 时间戳的近重复，J ≈ 0.85", "该删"),
+         ("两篇不同文章共享一句 61 词样板", "只删样板句"), ("改写 / 翻译副本，J ≈ 0.05、余弦 0.93", "该删"),
+         ("同一题的两种解法，题面占 shingle 大半", "都该留")]
+dm = [("文档哈希", "✓––––"), ("MinHash-LSH", "✓✓–– ✗"), ("后缀数组子串 ≥ 50 token", "✓✓✓––"), ("SemDeDup 余弦 ≥ 阈值", "✓✓–✓✗")]
+dm = [(n, s_.replace(" ", "")) for n, s_ in dm]
+DX0, DCW = 470, 170
+for j, (nm, _) in enumerate(dm):
+    N(DX0 + j * DCW + 60, cy + 32, nm, INK, 10.5, "middle", "bold")
+for i, (pn, truth) in enumerate(pairs):
+    yy = cy + 42 + i * 28
+    N(60, yy + 16, pn, INK, 10.5)
+    N(400, yy + 16, truth, GREEN if "留" in truth else DARK, 10, "middle", "bold")
+    for j, (nm, marks) in enumerate(dm):
+        m = marks[i]
+        colm = {"✓": GREEN, "–": GRAY, "✗": RED}[m]
+        f.rect(DX0 + j * DCW + 20, yy + 2, 80, 22, colm, "none", 0, 4, op=0.15)
+        N(DX0 + j * DCW + 60, yy + 18, m, colm, 13, "middle", "bold")
+N(60, cy + 42 + 5 * 28 + 14, "第 3 行子串去重删的是那句样板而不是整篇；第 5 行的解法：shingle 只取解答部分，不把题面算进去（M4 轨迹去重）", MUTED, 10)
+# d. 数字
+ny = cy + 220
+hsep(ny - 10)
+f.text(60, ny + 8, "d. 每种的效果数字", 12, "start", "bold")
+items = [("后缀数组子串", "C4 一句 61 词重复 6 万+ 次；去重后逐字背诵降到 ≈ 1/10", BLUE),
+         ("SemDeDup / D4", "LAION 删 ≈ 50%，几乎不掉点、训练快 ≈ 2×；D4 在 OPT 规模再 +20% 效率", PURPLE),
+         ("图片 pHash（M4）", "32×32 DCT → 64 位，汉明 ≤ 12 判重；MD5 查全 10/30 ≈ 0.33，d_{max} 改 6 掉到 ≈ 0.5", ORANGE)]
 for k, (a, b, col) in enumerate(items):
-    yy = dy + 14 + k * 26
-    f.text(60, yy, a, 11.5, "start", "bold", col)
-    f.text(330, yy, b, 11)
-# 重复 epoch 曲线
-RX0, RY0 = 60, dy + 136
-f.text(RX0, RY0, "去重别过头：同一份好数据重复几轮还值多少（Muennighoff 2023）", 11.5, "start", "bold")
+    yy = ny + 30 + k * 22
+    f.text(60, yy, a, 11, "start", "bold", col)
+    f.text(200, yy, b, 10.5)
+RX0 = 800
+f.text(RX0, ny + 8, "e. 去重别过头：同一份好数据重复几轮还值多少", 11.5, "start", "bold")
 for k in range(1, 21):
     v = 1.0 if k <= 4 else max(0.02, 1 - math.log(k / 4) / math.log(4))
-    xx = 520 + k * 26
-    f.rect(xx, RY0 - 4 - 40 * v, 20, 40 * v, GREEN if k <= 4 else (ORANGE if k < 16 else RED), "none", 0, 2, op=0.8)
+    xx = RX0 + (k - 1) * 16
+    f.rect(xx, ny + 76 - 50 * v, 12, 50 * v, GREEN if k <= 4 else (ORANGE if k < 16 else RED), "none", 0, 2, op=0.8)
     if k in (1, 4, 16, 20):
-        f.text(xx + 10, RY0 + 10, f"{k}", 9.5, "middle", color=MUTED)
-f.text(RX0, RY0 + 22, "≤ 4 轮 ≈ 新数据，≥ 16 轮追加算力几乎没价值（形状示意）；被多处转载的页往往是好页", 10.5, color=MUTED)
+        f.text(xx + 6, ny + 90, f"{k}", 9.5, "middle", color=MUTED)
+f.text(RX0, ny + 106, "≤ 4 轮 ≈ 新数据，≥ 16 轮几乎没价值（形状示意）", 10, color=MUTED)
+f.text(RX0, ny + 122, "FineWeb：逐快照去重 > 跨 96 快照全局去重", 10, "start", "bold", DARK)
 y = y0 + H4 + 20
 
 # ---------------- ⑤ 去污染 ----------------
@@ -244,12 +315,13 @@ f.text(620, y + 156, "n-gram 用 64 位哈希：32 位会撞出上百个假命�
 f.text(60, y + 178, "改写 / 翻译泄漏 n-gram 抓不到：13B 能虚高到接近 GPT-4 → 嵌入 + LLM 判别；再加 canary 与时间切分", 10.5, color=MUTED)
 y = y0 + H5 + 20
 
+
 # ---------------- ⑥ 配比 ----------------
-H6 = 535
+H6 = 830
 y0 = y
-y = f.section(y, H6, "⑥ 配比：先拼成定长窗口，再决定每类占多少——人工定、代理模型学、回归外推、按阶段切换", "D.1.6 · D.4.1 · D.4.2 · D.4.3 · D.4.4 · D.4.5")
-# packing
-f.text(60, y + 8, "格式化：3 篇文档进 2,048 窗口（示意长度）", 12, "start", "bold")
+y = f.section(y, H6, "⑥ 配比：同 6 个领域，人工定、温度采样、DoReMi、退火换料给出的权重放在一起比；先拼窗口，再定比例",
+              "D.1.6 · D.4.1–D.4.5")
+f.text(60, y + 8, "a. 格式化：3 篇文档进 2,048 窗口（示意长度）", 12, "start", "bold")
 sc = 0.2
 docsp = [("A", 900, KIND["ffn"]), ("B", 700, KIND["attn"]), ("C", 448, KIND["idx"])]
 for k, (nm, n, kd) in enumerate(docsp):
@@ -257,7 +329,7 @@ for k, (nm, n, kd) in enumerate(docsp):
     f.rect(60, yy, n * sc, 16, *kd, 1, 2)
     f.rect(60 + n * sc, yy, (2048 - n) * sc, 16, "#F1F2F4", "#C3C9D3", 0.6, 2)
     f.text(64, yy + 12, nm, 10, "start", "bold")
-f.text(60 + 2048 * sc + 6, y + 50, "padding：浪费 3,196 格", 10.5, "start", "bold", RED)
+f.text(60 + 2048 * sc + 6, y + 50, f"padding：浪费 {3 * 2048 - 2048:,} 格", 10.5, "start", "bold", RED)
 yy = y + 90
 x = 60
 for nm, n, kd in docsp:
@@ -275,76 +347,99 @@ for nm, n, kd in docsp:
     acc += n
 f.text(MX + MS + 8, MYY + 40, "文档内掩码", 10.5, "start", "bold")
 f.text(MX + MS + 8, MYY + 56, "不跨文档串味（Llama 3）", 10, "start", color=MUTED)
-# Llama1 + 温度
-ly = y + 136
-f.line(50, ly - 10, 1150, ly - 10, "#D5DAE1", 1, dash=True)
-f.text(60, ly + 8, "人工配比（Llama 1，1.4T token）", 12, "start", "bold")
-mix = [(67, "#8A94A6", "CC 67%"), (15, BLUE, "C4 15%"), (4.5, GREEN, "GitHub"), (4.5, ORANGE, "Wiki"), (4.5, PURPLE, "Books"), (2.5, RED, ""), (2, DARK, "")]
-f.stacked(60, ly + 20, 520, 24, mix, show_pct=False)
-f.text(60, ly + 60, "GitHub / Wiki / Books 各 4.5%，ArXiv 2.5%，StackExchange 2%", 10.5, color=MUTED)
-f.text(60, ly + 78, "改配比靠小模型消融：FineWeb 用 1.8B × 28B token", 10.5, color=MUTED)
-f.text(640, ly + 8, "多语言温度采样 p_{l} ∝ n_{l}^{α}（语言量示意）", 12, "start", "bold")
+f.text(MX + MS + 8, MYY + 72, "max_seq_len 128 截断飙升，1024 padding 多", 10, "start", color=MUTED)
+
+# b. 同一坐标系：领域权重
+wy = y + 136
+hsep(wy - 10)
+f.text(60, wy + 8, "b. 同 6 个领域的权重：每种方法一行（自然量、超额损失、退火配比为示意；温度、DoReMi 按公式现算）", 12, "start", "bold")
+DOM = ["网页", "代码", "书", "维基", "论文", "问答"]
+DCOL = ["#8A94A6", BLUE, PURPLE, ORANGE, RED, GREEN]
+nat = [85, 7, 3, 1, 2, 2]
+llama = [82, 4.5, 4.5, 4.5, 2.5, 2]
+tot = sum(v ** 0.3 for v in nat)
+temp = [v ** 0.3 / tot * 100 for v in nat]
+ex = [0.05, 0.30, 0.12, 0.03, 0.25, 0.10]
+w = [v / 100 for v in nat]
+for _ in range(3):
+    w = [a * math.exp(2 * e) for a, e in zip(w, ex)]
+    s_ = sum(w)
+    w = [a / s_ for a in w]
+dore = [a * 100 for a in w]
+anneal = [40, 25, 5, 5, 20, 5]
+rows_w = [("自然 token 量", nat, "网页占绝对大头"), ("Llama 1 人工", llama, "CC 67% + C4 15% 并入网页"),
+          ("温度 α = 0.3", temp, "p ∝ n^{α}：小领域被抬高"), ("DoReMi 3 步", dore, "α ← α·exp(η·超额损失)，η = 2"),
+          ("退火期换料", anneal, "代码 / 数学上采样")]
+for k, (nm, vals, note) in enumerate(rows_w):
+    yy = wy + 26 + k * 32
+    f.text(170, yy + 16, nm, 11, "end", "bold")
+    tot_ = sum(vals)
+    f.stacked(180, yy + 2, 600, 22, [(v / tot_, c, f"{v / tot_ * 100:.0f}%" if v / tot_ > 0.05 else "") for v, c in zip(vals, DCOL)], show_pct=False)
+    f.text(796, yy + 18, note, 10, "start", "normal", MUTED)
+for j, (dn, c) in enumerate(zip(DOM, DCOL)):
+    f.rect(180 + j * 70, wy + 196, 12, 12, c, "none", 0, 2)
+    f.text(196 + j * 70, wy + 206, dn, 10, "start", "bold", c)
+f.text(620, wy + 206, "DoReMi 超额损失（示意）：网页 0.05、代码 0.30、论文 0.25", 10, "start", "normal", MUTED)
+
+# c. 温度曲线 + d. 自动配比
+cy = wy + 232
+hsep(cy - 10)
+f.text(60, cy + 8, "c. 多语言温度采样 p_{l} ∝ n_{l}^{α}：α 从 1 降到 0.1，四种语言份额怎么变（语言量示意，现算）", 12, "start", "bold")
 langs = {"en": 1000, "zh": 200, "ja": 50, "sw": 2}
-for j, a in enumerate((1.0, 0.3)):
-    tot = sum(v ** a for v in langs.values())
-    f.text(690, ly + 34 + j * 26, "按量" if a == 1 else "α = 0.3", 11, "end", "bold", MUTED if a == 1 else GREEN)
-    f.stacked(700, ly + 20 + j * 26, 440, 20, [(v ** a / tot, c, f"{k_} {v ** a / tot * 100:.0f}%") for (k_, v), c in zip(langs.items(), ["#8A94A6", BLUE, ORANGE, RED])], show_pct=False)
-f.text(640, ly + 86, "sw 0.2% → 7%；UniMax 再给每种语言封 epoch 上限", 10.5, "start", "bold", GREEN)
-# 自动配比
-ay = ly + 116
-f.line(50, ay - 8, 1150, ay - 8, "#D5DAE1", 1, dash=True)
-f.text(60, ay + 10, "自动配比", 12, "start", "bold")
-f.chain(60, ay + 22, ["参考模型", "280M 代理：盯超额损失最大的领域", "领域权重 α_{i}", "训 8B"], BLUE, 20, 11)
-f.text(60, ay + 66, "DoReMi：α_{i} ← α_{i}·exp(η·超额损失_{i})，The Pile 上 few-shot +6.5 点、步数少 2.6×", 11, "start", "bold", BLUE)
-import random
+LX0, LX1, LY0, LY1 = 110, 560, cy + 30, cy + 190
+f.rect(LX0, LY0, LX1 - LX0, LY1 - LY0, "#FFFFFF", "#C3C9D3", 1)
+al_ = [1 - 0.9 * i / 45 for i in range(46)]
+lxa = lambda a: LX0 + (1 - a) / 0.9 * (LX1 - LX0)  # noqa: E731
+lya = lambda p: LY1 - p * (LY1 - LY0)  # noqa: E731
+for v in (0, 0.25, 0.5, 0.75, 1):
+    f.text(LX0 - 6, lya(v) + 4, f"{v * 100:.0f}%", 9.5, "end", "normal", MUTED)
+for a in (1, 0.5, 0.3, 0.1):
+    f.text(lxa(a), LY1 + 14, f"α = {a:g}", 9.5, "middle", "normal", MUTED)
+for a, lab in ((0.3, "mT5"), (0.5, "M4 轨迹重平衡")):
+    f.line(lxa(a), LY0, lxa(a), LY1, DARK, 1, dash=True)
+    f.text(lxa(a) + 4, LY0 + 12, lab, 9.5, "start", "bold", DARK)
+for (ln, n), c in zip(langs.items(), ["#8A94A6", BLUE, ORANGE, RED]):
+    pts = []
+    for a in al_:
+        t_ = sum(v ** a for v in langs.values())
+        pts.append((lxa(a), lya(n ** a / t_)))
+    f.path("M" + " L".join(f"{p:.1f} {q:.1f}" for p, q in pts), c, 2)
+    t3 = sum(v ** 0.3 for v in langs.values())
+    t1 = sum(langs.values())
+    lab_y = {"en": 0.36, "zh": 0.27, "ja": 0.18, "sw": 0.09}[ln]
+    f.text(LX1 + 6, lya(lab_y) + 4, f"{ln} {n / t1 * 100:.1f}% → {n ** 0.3 / t3 * 100:.1f}%（α 0.3）", 9.5, "start", "bold", c)
+f.text(60, LY1 + 34, "UniMax：均匀分预算再给每种语言封 epoch 上限（umT5 上优于温度采样）；语言太多会「多语言诅咒」", 10, "start", "normal", MUTED)
 random.seed(1)
-SX, SY = 820, ay + 8
-f.rect(SX, SY, 220, 100, "#FFFFFF", "#C3C9D3", 1)
+SX, SY = 900, cy + 40
+f.text(800, cy + 8 + 26, "d. RegMix：512 个 1M 小模型 × 1B token", 10.5, "start", "bold")
+f.rect(SX, SY + 20, 220, 100, "#FFFFFF", "#C3C9D3", 1)
 for _ in range(60):
     r_ = random.random()
     l_ = 0.3 + 1.2 * (r_ - 0.62) ** 2 + random.uniform(-0.05, 0.05)
-    f.dot(SX + 10 + r_ * 200, SY + 100 - l_ * 120 + 20, 2, "#C3C9D3", "#8A94A6", 0.6)
-f.path(" ".join(f"{'M' if i == 0 else 'L'}{SX + 10 + i * 2:.1f} {SY + 120 - (0.3 + 1.2 * (i / 100 - 0.62) ** 2) * 120:.1f}" for i in range(101)), GREEN, 1.8)
-f.text(SX + 10 + 0.62 * 200, SY + 120 - 0.3 * 120 - 8, "★ 预测最优", 10, "middle", "bold", GREEN)
-f.text(SX + 110, SY + 114, "CC 占比 → 验证 loss（散点示意）", 9.5, "middle", color=MUTED)
-f.text(SX - 10, SY + 10, "RegMix：512 个 1M 小模型 × 1B token", 10.5, "end", "bold")
-f.text(SX - 10, SY + 28, "回归 → 1B × 25B 胜人工与 DoReMi", 10.5, "end", color=MUTED)
-f.text(SX - 10, SY + 46, "Mixing Laws ≈ 默认配比多训 48% 步", 10.5, "end", color=MUTED)
-# 阶段
-sy = ay + 134
-f.line(50, sy - 8, 1150, sy - 8, "#D5DAE1", 1, dash=True)
-f.text(60, sy + 10, "阶段式：稳定期广撒网，退火期换高质量", 12, "start", "bold")
-f.rect(60, sy + 24, 600, 26, "#C3C9D3", "none", 0, 3, op=0.7)
-f.text(360, sy + 41, "稳定期：大规模多样网页", 11, "middle", "bold", INK)
-f.rect(660, sy + 24, 150, 26, GREEN, "none", 0, 3, op=0.8)
-f.text(735, sy + 41, "退火：代码/数学上采样", 10.5, "middle", "bold", "#fff", halo=False)
-f.path(f"M60 {sy + 60} L 660 {sy + 60} L 810 {sy + 80}", ORANGE, 1.8)
-f.text(820, sy + 82, "lr（WSD）", 10, "start", "bold", ORANGE)
-f.text(880, sy + 30, "Llama 3 8B：GSM8K +24.0%、MATH +6.4%", 11, "start", "bold", GREEN)
-f.text(880, sy + 48, "405B 上不明显；样本级难度排序收益不稳", 10.5, "start", color=MUTED)
+    f.dot(SX + 10 + r_ * 200, SY + 120 - l_ * 120 + 20, 2, "#C3C9D3", "#8A94A6", 0.6)
+f.path(" ".join(f"{'M' if i == 0 else 'L'}{SX + 10 + i * 2:.1f} {SY + 140 - (0.3 + 1.2 * (i / 100 - 0.62) ** 2) * 120:.1f}" for i in range(101)), GREEN, 1.8)
+f.text(SX + 10 + 0.62 * 200, SY + 140 - 0.3 * 120 - 8, "★ 预测最优", 10, "middle", "bold", GREEN)
+f.text(SX + 110, SY + 134, "CC 占比 → 验证 loss（散点示意）", 9.5, "middle", color=MUTED)
+f.text(800, SY + 150, "回归 → 1B × 25B 胜人工与 DoReMi", 10, "start", "bold", GREEN)
+f.text(800, SY + 166, "CC 比例与下游相关性高于 Wikipedia", 10, "start", color=MUTED)
+
+# e. 改进链
+ey = cy + 262
+hsep(ey - 10)
+f.text(60, ey + 8, "e. 配比方法一步步改了什么", 12, "start", "bold")
+imp = [("人工 + 小模型消融", "Llama 1 定比例；FineWeb 每改一次用 1.8B × 28B token 消融", "规模太小可能在噪声内", RED),
+       ("→ DoReMi", "280M 代理模型盯「超额损失最大」的领域加权，权重给 8B 用", "few-shot +6.5 点，步数少 2.6×", BLUE),
+       ("→ RegMix / Mixing Laws", "大量小实验拟合「配比 → loss」再外推", "≈ 默认配比多训 48% 步", GREEN),
+       ("→ 阶段式退火", "稳定期广撒网，末期上采样代码 / 数学（WSD 降 lr 段）", "Llama 3 8B GSM8K +24.0%、MATH +6.4%", GREEN)]
+for k, (nm, what, eff, col) in enumerate(imp):
+    yy = ey + 22 + k * 30
+    f.rect(60, yy, 180, 22, col, "none", 0, 11, op=0.14)
+    N(70, yy + 15, nm, col, 10.5, weight="bold")
+    N(252, yy + 15, what, INK, 10.5)
+    N(1140, yy + 15, eff, GREEN if col != RED else RED, 10, "end", "bold")
 y = y0 + H6 + 20
 
-# ---------------- ⑦ 对比 ----------------
-rows7 = [("LSH 参数（J = 0.6 成候选概率）", "16 段 × 8 行", 0.24, "32 段 × 4 行", 0.99, "{:.2f}"),
-         ("逐字背诵训练数据（相对）", "不去重", 1.0, "后缀数组去子串", 0.1, "{:g}"),
-         ("训练用的数据量（LAION）", "全量", 100, "SemDeDup", 50, "{:g}%"),
-         ("达到基线准确率的步数（相对）", "Pile 默认配比", 2.6, "DoReMi 配比", 1.0, "{:g}"),
-         ("同等效果需训练步数（RedPajama 1B）", "默认配比", 1.48, "Mixing Laws 配比", 1.0, "{:g}×"),
-         ("8B GSM8K 相对提升", "不退火上采样", 0.0, "退火上采样代码/数学", 24.0, "+{:g}%")]
-H7 = 92 + len(rows7) * 44
-y0 = y
-y = f.section(y, H7, "⑦ 经典 vs 新做法：同一指标一行（红 = 旧，绿 = 新；条长按行内最大值）", "D.3.1 · D.3.2 · D.3.3 · D.4.2 · D.4.3 · D.4.4")
-for k_, (topic, a, va, b, vb, fmt) in enumerate(rows7):
-    yy = y + 6 + k_ * 44
-    f.text(60, yy + 26, topic, 11.5, "start", "bold")
-    mx = max(va, vb)
-    for j, (nm, v, c) in enumerate([(a, va, RED), (b, vb, GREEN)]):
-        bx = 340 + j * 410
-        f.text(bx, yy + 12, nm, 11, "start", "bold", c)
-        f.rect(bx, yy + 18, max(2, 260 * v / mx), 14, c, "none", 0, 3, op=0.8)
-        f.text(bx + max(2, 260 * v / mx) + 6, yy + 30, fmt.format(v), 11.5, "start", "bold", c)
-f.text(60, y + 14 + len(rows7) * 44, "数字均为原文 / 课程实测，各行不是同一实验", 10, color=MUTED)
-y = y0 + H7 + 20
-
-y = lineage_panel(f, y, "D1", "⑧")
-finish(f, y, "D1", "账本：FineWeb 96 快照 ≈ 15T → Edu 1.3T · DCLM-Pool 240T → Baseline 4T · Nemotron-CC 6.3T（1.9T 合成）· LID ≥ 0.65 · UT1 ≈ 460 万域名 · MinHash 112 = 14×8，拐点 0.72；J = 0.6：0.99 vs 0.24 · 去污染覆盖率 ≥ 0.2 · Llama 1 CC 67% · mT5 α = 0.3 · DoReMi +6.5 点 / 2.6× · 退火 GSM8K +24.0%；文档分数、语言量、散点为示意")
+y = lineage_panel(f, y, "D1", "⑦")
+finish(f, y, "D1", "账本：FineWeb 96 快照约 15T → Edu 1.3T · DCLM-Pool 240T → Baseline 4T · Nemotron-CC 6.3T（1.9T 合成）· LID 阈值 0.65 · "
+       "UT1 约 460 万域名 · MinHash 112 = 14 × 8，拐点 0.72；J = 0.6 时 0.99 对 0.24 · 去污染覆盖率 ≥ 0.2 · Llama 1 CC 67% · mT5 α = 0.3 · "
+       "DoReMi +6.5 点、2.6 倍 · 退火 GSM8K +24.0% · 示意：各关成本、4 篇文档分数、5 对文档判定、领域自然量与超额损失、语言量、散点")

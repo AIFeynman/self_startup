@@ -1,9 +1,10 @@
-"""技术地图图解的公共部分：从 map.json 自动画「① 体系」和「脉络」两个面板，保证知识点、演进节点、引用文献全部上图。
+"""技术地图图解的公共部分：从 map.json 自动画「脉络」面板，保证知识点、演进节点、引用文献全部上图。
 
 用法（在 draw_<id>.py 里）：
-    from mapfig import Fig, start, system_panel, lineage_panel, ledger, finish
+    from mapfig import Fig, start, lineage_panel, finish
+    from mapgraph import graph_panel
     f, y = start("A1")                 # 标题 / 副标题来自 plan.json
-    y = system_panel(f, y, "A1")       # ① 体系：子方向 → 知识点卡片 + 图内关联 + 跨图去向
+    y = graph_panel(f, y, "A1", ...)   # ① 图谱：知识点按结构摆放 + 带类型的关系边（见 mapgraph.py）
     y = f.section(y, 420, "② ……") ...  # 手画的原理 / 对比面板
     y = lineage_panel(f, y, "A1")      # 脉络：每个知识点一条演进链（年份、关系、文献）
     finish(f, y, "A1", "账本：……")
@@ -98,75 +99,6 @@ def start(fig: str, subtitle: str = "") -> tuple[Fig, int]:
     n = len(points_of(fig))
     sub = subtitle or f"{len(g['subs'])} 个子方向 · {n} 个知识点 · 卡片 / 节点上的编号对应技术地图知识点 ID"
     return Fig(W, 100, g["title"], sub), 96
-
-
-# ---------------- ① 体系 ----------------
-def system_panel(f: Fig, y: int, fig: str, title: str = "") -> int:
-    subs = PLAN[fig]["subs"]
-    mine = {k["id"] for k in points_of(fig)}
-    ncol = len(subs)
-    gap = 14
-    colw = (W - 60 - 32 - gap * (ncol - 1)) / ncol
-    x0 = 46
-    top = y + 60
-    cards, col_bottom = {}, []
-    layout = []
-    for c, sid in enumerate(subs):
-        s = SUB[sid]
-        x = x0 + c * (colw + gap)
-        cy = top + 52
-        items = []
-        for k in s["points"]:
-            name_l = wrap(f"{k['id']} {k['name']}", 12, colw - 16, 2)
-            ess_l = wrap(k.get("essence") or k["core"][:40], 10.5, colw - 24, 3)
-            outs = sorted({fig_of(r["id"]) for r in k.get("related", []) if r["id"] not in mine and fig_of(r["id"])} - {fig})
-            out_l = wrap("↗ " + " ".join(outs), 9.5, colw - 16, 2) if outs else []
-            h = 10 + 16 * len(name_l) + 14 * len(ess_l) + 13 * len(out_l) + 6
-            items.append((k, name_l, ess_l, out_l, cy, h))
-            cards[k["id"]] = (x, cy, colw, h)
-            cy += h + 8
-        layout.append((sid, x, items))
-        col_bottom.append(cy)
-    h_panel = max(col_bottom) - y + 14
-    p = pillar_of(subs[0])
-    f.section(y, h_panel, title or f"① 体系：{PILLAR[p]['name'].split('：')[0]}的 {ncol} 个子方向（卡片 = 知识点，连线 = 关联，↗ = 去哪张图）",
-              span(subs))
-    drawn = set()
-    for k in points_of(fig):
-        for r in k.get("related", []):
-            a, b = k["id"], r["id"]
-            if b not in cards or (b, a) in drawn or a == b:
-                continue
-            drawn.add((a, b))
-            xa, ya, wa, ha = cards[a]
-            xb, yb, wb, hb = cards[b]
-            if abs(xa - xb) < 1:
-                xs = xa + wa
-                f.path(f"M{xs:.1f} {ya + ha / 2:.1f} C {xs + 12:.1f} {ya + ha / 2:.1f} {xs + 12:.1f} {yb + hb / 2:.1f} "
-                       f"{xs:.1f} {yb + hb / 2:.1f}", color(a), 0.9)
-            else:
-                (x1, y1), (x2, y2) = ((xa + wa, ya + ha / 2), (xb, yb + hb / 2)) if xa < xb else ((xb + wb, yb + hb / 2), (xa, ya + ha / 2))
-                mx = (x1 + x2) / 2
-                f.path(f"M{x1:.1f} {y1:.1f} C {mx:.1f} {y1:.1f} {mx:.1f} {y2:.1f} {x2:.1f} {y2:.1f}", "#9AA3B2", 0.8)
-    for sid, x, items in layout:
-        s = SUB[sid]
-        col = color(sid)
-        f.rect(x, top, colw, 40, col, col, 1, 8, op=0.12)
-        for i, ln in enumerate(wrap(f"{sid} {s['name']}", 12.5, colw - 14, 2)):
-            f.text(x + 8, top + 17 + i * 16, ln, 12.5, "start", "bold", col)
-        for k, name_l, ess_l, out_l, cy, h in items:
-            f.rect(x, cy, colw, h, "#FFFFFF", col, 1.2, 7)
-            ty = cy + 18
-            for ln in name_l:
-                f.text(x + 8, ty, ln, 12, "start", "bold", INK)
-                ty += 16
-            for ln in ess_l:
-                f.text(x + 8, ty, ln, 10.5, "start", "normal", MUTED)
-                ty += 14
-            for ln in out_l:
-                f.text(x + 8, ty, ln, 9.5, "start", "normal", col)
-                ty += 13
-    return y + h_panel + 20
 
 
 # ---------------- 脉络 ----------------
@@ -295,6 +227,5 @@ def finish(f: Fig, y: int, fig: str, ledger: str | list[str] = "") -> Path:
 if __name__ == "__main__":
     fid = sys.argv[1] if len(sys.argv) > 1 else "A1"
     f, y = start(fid)
-    y = system_panel(f, y, fid)
     y = lineage_panel(f, y, fid)
     finish(f, y, fid, "（自动面板预览）")

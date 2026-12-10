@@ -1,17 +1,38 @@
 """PO2 PEFT、偏好优化与对齐（PO.4–PO.6）。
-数字来自 map.json；LoRA 参数量、NF4 位数与 65B 显存、rsLoRA 缩放、DPO / IPO 损失用 Python 现算；
-log 概率、训练曲线、飞轮每轮增益、PGR 例子为示意，图上标出。"""
+数字来自 map.json；LoRA 参数量、NF4 / INT4 量化误差、SVD 能量、rsLoRA 训练曲线（numpy 训练）、DPO / IPO / SimPO / KTO 损失与梯度、
+错标下的均衡 margin 用 Python 现算；log 概率、训练曲线形状、坐标点、PGR 例子为示意，图上标出。"""
 import math
 import sys
 from pathlib import Path
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mapfig import INK, MUTED, finish, lineage_panel, start, system_panel  # noqa: E402
+from mapfig import INK, MUTED, color, finish, lineage_panel, start  # noqa: E402
+from mapgraph import graph_panel  # noqa: E402
 from figkit import BLUE, DARK, GREEN, KIND, ORANGE, PURPLE, RED, text_width  # noqa: E402
 
 GRAY = "#8A94A6"
 f, y = start("PO2", "贯穿例子：一个 7B 客服模型（每层 d = 4,096）——先挂 LoRA 微调，再用偏好对教它“道歉 + 给办法”，最后守住安全规范")
-y = system_panel(f, y, "PO2")
+y = graph_panel(
+    f, y, "PO2", "① 图谱：PEFT 决定“改多少参数”，偏好优化决定“往哪改”，对齐决定“哪些不能改”；DPO 是偏好优化的枢纽",
+    lanes=[("少改参数 · PEFT", 0, 2), ("学偏好 · 偏好优化", 2, 4), ("守规则 · 对齐", 4, 5)],
+    pos={"PO.4.1": (0, 0), "PO.4.2": (0, 1), "PO.4.3": (0, 2), "PO.4.7": (0, 3),
+         "PO.4.5": (1, 0), "PO.4.4": (1, 2), "PO.4.6": (1, 3),
+         "PO.5.1": (2, 0), "PO.5.2": (2, 1), "PO.5.3": (2, 2), "PO.5.5": (2, 3),
+         "PO.5.8": (3, 0), "PO.5.4": (3, 1), "PO.5.6": (3, 2), "PO.5.7": (3, 3),
+         "PO.6.4": (4, 0), "PO.6.2": (4, 1), "PO.6.3": (4, 2), "PO.6.5": (4, 3), "PO.6.1": (4, 4)},
+    edges=[("PO.4.1", "PO.4.2", "串行 → 并行旁路", "evo"), ("PO.4.2", "PO.4.3", "底座压到 4-bit", "use"),
+           ("PO.4.2", "PO.4.5", "改结构 / 初始化", "evo"), ("PO.4.2", "PO.4.4", "改缩放 / 学习率", "evo"),
+           ("PO.4.4", "PO.4.6", "10× 学习率", "use"), ("PO.4.6", "PO.4.7", "得出选型表", "use"),
+           ("PO.4.3", "PO.4.7", "24G 单卡配置", "use"),
+           ("PO.5.1", "PO.5.2", "闭式解去掉 RM", "evo"), ("PO.5.1", "PO.5.8", "代理分涨真分降", "cause"),
+           ("PO.5.2", "PO.5.3", "chosen 也被压低", "cause"), ("PO.5.2", "PO.5.4", "有界损失抗错标", "evo"),
+           ("PO.5.3", "PO.5.5", "加 NLL、去参考", "evo"), ("PO.5.2", "PO.5.6", "成对 → 单条", "evo"),
+           ("PO.5.5", "PO.5.7", "迭代 SimPO", "use"),
+           ("PO.6.4", "PO.6.2", "AI 帮人评", "use"), ("PO.6.2", "PO.6.3", "按原则标偏好", "use"),
+           ("PO.6.3", "PO.6.5", "原则写进 CoT", "evo"), ("PO.6.5", "PO.6.1", "误拒越狱同降", "solve")],
+    cols=5, rows=5, card_w=178, row_gap=62, ids="PO.4–PO.6 · 20 个知识点")
 
 
 def H(x, yy, s, col=INK, size=12.5, anchor="start"):
@@ -48,6 +69,16 @@ def axes(x, yy, w, h, xl="", yl=""):
         N(x + w, yy + h + 15, xl, MUTED, 10, "end")
     if yl:
         N(x + 4, yy + 4, yl, MUTED, 10)
+
+
+def improve(yy, rows, x0=60, nw=176):
+    for k, (nm, what, eff, col_) in enumerate(rows):
+        by_ = yy + k * 28
+        f.rect(x0, by_, nw, 21, col_, "none", 0, 10, op=0.14)
+        f.text(x0 + 10, by_ + 15, nm, 10.5, "start", "bold", col_, halo=False)
+        N(x0 + nw + 12, by_ + 15, what, INK, 10.5)
+        N(1140, by_ + 15, "→ " + eff, GREEN, 10.5, "end", "bold")
+    return yy + len(rows) * 28
 
 
 sig = lambda v: 1 / (1 + math.exp(-v))  # noqa: E731
@@ -122,16 +153,36 @@ N(LX, c + 288, "只有 LoRA 能无损合并", INK, 10.5, weight="bold")
 qy = c + 310
 hsep(qy - 10)
 H(60, qy + 10, "QLoRA：底座压成 NF4 冻结，上面训 BF16 LoRA")
-nf4 = [-1, -0.6962, -0.5251, -0.3949, -0.2844, -0.1848, -0.0911, 0, 0.0796, 0.1609, 0.2461, 0.3379, 0.4407, 0.5626, 0.7230, 1]
-NX, NW, NY = 70, 420, qy + 50
-f.line(NX, NY, NX + NW, NY, GRAY)
-for v in nf4:
-    f.dot(NX + NW * (v + 1) / 2, NY, 3.5, BLUE, BLUE)
-for v in (-1, 0, 1):
-    N(NX + NW * (v + 1) / 2, NY + 18, f"{v:g}", MUTED, 9.5, "middle")
-N(NX, NY + 38, "NF4 的 16 个格点按正态分位数排：0 附近密、两头疏（权重多集中在 0 附近）", MUTED, 10)
+nf4 = np.array([-1, -0.6962, -0.5251, -0.3949, -0.2844, -0.1848, -0.0911, 0, 0.0796, 0.1609, 0.2461, 0.3379, 0.4407, 0.5626, 0.7230, 1])
+int4 = np.linspace(-1, 1, 16)
+wq = np.random.default_rng(5).normal(0, 1, 4096).reshape(-1, 64)
+
+
+def qerr(grid):
+    e = []
+    for blk in wq:
+        a_ = np.abs(blk).max()
+        qv = grid[np.abs(blk[:, None] / a_ - grid[None]).argmin(1)] * a_
+        e.append(((qv - blk) ** 2).mean())
+    return math.sqrt(float(np.mean(e)))
+
+
+e_nf4, e_int4 = qerr(nf4), qerr(int4)
+NX, NW = 110, 380
+xsn = np.linspace(-1, 1, 121)
+dens = np.exp(-(xsn * 2.6) ** 2 / 2)
+poly([(NX + NW * (v + 1) / 2, qy + 70 - 26 * dv) for v, dv in zip(xsn, dens)], "#C3C9D3", 1.2)
+N(NX + NW / 2 + 40, qy + 38, "权重分布（块内 ÷ absmax 后）", MUTED, 9.5)
+for k, (nm, grid, col_, e_) in enumerate([("NF4", nf4, BLUE, e_nf4), ("INT4", int4, GRAY, e_int4)]):
+    yy = qy + 82 + k * 26
+    H(NX - 10, yy + 4, nm, col_, 11, "end")
+    f.line(NX, yy, NX + NW, yy, "#D5DAE1")
+    for v in grid:
+        f.dot(NX + NW * (v + 1) / 2, yy, 3.2, col_, col_)
+    N(NX + NW + 10, yy + 4, f"误差 {e_:.3f}", col_, 10.5, weight="bold")
+N(60, qy + 150, f"同一批 4,096 个正态权重、每 64 个一块（算得）：NF4 把格点挤到 0 附近，误差比均匀 INT4 低 {(1 - e_nf4 / e_int4) * 100:.0f}%", INK, 10, weight="bold")
 bits_q, bits_dq = 4 + 32 / 64, 4 + 8 / 64 + 32 / (64 * 256)
-f.chain(60, NY + 52, [f"块缩放常数再量化：{bits_q:g} → {bits_dq:.2f} 位/参数", "分页优化器防 OOM 尖峰"], BLUE, 16, 10.5)
+f.chain(60, qy + 162, [f"块缩放常数再量化：{bits_q:g} → {bits_dq:.2f} 位/参数", "分页优化器防 OOM 尖峰"], BLUE, 16, 10.5)
 
 MX = 560
 vsep(MX - 20, qy, y0 + H2 - 16)
@@ -156,78 +207,133 @@ f.verdict(MX, qy + 168, True, "切回 BF16 原底座再合并，比合并前后 
 N(MX, qy + 192, "LoftQ：min ‖W − (Q + BA)‖，量化时就让补丁补回误差（2–3 bit 下明显好）", MUTED, 10)
 y = y0 + H2 + 20
 
-# ================= ③ LoRA 调参 =================
-H3 = 530
+# ================= ③ LoRA 族 =================
+H3 = 910
 y0 = y
-c = f.section(y, H3, "③ LoRA 打平全参的条件：挂全线性层、学习率约 10×、缩放按 √r；RL 用 r = 1–16 就够", "PO.4.4 · PO.4.5 · PO.4.6 · PO.4.7")
-H(60, c + 8, "rsLoRA：缩放 α/r 让高秩白加，α/√r 不会（α = 16，算得）")
-ranks = [4, 16, 64, 256]
-BX, BY, BH = 90, c + 30, 110
-axes(BX - 10, BY, 360, BH)
-for i, rr in enumerate(ranks):
-    v1, v2 = 16 / rr, 16 / math.sqrt(rr)
-    for j, (v, col) in enumerate([(v1, RED), (v2, GREEN)]):
-        hh = BH * (math.log2(v) + 5) / 8
-        bx = BX + i * 88 + j * 30
-        f.rect(bx, BY + BH - hh, 26, hh, col, "none", 0, 2, op=0.85)
-        N(bx + 13, BY + BH - hh - 4, f"{v:g}", col, 9.5, "middle", "bold")
-    N(BX + i * 88 + 28, BY + BH + 14, f"r = {rr}", MUTED, 10, "middle")
-N(BX + 360, BY + 10, "红 α/r", RED, 10.5, "end", "bold")
-N(BX + 360, BY + 26, "绿 α/√r", GREEN, 10.5, "end", "bold")
-N(60, BY + BH + 34, "柱高按对数；r 从 4 到 256，α/r 缩 64 倍，α/√r 只缩 8 倍", MUTED, 10)
-f.verdict(60, BY + BH + 58, True, "LoRA+：lr_{B} ≈ 8 × lr_{A}（> 16× 小数据易震荡）", 10.5)
-f.verdict(60, BY + BH + 80, True, "LoRA lr 1e-4~3e-4，≈ 全参的 10×；别照抄 2e-5", 10.5)
+c = f.section(y, H3, "③ LoRA 族：PiSSA/MiLoRA 改起步方向，DoRA 拆长度与方向，α/√r 让大秩不白加",
+              "PO.4.2 · PO.4.4 · PO.4.5 · PO.4.6 · PO.4.7")
+rng = np.random.default_rng(3)
+Uw, _ = np.linalg.qr(rng.normal(size=(8, 8)))
+Vw, _ = np.linalg.qr(rng.normal(size=(8, 8)))
+sv = np.array([9, 5.5, 3.2, 2.0, 1.2, 0.7, 0.4, 0.2])
+Wm = Uw @ np.diag(sv) @ Vw.T
+Us, Ss, Vts = np.linalg.svd(Wm)
+en = Ss ** 2 / (Ss ** 2).sum()
+pis = Us[:, :2] @ np.diag(Ss[:2]) @ Vts[:2]
+mil = Us[:, 6:] @ np.diag(Ss[6:]) @ Vts[6:]
+H(60, c + 8, "a. 同一个 W（8×8，奇异值按 9 → 0.2 构造，SVD 算得）：三种初始化各从哪几个方向起步")
+BX, BY, BHt = 80, c + 34, 110
+for i, s_ in enumerate(Ss):
+    col_ = GREEN if i < 2 else (PURPLE if i >= 6 else "#C3C9D3")
+    hv = BHt * math.log10(s_ / 0.1) / math.log10(100)
+    f.rect(BX + i * 28, BY + BHt - hv, 22, hv, col_, "none", 0, 2)
+    N(BX + i * 28 + 11, BY + BHt - hv - 4, f"{s_:g}", col_ if col_ != "#C3C9D3" else MUTED, 9.5, "middle", "bold")
+f.line(BX - 4, BY + BHt, BX + 8 * 28, BY + BHt, GRAY)
+N(BX, BY + BHt + 16, "奇异值 σ_{1} … σ_{8}（柱高对数）", MUTED, 10)
+N(BX, BY + BHt + 32, "绿 = PiSSA 拿走前 2 个", GREEN, 10, weight="bold")
+N(BX, BY + BHt + 46, "紫 = MiLoRA 拿走后 2 个", PURPLE, 10, weight="bold")
+HMX = 340
+for k, (nm, M, col_, sub) in enumerate([("LoRA：B = 0", np.zeros((8, 8)), GRAY, "初始补丁 BA = 0"),
+                                         ("PiSSA：前 2 个", pis, GREEN, f"占 W 能量 {en[:2].sum() * 100:.1f}%"),
+                                         ("MiLoRA：后 2 个", mil, PURPLE, f"占 W 能量 {en[6:].sum() * 100:.2f}%")]):
+    hx = HMX + k * 96
+    H(hx + 40, c + 34, nm, col_, 10.5, "middle")
+    rgb = {GRAY: (138, 148, 166), GREEN: (62, 154, 92), PURPLE: (124, 92, 196)}[col_]
+    f.cells(hx, c + 44, [float(v) for v in np.abs(M).flatten()], cw=9, ch=9, color=rgb, vmax=float(np.abs(pis).max()), gap=1, cols=8)
+    N(hx + 40, c + 140, sub, col_, 10, "middle", "bold")
+N(HMX, c + 160, "格子深浅 = |初始补丁| 的大小（同一色阶）；残差 W − 补丁 冻结", MUTED, 10)
+f.verdict(HMX, c + 180, True, "PiSSA：改最“重”的方向 → 收敛快，但更易遗忘", 10.5)
+f.verdict(HMX, c + 200, True, "MiLoRA：只碰最轻的方向 → 效果相当、少遗忘", 10.5)
 
-DX = 480
-vsep(DX - 20, c + 4, c + 250)
-H(DX, c + 8, "DoRA：长度和方向分开学")
-f.plane(DX + 70, c + 100, 60, [(0.25, 0.6, GRAY, "W"), (1.05, 0.95, GREEN, "W+BA")])
-N(DX + 70, c + 182, "LoRA 一次改方向也改长度", MUTED, 10, "middle")
-N(DX + 150, c + 60, "W' = m · (W+BA) / ‖W+BA‖", INK, 10.5, weight="bold")
-N(DX + 150, c + 80, "方向 ← LoRA", GREEN, 10.5, weight="bold")
-N(DX + 150, c + 98, "长度 m ← 单独一个向量", ORANGE, 10.5, weight="bold")
-N(DX + 150, c + 116, "代价：多算一次列范数", MUTED, 10)
-H(DX, c + 210, "PiSSA vs MiLoRA：拿哪几个奇异方向初始化")
-sv = [9, 6.5, 4.8, 3.6, 2.6, 1.9, 1.4, 1.0, 0.8, 0.6, 0.45, 0.35, 0.28, 0.22, 0.18, 0.15]
-for i, v in enumerate(sv):
-    col = GREEN if i < 4 else (PURPLE if i >= 12 else "#C3C9D3")
-    hv = 4 + 11 * math.log2(v / 0.12)
-    f.rect(DX + i * 16, c + 290 - hv, 12, hv, col, "none", 0, 1)
-N(DX, c + 306, "绿 = PiSSA 主成分：收敛快、更易遗忘", GREEN, 10, weight="bold")
-N(DX, c + 322, "紫 = MiLoRA 次成分：少碰主知识", PURPLE, 10, weight="bold")
+DX = 700
+vsep(DX - 20, c + 4, c + 236)
+H(DX, c + 8, "b. DoRA：W′ = m · (W + BA) / ‖W + BA‖_{c}，长度 m 与方向分开学")
+th1, th2 = math.radians(25), math.radians(52)
+f.plane(DX + 80, c + 120, 70, [(th1, 0.55, GRAY, "W"), (th2, 1.0, GREEN, ""), (th2, 0.55, ORANGE, "")])
+N(DX + 80 + 70 * math.cos(th2) + 4, c + 120 - 70 * math.sin(th2) - 4, "LoRA", GREEN, 10.5, weight="bold")
+N(DX + 80 + 38 * math.cos(th2) - 34, c + 120 - 38 * math.sin(th2) - 2, "DoRA", ORANGE, 10.5, "end", "bold")
+N(DX + 80, c + 210, "某一列 w 的更新（示意）", MUTED, 10, "middle")
+N(DX + 180, c + 54, "LoRA：一个 BA 同时改方向和长度", GREEN, 10.5, weight="bold")
+N(DX + 180, c + 72, "→ 想转方向就被迫拉长", GREEN, 10.5)
+N(DX + 180, c + 100, "DoRA：BA 只管方向（归一化）", ORANGE, 10.5, weight="bold")
+N(DX + 180, c + 118, "长度 m 是单独一个向量", ORANGE, 10.5)
+N(DX + 180, c + 136, "→ 转方向时长度可以不变", ORANGE, 10.5)
+N(DX + 180, c + 164, "代价：多算一次列范数", MUTED, 10)
+f.verdict(DX + 180, c + 190, True, "多项任务优于 LoRA，训完仍可合并", 10.5)
 
-RX = 790
-vsep(RX - 20, c + 4, c + 250)
-H(RX, c + 8, "LoRA Without Regret 三条件")
-f.verdict(RX, c + 34, True, "挂全部线性层（含 MLP / MoE 专家）", 10.5)
-for i, (nm, on) in enumerate([("q", 1), ("k", 1), ("v", 1), ("o", 1), ("up", 1), ("gate", 1), ("down", 1)]):
-    cell(RX + 14 + i * 44, c + 44, 40, 20, nm, "idx", INK, 10)
-N(RX + 14, c + 80, "只挂 q/k/v/o 明显落后", RED, 10, weight="bold")
-f.verdict(RX, c + 104, True, "学习率 ≈ 全参 10×，对 rank 不敏感", 10.5)
-f.verdict(RX, c + 128, False, "batch 太大：LoRA 比全参更吃亏", 10.5)
-H(RX, c + 166, "有效秩断层：SFT vs RL 需要的 r")
-for i, (nm, lo, hi, col) in enumerate([("SFT", 32, 256, BLUE), ("RL", 1, 16, GREEN)]):
-    yy = c + 182 + i * 28
-    N(RX + 34, yy + 13, nm, INK, 10.5, "end", "bold")
-    x1, x2 = RX + 40 + 26 * math.log2(lo), RX + 40 + 26 * math.log2(hi)
-    f.rect(x1, yy, max(x2 - x1, 6), 18, col, "none", 0, 3, op=0.85)
-    N(x2 + 6, yy + 13, f"r = {lo}–{hi}", col, 10.5, weight="bold")
-N(RX, c + 254, "RL 每个 episode 只给约 O(1) bit 信息", GREEN, 10.5, weight="bold")
+# c. rsLoRA 训练曲线
+cy = c + 252
+hsep(cy - 8)
+d_, r_true = 64, 16
+Ut, _ = np.linalg.qr(rng.normal(size=(d_, d_)))
+Vt, _ = np.linalg.qr(rng.normal(size=(d_, d_)))
+st_ = np.zeros(d_)
+st_[:r_true] = np.linspace(1, 0.3, r_true)
+Tg = Ut @ np.diag(st_) @ Vt.T
+STEPS, ALPHA = 300, 16
 
-sy = c + 344
-hsep(sy - 10)
-H(60, sy + 10, "生产选型（PO.4.7）")
-picks = [("常规 SFT", ["rsLoRA", "all-linear", "r 32–64", "lr 1e-4~3e-4"], BLUE),
-         ("求快", ["LoRA+（B 8×）", "rsLoRA"], ORANGE), ("RLVR", ["all-linear", "r 4–16", "秒级同步给 vLLM"], GREEN),
-         ("24G 训 14–32B", ["QLoRA NF4", "LoftQ"], PURPLE)]
-for i, (nm, items, col) in enumerate(picks):
-    yy = sy + 24 + (i % 2) * 34
-    x0 = 60 + (i // 2) * 560
-    H(x0 + 96, yy + 16, nm, col, 11, "end")
-    px = x0 + 104
-    for it in items:
-        px = f.pill(px, yy, it, col, 10.5) + 8
-N(60, sy + 116, "另：扩 token → modules_to_save · MoE 排除 router · 多 adapter → S-LoRA", MUTED, 10.5)
+
+def train(r, mode, seed=1):
+    g = np.random.default_rng(seed)
+    A = g.normal(0, 1 / math.sqrt(d_), (r, d_))
+    B = np.zeros((d_, r))
+    sc = ALPHA / r if mode == "r" else ALPHA / math.sqrt(r)
+    out, t0 = [], 0.5 * (Tg ** 2).sum()
+    for _ in range(STEPS):
+        D = sc * B @ A - Tg
+        out.append(0.5 * (D ** 2).sum() / t0)
+        gB, gA = sc * D @ A.T, sc * B.T @ D
+        B -= 0.008 * gB
+        A -= 0.008 * gA
+    return out
+
+
+curves = {(m, r): train(r, m) for m in ("r", "sqrt") for r in (4, 16, 64)}
+H(60, cy + 8, f"c. 同一任务：64×64 上拟合秩 {r_true} 的目标增量，A 随机、B = 0、α = 16、同 lr 训 {STEPS} 步（numpy）")
+RC = {4: GRAY, 16: BLUE, 64: GREEN}
+for k, (mode, ttl, tcol) in enumerate([("r", "缩放 α/r（原版 LoRA）", RED), ("sqrt", "缩放 α/√r（rsLoRA）", GREEN)]):
+    PX, PY, PW, PH = 110 + k * 540, cy + 44, 360, 150
+    H(PX, cy + 34, ttl, tcol, 11.5)
+    axes(PX, PY, PW, PH, "训练步")
+    for v in (0, 0.5, 1.0):
+        N(PX - 6, PY + PH - PH * v + 4, f"{v:g}", MUTED, 9.5, "end")
+    if k == 0:
+        N(PX - 6, PY - 8, "相对 loss", MUTED, 10, "end")
+    for r in (4, 16, 64):
+        cv = curves[(mode, r)]
+        poly([(PX + PW * i / (STEPS - 1), PY + PH - PH * v) for i, v in enumerate(cv)], RC[r], 2.2 if r == 64 else 1.8)
+        dy_ = {4: 10, 64: -4}.get(r, 0) if mode == "r" else 0
+        N(PX + PW + 6, PY + PH - PH * cv[-1] + 4 + dy_, f"r={r}：{cv[-1]:.2f}", RC[r], 10, weight="bold")
+lr4, lr64 = curves[("r", 4)][-1], curves[("r", 64)][-1]
+N(110, cy + 222, f"α/r：r 从 4 加到 64，有效步长 ∝ 1/r → r=64 反而最慢（{lr64:.2f}），加秩白加", RED, 10.5, weight="bold")
+N(650, cy + 222, f"α/√r：有效步长与 r 无关 → 秩越大越好 {curves[('sqrt', 4)][-1]:.2f} → {curves[('sqrt', 16)][-1]:.2f} → {curves[('sqrt', 64)][-1]:.3f}",
+  GREEN, 10.5, weight="bold")
+N(110, cy + 240, "r = 4 的天花板：秩 4 的补丁装不下秩 16 的目标（两种缩放都停在 0.6 附近）", MUTED, 10)
+
+# d. 关键数字
+dy = cy + 270
+hsep(dy - 8)
+H(60, dy + 10, "d. 关键数字（PO.4.6 / PO.4.7）")
+d0 = k0 = 4096
+lp = 16 * (d0 + k0)
+x = 60
+for s_, col_ in [(f"r = 16：每个 4,096² 矩阵 +{lp:,} = {lp / d0 / k0 * 100:.2f}%", BLUE), ("lr ≈ 全参 10×", GREEN), ("LoRA+：lr_{B} ≈ 8 × lr_{A}", ORANGE),
+                 ("挂全部线性层（含 MLP）", GREEN), ("SFT r 32–256 · RL r 1–16", PURPLE)]:
+    x = f.pill(x, dy + 22, s_, col_, 10.5) + 10
+H(60, dy + 74, "生产选型", INK, 11)
+x = 130
+for s_, col_ in [("SFT：rsLoRA + all-linear + r 32–64", BLUE), ("RLVR：r 4–16", GREEN), ("24G 训 32B：QLoRA + LoftQ", PURPLE), ("多 adapter：S-LoRA", ORANGE)]:
+    x = f.pill(x, dy + 60, s_, col_, 10) + 10
+ey = dy + 106
+H(60, ey + 4, "e. 之后的改进（每行对着前者的一个弱点）")
+improve(ey + 18, [
+    ("AdaLoRA 2023", "各层同一个 rank 浪费预算 → 按 SVD 重要性动态分配各层 rank", "同参数预算效果更好", PURPLE),
+    ("VeRA 2023", "多 adapter 存储仍有压力 → 冻结共享随机 A/B，只训缩放向量", "参数再降约 10×", PURPLE),
+    ("rsLoRA 2023", "α/r 让高秩梯度塌缩 → 缩放改 α/√r（上图 c）", "rank 增大单调改善", GREEN),
+    ("LoRA+ / LoRA-GA 2024", "A、B 同 lr、随机初始化方向偏 → B 用 8× lr；用全参梯度 SVD 初始化", "收敛更快，早期明显加快", ORANGE),
+    ("DoRA / PiSSA / MiLoRA 2024", "长度方向耦合、零初始化慢、PiSSA 易忘 → 拆 m 与方向；主 / 次成分起步", "优于 LoRA；MiLoRA 降遗忘", BLUE),
+    ("GaLore 2024", "低秩约束限制可学的更新 → 改成对梯度低秩投影，参数全秩更新", "全参训练显存接近 LoRA", RED),
+    ("LoRA Without Regret 2025", "只挂注意力 + 照抄全参 lr → 全线性层 + 10× lr；RL 扫 rank", "打平全参；RL rank-1 即够", GREEN)])
 y = y0 + H3 + 20
 
 # ================= ④ RLHF vs DPO =================
@@ -285,7 +391,7 @@ PX, PY, PW, PH = RX + 10, c + 190, 240, 100
 axes(PX, PY, PW, PH, "KL(π‖π_{ref})")
 poly([(PX + PW * t, PY + PH - PH * (0.1 + 0.85 * t ** 0.6)) for t in [i / 30 for i in range(31)]], BLUE)
 poly([(PX + PW * t, PY + PH - PH * (0.1 + 1.6 * t - 1.6 * t * t)) for t in [i / 30 for i in range(31)]], ORANGE)
-N(PX + PW - 4, PY + 8, "代理 RM ↑", BLUE, 10, "end", "bold")
+N(PX + PW * 0.5, PY + PH * 0.3, "代理 RM ↑", BLUE, 10, "end", "bold")
 N(PX + PW * 0.55, PY + PH * 0.82, "真实分 先升后降", ORANGE, 10, "middle", "bold")
 N(RX, PY + PH + 34, "对策：KL 约束 · RM 集成 / WARM · 去 RM", MUTED, 10)
 
@@ -306,106 +412,179 @@ N(PX + PW + 170, PY + 64, "治：nll_alpha 0.1–0.2 或降 lr；DPOP 保 chosen
 N(PX + PW + 170, PY + 84, "chosen / rejected 只差几个 token 时最易发生", MUTED, 10.5)
 y = y0 + H4 + 20
 
-# ================= ⑤ 损失家族 =================
-H5 = 460
+# ================= ⑤ DPO 家族同坐标 =================
+H5 = 742
 y0 = y
-c = f.section(y, H5, "⑤ DPO 家族：IPO 拉到 1/(2β) 就停、抗错标；SimPO 用平均 logp 去参考模型；KTO 吃单条点赞点踩",
-              "PO.5.4 · PO.5.5 · PO.5.6 · PO.5.8")
-H(60, c + 8, "同一个 margin h，两种损失（β = 0.1，算得）")
-PX, PY, PW, PH = 90, c + 30, 330, 150
-axes(PX, PY, PW, PH, "h")
-hmax = 20
-dpo = lambda h: -math.log(sig(0.1 * h))  # noqa: E731
-ipo = lambda h: (h - 5) ** 2  # noqa: E731
-poly([(PX + PW * h / hmax, PY + PH - PH * dpo(h) / 0.75) for h in [i / 2 for i in range(41)]], BLUE, 2)
-poly([(PX + PW * h / hmax, PY + PH - PH * min(ipo(h), 30) / 30) for h in [i / 4 for i in range(81)] if ipo(h) <= 30], ORANGE, 2)
-for t in (0, 5, 10, 15, 20):
-    N(PX + PW * t / hmax, PY + PH + 14, str(t), MUTED, 9.5, "middle")
-f.line(PX + PW * 5 / hmax, PY, PX + PW * 5 / hmax, PY + PH, ORANGE, 0.8, dash=True)
-N(PX + PW * 5 / hmax + 6, PY + 12, "IPO 谷底 h = 1/(2β) = 5", ORANGE, 10.5, weight="bold")
-N(PX + PW - 4, PY + PH - 18, f"DPO：h=20 仍有 {dpo(20):.2f}，一直往大推", BLUE, 10.5, "end", "bold")
-N(60, c + 216, "纵轴两条各自归一；15% 错标：DPO 照样推高 margin，IPO 到谷底就停", MUTED, 10.5)
-f.verdict(60, c + 240, True, "众包 / 自动标注错标 10–20% → 用 IPO（β = 0.1）", 10.5)
+c = f.section(y, H5, "⑤ DPO 家族同一坐标：DPO 永远往大推，IPO 推到 0.5 就停，SimPO 要多赢 γ，KTO 两头都不推",
+              "PO.5.2 · PO.5.4 · PO.5.5 · PO.5.6 · PO.5.8")
+H(60, c + 8, "横轴统一成隐式奖励差 Δr：DPO/IPO = β·h，SimPO = β × 平均 logp 差，KTO = r − z_{0}（算得）")
+LO, HI = -3.0, 4.0
+fam = [("DPO", BLUE, lambda z: -math.log(sig(z)), lambda z: sig(-z), False),
+       ("IPO", ORANGE, lambda z: (z - 0.5) ** 2, lambda z: 1 - 2 * z, False),
+       ("SimPO", GREEN, lambda z: -math.log(sig(z - 1.0)), lambda z: sig(1.0 - z), True),
+       ("KTO（好样本）", PURPLE, lambda z: 1.33 * (1 - sig(z)), lambda z: 1.33 * sig(z) * (1 - sig(z)), True)]
+zs = [LO + (HI - LO) * i / 280 for i in range(281)]
+for k, (ttl, ylo, yhi, which, ticks) in enumerate([("a. 损失 L(Δr)", 0, 3.5, 2, (0, 1, 2, 3)),
+                                                    ("b. 推力 −∂L/∂Δr：> 0 继续拉大差距，< 0 往回拉", -1.2, 1.6, 3, (-1, 0, 1))]):
+    PX, PY, PW, PH = 100 + k * 560, c + 50, 440, 190
+    H(PX - 40, c + 38, ttl, INK, 11.5)
+    f.line(PX, PY, PX, PY + PH, GRAY)
+    yv = lambda v: PY + PH - PH * (v - ylo) / (yhi - ylo)  # noqa: E731
+    xv = lambda z: PX + PW * (z - LO) / (HI - LO)  # noqa: E731
+    f.line(PX, yv(max(ylo, 0)), PX + PW, yv(max(ylo, 0)), GRAY)
+    for t in ticks:
+        N(PX - 6, yv(t) + 4, f"{t:g}", MUTED, 9.5, "end")
+    for t in (-3, -2, -1, 0, 1, 2, 3, 4):
+        N(xv(t), PY + PH + 14, f"{t:g}", MUTED, 9.5, "middle")
+    N(PX + PW, PY + PH + 28, "Δr", MUTED, 10, "end")
+    f.line(xv(0.5), PY, xv(0.5), PY + PH, ORANGE, 0.8, dash=True)
+    f.line(xv(1.0), PY, xv(1.0), PY + PH, GREEN, 0.8, dash=True)
+    for nm, col_, Lf, Gf, dash in fam:
+        fn = Lf if which == 2 else Gf
+        pts, seg = [], []
+        for z in zs:
+            v = fn(z)
+            if ylo <= v <= yhi:
+                seg.append((xv(z), yv(v)))
+            elif seg:
+                pts.append(seg)
+                seg = []
+        if seg:
+            pts.append(seg)
+        for s_ in pts:
+            if len(s_) > 1:
+                poly(s_, col_, 2.4 if nm == "DPO" else 2.0, dash)
+xa = lambda z: 100 + 440 * (z - LO) / (HI - LO)  # noqa: E731
+xb = lambda z: 660 + 440 * (z - LO) / (HI - LO)  # noqa: E731
+ya = lambda v: c + 240 - 190 * v / 3.5  # noqa: E731
+yb = lambda v: c + 240 - 190 * (v + 1.2) / 2.8  # noqa: E731
+N(xa(-2.9), ya(3.25), "DPO：−log σ(Δr)", BLUE, 10, weight="bold")
+N(xa(2.2), ya(0.75), "SimPO：右移 γ", GREEN, 10, weight="bold")
+N(xa(-1.0), ya(3.3), "IPO：(Δr − 0.5)²", ORANGE, 10, weight="bold")
+N(xa(1.6), ya(2.05), "IPO 谷底 Δr = β·1/(2β) = 0.5", ORANGE, 10, weight="bold")
+N(xa(-2.9), ya(1.3), "KTO：λ_{U}(1 − σ(Δr))", PURPLE, 10, weight="bold")
+N(xb(1.6), yb(sig(-1.6)) - 8, f"DPO：Δr=4 仍有 {sig(-4):.3f}，永不归零", BLUE, 10, weight="bold")
+N(xb(-0.2), yb(1.45), "IPO：过了 0.5 变负 → 往回拉", ORANGE, 10, "end", "bold")
+N(xb(1.25), yb(0.55), "SimPO：要赢过 γ 才松手", GREEN, 10, weight="bold")
+N(xb(-2.95), yb(-0.25), "KTO：钟形，两头饱和", PURPLE, 10, weight="bold")
+N(xb(-2.95), yb(-0.45), "错得离谱也少推（抗噪）", PURPLE, 10)
 
-MX = 470
-vsep(MX - 20, c + 4, c + 256)
-H(MX, c + 8, "SimPO：奖励 = 平均每词 logp，再赢一个余量 γ")
-N(MX, c + 32, "r = (β / |y|) · log π(y|x)；L = −log σ(r_{w} − r_{l} − γ)", INK, 10.5, weight="bold")
-for i, (nm, v, col) in enumerate([("训前", 120, GRAY), ("DPO 训后", 190, RED), ("SimPO 训后", 125, GREEN), ("γ 过大", 30, RED)]):
-    yy = c + 48 + i * 26
-    N(MX + 70, yy + 14, nm, INK, 10.5, "end")
-    f.rect(MX + 76, yy + 2, v, 16, col, "none", 0, 3, op=0.85)
-N(MX + 76 + 194, c + 62 + 26, "啰嗦变长", RED, 10.5, weight="bold")
-N(MX + 76 + 130, c + 62 + 52, "基本不变", GREEN, 10.5, weight="bold")
-N(MX + 76 + 36, c + 62 + 78, "极短敷衍句骗高平均 logp", RED, 10.5, weight="bold")
-N(MX, c + 168, "平均回答长度（示意）；γ 推荐 0.5–1.0", MUTED, 10)
-f.verdict(MX, c + 196, True, "ORPO：L = NLL + λ·赔率比惩罚，SFT 与对齐一步", 10.5)
-f.verdict(MX, c + 220, True, "评测用长度控制胜率，防 judge 偏爱长回答", 10.5)
+ry = c + 290
+hsep(ry - 10)
+H(60, ry + 8, "c. 15% 错标时 margin 停在哪（均衡点算得）")
+p_ok = 0.85
+eq = [("DPO 无错标", None, BLUE), ("DPO 15% 错标", math.log(p_ok / (1 - p_ok)), BLUE), ("IPO 无错标", 0.5, ORANGE), ("IPO 15% 错标", 0.5 * (2 * p_ok - 1), ORANGE)]
+for k, (nm, v, col_) in enumerate(eq):
+    yy = ry + 22 + k * 26
+    N(160, yy + 14, nm, INK, 10.5, "end")
+    if v is None:
+        f.arrow(168, yy + 10, 420, yy + 10, col_, 2.2)
+        N(426, yy + 14, "→ ∞：把训练集背死", RED, 10.5, weight="bold")
+    else:
+        f.rect(168, yy + 2, v * 120, 16, col_, "none", 0, 3, op=0.85)
+        N(174 + v * 120, yy + 14, f"Δr = {v:.2f}（h = {v / 0.1:.1f}）", col_, 10.5, weight="bold")
+N(60, ry + 136, "DPO 的落点由标签统计决定（ln p/(1−p)）；IPO 的落点由 β 定死，错标只拉回一点", MUTED, 10)
+f.verdict(60, ry + 158, True, "众包 / 自动标注错标 10–20% → 用 IPO（β = 0.1）", 10.5)
 
-KX = 860
-vsep(KX - 20, c + 4, c + 256)
-H(KX, c + 8, "KTO：只要单条 👍 / 👎")
-for i in range(10):
+SX = 560
+vsep(SX - 20, ry, ry + 170)
+H(SX, ry + 8, "d. SimPO：r = (β/|y|)·log π(y|x)，长度归一 + 余量 γ")
+for k, (nm, v, col_, lab) in enumerate([("训前", 120, GRAY, ""), ("DPO 训后", 190, RED, "啰嗦变长"), ("SimPO 训后", 125, GREEN, "基本不变"),
+                                         ("γ 过大", 30, RED, "极短敷衍句骗高平均 logp")]):
+    yy = ry + 22 + k * 24
+    N(SX + 70, yy + 13, nm, INK, 10.5, "end")
+    f.rect(SX + 76, yy + 2, v, 15, col_, "none", 0, 3, op=0.85)
+    if lab:
+        N(SX + 82 + v, yy + 13, lab, col_, 10.5, weight="bold")
+N(SX, ry + 136, "平均回答长度（示意）；γ 推荐 0.5–1.0", MUTED, 10)
+N(SX, ry + 154, "ORPO：L = NLL + λ·赔率比惩罚，SFT 与对齐一步、无参考模型", MUTED, 10)
+
+KX = 900
+vsep(KX - 20, ry, ry + 170)
+H(KX, ry + 8, "KTO 只要单条 👍 / 👎")
+for i in range(9):
     up = i not in (2, 5, 8)
-    cell(KX + i * 27, c + 24, 24, 24, "👍" if up else "👎", "idx" if up else "attn", INK, 11)
-N(KX, c + 68, "线上点赞点踩日志，不用配对", MUTED, 10.5)
-PX, PY, PW, PH = KX + 20, c + 84, 240, 80
-axes(PX, PY, PW, PH, "r_{θ} − z_{0}")
-f.line(PX + PW / 2, PY, PX + PW / 2, PY + PH, "#C3C9D3", 0.8, dash=True)
-poly([(PX + PW * t, PY + PH - PH * 0.95 * sig(8 * (t - 0.5))) for t in [i / 30 for i in range(31)]], GREEN, 1.8)
-N(PX + PW * 0.42, PY + 14, "好样本 λ_{U} = 1.33", GREEN, 10.5, "end", "bold")
-N(PX + 4, PY + PH - 8, "两头饱和", MUTED, 10)
-N(KX, c + 196, "坏样本 λ_{D} = 1.0；z_{0} = 批内 KL 估的参考点", MUTED, 10.5)
-f.verdict(KX, c + 220, False, "全量点踩不调 λ → 把模型压哑", 10.5)
+    cell(KX + i * 26, ry + 22, 23, 22, "👍" if up else "👎", "idx" if up else "attn", INK, 10.5)
+N(KX, ry + 66, "λ_{U} = 1.33（好）· λ_{D} = 1.0（坏）", PURPLE, 10.5, weight="bold")
+N(KX, ry + 84, "z_{0} = 批内 KL 估的参考点", MUTED, 10)
+f.verdict(KX, ry + 108, False, "全量点踩不调 λ → 压哑", 10.5)
+f.verdict(KX, ry + 130, True, "规模上与 DPO 相当", 10.5)
 
-ty = c + 270
-hsep(ty - 6)
-H(60, ty + 14, "超参陷阱：学习率调度（示意）", INK, 12)
-for i, (nm, pts, col, ok) in enumerate([("常数", [(0, 0.8), (1, 0.8)], GREEN, True), ("线性", [(0, 0.8), (1, 0.05)], GREEN, True),
-                                         ("Cosine 过早到 0", [(0, 0.8), (0.15, 0.6), (0.3, 0.2), (0.45, 0.0), (1, 0.0)], RED, False)]):
-    gx = 60 + i * 200
-    f.line(gx, ty + 84, gx + 150, ty + 84, "#C3C9D3")
-    poly([(gx + 150 * a, ty + 84 - b * 50) for a, b in pts], col, 1.8)
-    N(gx + 75, ty + 102, nm, col, 10.5, "middle", "bold")
-N(616, ty + 76, "← 后半程", RED, 10.5, weight="bold")
-N(616, ty + 92, "几乎不更新", RED, 10.5, weight="bold")
-H(700, ty + 14, "要盯的三条曲线", INK, 12)
-f.chain(700, ty + 30, ["chosen / rejected 奖励", "平均长度", "KL(π‖π_{ref})"], DARK, 16, 10.5)
-N(700, ty + 82, "长度持续上涨 = 长度刷分 → R-DPO 加长度惩罚", RED, 10.5, weight="bold")
+ey = ry + 186
+hsep(ey - 8)
+H(60, ey + 8, "e. 之后的改进（每行对着 DPO 的一个弱点）")
+improve(ey + 22, [
+    ("IPO 2023", "确定性偏好下 margin 推向 ∞ → 平方损失回归固定 margin 1/(2β)", "错标 10–20% 时更稳", ORANGE),
+    ("cDPO / 鲁棒 DPO 2024", "标签随机翻转 → 按翻转率 ε 修正损失", "已知噪声率下有理论保证", ORANGE),
+    ("DPO+NLL / DPOP 2024", "chosen 概率跟着降（④）→ chosen 加 NLL；罚 log π_{θ}(y_{w}) 低于参考", "Smaug 登顶 Open LLM 榜", BLUE),
+    ("SimPO / ORPO 2024", "多一份参考模型、偏爱长回答 → 平均 logp + γ；NLL + 赔率比一步训", "AlpacaEval 2 / Arena-Hard 优于 DPO", GREEN),
+    ("KTO / BCO 2024", "成对偏好线上拿不到 → 单条点赞点踩；BCO 当二分类", "与 DPO 相当、可吃不平衡数据", PURPLE),
+    ("R-DPO 2024", "训着训着回答越来越长 → 显式长度差惩罚；评测用 LC AlpacaEval", "保质量同时控长度", RED)])
 y = y0 + H5 + 20
 
-# ================= ⑥ 迭代飞轮 =================
-H6 = 260
+# ================= ⑥ 偏好数据从哪来：流程对照 =================
+H6 = 502
 y0 = y
-c = f.section(y, H6, "⑥ 穷人版 RL：每轮用新权重重采样造偏好对，离线 DPO 变近似 on-policy，约拿到 80% 的 RL 收益", "PO.5.7")
-loop = [("每题采 N = 8 条", "gray"), ("单测 / 规则 / Rubric 打分", "attn"), ("最高 → chosen\n最低 → rejected", "purple"), ("SimPO / DPO", "idx"), ("新权重", "emb")]
-cx_, cy_, R_ = 300, c + 96, 80
-pos = []
-for i in range(5):
-    a = -math.pi / 2 + i * 2 * math.pi / 5
-    pos.append((cx_ + 1.9 * R_ * math.cos(a), cy_ + R_ * math.sin(a)))
-for i in range(5):
-    (x1, y1), (x2, y2) = pos[i], pos[(i + 1) % 5]
-    f.curve(x1 + (x2 - x1) * 0.28, y1 + (y2 - y1) * 0.28, x1 + (x2 - x1) * 0.72, y1 + (y2 - y1) * 0.72, bend=-14, color=GREEN, sw=1.4)
-for (px, py), (s, kind) in zip(pos, loop):
-    lines = s.split("\n")
-    w = max(text_width(t, 10.5) for t in lines) + 16
-    hh = 12 + 14 * len(lines)
-    f.rect(px - w / 2, py - hh / 2, w, hh, *KIND[kind], 1.2, 6)
-    for j, t in enumerate(lines):
-        N(px, py - hh / 2 + 17 + j * 14, t, INK, 10.5, "middle", "bold")
-N(cx_, cy_ + 4, "↻ 必须重采样", GREEN, 11, "middle", "bold")
-RX = 640
-vsep(RX - 20, c + 4, y0 + H6 - 16)
-H(RX, c + 8, "每轮增益（示意）：第 1 轮最猛，2–3 轮到拐点")
-gains = [6.0, 2.5, 1.0, 0.4]
-f.bars(RX + 20, c + 26, gains, labels=["第 1 轮", "第 2 轮", "第 3 轮", "第 4 轮"], bw=40, gap=26, hmax=70, color=GREEN, fmt="+{:.1f}")
-N(RX + 300, c + 50, "Self-Rewarding：", INK, 10.5, weight="bold")
-N(RX + 300, c + 68, "自己当 judge，迭代 3 轮持续涨", MUTED, 10.5)
-N(RX + 300, c + 92, "OAIF：每步在线采两条，", INK, 10.5, weight="bold")
-N(RX + 300, c + 110, "LLM 标偏好，优于离线 DPO", MUTED, 10.5)
-f.verdict(RX, c + 146, True, "免 rollout 集群：Best-of-N → 验证器 → Iterative RFT / SimPO", 10.5)
-f.verdict(RX, c + 170, False, "沿用旧模型的样本 = 还是离线", 10.5)
+c = f.section(y, H6, "⑥ 从 RLHF 到“穷人版 RL”：区别只在偏好对由谁、何时、用哪个版本的模型采样——越接近“每步用新权重采”越像 RL",
+              "PO.5.1 · PO.5.7 · PO.6.2")
+ORD = [1, 2, 4, 3, 0]
+cols_ = [("RLHF-PPO", "InstructGPT 2022", RED), ("离线 DPO", "DPO 2023", BLUE), ("迭代 DPO / RFT", "Llama 3 · ReST-EM", GREEN),
+         ("在线 DPO（OAIF）", "2024", ORANGE), ("Self-Rewarding", "2024", PURPLE)]
+CX0, CWd = 190, 188
+ROWS6 = [("谁采样", 40), ("谁打分", 100), ("显存里的模型", 150), ("多久换一批数据", 206), ("效果 / 代价", 262)]
+for nm, dy in ROWS6:
+    N(CX0 - 14, c + dy + 14, nm, INK, 11, "end", "bold")
+    f.line(60, c + dy - 6, CX0 + 5 * CWd, c + dy - 6, "#EEF0F3", 0.8)
+cols_ = [cols_[i] for i in ORD]
+for k, (nm, sub, col_) in enumerate(cols_):
+    x0 = CX0 + k * CWd
+    f.rect(x0 + 4, c, CWd - 8, 28, col_, "none", 0, 6, op=0.16)
+    f.text(x0 + CWd / 2, c + 13, nm, 11, "middle", "bold", col_, halo=False)
+    f.text(x0 + CWd / 2, c + 25, sub, 9, "middle", "normal", MUTED, halo=False)
+samp = [("新", True, "每步用当前 π 采"), ("旧", False, "别人的静态数据集"), ("新", True, "每轮用新权重重采 N=8"), ("新", True, "每步在线采 2 条"),
+        ("新", True, "每轮自己采")]
+samp = [samp[i] for i in ORD]
+for k, (lab, new, s_) in enumerate(samp):
+    x0 = CX0 + k * CWd + 14
+    f.dot(x0 + 12, c + 54, 11, GREEN if new else "#FFFFFF", GREEN if new else GRAY, 1.6)
+    f.text(x0 + 12, c + 58, "π_{t}" if new else "π_{0}", 9, "middle", "bold", "#FFFFFF" if new else GRAY, halo=False)
+    N(x0 + 30, c + 58, s_, INK if new else RED, 10, weight="bold" if not new else "normal")
+judge = [("RM（人类偏好训的）", "attn"), ("人事先标好", "gray"), ("单测 / 规则 / RM", "attn"), ("LLM 现场标偏好", "purple"), ("自己当 judge", "purple")]
+judge = [judge[i] for i in ORD]
+for k, (s_, kind) in enumerate(judge):
+    x0 = CX0 + k * CWd + 14
+    cell(x0, c + 100, CWd - 36, 24, s_, kind, INK, 10)
+mods = [["策略", "参考", "RM", "价值"], ["策略", "参考"], ["策略", "参考", "打分"], ["策略", "参考", "judge"], ["策略", "参考"]]
+mods = [mods[i] for i in ORD]
+for k, ms in enumerate(mods):
+    x0 = CX0 + k * CWd + 14
+    for j, m in enumerate(ms):
+        kind = "emb" if m == "策略" else ("gray" if m == "参考" else "attn")
+        f.rect(x0 + j * 38, c + 150, 35, 24, *KIND[kind], 1, 3)
+        N(x0 + j * 38 + 17.5, c + 166, m, INK, 9.5, "middle", "bold")
+    N(x0 + len(ms) * 38 + 2, c + 166, f"{len(ms)}", RED if len(ms) == 4 else INK, 11, weight="bold")
+freq = [("每步", 1.0), ("一次（静态）", 0.0), ("每轮（2–3 轮）", 0.45), ("每步", 1.0), ("每轮（3 轮）", 0.45)]
+freq = [freq[i] for i in ORD]
+for k, (s_, v) in enumerate(freq):
+    x0 = CX0 + k * CWd + 14
+    f.rect(x0, c + 208, CWd - 36, 14, "#EEF1F5", "none", 0, 7)
+    f.rect(x0, c + 208, max((CWd - 36) * v, 6), 14, GREEN if v > 0.9 else (ORANGE if v > 0 else RED), "none", 0, 7, op=0.85)
+    N(x0, c + 238, s_, INK, 10)
+eff = [["4 个模型同驻显存", "在线探索、会纠偏"], ["β 0.1、lr 1e-7~5e-7", "1 epoch，漂移后不纠偏"], ["约拿到 80% RL 收益", "免 rollout 集群"],
+       ["优于离线 DPO", "需要在线 judge"], ["Llama 2 70B", "迭代 3 轮持续涨"]]
+eff = [eff[i] for i in ORD]
+for k, ls in enumerate(eff):
+    x0 = CX0 + k * CWd + 14
+    for j, s_ in enumerate(ls):
+        N(x0, c + 276 + j * 15, s_, RED if "漂移" in s_ else (GREEN if j == 0 and "β" not in s_ else INK), 10, weight="bold" if j == 0 else "normal")
+f.arrow(CX0 + 30, c + 330, CX0 + 5 * CWd - 20, c + 330, GREEN, 1.6, "越往右：数据越接近当前策略（on-policy），越像 RL，代价也越接近 PPO", 10.5)
+
+fy = c + 352
+hsep(fy - 6)
+H(60, fy + 14, "迭代飞轮一轮怎么转（PO.5.7）", INK, 12)
+f.chain(60, fy + 28, ["每题采 N = 8 条", "单测 / 规则 / Rubric 打分", "最高 → chosen、最低 → rejected", "SimPO / DPO", "新权重 ↻"], GREEN, 22, 10.5)
+f.verdict(60, fy + 76, False, "沿用旧模型的样本 = 还是离线；必须用新权重重采样", 10.5)
+f.verdict(560, fy + 76, True, "RSO：从估计的最优策略分布拒绝采样造对，更接近理论目标", 10.5)
 y = y0 + H6 + 20
 
 # ================= ⑦ 对齐 =================
@@ -427,37 +606,45 @@ for nm, a, b, col in pts_:
 N(PX, PY + PH + 30, "位置示意，越靠左下越好；Safe RLHF：奖励 + 代价约束", MUTED, 10)
 N(PX, PY + PH + 46, "RAG / 安全拒答：可答 / 不可答成对 15–25%", MUTED, 10)
 
-MX = 460
-vsep(MX - 20, c + 4, c + 296)
-H(MX, c + 8, "Constitutional AI：人只写原则清单")
-N(MX, c + 32, "SL 阶段", ORANGE, 11, weight="bold")
-f.chain(MX, c + 40, ["有害回答", "按抽到的原则自我批评", "修订", "SFT"], ORANGE, 14, 10.5)
-N(MX, c + 88, "RL 阶段", PURPLE, 11, weight="bold")
-f.chain(MX, c + 96, ["两个回答", "AI 按原则挑更无害的", "偏好模型", "RLAIF"], PURPLE, 14, 10.5)
-f.verdict(MX, c + 150, True, "Rule-Based Rewards：拆成细粒度规则命题，误拒更少", 10.5)
-f.verdict(MX, c + 174, True, "Collective CAI：约 1,000 名公众起草宪法", 10.5)
-H(MX, c + 210, "RLAIF：LLM 代替人工标偏好", INK, 11.5)
-N(MX, c + 232, "UltraFeedback：GPT-4 按 4 维给约 64k 提示的回答打分 → Zephyr DPO", INK, 10.5)
-f.chain(MX, c + 242, ["位置偏好", "长度偏好", "自我偏好"], RED, 12, 10)
-N(MX, c + 290, "→ 对冲：交换顺序 + 多 judge 投票", GREEN, 10.5, weight="bold")
-
-DX = 860
-vsep(DX - 20, c + 4, c + 296)
-H(DX, c + 8, "Deliberative Alignment 的数据")
-dsteps = [("规范放进上下文", "gray"), ("生成：CoT 引用 §3.2 再答", "purple"), ("看得到规范的 judge 过滤", "attn"), ("去掉规范再 SFT", "idx"),
-          ("RL：规范 judge 给奖励", "emb")]
-for i, (s, kind) in enumerate(dsteps):
-    yy = c + 24 + i * 38
-    cell(DX, yy, 250, 26, s, kind, INK, 10.5)
-    if i < 4:
-        f.arrow(DX + 125, yy + 27, DX + 125, yy + 37, GRAY, 1.2)
-N(DX, c + 224, "训练有特权上下文、推理不需要（同 context distillation）", MUTED, 10)
-f.verdict(DX, c + 248, True, "越狱鲁棒与误拒同时改进（o 系列）", 10.5)
+MX = 450
+vsep(MX - 16, c + 4, c + 296)
+H(MX, c + 2, "同一个敏感请求，四种对齐配方各在哪一步用到“原则”")
+AC = [("人工 RLHF", "HH-RLHF 2022", GRAY), ("Constitutional AI", "2022", ORANGE), ("Rule-Based Rewards", "2024", BLUE),
+      ("Deliberative", "o 系列 2024", GREEN)]
+AX0, AW = MX + 92, 152
+AR = [("人写什么", 30), ("谁给偏好 / 奖励", 82), ("训练信号", 134), ("推理时", 186), ("效果", 238)]
+for nm, dy in AR:
+    N(AX0 - 8, c + dy + 26, nm, INK, 10.5, "end", "bold")
+    f.line(MX, c + dy + 4, AX0 + 4 * AW, c + dy + 4, "#EEF0F3", 0.8)
+for k, (nm, sub, col_) in enumerate(AC):
+    x0 = AX0 + k * AW
+    f.rect(x0 + 3, c + 12, AW - 6, 18, col_, "none", 0, 5, op=0.16)
+    f.text(x0 + AW / 2, c + 25, nm, 10, "middle", "bold", col_, halo=False)
+cells7 = [
+    [("海量逐条偏好标注", "attn"), ("十几条原则清单", "purple"), ("细粒度命题规则", "ffn"), ("整份安全规范原文", "idx")],
+    [("人类标注员", "gray"), ("AI 按抽到的原则挑", "purple"), ("LLM 逐条判命题→加权", "ffn"), ("看得到规范的 judge", "idx")],
+    [("RM → PPO", "gray"), ("自我批评修订 SFT + RLAIF", "purple"), ("规则分加进 RM 奖励", "ffn"), ("CoT 引用条款 SFT + RL", "idx")],
+    [("隐式记住", "gray"), ("隐式记住", "gray"), ("隐式记住", "gray"), ("思维链里显式引用 §3.2", "idx")],
+]
+for r_, row in enumerate(cells7):
+    for k, (s_, kind) in enumerate(row):
+        cell(AX0 + k * AW + 4, c + AR[r_][1] + 12, AW - 8, 24, s_, kind, INK, 9.5)
+effs = [(False, "更无害 = 更没用"), (True, "更少回避式拒答"), (True, "误拒更少、可控"), (True, "越狱、误拒同时降")]
+for k, (ok, s_) in enumerate(effs):
+    f.verdict(AX0 + k * AW + 6, c + AR[4][1] + 30, ok, s_, 10)
+N(MX, c + 288, "Collective CAI：约 1,000 名公众起草宪法；Safe RLHF：奖励模型管有用、代价模型管有害", MUTED, 9.5)
+N(MX, c + 302, "Deliberative 数据：规范放上下文生成 → judge 过滤 → 去掉规范再训（同上下文蒸馏）", MUTED, 9.5)
 
 wy = c + 316
 hsep(wy - 8)
 H(60, wy + 14, "可扩展监督：任务超出人类判断时，让 AI 帮着评")
 f.chain(60, wy + 30, ["辩论：人只判对辩", "递归奖励建模", "CriticGPT：人 + 批评模型找到更多 bug"], BLUE, 16, 10.5)
+RX7 = 780
+H(RX7, wy + 14, "RLAIF：LLM 代替人工标偏好", INK, 11.5)
+N(RX7, wy + 36, "UltraFeedback：GPT-4 按 4 维给约 64k 提示打分", INK, 10.5)
+N(RX7, wy + 52, "→ Zephyr 7B dDPO，MT-Bench 开源领先", GREEN, 10.5, weight="bold")
+f.chain(RX7, wy + 62, ["位置偏好", "长度偏好", "自我偏好"], RED, 12, 10)
+N(RX7, wy + 102, "对冲：交换顺序 + 多 judge 投票；d-RLAIF 直接打分省 RM", GREEN, 10, weight="bold")
 H(60, wy + 86, "弱到强：PGR = (弱教强 − 弱) ÷ (强上限 − 弱)（数值示意）", INK, 11.5)
 weak, w2s, strong = 60, 80, 90
 for i, (nm, v, col) in enumerate([("弱监督者", weak, GRAY), ("弱教强", w2s, BLUE), ("强模型上限", strong, GREEN)]):
@@ -471,6 +658,8 @@ y = y0 + H7 + 20
 
 y = lineage_panel(f, y, "PO2", "⑧")
 finish(f, y, "PO2", f"账本：LoRA r=16 每个 4,096² 矩阵 +{lp:,}（{lp / d / k_ * 100:.2f}%）· Adapter 约 3.6% · IA3 约 LoRA 的 1/10 · "
-       f"NF4 + 双重量化 {bits_q:g} → {bits_dq:.2f} 位 · 65B 底座约 {qb:.1f} GB（估算）· rsLoRA α/r vs α/√r · LoRA+ B 8× · LoRA lr ≈ 全参 10× · "
-       f"SFT r 32–256 / RL r 1–16 · DPO β=0.1、lr 1e-7~5e-7、本例 loss {loss:.3f} · IPO 谷底 h=5 · SimPO γ 0.5–1.0 · KTO λ 1.33/1.0 · "
-       "迭代 ≈ 80% RL 收益 · XSTest 250+200 · UltraFeedback 64k；曲线、坐标点、每轮增益、PGR 数值为示意")
+       f"NF4 误差 {e_nf4:.3f} vs INT4 {e_int4:.3f}（本例算得）· 双重量化 {bits_q:g} → {bits_dq:.2f} 位 · 65B 底座约 {qb:.1f} GB（估算）· "
+       f"PiSSA 前 2 个方向占 W 能量 {en[:2].sum() * 100:.1f}%（玩具）· rsLoRA：α/r 下 r=64 训后 {lr64:.2f}、α/√r 下 {curves[('sqrt', 64)][-1]:.3f}（numpy 训练）· "
+       f"LoRA+ B 8× · LoRA lr ≈ 全参 10× · SFT r 32–256 / RL r 1–16 · DPO β=0.1、lr 1e-7~5e-7、本例 loss {loss:.3f} · "
+       f"15% 错标均衡：DPO Δr {math.log(0.85 / 0.15):.2f}、IPO {0.5 * 0.7:.2f} · SimPO γ 0.5–1.0 · KTO λ 1.33/1.0 · 迭代 ≈ 80% RL 收益 · XSTest 250+200 · "
+       "UltraFeedback 64k；log 概率、回答长度、过优化与位移曲线、坐标点、PGR 数值为示意")

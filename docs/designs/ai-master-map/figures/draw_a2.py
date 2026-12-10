@@ -7,11 +7,30 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mapfig import *  # noqa: F403
 from figkit import BLUE, DARK, GREEN, KIND, ORANGE, PURPLE, RED  # noqa: E402
+from mapgraph import graph_panel  # noqa: E402
 
 GRAY = "#8A94A6"
 LIGHT = "#E7EAEF"
 f, y = start("A2", "贯穿例子：M4 在 1M（1,048,576）token 上下文里的一个 query，要读哪些历史 KV")
-y = system_panel(f, y, "A2")
+y = graph_panel(
+    f, y, "A2", "① 图谱：长上下文两条路——稀疏注意力只读挑出的 KV，线性 / SSM 把历史压进固定状态",
+    lanes=[("看哪里：固定模式", 0, 1), ("挑哪里：学出来的稀疏", 1, 2), ("M4 MSA2：挑与算分离", 2, 3), ("记什么：固定大小的状态", 3, 5)],
+    pos={"A.3.1": (0, 0), "A.3.2": (0, 1),
+         "A.3.3": (1, 0), "A.3.4": (1, 1), "A.3.11": (1, 2), "A.3.8": (1, 3),
+         "A.3.5": (2, 0), "A.3.6": (2, 1), "A.3.7": (2, 2), "A.3.9": (2, 3), "A.3.10": (2, 4),
+         "A.4.1": (3, 0), "A.4.4": (3, 1), "A.4.5": (3, 2), "A.4.7": (3, 4),
+         "A.4.2": (4, 0), "A.4.3": (4, 1), "A.4.6": (4, 3)},
+    edges=[("A.3.1", "A.3.2", "挤掉首 token 就崩", "cause"), ("A.3.1", "A.3.3", "滑窗成一条分支", "use"),
+           ("A.3.3", "A.3.4", "块级 → token 级", "evo"),
+           ("A.3.3", "A.3.5", "三分支 → 双分支", "evo"), ("A.3.4", "A.3.6", "token 级 I/O 碎", "evo"),
+           ("A.3.4", "A.3.11", "先 dense 再切", "pair"), ("A.3.11", "A.3.8", "indexer 一起学", "use"),
+           ("A.3.5", "A.3.6", "块多大", "use"), ("A.3.6", "A.3.7", "块内怎么打分", "use"),
+           ("A.3.7", "A.3.9", "max 的两层", "use"), ("A.3.8", "A.3.9", "KL 训练索引头", "use"),
+           ("A.3.9", "A.3.10", "输入提前 2 层", "use"),
+           ("A.4.1", "A.4.4", "补上遗忘", "solve"), ("A.4.4", "A.4.5", "先擦后写", "evo"),
+           ("A.4.2", "A.4.3", "扫描 → 矩阵乘", "evo"), ("A.4.3", "A.4.1", "统一成掩码注意力", "pair"),
+           ("A.4.5", "A.4.7", "3:1 混合", "use"), ("A.4.6", "A.4.7", "7:1 混合", "use")],
+    cols=5, rows=5, card_w=178, row_gap=62, ids="A.3–A.4 · 18 个知识点")
 
 
 def cell(x, yy, w, h, s, fill, st, size=10, col=INK, sw=0.8):
@@ -367,47 +386,122 @@ for k, (nm, pat, note) in enumerate(hyb):
     f.text(xx + 220, yy + 15, note, 9.5, "start", "normal", MUTED)
 y = y0 + H4 + 20
 
-# ================= ⑤ 对比 =================
-H5 = 480
+# ================= ⑤ 同一坐标系对比 =================
+H5 = 955
 y0 = y
-y = f.section(y, H5, "⑤ 经典 vs 新做法：同一个输入，一个数字", "A.3.4 · A.3.6 · A.3.7 · A.3.9 · A.3.11 · A.4.5 · A.4.6")
-LC, RC = 250, 720
-f.text(LC, y + 4, "经典做法", 12, "start", "bold", RED)
-f.text(RC, y + 4, "新做法", 12, "start", "bold", GREEN)
+y = f.section(y, H5, "⑤ 同一坐标系：稀疏法让精确读取封顶、打分仍 ∝ T；状态法连打分都省，差别变成怎么遗忘", "A.3.1–A.3.11 · A.4.1–A.4.5")
+f.text(60, y + 6, "a. 上下文 T 从 1K 到 1M，每个 query 要读的 KV 向量数（实线 = 精确注意力读的，虚线 = 索引器打分扫的；估算）", 12, "start", "bold")
+CX0, CX1, CY0, CY1 = 130, 700, y + 40, y + 330
+Ts = [2 ** e for e in range(10, 21)]
+lx = lambda t: CX0 + (math.log2(t) - 10) / 10 * (CX1 - CX0)  # noqa: E731
+ly = lambda v: CY1 - (math.log2(max(v, 1)) - 6) / 15 * (CY1 - CY0)  # noqa: E731
+for e in range(6, 22, 2):
+    f.line(CX0, ly(2 ** e), CX1, ly(2 ** e), "#EEF0F3", 0.8)
+    f.text(CX0 - 6, ly(2 ** e) + 4, f"{2 ** e:,}" if e < 20 else "1M", 9.5, "end", "normal", MUTED)
+for t in Ts[::2]:
+    f.text(lx(t), CY1 + 16, f"{t // 1024}K" if t < 2 ** 20 else "1M", 9.5, "middle", "normal", MUTED)
+f.text((CX0 + CX1) / 2, CY1 + 34, "上下文长度 T（对数）", 10, "middle", "normal", MUTED)
+f.rect(CX0, CY0, CX1 - CX0, CY1 - CY0, "none", "#C3C9D3", 1)
+curves = [
+    ("全注意力", lambda t: t, ORANGE, False, 2.4),
+    ("SWA w=4,096", lambda t: min(t, 4096), BLUE, False, 1.8),
+    ("NSA 压缩 T/16 + 选 16×64 + 窗 512", lambda t: min(t, t / 16 + min(t, 1024) + min(t, 512)), PURPLE, False, 1.8),
+    ("DSA / MSA2 主分支 2,048", lambda t: min(t, 2048), GREEN, False, 2.6),
+    ("DSA 索引器：全部 T 个 key", lambda t: t, "#6B9E5A", True, 1.6),
+    ("MSA2 索引器：key 4 合 1 = T/4", lambda t: t / 4, GREEN, True, 1.6),
+    ("线性 / SSM：d×d 状态 ≈ 128 个向量", lambda t: 128, RED, False, 2.2),
+]
+for nm, fn, col, dash, sw in curves:
+    polyline([(lx(t), ly(fn(t))) for t in Ts], col, sw, dash)
+T1 = 2 ** 20
+f.text(CX1 + 8, ly(T1) + 4, "全注意力 1,048,576", 10, "start", "bold", ORANGE)
+f.text(CX1 + 8, ly(T1 / 4) + 4, "MSA2 索引 262,144（虚）", 10, "start", "bold", GREEN)
+f.text(CX1 + 8, ly(T1 / 16 + 1536) + 4, "NSA ≈ 6.7 万", 10, "start", "bold", PURPLE)
+f.text(CX1 + 8, ly(4096) + 4, "SWA 4,096", 10, "start", "bold", BLUE)
+f.text(CX1 + 8, ly(2048) + 4, "主分支 2,048", 10, "start", "bold", GREEN)
+f.text(CX1 + 8, ly(128) + 4, "状态 128×128（不随 T）", 10, "start", "bold", RED)
+f.text(lx(2 ** 14) + 6, ly(2 ** 14) - 22, "DSA 索引器也扫全部 T（虚，FP8 少头所以便宜）", 9.5, "start", "bold", "#6B9E5A")
+f.text(CX0 + 8, CY0 + 16, "稀疏法：精确部分封顶，打分部分仍 ∝ T", 10, "start", "bold", DARK)
+f.text(CX0 + 8, CY0 + 32, "MSA2 把打分的 T 再除 4：1M 索引 4.29 → 1.07 GFLOP/query", 10, "start", "normal", MUTED)
+# 右：针召回对照
+RX = 960
+f.text(RX - 20, y + 40, "同一个 1M 外的针（距 query 50 万 token）", 11, "start", "bold")
+rows_n = [("全注意力", "✓ 必读到", GREEN), ("SWA", "✗ 窗外读不到", RED), ("NSA", "✓ 选中块则读到", GREEN),
+          ("DSA", "✓ token 级 top-2,048", GREEN), ("MSA2", "✓ 选中含针块即可", GREEN), ("线性 / SSM", "？ 看有没有被遗忘", ORANGE)]
+for k, (nm, s_, col) in enumerate(rows_n):
+    yy = y + 62 + k * 24
+    f.text(RX - 20, yy + 4, nm, 10.5, "start", "bold")
+    f.text(RX + 70, yy + 4, s_, 10.5, "start", "bold", col)
+f.text(RX - 20, y + 220, "稀疏法：精确，但误差全来自「漏选」", 10, "start", "normal", MUTED)
+f.text(RX - 20, y + 238, "状态法：常数显存，但召回取决于 b 图", 10, "start", "normal", MUTED)
 
+# b. 遗忘曲线
+by = y + 400
+hsep(by - 14)
+f.text(60, by + 6, "b. 同一个 token 在第 0 步写入状态后，第 t 步还剩多少权重——五种更新规则画在一起（门值、Δ 为示意，曲线按公式算）", 12, "start", "bold")
+BX0, BX1, BY0, BY1 = 130, 700, by + 36, by + 250
+NT = 40
+bx = lambda t: BX0 + t / NT * (BX1 - BX0)  # noqa: E731
+byv = lambda v: BY1 - v * (BY1 - BY0)  # noqa: E731
+f.rect(BX0, BY0, BX1 - BX0, BY1 - BY0, "none", "#C3C9D3", 1)
+for v in (0, 0.25, 0.5, 0.75, 1):
+    f.line(BX0, byv(v), BX1, byv(v), "#EEF0F3", 0.8)
+    f.text(BX0 - 6, byv(v) + 4, f"{v:g}", 9.5, "end", "normal", MUTED)
+for t in range(0, NT + 1, 10):
+    f.text(bx(t), BY1 + 15, str(t), 9.5, "middle", "normal", MUTED)
+f.text((BX0 + BX1) / 2, BY1 + 32, "写入后经过的步数 t", 10, "middle", "normal", MUTED)
+gla_g = [0.985] * NT
+gla_g[14] = 0.15
+mamba_d = [0.01] * NT
+mamba_d[22] = 3.0
+ret = {"linear": [1.0], "retnet": [1.0], "gla": [1.0], "mamba": [1.0], "delta": [1.0]}
+for t in range(NT):
+    ret["linear"].append(1.0)
+    ret["retnet"].append(ret["retnet"][-1] * 0.9)
+    ret["gla"].append(ret["gla"][-1] * gla_g[t])
+    ret["mamba"].append(ret["mamba"][-1] * math.exp(-mamba_d[t]))
+    ret["delta"].append(0.0 if t + 1 >= 30 else 1.0)
+spec = [("linear", "线性注意力 S += kvᵀ：永不遗忘", "#6B7280", True), ("retnet", "RetNet γ = 0.9：固定指数衰减", ORANGE, False),
+        ("gla", "GLA：数据相关门，第 15 步门 = 0.15", BLUE, False), ("mamba", "Mamba：Δ 随输入，第 23 步 Δ = 3（逗号）", PURPLE, False),
+        ("delta", "DeltaNet β = 1：同一个 key 再写入时才精确擦掉", GREEN, False)]
+for key, lab, col, dash in spec:
+    polyline([(bx(t), byv(v)) for t, v in enumerate(ret[key])], col, 2.4 if key == "delta" else 1.9, dash)
+f.text(bx(32), byv(1) - 6, "线性：不忘 → 状态被挤满", 9.5, "start", "bold", "#6B7280")
+f.text(bx(4) + 4, byv(ret["retnet"][4]) - 6, f"RetNet 0.9^{{t}}：t=10 剩 {0.9 ** 10:.2f}", 9.5, "start", "bold", ORANGE)
+f.text(bx(15) + 6, byv(0.55), f"GLA 门关：{ret['gla'][14]:.2f} → {ret['gla'][15]:.2f}", 9.5, "start", "bold", BLUE)
+f.text(bx(22) - 8, byv(0.42), f"Mamba e^{{−Δ}}：{ret['mamba'][22]:.2f} → {ret['mamba'][23]:.3f}", 9.5, "end", "bold", PURPLE)
+f.text(bx(30) + 4, byv(0.5), "DeltaNet：t = 30 同 key 覆盖", 9.5, "start", "bold", GREEN)
+for k, (key, lab, col, dash) in enumerate(spec):
+    yy = by + 46 + k * 22
+    f.line(740, yy - 4, 766, yy - 4, col, 2.2)
+    f.text(774, yy, lab, 10, "start", "bold", col)
+f.text(740, by + 168, "本质差异只在「谁来决定忘」：", 10.5, "start", "bold", DARK)
+f.text(740, by + 186, "不忘 → 时间（γ）→ 内容（门 / Δ）→ 同 key 冲突（delta）", 10, "start", "normal", INK)
+f.text(740, by + 204, "Gated DeltaNet = 门控衰减 × delta 擦写；KDA 把门细到逐通道", 10, "start", "normal", MUTED)
+f.text(740, by + 222, "④ 的 (a,3)(b,7)(a,5) 读 a：只有 delta 读出 5", 10, "start", "normal", MUTED)
 
-def crow(yy, label, ids, dl, dr, lt, rt):
-    f.text(60, yy + 16, label, 12, "start", "bold")
-    f.text(60, yy + 34, ids, 9.5, "start", "normal", MUTED)
-    dl(LC, yy)
-    dr(RC, yy)
-    f.verdict(LC, yy + 50, False, lt, 10.5)
-    f.verdict(RC, yy + 50, True, rt, 10.5)
-
-
-def bar(v, vmax, col, lab, w0=240):
-    def g(x, yy):
-        f.rect(x, yy + 8, max(2, w0 * v / vmax), 20, col, "none", 0, 3, op=0.85)
-        f.text(x + max(2, w0 * v / vmax) + 6, yy + 23, lab, 10.5, "start", "bold", col)
-    return g
-
-
-crow(y + 16, "1M 时每 query 读的 token", "A.3.5", bar(T, T, RED, "1,048,576（全注意力）"), bar(2048, T, GREEN, "2,048（MSA2）"),
-     "全注意力：解码每步扫完整 KV", "128 块 × 16：主分支 FLOPs 恒定")
-crow(y + 84, "1M 的选块候选池", "A.3.4 · A.3.6", bar(T, T, RED, "1,048,576 候选 · 20 bit"), bar(65536, T, GREEN, "65,536 候选 · 16 bit"),
-     "B_{k}=1：indexer 噪声 + 碎片化 I/O", "B_{k}=16：一块正好 4 KiB 页")
-crow(y + 152, "含针块的块分", "A.3.7", bar(0.125, 8, RED, "mean 0.125（噪声块 0.5）"), bar(8, 8, GREEN, "max 8.0"),
-     "均值池化：单点信号被稀释，选错块", "两层 max：推理只有 matmul 和比较")
-crow(y + 220, "1M 索引计算", "A.3.9", bar(4.29, 4.29, RED, "4.29 GFLOP/query"), bar(1.07, 4.29, GREEN, "1.07 GFLOP/query"),
-     "每个 index key 都参与打分", "文档内 4→1 learned-query 池化")
-crow(y + 288, "24K 预训练前向 FLOPs", "A.3.4 · A.3.11", bar(1.0, 1.0, RED, "1.00（先 dense，再切）"), bar(0.66, 1.0, GREEN, "≈ 0.66（从零稀疏）"),
-     "DSA 路线：要 dense warm-up indexer", "M4：第一步就稀疏，无分布跳变")
-crow(y + 356, "1M 上下文 KV", "A.4.5 · A.4.7", bar(1.0, 1.0, RED, "100%（全部 MLA 层）"), bar(0.25, 1.0, GREEN, "25%（KDA:MLA = 3:1）"),
-     "每层都存 KV", "Kimi Linear：KV −75%，解码最高 6×")
+# c. 改进链
+cy_ = by + 300
+hsep(cy_ - 12)
+f.text(60, cy_ + 6, "c. 每一步改的是前者哪个弱点（数字照抄材料）", 12, "start", "bold")
+imp = [("SWA → NSA", "窗外针读不到 → 压缩 + 选块 + 滑窗三分支，原生可训", "64K 解码最高 11.6×", PURPLE),
+       ("NSA → DSA", "块级粗选 → FP8 indexer token 级 top-2,048", "成本降，质量≈V3.1", "#6B9E5A"),
+       ("DSA → MSA2", "token 级 I/O 碎 + 1M 候选 20 bit → B_{k}=16、k=128", "65,536 候选 · 16 bit · 4 KiB 页", GREEN),
+       ("mean → 两层 max", "块均值稀释单点信号 → index 头 × 压缩 key 两层 max，推理零 exp", "针块 8.0 vs 0.125", GREEN),
+       ("先 dense 再切 → 从零稀疏", "DSA 要 dense warm-up indexer → M4 24K 起就稀疏", "24K 前向 FLOPs ≈ 0.66", GREEN),
+       ("线性 → delta → 3:1 混合", "召回弱 → 先擦后写 → 少数 softmax / MLA 层兜底", "Kimi Linear KV −75%、解码 6×", RED)]
+for k, (nm, what, eff, col) in enumerate(imp):
+    yy = cy_ + 20 + k * 28
+    f.rect(60, yy, 190, 22, col, "none", 0, 11, op=0.14)
+    f.text(70, yy + 15, nm, 10.5, "start", "bold", col)
+    f.text(262, yy + 15, what, 10.5, "start", "normal", INK)
+    f.text(1140, yy + 15, "→ " + eff, 10.5, "end", "bold", GREEN)
 y = y0 + H5 + 20
 
 y = lineage_panel(f, y, "A2", "⑥")
-finish(f, y, "A2", "账本：Mistral SWA w=4,096 · Gemma 2 1:1/4,096 → Gemma 3 5:1/1,024 · StreamingLLM 4 token、400 万 · NSA 32/16、16×64、512、64K 最高 11.6× · "
-       "DSA top-2,048 · MSA2 B_k=16、k=128、1M 候选 65,536、16 bit、4 KiB · max 8.0 vs mean 0.125 · lse 每 query 每层多 419 万次 exp · "
-       "索引 4.29→1.07 GFLOP · Lookahead m=2，时延 −10%、吞吐 −<2% · 24K FLOPs 0.66 · Mamba 5×、SSD 2–8×、状态 16→64–256 · "
-       "Jamba 1:7、Qwen3-Next 3:1、Kimi Linear 3:1（KV −75%、6×）、MiniMax-01 7:1 456B/45.9B · 位置、门值、玩具分数为示意，玩具数值代码算")
+finish(f, y, "A2", "账本：滑窗 Mistral 4,096 · Gemma 2 是 1:1 窗口 4,096，Gemma 3 是 5:1 窗口 1,024 · StreamingLLM 留 4 个 token 稳定生成 400 万 · "
+       "NSA 压缩 32 步长 16、选 16 块 × 64、滑窗 512，64K 解码最高 11.6 倍 · DSA 选 2,048 个 token · "
+       "MSA2 块 16 × 128 块，1M 候选 65,536 个、索引 16 位、一块 4 KiB · 针块 max 8.0 对 mean 0.125 · "
+       "索引计算 4.29 → 1.07 GFLOP · 提前 2 层选块，时延降约 10%、吞吐降不到 2% · 24K 前向 FLOPs 约 0.66 · "
+       "Mamba 吞吐 5 倍、SSD 训练快 2–8 倍、状态 16 → 64–256 · 混合比 Jamba 1:7、Qwen3-Next 3:1、Kimi Linear 3:1（KV 降 75%、解码 6 倍）、"
+       "MiniMax-01 7:1（456B / 45.9B）· 估算：⑤a 读向量数（状态 d×d 折成 d 个向量）· 示意：⑤b 门值与 Δ、针位置、玩具分数")

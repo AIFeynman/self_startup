@@ -1,17 +1,37 @@
 """KR1 检索与 RAG：检索模型、索引分块、RAG 管线与多模态文档。
-数字照抄 map.json（KR.1–KR.4）；BM25 的语料统计、玩具向量、相似度矩阵、名次、图边、PQ 配置为示意，用代码算出分数。"""
+数字照抄 map.json（KR.1–KR.4）；BM25 的语料统计、玩具向量、相似度矩阵、名次、图边、PQ 配置为示意，用代码算出分数；
+ANN 对比在 8,000 个 32 维玩具向量上用 numpy 现跑（IVF / IVF-PQ / kNN 图搜索）。"""
+import heapq
 import math
 import sys
 from pathlib import Path
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mapfig import *  # noqa: F401,F403
-from mapfig import INK, MUTED, start, system_panel, lineage_panel, finish
+from mapfig import INK, MUTED, start, lineage_panel, finish
+from mapgraph import graph_panel
 from figkit import KIND, GREEN, RED, BLUE, ORANGE, PURPLE, DARK
 
 GRAY = "#8A94A6"
 f, y = start("KR1", "贯穿例子：客服库里问“X100 退货期限几天？”——答案在 X100 手册第 3 页“45 天”，干扰是只差型号的 X400 手册")
-y = system_panel(f, y, "KR1")
+y = graph_panel(
+    f, y, "KR1", "① 图谱：离线把文档编码入库，在线改写后多路召回，融合重排组装成上下文，再选一种 RAG 形态生成并分段归因",
+    lanes=[("离线：训练与入库", 0, 1), ("在线：改写与多路召回", 1, 2), ("融合 · 精排 · 组装", 2, 3), ("生成：RAG 形态", 3, 4), ("评测与归因", 4, 5)],
+    pos={"KR.1.3": (0, 0), "KR.2.2": (0, 1), "KR.2.1": (0, 2), "KR.4.2": (0, 3),
+         "KR.2.3": (1, 0), "KR.1.2": (1, 1), "KR.1.1": (1, 2), "KR.1.4": (1, 3), "KR.4.3": (1, 4), "KR.4.1": (1, 5),
+         "KR.1.6": (2, 1), "KR.1.5": (2, 2), "KR.2.4": (2, 3), "KR.4.4": (2, 4),
+         "KR.3.6": (3, 1), "KR.3.1": (3, 2), "KR.3.3": (3, 3), "KR.3.5": (3, 4), "KR.3.4": (3, 5),
+         "KR.1.7": (4, 1), "KR.3.2": (4, 2)},
+    edges=[("KR.1.3", "KR.1.2", "训出向量模型", "use"), ("KR.2.2", "KR.1.2", "ANN 撑规模", "use"), ("KR.2.3", "KR.1.2", "改写后再搜", "use"),
+           ("KR.4.2", "KR.1.1", "转写后走 BM25", "use"),
+           ("KR.1.2", "KR.1.6", "稠密一路", "use"), ("KR.1.1", "KR.1.6", "稀疏一路", "use"), ("KR.1.6", "KR.1.5", "融合后精排", "use"),
+           ("KR.1.5", "KR.2.4", "排好再组装", "use"), ("KR.1.4", "KR.4.3", "晚交互用到图像", "evo"), ("KR.4.1", "KR.4.3", "单向量丢小字", "solve"),
+           ("KR.4.3", "KR.4.4", "页图交给 VLM", "use"), ("KR.2.4", "KR.3.1", "拼进生成", "use"), ("KR.3.1", "KR.3.6", "塞全文 vs 检索", "pair"),
+           ("KR.3.1", "KR.3.3", "固定 → 按需检索", "evo"), ("KR.3.3", "KR.3.5", "变成工具调用", "evo"), ("KR.3.5", "KR.3.4", "多跳两条路", "pair"),
+           ("KR.1.7", "KR.3.2", "先看检索指标", "use")],
+    cols=5, rows=6, card_w=178, row_gap=60, ids="KR.1–KR.4 · 21 个知识点")
 
 
 def sub(x, yy, s, col=INK, size=12.5):
@@ -26,6 +46,15 @@ def vline(x, y1, y2):
     f.line(x, y1, x, y2, "#D5DAE1", 1, dash=True)
 
 
+def imp_rows(x, yy, rows, w=1080):
+    for k, (nm, what, eff, col) in enumerate(rows):
+        by = yy + k * 28
+        f.rect(x, by, 176, 21, col, "none", 0, 10, op=0.14)
+        f.text(x + 10, by + 15, nm, 10.5, "start", "bold", col)
+        f.text(x + 188, by + 15, what, 10.5, "start", "normal", INK)
+        f.text(x + w, by + 15, "→ " + eff, 10.5, "end", "bold", GREEN)
+
+
 def tok(x, yy, s, kind="gray", w=None, bold=False, col=INK):
     w = w or text_width(s, 10.5) + 12
     fill, st = KIND[kind]
@@ -35,7 +64,7 @@ def tok(x, yy, s, kind="gray", w=None, bold=False, col=INK):
 
 
 # ================= ② 三种打分 =================
-H2 = 430
+H2 = 600
 c = f.section(y, H2, "② 检索打分：BM25 认得出型号，单向量把 X100 / X400 压成几乎同一点，ColBERT 每个词各找最像的一块",
               "KR.1.1 · KR.1.2 · KR.1.4 · KR.1.5")
 q = ["X100", "退货", "期限"]
@@ -152,10 +181,18 @@ f.text(860, LY + 36, "两阶段：先粗召回 50–200 条", 11, "start", "bold
 f.text(860, LY + 54, "再交叉编码 / LLM 精排前几名", 11, "start", "bold", INK)
 note(860, LY + 72, "RankGPT：窗口 w、步长 s 从尾往前滑", MUTED, 10)
 note(860, LY + 88, "把相关文档“冒泡”到前面；可蒸馏到小模型", MUTED, 10)
+f.line(48, LY + 134, 1152, LY + 134, "#D5DAE1", 1, dash=True)
+sub(60, LY + 156, "e. 之后的改进：每条对准前者的一个弱点", size=12)
+imp_rows(60, LY + 168, [
+    ("docT5query / SPLADE", "BM25 只认原词（弱点：问法与文档用词不同）→ 离线扩展 / MLM 学稀疏权重", "召回显著提升，仍走倒排", RED),
+    ("DPR 2020", "BM25 不懂同义 → BERT 双塔 + 批内负例 + BM25 难负例", "top-20 召回 +9–19 点", BLUE),
+    ("ColBERTv2 / PLAID", "ColBERT 存全精度 token 向量太大 → 质心 + 残差压缩、剪枝", "存储降约 6–10 倍", GREEN),
+    ("RankGPT 2023", "交叉编码器要标注训练 → LLM 零样本列表式重排 + 滑动窗口", "零样本超过有监督重排器", ORANGE),
+    ("BGE-M3 2024", "多种表示要多个模型 → 一个模型同出稠密 / 稀疏 / 多向量", "混合检索一次编码", PURPLE)])
 y = y + H2 + 20
 
 # ================= ③ InfoNCE 训练 =================
-H3 = 290
+H3 = 380
 c = f.section(y, H3, "③ 训练 embedding：InfoNCE 让正例在一批候选里分数最高；τ 越小越盯住难负例 X400", "KR.1.3 · KR.1.2")
 sub(60, c + 8, "批内负例：B 对 → B² 个分数")
 S4 = [[0.82, 0.78, 0.30, 0.25], [0.35, 0.80, 0.22, 0.31], [0.28, 0.20, 0.85, 0.40], [0.33, 0.26, 0.37, 0.79]]
@@ -188,11 +225,16 @@ for k, (dd, col) in enumerate([(1024, GRAY), (256, BLUE), (64, GREEN)]):
 note(MX, c + 148, "截到 64–256 维按需降存储（FP32 计）", MUTED, 10)
 note(MX, c + 168, "E5：约 2.7 亿弱监督文本对预训练", DARK, 10.5)
 note(MX, c + 186, "LLM 底座（E5-Mistral、NV-Embed）刷 MTEB，成本更高", MUTED, 10)
+f.line(48, c + 206, 1152, c + 206, "#D5DAE1", 1, dash=True)
+imp_rows(60, c + 218, [
+    ("ANCE 2020", "批内负例太容易 → 异步刷新 ANN 索引，从全库取难负例（防假负例）", "接近交叉编码器级召回", BLUE),
+    ("Contriever 2021", "要人工标注 → 同一文档随机裁两段当正例做对比预训练", "无标注也强，零样本更好", GREEN),
+    ("E5-Mistral / NV-Embed", "BERT 底座容量小 → LLM 底座 + 合成数据 + 去因果掩码 / 潜在注意力池化", "刷新 MTEB，成本更高", PURPLE)])
 y = y + H3 + 20
 
 # ================= ④ 分块与索引 =================
-H4 = 380
-c = f.section(y, H4, "④ 入库：切块决定检索单位，ANN 索引决定多快找到；HNSW 走图下楼，IVF-PQ 把 3 KB 向量压成 96 B", "KR.2.1 · KR.2.2")
+H4 = 700
+c = f.section(y, H4, "④ 入库：切块决定检索单位；ANN 三族在同一张召回-计算量图上——图走得最省，IVF 靠多扫桶，PQ 换内存封顶召回", "KR.2.1 · KR.2.2")
 L, CS, OV = 2000, 512, 0.15
 stride = int(CS * (1 - OV))
 starts = list(range(0, L - CS, stride)) + [L - CS]
@@ -216,7 +258,7 @@ for k, (nm, v, col) in enumerate([("普通分块", 1.0, GRAY), ("+ 上下文前�
     f.text(184 + 300 * v, yy + 14, "失败率 1.00（基准）" if k == 0 else f"{v:.2f}（−{(1 - v) * 100:.0f}%）", 10.5, "start", "bold", col)
 note(60, c + 248, "late chunking：先整篇编码再按块池化，保留跨块指代", MUTED, 10)
 note(60, c + 266, "RAPTOR：块 → 层次摘要树，覆盖部分全局问题", MUTED, 10)
-vline(560, c + 2, c + H4 - 70)
+vline(560, c + 2, c + 310)
 
 # HNSW
 HX = 580
@@ -254,7 +296,143 @@ note(PX, c + 164, "距离用查表近似；IVF 只搜最近 nprobe 个桶", MUTE
 note(PX, c + 182, "配置示意（d、m、K）", MUTED, 9.5)
 f.text(PX, c + 214, "✗ 换 embedding 模型 → 全量重建", 10.5, "start", "bold", RED)
 f.text(PX, c + 232, "✗ 元数据过滤可能让图断连", 10.5, "start", "bold", RED)
-note(HX, c + 300, "召回评估：以暴力检索为真值，报 Recall@k 与 QPS / 延迟曲线（FAISS、ScaNN 各向异性量化提升内积检索）", MUTED, 10)
+note(HX, c + 290, "召回评估：以暴力检索为真值，报 Recall@k 与 QPS / 延迟（FAISS GPU 是事实标准库）", MUTED, 10)
+
+# --- ANN 同一坐标系（numpy 现跑） ---
+arng = np.random.default_rng(0)
+NV, DV, NQ = 8000, 32, 100
+cent = arng.normal(0, 0.6, (80, DV))
+XV = (cent[arng.integers(0, 80, NV)] + arng.normal(0, 1.0, (NV, DV))).astype(np.float32)
+QV = (cent[arng.integers(0, 80, NQ)] + arng.normal(0, 1.0, (NQ, DV))).astype(np.float32)
+
+
+def d2(a, b_):
+    return (a * a).sum(1)[:, None] + (b_ * b_).sum(1)[None] - 2 * a @ b_.T
+
+
+GT = np.argsort(d2(QV, XV), 1)[:, :10]
+
+
+def recall(res):
+    return float(np.mean([len(set(r[:10]) & set(g)) / 10 for r, g in zip(res, GT)]))
+
+
+def kmeans(A, k, it=12):
+    Cn = A[arng.choice(len(A), k, replace=False)]
+    for _ in range(it):
+        lab_ = np.argmin(d2(A, Cn), 1)
+        Cn = np.stack([A[lab_ == j].mean(0) if (lab_ == j).any() else Cn[j] for j in range(k)])
+    return Cn, np.argmin(d2(A, Cn), 1)
+
+
+NL, MS, KS = 64, 8, 256
+CEN, LAB = kmeans(XV, NL)
+LISTS = [np.where(LAB == j)[0] for j in range(NL)]
+SUBD = DV // MS
+RES = XV - CEN[LAB]
+BOOKS, CODES = [], np.zeros((NV, MS), np.int64)
+for s_ in range(MS):
+    B_, cd = kmeans(RES[:, s_ * SUBD:(s_ + 1) * SUBD], KS, 8)
+    BOOKS.append(B_)
+    CODES[:, s_] = cd
+ivf_c, pq_c = [], []
+for npb in [1, 2, 4, 8, 16, 32]:
+    rf, rp, cnt = [], [], 0
+    for qv in QV:
+        pr = np.argsort(((CEN - qv) ** 2).sum(1))[:npb]
+        ids = np.concatenate([LISTS[j] for j in pr])
+        cnt += len(ids)
+        rf.append(ids[np.argsort(((XV[ids] - qv) ** 2).sum(1))[:10]])
+        dp = np.zeros(len(ids))
+        for j in pr:
+            sel = LAB[ids] == j
+            rq = qv - CEN[j]
+            tabs = [((BOOKS[s_] - rq[s_ * SUBD:(s_ + 1) * SUBD]) ** 2).sum(1) for s_ in range(MS)]
+            dp[sel] = sum(tabs[s_][CODES[ids[sel], s_]] for s_ in range(MS))
+        rp.append(ids[np.argsort(dp)[:10]])
+    ivf_c.append((cnt / NQ, recall(rf), npb))
+    pq_c.append((cnt / NQ, recall(rp), npb))
+MG = 16
+NBR = np.zeros((NV, MG), np.int64)
+for i0 in range(0, NV, 1000):
+    Dm = d2(XV[i0:i0 + 1000], XV)
+    Dm[np.arange(Dm.shape[0]), i0 + np.arange(Dm.shape[0])] = np.inf
+    NBR[i0:i0 + 1000] = np.argpartition(Dm, MG, 1)[:, :MG]
+ADJ = [set(NBR[i]) for i in range(NV)]
+for i in range(NV):
+    for j in NBR[i]:
+        ADJ[j].add(i)
+ADJ = [np.array(sorted(a)) for a in ADJ]
+TOP = np.arange(0, NV, NV // 64)
+graph_c = []
+for ef in [4, 8, 16, 32, 64, 128]:
+    res_, cnt = [], 0
+    for qv in QV:
+        dt = ((XV[TOP] - qv) ** 2).sum(1)
+        cnt += len(TOP)
+        ep = int(TOP[np.argmin(dt)])
+        visited, cand, best = {ep}, [(float(dt.min()), ep)], [(-float(dt.min()), ep)]
+        while cand:
+            dc, cu = heapq.heappop(cand)
+            if len(best) >= ef and dc > -best[0][0]:
+                break
+            nb = [j for j in ADJ[cu] if j not in visited]
+            if not nb:
+                continue
+            visited.update(nb)
+            dd = ((XV[nb] - qv) ** 2).sum(1)
+            cnt += len(nb)
+            for dj, j in zip(dd, nb):
+                if len(best) < ef or dj < -best[0][0]:
+                    heapq.heappush(cand, (float(dj), j))
+                    heapq.heappush(best, (-float(dj), j))
+                    if len(best) > ef:
+                        heapq.heappop(best)
+        res_.append([j for _, j in sorted((-a, b_) for a, b_ in best)])
+    graph_c.append((cnt / NQ, recall(res_), ef))
+
+AY = c + 330
+f.line(48, AY - 14, 1152, AY - 14, "#D5DAE1", 1, dash=True)
+sub(60, AY + 6, f"c. 三族 ANN 同一坐标系：{NV:,} 个 {DV} 维向量、{NQ} 个查询，暴力 top-10 为真值（numpy 现跑）")
+GX0, GY0, GW, GH = 110, AY + 28, 520, 220
+gxl = lambda v: GX0 + (math.log10(v) - 1.5) / (math.log10(NV) - 1.5) * GW  # noqa: E731
+gyl = lambda v: GY0 + GH - v * GH  # noqa: E731
+f.rect(GX0, GY0, GW, GH, "#FFFFFF", "#C3C9D3", 1)
+for v in (0.25, 0.5, 0.75, 1.0):
+    f.line(GX0, gyl(v), GX0 + GW, gyl(v), "#EEF0F3", 0.8)
+    note(GX0 - 6, gyl(v) + 4, f"{v:g}", MUTED, 9.5, "end")
+for v in (100, 300, 1000, 3000, NV):
+    f.line(gxl(v), GY0, gxl(v), GY0 + GH, "#EEF0F3", 0.8)
+    note(gxl(v), GY0 + GH + 14, f"{v:,}", MUTED, 9.5, "middle")
+note(GX0 + GW / 2, GY0 + GH + 30, "每个查询要算的距离次数（对数；暴力 = 8,000）", MUTED, 10, "middle")
+f.text(GX0 - 36, GY0 + GH / 2, "Recall@10", 10, "middle", color=MUTED, rotate=-90)
+f.dot(gxl(NV), gyl(1.0), 5, INK, INK)
+note(gxl(NV) - 8, gyl(1.0) + 16, "暴力", INK, 10, "end")
+for curve, col, nm, par in [(graph_c, ORANGE, "kNN 图（HNSW 底层）", "ef"), (ivf_c, BLUE, "IVF-Flat", "nprobe"), (pq_c, GREEN, "IVF-PQ（m = 8）", "nprobe")]:
+    pts_ = [(gxl(max(a, 32)), gyl(r_)) for a, r_, _ in curve]
+    f.path("M" + " L".join(f"{u:.1f} {v:.1f}" for u, v in pts_), col, 2.2)
+    for (u, v), (_, _, pv) in zip(pts_, curve):
+        f.dot(u, v, 3.5, col, col)
+    for (u, v), (_, _, pv) in list(zip(pts_, curve))[::2]:
+        note(u + 5, v - 6 if col != GREEN else v + 14, f"{par} {pv}", col, 9)
+LX2 = 670
+g80 = next(a for a, r_, _ in graph_c if r_ >= 0.8)
+i80 = next((a for a, r_, _ in ivf_c if r_ >= 0.8), None)
+sub(LX2, AY + 40, "读图：同样到 Recall 0.8", size=11.5)
+f.text(LX2, AY + 62, f"图搜索约 {g80:,.0f} 次距离（{g80 / NV:.0%} 的库）", 11, "start", "bold", ORANGE)
+f.text(LX2, AY + 82, f"IVF 要扫约 {i80:,.0f} 个向量（{i80 / NV:.0%}）", 11, "start", "bold", BLUE)
+f.text(LX2, AY + 102, f"PQ 再多扫也停在 {max(r_ for _, r_, _ in pq_c):.2f}：码本量化误差封顶", 11, "start", "bold", GREEN)
+sub(LX2, AY + 138, "每个向量占多少内存（本例 32 维 FP32）", size=11.5)
+mem = [("原向量", DV * 4, BLUE), ("+ 图邻居 ~2M 个 id", DV * 4 + 2 * MG * 4, ORANGE), ("PQ 码", MS, GREEN)]
+for k, (nm, bts, col) in enumerate(mem):
+    yy = AY + 152 + k * 24
+    f.text(LX2 + 130, yy + 13, nm, 10.5, "end", "bold", col)
+    f.rect(LX2 + 136, yy + 2, bts * 0.9, 15, col, "none", 0, 3)
+    f.text(LX2 + 142 + bts * 0.9, yy + 13, f"{bts} B", 10.5, "start", "bold", col)
+note(LX2, AY + 236, "本质差异：图 = 沿邻居贪心走、内存最大；IVF = 先粗分桶再精扫；", INK, 10.5)
+note(LX2, AY + 252, "PQ = 有损压缩换内存（查表算距离，每次更便宜）。DiskANN 把图放 SSD", INK, 10.5)
+note(LX2, AY + 268, "ScaNN 各向异性量化：更重视与查询平行方向的误差，内积召回更好", MUTED, 10)
+note(GX0, GY0 + GH + 48, "图：每点连 16 个近邻（双向补边），从 64 个入口里挑最近的起步（代替 HNSW 上层）；IVF 64 桶；PQ 8 段 × 256 码字", MUTED, 9.5)
 y = y + H4 + 20
 
 # ================= ⑤ 查询改写、融合、组装 =================
@@ -307,9 +485,63 @@ note(UX, c + 236, "权限过滤必须在检索层做", MUTED, 10)
 note(UX, c + 254, "LongLLMLingua / RECOMP 压缩上下文", MUTED, 10)
 y = y + H5 + 20
 
-# ================= ⑥ RAG 管线 =================
+# ================= ⑥ 推理时管线流程 =================
+H6F = 510
+y0 = y
+c = f.section(y, H6F, "⑥ 推理时管线：候选从几百条收窄到 5 段，每级各有失败点与指标；自适应 RAG 在上面加回路",
+              "KR.2.3 · KR.1.6 · KR.1.5 · KR.2.4 · KR.3.2 · KR.3.3")
+stg = [("改写", "HyDE / 多查询"), ("多路召回", "BM25 + 稠密 + 视觉"), ("RRF 融合", "只看名次 k = 60"), ("重排", "交叉编码器 / LLM"),
+       ("组装", "top-k · 摆放 · 压缩"), ("生成", "LLM / VLM"), ("评测", "分段归因")]
+FX0, FW = 168, 138
+cand_n = [3, 600, 100, 20, 5, 1, None]
+cand_l = ["3 条查询", "3 × 2 路 × 100", "top 100", "top 20", "5 段", "1 个答案", ""]
+lat = [400, 40, 1, 150, 20, 1500, None]
+fail = ["改写跑偏、型号被改", "没召回到", "两路都弱反而更差", "长文被截断", "中间丢失、越权", "编造 / 没用上", "只看最终正确率"]
+metr = ["保留原查询并行", "Hit@k · Recall@k", "先看两路失败重叠", "MRR · nDCG", "context precision", "faithfulness", "RAGAS 四指标"]
+ROWS6 = [("阶段", 0), ("候选数（对数）", 50), ("单次耗时（示意）", 136), ("典型失败", 206), ("看哪个指标", 252)]
+for nm, dy in ROWS6:
+    f.text(FX0 - 12, c + dy + 18, nm, 11, "end", "bold", INK)
+    if dy:
+        f.line(60, c + dy - 4, FX0 + 7 * FW, c + dy - 4, "#EEF0F3", 0.8)
+CPK = "#2F6FB0"
+for k, (nm, how) in enumerate(stg):
+    x0 = FX0 + k * FW
+    pts_ = [(x0 + 2, c), (x0 + FW - 12, c), (x0 + FW - 2, c + 18), (x0 + FW - 12, c + 36), (x0 + 2, c + 36), (x0 + 12, c + 18)]
+    f.out.append(f'<polygon points="{" ".join(f"{a:.1f},{b_:.1f}" for a, b_ in pts_)}" fill="{CPK}" fill-opacity="{0.12 + 0.05 * k}" stroke="{CPK}"/>')
+    f.text(x0 + FW / 2 + 4, c + 16, nm, 11.5, "middle", "bold", INK)
+    f.text(x0 + FW / 2 + 4, c + 30, how, 9, "middle", "normal", MUTED)
+    if cand_n[k]:
+        hh = 6 + 18 * math.log10(cand_n[k])
+        f.rect(x0 + 24, c + 116 - hh, FW - 48, hh, KIND["ffn"][0], BLUE, 1, 3)
+        f.text(x0 + FW / 2, c + 112 - hh, cand_l[k], 10, "middle", "bold", BLUE)
+    if lat[k]:
+        w_ = 8 + 30 * math.log10(lat[k] + 1)
+        f.rect(x0 + 14, c + 150, w_, 14, ORANGE, "none", 0, 3)
+        f.text(x0 + 18 + w_, c + 162, f"{lat[k]:,} ms", 9.5, "start", "bold", DARK)
+    for j, ln in enumerate(wrap(fail[k], 10, FW - 20, 2)):
+        f.text(x0 + 10, c + 220 + j * 13, ln, 10, "start", "bold", RED)
+    for j, ln in enumerate(wrap(metr[k], 10, FW - 20, 2)):
+        f.text(x0 + 10, c + 266 + j * 13, ln, 10, "start", "bold", GREEN)
+note(FX0, c + 186, "耗时按单机常见量级估（LLM 调用数百 ms 到秒级），只比相对大小", MUTED, 9.5)
+# 回路
+LY6 = c + 318
+f.line(48, LY6 - 10, 1152, LY6 - 10, "#D5DAE1", 1, dash=True)
+loops = [("Self-RAG", "生成时输出反思 token：要不要检索、相关吗、有支持吗", 5, 1, PURPLE),
+         ("CRAG", "评估器给召回打三档：错 → 改走网页搜索", 3, 1, ORANGE),
+         ("FLARE", "草稿里出现低置信 token → 用预测句再检索", 5, 1, BLUE),
+         ("Agentic / Search-R1", "模型自己决定再改写、再搜，多轮直到答出", 5, 0, GREEN)]
+for k, (nm, what, a_, b_, col) in enumerate(loops):
+    yy = LY6 + 14 + k * 32
+    xa, xb = FX0 + a_ * FW + FW / 2, FX0 + b_ * FW + FW / 2
+    f.line(xa, yy, xa, yy + 12, col, 1.4)
+    f.line(xb, yy + 12, xa, yy + 12, col, 1.4)
+    f.arrow(xb, yy + 12, xb, yy, col, 1.4)
+    f.text(min(xa, xb) + 12, yy + 8, f"{nm}：{what}", 10, "start", "bold", col)
+y = y0 + H6F + 20
+
+# ================= ⑦ RAG 形态与归因 =================
 H6 = 420
-c = f.section(y, H6, "⑥ 管线：检索 → 组装 → 生成；答错先查“检索到了没”，再查“用好了没”；自适应 RAG 只在需要时检索",
+c = f.section(y, H6, "⑦ 生成侧：经典 RAG 对检索概率边缘化；答错先查“检索到了没”，再查“用好了没”；Search-R1 用 RL 学何时搜",
               "KR.3.1 · KR.3.2 · KR.3.3 · KR.3.5")
 sub(60, c + 8, "经典 RAG：对 top-k 文档按检索概率加权求和")
 pz = [0.6, 0.3, 0.1]
@@ -374,7 +606,7 @@ y = y + H6 + 20
 
 # ================= ⑦ 图 RAG 与长上下文 =================
 H7 = 370
-c = f.section(y, H7, "⑦ 多跳和全局问题：从问题里的实体出发在图上随机游走；全文塞进长窗口更准但贵，Self-Route 只放少数查询过去",
+c = f.section(y, H7, "⑧ 多跳和全局问题：从问题里的实体出发在图上随机游走；全文塞进长窗口更准但贵，Self-Route 只放少数查询过去",
               "KR.3.4 · KR.3.6")
 nodes = ["X100", "退货政策", "45 天", "X400", "30 天"]
 pos_ = [(120, c + 50), (270, c + 110), (420, c + 50), (120, c + 170), (420, c + 170)]
@@ -420,7 +652,7 @@ y = y + H7 + 20
 
 # ================= ⑧ 多模态文档 =================
 H8 = 460
-c = f.section(y, H8, "⑧ 文档页：同一页“X100 退货 45 days”三条路——单向量糊掉小字，转写丢图表，ColPali 每个 patch 留一个向量",
+c = f.section(y, H8, "⑨ 文档页：同一页“X100 退货 45 days”三条路——单向量糊掉小字，转写丢图表，ColPali 每个 patch 留一个向量",
               "KR.4.1 · KR.4.2 · KR.4.3 · KR.4.4")
 PGX, PGY = 70, c + 20
 
@@ -474,32 +706,6 @@ for k, (lab, ok) in enumerate([("Top-1 = 近似页（X400 第 3 页）", False),
 note(60, c + 382, "照片类查询走视觉向量，文字密集页走转写或 ColPali，再 RRF 融合", MUTED, 10)
 note(600, c + 382, "M3DocRAG / VisRAG 全程保留视觉信息；允许答“页面里没有”", MUTED, 10)
 y = y + H8 + 20
-
-# ================= ⑨ 经典 vs 新 =================
-rows9 = [
-    ("稀疏检索", "BM25 原样倒排", "docT5query 离线扩展 / SPLADE 学权重", "召回显著提升，在线成本不变", "KR.1.1"),
-    ("稠密检索", "BM25 召回", "DPR 双塔 + 难负例", "top-20 召回高 9–19 个点", "KR.1.2"),
-    ("晚交互存储", "ColBERT 存全精度 token 向量", "ColBERTv2：质心 + 1–2 bit 残差", "存储降约 6–10 倍", "KR.1.4"),
-    ("分块", "普通分块 + 向量", "上下文化前缀（+ BM25 + 重排）", "失败率 −49%（−67%）", "KR.2.1"),
-    ("文档页检索", "OCR + BM25 / 单向量", "ColPali patch 晚交互", "ViDoRe 显著领先，免 OCR", "KR.4.3"),
-    ("知识容量", "25 倍参数的大模型", "RETRO 7.5B + 2T token 检索库", "效果可比肩", "KR.3.1"),
-]
-RH = 42
-H9 = 70 + RH * len(rows9)
-c = f.section(y, H9, "⑨ 经典 vs 新做法：同一个检索任务，新做法改变的那一个数", "KR.1.1 · KR.1.2 · KR.1.4 · KR.2.1 · KR.4.3 · KR.3.1")
-f.text(330, c + 4, "经典做法", 11.5, "middle", "bold", GRAY)
-f.text(690, c + 4, "新做法", 11.5, "middle", "bold", GREEN)
-for k, (qn, old, new, why, pid) in enumerate(rows9):
-    yy = c + 14 + k * RH
-    f.text(60, yy + 22, qn, 12, "start", "bold")
-    f.rect(200, yy + 4, 260, 26, "#F6F7F9", GRAY, 1, 6)
-    f.text(330, yy + 22, old, 10.5, "middle", "bold", INK)
-    f.arrow(464, yy + 17, 500, yy + 17, INK, 1.3)
-    f.rect(504, yy + 4, 372, 26, "#DFF3E4", GREEN, 1.2, 6)
-    f.text(690, yy + 22, new, 10.5, "middle", "bold", GREEN)
-    f.verdict(890, yy + 22, True, why, 10.5)
-    note(1140, yy + 22, pid, MUTED, 9.5, "end")
-y = y + H9 + 20
 
 y = lineage_panel(f, y, "KR1", "⑩")
 finish(f, y, "KR1", f"账本：BM25 k1 = 1.2、b = 0.75 · RRF k = 60 · 块 256–1024 + 10–20% 重叠 · 上下文化失败率 −49% / −67% · DPR top-20 +9–19 点 · "

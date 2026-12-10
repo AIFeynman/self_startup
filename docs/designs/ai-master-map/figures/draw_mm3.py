@@ -1,6 +1,6 @@
-"""MM3 生成：图像、视频、3D 与世界模型。
-数字照抄 map.json（MM.8 / MM.10）；ā_t、latent 尺寸、视频 token 数、NeRF 光线权重用 numpy 现算；
-8×8 去噪格子、2D 流路径、CFG 的 ε 取值为示意，图上标出。"""
+"""MM3 生成：图像、视频、3D 与世界模型（MM.8、MM.10）。
+数字照抄 map.json；2D 玩具（两团高斯数据上的 DDPM / DDIM / Rectified Flow 轨迹、步数误差、CFG 落点）用解析 score 现算；
+ā_t、latent 尺寸、视频 token 数、MaskGIT 余弦调度、NeRF / 3DGS 同一条光线的权重也用 numpy 现算；8×8 去噪格子、ε 取值为示意，图上标出。"""
 import math
 import sys
 from pathlib import Path
@@ -8,12 +8,53 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mapfig import MUTED, INK, finish, lineage_panel, start, system_panel
-from figkit import BLUE, DARK, GREEN, KIND, ORANGE, PURPLE, RED
+from mapfig import *  # noqa: F401,F403,E402
+from mapfig import INK, MUTED, finish, lineage_panel, start  # noqa: E402
+from mapgraph import graph_panel  # noqa: E402
+from figkit import BLUE, DARK, GREEN, KIND, ORANGE, PURPLE, RED  # noqa: E402
 
 GRAYL = "#C3C9D3"
+GRAY = "#8A94A6"
 f, y = start("MM3", "贯穿例子：生成一张 512² 的「戴红围巾的柴犬」，再把它做成 5 秒 720p 视频、一个 3D 资产、一个能按键操作的世界")
-y = system_panel(f, y, "MM3")
+y = graph_panel(
+    f, y, "MM3", "① 图谱：压缩器 + 去噪目标 + 主干定出一张图；再把采样变快、变听话，然后走向视频、3D 与可交互世界",
+    lanes=[("地基：压缩与离散 token", 0, 1), ("训练：去噪目标与主干", 1, 2), ("采样：更快 · 更听话", 2, 3),
+           ("走出单图：视频 / 3D / 世界", 3, 5)],
+    pos={"MM.8.1": (0, 0), "MM.8.3": (0, 1), "MM.8.9": (0, 2),
+         "MM.8.2": (1, 0), "MM.8.5": (1, 1), "MM.8.4": (1, 2),
+         "MM.8.7": (2, 0), "MM.8.6": (2, 1), "MM.8.8": (2, 2),
+         "MM.10.1": (3, 2), "MM.10.4": (4, 2), "MM.10.2": (4, 0), "MM.10.3": (4, 1)},
+    edges=[("MM.8.1", "MM.8.2", "扩散取代 GAN", "evo"), ("MM.8.1", "MM.8.3", "VAE 当压缩器", "use"),
+           ("MM.8.2", "MM.8.5", "弯路改直线", "evo"),
+           ("MM.8.4", "MM.8.5", "SD3 用 RF 训", "use"), ("MM.8.3", "MM.8.4", "潜空间主干", "use"),
+           ("MM.8.2", "MM.8.6", "让模型听条件", "solve"), ("MM.8.2", "MM.8.7", "1000 步太慢", "cause"),
+           ("MM.8.6", "MM.8.7", "顺手蒸掉 CFG", "use"),
+           ("MM.8.6", "MM.8.8", "再叠空间条件", "evo"), ("MM.8.8", "MM.8.4", "挂在主干上", "use"),
+           ("MM.8.9", "MM.8.4", "token 路线 vs 扩散", "pair"), ("MM.8.4", "MM.10.1", "时空 DiT", "evo"),
+           ("MM.10.1", "MM.10.4", "加动作可交互", "evo"), ("MM.10.2", "MM.10.3", "显式高斯接棒", "evo")],
+    cols=5, rows=3, card_w=178, row_gap=64, ids="MM.8 · MM.10 · 13 个知识点")
+
+
+def H(x, yy, s, col=INK, size=12, anchor="start"):
+    f.text(x, yy, s, size, anchor, "bold", col)
+
+
+def N(x, yy, s, col=MUTED, size=10.5, anchor="start", weight="normal"):
+    f.text(x, yy, s, size, anchor, weight, col)
+
+
+def poly(pts, col, sw=1.6, dash=False):
+    f.path("M" + " L".join(f"{a:.1f} {b:.1f}" for a, b in pts), col, sw, dash=dash)
+
+
+def sep(yy, x0=48, x1=1152):
+    f.line(x0, yy, x1, yy, "#D5DAE1", 1, dash=True)
+
+
+def vsep(x, y0_, y1_):
+    f.line(x, y0_, x, y1_, "#D5DAE1", 1, dash=True)
+
+
 rng = np.random.default_rng(0)
 beta = np.linspace(1e-4, 0.02, 1000)
 abar = np.cumprod(1 - beta)
@@ -35,7 +76,80 @@ def dog(x, y_, s):
     f.rect(x + s * 0.27, y_ + s * 0.74, s * 0.46, s * 0.1, "#E5484D", "none", 0, 2)
 
 
-# ================= ② 扩散怎么做 =================
+# ---------- 2D 玩具：两团数据（A = 柴犬，B = 猫），解析 score ----------
+MU = np.array([[1.6, 1.2], [-1.4, 0.9]])
+WK = np.array([0.5, 0.5])
+S2 = 0.05
+ONLY_A = np.array([1.0, 1e-12])
+
+
+def eps_vp(x, a, b, wk=WK):
+    var = a * a * S2 + b * b
+    d = x[None] - a * MU
+    lg = np.log(wk) - (d ** 2).sum(1) / (2 * var)
+    r = np.exp(lg - lg.max())
+    r /= r.sum()
+    return b * (r[:, None] * d).sum(0) / var
+
+
+def ddim(x, steps, guide=None):
+    ts = np.linspace(999, 0, steps + 1).astype(int)
+    path = [x.copy()]
+    for i in range(steps):
+        t, t2 = ts[i], ts[i + 1]
+        a, b = math.sqrt(abar[t]), math.sqrt(1 - abar[t])
+        e = eps_vp(x, a, b) if guide is None else guide(x, a, b)
+        x0 = (x - b * e) / a
+        x = x0 if i == steps - 1 else math.sqrt(abar[t2]) * x0 + math.sqrt(1 - abar[t2]) * e
+        path.append(x.copy())
+    return np.array(path)
+
+
+def ddpm(x, seed=3):
+    g = np.random.default_rng(seed)
+    path = [x.copy()]
+    for t in range(999, -1, -1):
+        b = math.sqrt(1 - abar[t])
+        e = eps_vp(x, math.sqrt(abar[t]), b)
+        x = (x - beta[t] / b * e) / math.sqrt(1 - beta[t])
+        if t > 0:
+            x = x + math.sqrt(beta[t]) * g.standard_normal(2)
+        path.append(x.copy())
+    return np.array(path)
+
+
+def rf_v(x, t):
+    var = (1 - t) ** 2 * S2 + t * t
+    d = x[None] - (1 - t) * MU
+    lg = np.log(WK) - (d ** 2).sum(1) / (2 * var)
+    r = np.exp(lg - lg.max())
+    r /= r.sum()
+    ex0 = (r[:, None] * (MU + (1 - t) * S2 / var * d)).sum(0)
+    ee = (r[:, None] * (t / var * d)).sum(0)
+    return ee - ex0
+
+
+def rflow(x, steps):
+    ts = np.linspace(1, 0, steps + 1)
+    path = [x.copy()]
+    for i in range(steps):
+        x = x - (ts[i] - ts[i + 1]) * rf_v(x, ts[i])
+        path.append(x.copy())
+    return np.array(path)
+
+
+E0 = np.array([0.25, 1.6])
+P_DDPM = ddpm(E0)
+P_DDIM = ddim(E0, 50)
+P_RF = rflow(E0, 50)
+REF_D, REF_R = ddim(E0, 1000)[-1], rflow(E0, 2000)[-1]
+NSTEP = [1, 2, 4, 8, 16, 50]
+ERR_D = [float(np.linalg.norm(ddim(E0, n)[-1] - REF_D)) for n in NSTEP]
+ERR_R = [float(np.linalg.norm(rflow(E0, n)[-1] - REF_R)) for n in NSTEP]
+P_D4, P_R4 = ddim(E0, 4), rflow(E0, 4)
+
+
+# ================= ② latent 扩散 =================
 y0 = y
 H2 = 520
 y = f.section(y0, H2, "② 怎么做：VAE 把 512² 压成 64×64×4（少 48 倍），在 latent 上加噪、训练网络猜噪声，采样时一步步减掉",
@@ -72,15 +186,19 @@ ztv = a5 * z0v + s5 * ev
 f.chain(60, ty + 50, [f"z_{{0}} = {z0v}", f"抽 ε = {ev}、t = 500", f"z_{{t}} = {a5:.2f}×{z0v} + {s5:.2f}×({ev}) = {ztv:.2f}"], BLUE, size=10.5, gap=18)
 f.chain(60, ty + 84, ["网络猜 ε_{θ} = −1.05", "loss = (ε − ε_{θ})² = 0.0225", "反传"], ORANGE, size=10.5, gap=18)
 f.text(60, ty + 128, "参数化：猜 ε / 猜 z_{0} / 猜 v；v 在高噪声端更稳。网络输入 z_{t} 和 t，条件文本走交叉注意力", 10.5, color=MUTED)
-# 采样步数
-SX = 640
-f.text(SX, ty + 38, "采样：从纯噪声往回走多少步", 12, "start", "bold")
-for k, (nm, n, c) in enumerate([("DDPM", 1000, RED), ("DDIM（η = 0，可反演）", 50, ORANGE), ("DPM-Solver / EDM", 15, GREEN)]):
-    yy = ty + 52 + k * 24
-    f.text(SX + 150, yy + 13, nm, 10.5, "end", "bold")
-    f.rect(SX + 158, yy + 2, 30 * math.log10(n) * 3, 16, c, "none", 0, 2, op=0.85)
-    f.text(SX + 164 + 30 * math.log10(n) * 3, yy + 14, f"{n} 步" if n != 15 else "10–20 步", 10.5, "start", "bold", c)
-f.text(SX, ty + 136, "条长 = log 步数；DDIM 50 步接近 DDPM 1000 步质量", 10, color=MUTED)
+# 生成器前史
+SX = 620
+f.line(SX - 20, ty + 24, SX - 20, ty + 144, "#D5DAE1", 1, dash=True)
+f.text(SX, ty + 38, "扩散之前：VAE 糊、GAN 清晰但难训；今天退成扩散的零件", 12, "start", "bold")
+for k, (nm, what, c) in enumerate([("VAE 2013", "z = μ + σ·ε 可导；KL 权重大 → 后验坍塌、样本糊", "#8A94A6"),
+                                   ("GAN 2014", "生成器 vs 判别器博弈：清晰，但不稳、模式坍塌", RED),
+                                   ("WGAN-GP 2017", "Wasserstein 距离 + 梯度惩罚 → 训练显著稳定", ORANGE),
+                                   ("StyleGAN 2019–20", "映射网络 + AdaIN 注入风格 → FFHQ 1024² FID 约 4", GREEN),
+                                   ("GigaGAN 2023", "大规模文生图 GAN，单步快，但质量与扩展性不及扩散", PURPLE)]):
+    yy = ty + 50 + k * 19
+    f.rect(SX, yy, 116, 16, c, "none", 0, 8, op=0.15)
+    f.text(SX + 6, yy + 12, nm, 10, "start", "bold", c)
+    f.text(SX + 124, yy + 12, what, 10, "start", "normal", INK)
 # DiT
 dy = ty + 152
 f.line(48, dy, 1152, dy, "#D5DAE1", 1, dash=True)
@@ -107,121 +225,304 @@ f.text(840, dy + 96, "老零件仍在用：VAE 压缩器、GAN 判别器损失",
 f.text(840, dy + 114, "VAE：z = μ + σ·ε 让采样可导", 10.5, color=MUTED)
 y = y0 + H2 + 20
 
-# ================= ③ Flow matching vs 扩散 + CFG =================
+
+# ================= ③ 轨迹：DDPM / DDIM / RF / 一致性 =================
+def curl(p):
+    seg = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
+    return seg / np.linalg.norm(p[-1] - p[0])
+
+
+CUR_D, CUR_R = curl(P_DDIM), curl(P_RF)
+i4 = NSTEP.index(4)
+H3 = 980
 y0 = y
-H3 = 330
-y = f.section(y0, H3, "③ 对比：扩散走弯路，Rectified Flow 走直线、少步误差小；CFG 把条件差放大 w 倍",
-              "MM.8.5 · MM.8.6 · MM.8.2")
-PX, PY, PS = 70, y + 20, 220
-f.rect(PX, PY, PS, PS * 0.8, "#FFFFFF", "#D5DAE1", 1, 4)
-x0p = (PX + 40, PY + 140)
-ep = (PX + 190, PY + 30)
-f.dot(*x0p, 6, GREEN, GREEN)
-f.text(x0p[0] - 10, x0p[1] + 4, "x_{0}", 11, "end", "bold", GREEN)
-f.dot(*ep, 6, "#8A94A6", "#8A94A6")
-f.text(ep[0] + 10, ep[1] + 4, "ε", 12, "start", "bold", MUTED)
-f.path(f"M{ep[0]} {ep[1]} C {ep[0] + 5} {ep[1] + 130}, {x0p[0] + 70} {x0p[1] + 35}, {x0p[0]} {x0p[1]}", RED, 1.8)
-f.line(ep[0], ep[1], x0p[0], x0p[1], GREEN, 1.8)
-# 两步 Euler on curve: 示意偏离
-f.arrow(ep[0], ep[1], ep[0] + 3, ep[1] + 70, ORANGE, 1.4)
-f.arrow(ep[0] + 3, ep[1] + 70, ep[0] - 40, ep[1] + 135, ORANGE, 1.4)
-f.dot(ep[0] - 40, ep[1] + 135, 4, "#fff", ORANGE)
-f.text(PX + PS / 2, PY + PS * 0.8 + 18, "红 = 扩散 / 概率流 ODE 轨迹（弯）", 10.5, "middle", "bold", RED)
-f.text(PX + PS / 2, PY + PS * 0.8 + 36, "绿 = Rectified Flow 直线，2 步 Euler 也落在 x_{0}", 10.5, "middle", "bold", GREEN)
-f.text(ep[0] - 48, ep[1] + 140, "弯路走 2 步：停在这", 10, "end", "bold", ORANGE)
-RX = 330
-f.text(RX, y + 20, "训练目标", 12, "start", "bold")
-f.text(RX, y + 42, "x_{t} = (1 − t)·x_{0} + t·ε", 11.5, "start", "bold", GREEN)
-f.text(RX, y + 62, "loss = ‖v_{θ}(x_{t}, t) − (ε − x_{0})‖²", 11.5, "start", "bold", GREEN)
-f.text(RX, y + 84, "SD3：t 用 logit-normal 采样，偏重中间", 10.5, color=MUTED)
-f.chain(RX, y + 100, ["Reflow 再拉直", "InstaFlow 一步"], GREEN, size=10.5, gap=16)
-f.text(RX, y + 146, "同一个目标被 π0 拿去当机器人动作头", 10.5, "start", "bold", PURPLE)
-f.text(RX, y + 164, "（见 MM4：50 步动作块）", 10, color=MUTED)
-# CFG
-CX = 640
-f.line(CX - 20, y + 6, CX - 20, y + H3 - 70, "#D5DAE1", 1, dash=True)
-f.text(CX, y + 20, "CFG：同一网络跑两次，一次带 prompt、一次空 prompt", 12, "start", "bold")
-eu, ec, w = 0.2, 0.5, 7.5
-eg = eu + w * (ec - eu)
-f.numberline(CX + 10, y + 90, 480, -0.5, 3.0, 0.5, [], "", INK)
-for v, lab, c in [(eu, "ε(x_{t}, ∅) = 0.2", "#8A94A6"), (ec, "ε(x_{t}, c) = 0.5", BLUE), (eg, f"w = 7.5 → {eg:.2f}", RED)]:
-    xv = CX + 10 + 480 * (v + 0.5) / 3.5
-    f.dot(xv, y + 90, 5, c, c)
-    f.text(xv, y + 74 - (14 if v == ec else 0), lab, 10.5, "middle", "bold", c)
-f.text(CX, y + 140, "ε_{cfg} = ε_{∅} + w·(ε_{c} − ε_{∅})：差 0.3 放大成 2.25（示意数）", 11, "start", "bold", RED)
-f.text(CX, y + 160, "训练：约 10% 样本丢掉条件，同一网络学会两种预测", 10.5, color=MUTED)
-f.text(CX, y + 178, "SD 常用 w = 5–7.5；太大颜色过饱和（APG、限定区间引导改善）", 10.5, color=MUTED)
-for k, (nm, n, c) in enumerate([("CFG：每步 2 次前向", 2, RED), ("guidance 蒸馏（FLUX-dev）", 1, GREEN)]):
-    yy = y + 196 + k * 22
-    f.text(CX + 170, yy + 13, nm, 10.5, "end", "bold", c)
-    for i in range(n):
-        f.rect(CX + 178 + i * 34, yy + 2, 30, 16, c, "none", 0, 2, op=0.8)
-f.text(CX + 260, y + 222, "推理成本减半", 10.5, "start", "bold", GREEN)
-f.text(CX, y + 256, "前身：classifier guidance 要另训带噪分类器，只适合类别条件", 10, color=MUTED)
+c = f.section(y, H3, f"③ 从噪声到数据：DDPM 抖、DDIM 弯、RF 弯得少、Reflow 拉直；同样 4 步误差 {ERR_D[i4]:.2f} → {ERR_R[i4]:.2f}",
+              "MM.8.2 · MM.8.5 · MM.8.7")
+H(60, c + 8, "a. 同一个起点 ε，三种采样走到数据（2D 玩具：两团数据，A = 柴犬、B = 猫；解析 score 现算）")
+PX0, PX1, PY0, PY1 = 80, 560, c + 40, c + 320
+ALLP = np.vstack([P_DDIM, P_RF, MU])
+XLO, XHI = -2.3, 2.6
+YLO, YHI = 0.35, float(ALLP[:, 1].max()) + 0.12
+sx = lambda v: PX0 + (v - XLO) / (XHI - XLO) * (PX1 - PX0)  # noqa: E731
+sy = lambda v: PY1 - (v - YLO) / (YHI - YLO) * (PY1 - PY0)  # noqa: E731
+f.rect(PX0, PY0, PX1 - PX0, PY1 - PY0, "#FFFFFF", "#D5DAE1", 1, 4)
+smp = rng.standard_normal((2, 40, 2)) * math.sqrt(S2)
+for m, col_ in [(0, ORANGE), (1, PURPLE)]:
+    for p_ in MU[m] + smp[m]:
+        f.dot(sx(p_[0]), sy(p_[1]), 2.2, col_, "none", 0)
+N(sx(MU[0][0]) + 30, sy(MU[0][1]) + 62, "团 A：柴犬", ORANGE, 10.5, "start", "bold")
+N(sx(MU[1][0]), sy(MU[1][1]) + 52, "团 B：猫", PURPLE, 10.5, "middle", "bold")
+
+
+def clip_path(p):
+    q = np.clip(p, [XLO + 0.02, YLO + 0.02], [XHI - 0.02, YHI - 0.02])
+    return [(sx(a), sy(b)) for a, b in q]
+
+
+poly(clip_path(P_DDPM[880::6]), GRAY, 1.0)
+f.dot(sx(P_DDPM[-1][0]), sy(P_DDPM[-1][1]), 3.5, GRAY, GRAY)
+poly(clip_path(P_DDIM), RED, 2.2)
+poly(clip_path(P_RF), GREEN, 2.2)
+f.line(sx(E0[0]), sy(E0[1]), sx(REF_R[0]), sy(REF_R[1]), GREEN, 1.2, dash=True)
+for p_, col_ in [(P_D4, RED), (P_R4, GREEN)]:
+    for a, b in p_[1:]:
+        f.dot(sx(a), sy(b), 4, "#FFFFFF", col_, 1.6)
+one_d, one_r = ddim(E0, 1)[-1], rflow(E0, 1)[-1]
+for p_, col_ in [(one_d, RED), (one_r, GREEN)]:
+    xx, yy = sx(p_[0]), sy(p_[1])
+    f.line(xx - 5, yy - 5, xx + 5, yy + 5, col_, 2)
+    f.line(xx - 5, yy + 5, xx + 5, yy - 5, col_, 2)
+N(sx(one_d[0]), sy(one_d[1]) + 20, "× 只走 1 步：落在两团中间（= 均值，糊）", RED, 10, "middle", "bold")
+f.dot(sx(E0[0]), sy(E0[1]), 6, "#4B5563", "#4B5563")
+N(sx(E0[0]) - 10, sy(E0[1]) + 4, "起点 ε", INK, 11, "end", "bold")
+for k, (lab, col_, dash) in enumerate([("DDPM 最后 120 步（每步都加新噪声，抖）", GRAY, False), ("DDIM 50 步（确定 ODE）", RED, False),
+                                       ("Rectified Flow 50 步", GREEN, False), ("Reflow 后：直线 1 步", GREEN, True)]):
+    lx, ly = PX0 + 12, PY0 + 16 + k * 17
+    f.line(lx, ly - 4, lx + 22, ly - 4, col_, 2, dash=dash)
+    N(lx + 28, ly, lab, col_, 10, weight="bold")
+N(PX0, PY1 + 18, f"空心点 = 只给 4 步时每步落点；弯曲度（路径长 / 直线距离）：DDIM {CUR_D:.2f} · RF {CUR_R:.2f}（本例算得）", MUTED, 10)
+
+# b. 步数-误差
+EX0, EX1, EY0, EY1 = 680, 1110, c + 60, c + 250
+H(640, c + 30, "b. 给定步数，终点偏多远（同一起点；参考 = 1000 / 2000 步终点）", INK, 11.5)
+lx_ = lambda n: EX0 + math.log10(n) / math.log10(50) * (EX1 - EX0)  # noqa: E731
+ly_ = lambda e: EY1 - (math.log10(e) + 2) / 2.3 * (EY1 - EY0)  # noqa: E731
+f.line(EX0, EY1, EX1, EY1, GRAY)
+f.line(EX0, EY0, EX0, EY1, GRAY)
+for v in [0.01, 0.1, 1]:
+    f.line(EX0, ly_(v), EX1, ly_(v), "#EEF0F3", 0.8)
+    N(EX0 - 6, ly_(v) + 4, f"{v:g}", MUTED, 9.5, "end")
+for n in NSTEP:
+    N(lx_(n), EY1 + 14, f"{n}", MUTED, 9.5, "middle")
+N(EX1, EY1 + 28, "步数（对数）", MUTED, 9.5, "end")
+N(EX0 - 6, EY0 - 8, "终点误差", MUTED, 9.5, "end")
+for errs, col_, lab in [(ERR_D, RED, "DDIM"), (ERR_R, GREEN, "RF")]:
+    pts = [(lx_(n), ly_(e)) for n, e in zip(NSTEP, errs)]
+    poly(pts, col_, 2)
+    for p_ in pts:
+        f.dot(*p_, 3.2, col_, col_)
+    N(pts[-1][0] + 6, pts[-1][1] + 4, lab, col_, 10, weight="bold")
+N(lx_(4) + 6, ly_(ERR_D[i4]) - 8, f"{ERR_D[i4]:.2f}", RED, 10, weight="bold")
+N(lx_(4) - 4, ly_(ERR_R[i4]) + 16, f"{ERR_R[i4]:.2f}", GREEN, 10, "middle", "bold")
+f.dot(lx_(1), EY1 - 4, 5, "#FFFFFF", GREEN, 1.8)
+N(lx_(1) + 10, EY1 - 8, "Reflow / 一致性：1 步即到（理想 ≈ 0）", GREEN, 10, weight="bold")
+N(640, EY1 + 48, f"同步数下 RF 误差约为 DDIM 的 {np.mean(np.array(ERR_R[2:]) / np.array(ERR_D[2:])) * 100:.0f}%：路径越直，", DARK, 10.5, weight="bold")
+N(640, EY1 + 64, "每步沿切线走的偏差越小（本例算得，非论文数字）", DARK, 10.5, weight="bold")
+
+# c. 三种目标
+cy_ = c + 370
+sep(cy_ - 14)
+H(60, cy_ + 4, "c. 训练时造什么 x_{t}、网络学什么、采样怎么走：三族的本质差异")
+cards = [("DDPM / DDIM（猜噪声）", RED, ["造：x_{t} = √ā_{t}·x_{0} + √(1−ā_{t})·ε", "学：ε_{θ}(x_{t}, t) ≈ ε，loss ‖ε − ε_{θ}‖²",
+                                          "走：DDPM 1000 步随机；DDIM η = 0 确定性跳 50 步、可反演"]),
+         ("Flow Matching / RF（猜速度）", GREEN, ["造：x_{t} = (1 − t)·x_{0} + t·ε（直线插值）", "学：v_{θ}(x_{t}, t) ≈ ε − x_{0}",
+                                                "走：Euler 沿直线；SD3 用 logit-normal 采 t 偏重中间"]),
+         ("Consistency / LCM（猜终点）", PURPLE, ["约束：f(x_{t}, t) = f(x_{t'}, t')", "学：轨迹上任一点 → 同一个 x_{0}",
+                                                "走：1 步可出；LCM 在 latent 蒸馏 SD → 4 步"])]
+for k, (nm, col_, lines) in enumerate(cards):
+    bx = 60 + k * 362
+    f.rect(bx, cy_ + 16, 348, 92, "#FFFFFF", col_, 1.4, 8)
+    f.rect(bx, cy_ + 16, 5, 92, col_, "none", 0, 2)
+    H(bx + 14, cy_ + 36, nm, col_, 11.5)
+    for j, s in enumerate(lines):
+        N(bx + 14, cy_ + 56 + j * 17, s, INK, 10.5)
+
+# d. 步数账 + 一致性图
+dy_ = c + 500
+sep(dy_ - 12)
+H(60, dy_ + 6, "d. 一张图跑几次网络（条长 = log 次数；开 CFG 每次还要 ×2）")
+items = [("DDPM", 1000, RED), ("DDIM", 50, ORANGE), ("DPM-Solver / EDM", 15, ORANGE), ("渐进蒸馏", 6, BLUE), ("LCM", 4, GREEN),
+         ("InstaFlow（Reflow）", 1, GREEN), ("SDXL-Turbo（ADD）", 1, GREEN), ("DMD2", 1, GREEN)]
+for k, (nm, n, col_) in enumerate(items):
+    yy = dy_ + 20 + k * 21
+    N(200, yy + 13, nm, col_, 10.5, "end", "bold")
+    wv = 6 + 100 * math.log10(n)
+    f.rect(208, yy + 2, wv, 15, col_, "none", 0, 2, op=0.8)
+    lab = {15: "10–20", 6: "4–8"}.get(n, f"{n:,}")
+    N(214 + wv, yy + 14, lab, col_, 10.5, weight="bold")
+KX = 640
+vsep(KX - 24, dy_ + 4, dy_ + 190)
+H(KX, dy_ + 6, "一致性蒸馏：把 a 里 DDIM 轨迹上每个点都直接连到终点", PURPLE, 11.5)
+QX0, QX1, QY0, QY1 = KX + 10, KX + 270, dy_ + 24, dy_ + 180
+qlo, qhi = P_DDIM.min(0) - 0.05, P_DDIM.max(0) + 0.05
+qx = lambda v: QX0 + (v - qlo[0]) / (qhi[0] - qlo[0]) * (QX1 - QX0)  # noqa: E731
+qy = lambda v: QY1 - (v - qlo[1]) / (qhi[1] - qlo[1]) * (QY1 - QY0)  # noqa: E731
+poly([(qx(a), qy(b)) for a, b in P_DDIM], RED, 1.6)
+endp = P_DDIM[-1]
+for j in [0, 10, 20, 30, 40]:
+    a, b = P_DDIM[j]
+    f.dot(qx(a), qy(b), 3.6, "#FFFFFF", PURPLE, 1.4)
+    f.curve(qx(a), qy(b), qx(endp[0]) - 5, qy(endp[1]) - 4, bend=-8, color=PURPLE, sw=1)
+f.dot(qx(endp[0]), qy(endp[1]), 5, ORANGE, ORANGE)
+N(qx(endp[0]) - 8, qy(endp[1]) + 18, "x_{0}（团 A）", ORANGE, 10, "middle", "bold")
+N(KX + 290, dy_ + 40, "f(x_{t}, t) = f(x_{t'}, t')", PURPLE, 11, weight="bold")
+N(KX + 290, dy_ + 58, "→ 任一点一步跳到终点", PURPLE, 10.5)
+N(KX + 290, dy_ + 86, "LCM：latent 里蒸馏 SD，4 步", INK, 10.5, weight="bold")
+N(KX + 290, dy_ + 103, "LCM-LoRA 可插拔", MUTED, 10)
+N(KX + 290, dy_ + 130, "ADD：一步学生 + 判别器", INK, 10.5, weight="bold")
+N(KX + 290, dy_ + 147, "（复用 GAN 损失，见 ②）", MUTED, 10)
+N(KX + 290, dy_ + 172, "DMD2：分布匹配 + GAN 损失", INK, 10.5, weight="bold")
+
+# e. 改进
+ry = c + 710
+sep(ry - 14)
+H(60, ry + 4, "e. 每一步改进都对着前者的一个弱点")
+imp = [("DDIM 2021", "DDPM 必须逐步走马尔可夫链 → 非马尔可夫、η = 0 确定性跳步", "50 步接近 1000 步，可反演", ORANGE),
+       ("DPM-Solver / EDM 2022", "一阶 Euler 每步偏差大 → 高阶 ODE 求解器 + 统一预条件", "10–20 步高质量", ORANGE),
+       ("渐进蒸馏 2022", "求解器仍要十几步 → 学生一步学老师两步，每轮步数减半", "4–8 步，但要多轮蒸馏", BLUE),
+       ("Consistency / LCM 2023", "多轮蒸馏麻烦 → 一致性约束直接学「任一点 → x_{0}」", "1–4 步出图", GREEN),
+       ("RF + Reflow 2023", "扩散路径弯、少步偏 → 直线插值，再用自己的 (ε, x_{0}) 配对拉直", "InstaFlow 一步", GREEN),
+       ("ADD / DMD2 2023–24", "一步出图发糊 → 加判别器 / 分布匹配损失", "1 步 512²，接近教师", GREEN)]
+for k, (nm, what, eff, col_) in enumerate(imp):
+    by_ = ry + 18 + k * 30
+    f.rect(60, by_, 180, 22, col_, "none", 0, 11, op=0.14)
+    N(70, by_ + 15, nm, col_, 10.5, weight="bold")
+    N(252, by_ + 15, what, INK, 10.5)
+    N(1140, by_ + 15, "→ " + eff, GREEN, 10.5, "end", "bold")
 y = y0 + H3 + 20
 
-# ================= ④ 步数账：蒸馏 + 自回归 =================
+# ================= ④ CFG =================
+EC = rng.standard_normal((60, 2))
+
+
+def guided(w):
+    def fn(x, a, b):
+        eu = eps_vp(x, a, b)
+        return eu + w * (eps_vp(x, a, b, ONLY_A) - eu)
+    return fn
+
+
+WS = [0, 1, 3, 7.5]
+ENDS = {w: np.array([ddim(e, 50, guided(w))[-1] for e in EC]) for w in WS}
+ST = {w: ((np.linalg.norm(P - MU[0], axis=1) < 0.7).mean() * 100, P[:, 0].mean(), P[:, 0].std()) for w, P in ENDS.items()}
+H4 = 510
 y0 = y
-H4 = 370
-y = f.section(y0, H4, "④ 一张图跑几次网络：DDPM 1,000 → DDIM 50 → LCM 4 → Turbo 1；自回归 256、MaskGIT 8",
-              "MM.8.7 · MM.8.9 · MM.8.2")
-items = [("DDPM", 1000, RED), ("DDIM", 50, ORANGE), ("DPM-Solver", 15, ORANGE), ("渐进蒸馏", 6, BLUE), ("LCM", 4, GREEN),
-         ("SDXL-Turbo（ADD）", 1, GREEN), ("DMD2", 1, GREEN), ("自回归 16×16 token", 256, PURPLE), ("MaskGIT", 8, PURPLE), ("VAR next-scale", 10, PURPLE)]
-for k, (nm, n, c) in enumerate(items):
-    yy = y + 6 + k * 24
-    f.text(200, yy + 13, nm, 10.5, "end", "bold", c)
-    wv = 4 + 100 * math.log10(n)
-    f.rect(208, yy + 2, wv, 16, c, "none", 0, 2, op=0.8)
-    lab = {15: "10–20", 6: "4–8"}.get(n, f"{n:,}")
-    f.text(214 + wv, yy + 14, lab, 10.5, "start", "bold", c)
-f.text(60, y + 256, "条长 = log 次数；扩散每次还要 ×2（CFG）", 10, color=MUTED)
-# 一致性
-KX = 560
-f.text(KX, y + 8, "一致性：同一条 ODE 轨迹上任何一点都映射到同一个 x_{0}", 11.5, "start", "bold", GREEN)
-pts = [(KX + 40 + i * 52, y + 40 + 12 * i - 1.2 * i * i) for i in range(6)]
-f.path("M" + " L".join(f"{a:.1f} {b:.1f}" for a, b in pts), "#9AA3B2", 1.4)
-tx0 = (KX + 30, y + 120)
-f.dot(*tx0, 6, GREEN, GREEN)
-f.text(tx0[0] + 12, tx0[1] + 4, "x_{0}", 11, "start", "bold", GREEN)
-for i, (a, b) in enumerate(pts[1:]):
-    f.dot(a, b, 3.5, "#fff", ORANGE)
-    f.curve(a, b + 4, tx0[0] + 4, tx0[1] - 4, bend=-10 - 4 * i, color=GREEN, sw=0.9)
-f.text(KX + 310, y + 44, "f(x_{t}, t) = f(x_{t'}, t')", 11, "start", "bold", GREEN)
-f.text(KX + 310, y + 62, "→ 任一点一步跳到终点", 10.5, "start", color=GREEN)
-f.text(KX + 310, y + 88, "LCM：latent 里蒸馏 SD，4 步", 10.5, "start", "bold")
-f.text(KX + 310, y + 106, "LCM-LoRA 可插拔", 10, color=MUTED)
-f.text(KX + 310, y + 124, "ADD / DMD2：加判别器或", 10.5, "start", "bold")
-f.text(KX + 310, y + 140, "分布匹配，一步接近老师", 10.5, "start", "bold")
-# MaskGIT / VAR
-ay = y + 166
-f.line(KX - 10, ay - 6, 1152, ay - 6, "#D5DAE1", 1, dash=True)
-f.text(KX, ay + 12, "MaskGIT：每轮并行填一批", 11, "start", "bold", PURPLE)
-order = rng.permutation(16)
-for s_ in range(4):
-    gx = KX + s_ * 62
-    for k in range(16):
-        a, b = divmod(k, 4)
-        done = order[k] < (s_ + 1) * 4
-        new = done and order[k] >= s_ * 4
-        f.rect(gx + b * 12, ay + 22 + a * 12, 11, 11, PURPLE if done else "#F3F4F6", RED if new else "none", 1.2 if new else 0, 1, op=0.7 if done else 1)
-f.text(KX + 120, ay + 88, "示意 4 轮，原文 8 步出图；红框 = 本轮新填", 10, "middle", color=MUTED)
-VX = KX + 280
-f.text(VX, ay + 12, "VAR：从 1×1 到 16×16 逐尺度预测", 11, "start", "bold", PURPLE)
-xv = VX
-for s_ in [1, 2, 3, 4, 6, 8]:
-    cs = 40 / s_
-    for a in range(s_):
-        for b in range(s_):
-            f.rect(xv + b * cs, ay + 22 + a * cs, cs - 0.6, cs - 0.6, PURPLE, "none", 0, 0, op=0.25 + 0.08 * s_)
-    xv += 48
-f.text(VX, ay + 88, "ImageNet 256 FID 1.73，首次自回归超过扩散", 10.5, "start", "bold", GREEN)
-f.text(60, y + 276, "Parti 20B / LlamaGen 逐 token；MAR 连续 token + 扩散头（去掉码本）", 10.5, color=MUTED)
+c = f.section(y, H4, f"④ CFG：同一网络带 / 不带 prompt 各跑一次再放大差；w 越大越听话，但样本被推过头、散度 {ST[1][2]:.2f} → {ST[7.5][2]:.2f}",
+              "MM.8.6")
+H(60, c + 8, "a. 每步的噪声预测（单个数，示意）：ε_{cfg} = ε_{∅} + w·(ε_{c} − ε_{∅})")
+eu, ec, w = 0.2, 0.5, 7.5
+eg = eu + w * (ec - eu)
+f.numberline(70, c + 70, 480, -0.5, 3.0, 0.5, [], "", INK)
+for v, lab, col_, dy in [(eu, "ε(x_{t}, ∅) = 0.2", GRAY, -14), (ec, "ε(x_{t}, c) = 0.5", BLUE, -30), (eg, f"w = 7.5 → {eg:.2f}", RED, -14)]:
+    xv = 70 + 480 * (v + 0.5) / 3.5
+    f.dot(xv, c + 70, 5, col_, col_)
+    N(xv, c + 70 + dy, lab, col_, 10.5, "middle", "bold")
+f.arrow(70 + 480 * 0.7 / 3.5, c + 92, 70 + 480 * (eg + 0.5) / 3.5, c + 92, RED, 1.3)
+N(70 + 480 * 1.6 / 3.5, c + 108, "差 0.3 × 7.5 = 2.25，沿「更像柴犬」的方向外推", RED, 10.5, "middle", "bold")
+H(60, c + 140, "b. 它和 classifier guidance 是同一个式子，只是梯度从哪来不同", INK, 11.5)
+f.rect(60, c + 152, 520, 46, "#FFFFFF", GRAY, 1.2, 6)
+N(72, c + 170, "classifier guidance 2021：ε_{∅} − w·√(1−ā_{t})·∇log p_{φ}(c | x_{t})", INK, 10.5, weight="bold")
+N(72, c + 188, "要另训一个吃带噪图的分类器 p_{φ}，只适合类别条件", RED, 10)
+f.arrow(320, c + 200, 320, c + 220, PURPLE, 1.3)
+N(330, c + 214, "贝叶斯：∇log p(c|x_{t}) = ∇log p(x_{t}|c) − ∇log p(x_{t})", PURPLE, 10)
+f.rect(60, c + 224, 520, 46, "#FFFFFF", GREEN, 1.4, 6)
+N(72, c + 242, "CFG 2022：两个 score 都由同一网络给 → (ε_{c} − ε_{∅})", INK, 10.5, weight="bold")
+N(72, c + 260, "训练时约 10% 样本丢掉条件，一个网络学会两种预测；文生图标配", GREEN, 10)
+
+# b. 同一坐标系的落点
+GX0 = 630
+vsep(GX0 - 24, c + 4, c + 290)
+H(GX0, c + 8, "c. 同一批 60 个起点、同一 2D 坐标，条件 = 柴犬（团 A），DDIM 50 步", INK, 11.5)
+XL, XR, YB, YT = -2.4, 2.8, 0.25, 1.95
+for k, wv in enumerate(WS):
+    bx, by, bw_, bh = GX0 + k * 130, c + 24, 118, 112
+    f.rect(bx, by, bw_, bh, "#FFFFFF", "#D5DAE1", 1, 4)
+    gx = lambda v: bx + (v - XL) / (XR - XL) * bw_  # noqa: E731,B023
+    gy = lambda v: by + bh - (v - YB) / (YT - YB) * bh  # noqa: E731,B023
+    f.line(gx(MU[0][0]), by + 4, gx(MU[0][0]), by + bh - 4, ORANGE, 0.9, dash=True)
+    for p_ in ENDS[wv]:
+        f.dot(gx(np.clip(p_[0], XL, XR)), gy(np.clip(p_[1], YB, YT)), 1.8, RED if wv else GRAY, "none", 0)
+    mx = ST[wv][1]
+    f.line(gx(mx), by + bh - 14, gx(mx), by + bh, RED, 2.2)
+    pct, mxv, sd = ST[wv]
+    H(bx + bw_ / 2, by + bh + 16, "w = 0（无条件）" if wv == 0 else f"w = {wv:g}", INK if wv else GRAY, 11, "middle")
+    N(bx + bw_ / 2, by + bh + 32, f"落进 A {pct:.0f}%", GREEN if pct > 90 else RED, 10, "middle", "bold")
+    N(bx + bw_ / 2, by + bh + 47, f"x 均值 {mxv:.2f}", RED if mxv > 1.75 else INK, 10, "middle")
+    N(bx + bw_ / 2, by + bh + 62, f"x 散度 {sd:.2f}", RED if sd < 0.12 else INK, 10, "middle")
+N(GX0, c + 222, "橙虚线 = 团 A 中心 x = 1.6；红短线 = 落点均值", MUTED, 10)
+N(GX0, c + 246, f"w 从 1 → 7.5：均值被推过团心 {ST[1][1]:.2f} → {ST[7.5][1]:.2f}（2D 版「过饱和」），", RED, 10.5, weight="bold")
+N(GX0, c + 263, f"x 散度 {ST[1][2]:.2f} → {ST[7.5][2]:.2f}（多样性掉一半以上）；本例算得", RED, 10.5, weight="bold")
+
+ry = c + 300
+sep(ry - 12)
+H(60, ry + 6, "d. 之后的改进：一条去掉分类器，一条省掉第二次前向，一条治过饱和")
+imp = [("Classifier guidance 2021", "额外分类器梯度引导", "首次超过 GAN；但只适合类别条件", GRAY),
+       ("CFG 2022", "丢条件训练，同一网络两次前向，无需分类器", "成为文生图标配；SD 常用 w = 5–7.5", BLUE),
+       ("Guidance 蒸馏 2024", "把「两次前向 + 放大」蒸进一个模型（FLUX-dev）", "推理成本减半", GREEN),
+       ("限定区间 / APG 2024", "只在中段噪声加引导 / 去掉引起过饱和的平行分量", "高引导下保持色彩与多样性", GREEN)]
+for k, (nm, what, eff, col_) in enumerate(imp):
+    by_ = ry + 20 + k * 28
+    f.rect(60, by_, 196, 22, col_, "none", 0, 11, op=0.14)
+    N(70, by_ + 15, nm, col_ if col_ != GRAY else INK, 10.5, weight="bold")
+    N(268, by_ + 15, what, INK, 10.5)
+    N(1140, by_ + 15, "→ " + eff, GREEN, 10.5, "end", "bold")
 y = y0 + H4 + 20
 
+# ================= ⑤ 离散 token 路线 =================
+NT, TR = 256, 8
+prev, MG = NT, []
+for t in range(1, TR + 1):
+    m = int(math.floor(NT * math.cos(math.pi / 2 * t / TR)))
+    MG.append(prev - m)
+    prev = m
+SC = [1, 2, 3, 4, 5, 6, 8, 10, 13, 16]
+H5 = 430
+y0 = y
+c = f.section(y, H5, f"⑤ 图当 token：逐个预测要 256 次前向，MaskGIT 并行填 8 轮，VAR 按尺度出 10 张图（共 {sum(s * s for s in SC)} token）",
+              "MM.8.9")
+H(60, c + 8, "a. 同一张 16×16 token 图，格子深浅 = 第几次前向生成的")
+CW = 7
+H(60, c + 30, "逐 token（Parti / LlamaGen）", PURPLE, 11)
+f.cells(60, c + 40, list(range(1, NT + 1)), cw=CW, ch=CW, color=(124, 92, 196), vmax=NT, gap=0, cols=16)
+N(60, c + 172, "256 次前向，每次 1 个", PURPLE, 10.5, weight="bold")
+order = rng.permutation(NT)
+rnd_of = np.zeros(NT)
+acc = 0
+for r_, n_ in enumerate(MG):
+    rnd_of[order[acc:acc + n_]] = r_ + 1
+    acc += n_
+MX = 260
+H(MX, c + 30, "MaskGIT（余弦调度）", BLUE, 11)
+f.cells(MX, c + 40, rnd_of.tolist(), cw=CW, ch=CW, color=(63, 134, 204), vmax=TR, gap=0, cols=16)
+N(MX, c + 172, "8 次前向，每轮并行填一批", BLUE, 10.5, weight="bold")
+f.bars(MX + 128, c + 60, MG, labels=[str(i + 1) for i in range(TR)], bw=12, gap=3, hmax=60, color=BLUE, fmt="{:d}")
+N(MX + 128, c + 150, "每轮新填数：先少后多", MUTED, 9.5)
+N(MX + 128, c + 162, "（置信度最高的先定）", MUTED, 9.5)
+VX = 560
+vsep(VX - 20, c + 26, c + 180)
+H(VX, c + 30, "VAR next-scale：每次前向出一整张更细的 token 图", GREEN, 11)
+xv = VX
+for k, s in enumerate(SC):
+    side = 44
+    for a in range(s):
+        for b in range(s):
+            f.rect(xv + b * side / s, c + 44 + a * side / s, side / s, side / s, GREEN, "#FFFFFF", 0.3 if s > 6 else 0.6, 0,
+                   op=0.2 + 0.08 * k)
+    N(xv + side / 2, c + 104, f"{s}×{s}", MUTED, 9.5, "middle")
+    N(xv + side / 2, c + 118, f"{k + 1}", GREEN, 9.5, "middle", "bold")
+    xv += side + 13
+N(VX, c + 140, "第 k 步看前面所有粗尺度，一次并行出第 k 张；共 10 次前向", GREEN, 10.5, weight="bold")
+N(VX, c + 158, "从粗到细，像画家先铺色块再描细节；尺度表 1,2,3,4,5,6,8,10,13,16", MUTED, 10)
+
+ry = c + 200
+sep(ry - 12)
+H(60, ry + 6, "b. 路线演进：每一步对着前者的一个弱点（FID 越低越好；对照扩散 DiT-XL/2 为 2.27）")
+imp = [("VQGAN + Transformer / Parti 2021–22", "图切成码本 token 逐个预测，Parti 20B", "质量高但逐 token 慢", GRAY),
+       ("MaskGIT 2022", "单向逐个太慢 → 双向 Transformer 每轮并行填一批", "8 步出图", BLUE),
+       ("VAR 2024", "逐 token 的光栅顺序不自然 → 改成逐尺度预测", "ImageNet 256 FID 1.73，首次自回归超扩散", GREEN),
+       ("LlamaGen 2024", "专用结构难复用 → 原版 Llama 架构直接做类条件生成", "与 LLM 基础设施同构", PURPLE),
+       ("MAR 2024", "码本量化丢细节 → 连续 token + 小扩散头算损失", "去掉码本，质量提升", GREEN)]
+for k, (nm, what, eff, col_) in enumerate(imp):
+    by_ = ry + 20 + k * 28
+    f.rect(60, by_, 250, 22, col_, "none", 0, 11, op=0.14)
+    N(70, by_ + 15, nm, col_ if col_ != GRAY else INK, 10.5, weight="bold")
+    N(322, by_ + 15, what, INK, 10.5)
+    N(1140, by_ + 15, "→ " + eff, GREEN, 10.5, "end", "bold")
+y = y0 + H5 + 20
 # ================= ⑤ 可控生成 =================
 y0 = y
 H5 = 260
-y = f.section(y0, H5, "⑤ 可控：原模型冻住，ControlNet 复制一份编码器吃边缘图、零卷积接回，起步不改输出；IP-Adapter 只加 22M",
+y = f.section(y0, H5, "⑥ 可控：原模型冻住，ControlNet 复制一份编码器吃边缘图、零卷积接回，起步不改输出；IP-Adapter 只加 22M",
               "MM.8.8")
 f.rect(60, y + 20, 70, 70, "#FFFFFF", "#8A94A6", 1, 2)
 f.ellipse(95, y + 58, 22, 20, "none", INK, 1.4)
@@ -258,7 +559,7 @@ y0 = y
 H6 = 270
 T_lat = 1 + 120 // 4
 per = (720 // 8 // 2) * (1280 // 8 // 2)
-y = f.section(y0, H6, f"⑥ 5 秒 720p 视频：3D VAE 压成 {T_lat} 个 latent 帧 × {per:,} = {T_lat * per:,} token，是单图的 109 倍",
+y = f.section(y0, H6, f"⑦ 5 秒 720p 视频：3D VAE 压成 {T_lat} 个 latent 帧 × {per:,} = {T_lat * per:,} token，是单图的 109 倍",
               "MM.10.1")
 f.text(60, y + 8, "121 帧 × 720×1280", 11.5, "start", "bold")
 for k in range(10):
@@ -284,68 +585,116 @@ f.text(60, y + 196, "Sora 报告三件事：spacetime patch、原生分辨率 / 
 f.text(620, y + 116, "假设 patch 1×2×2、帧数按 1 + 120/4 计", 10, color=MUTED)
 y = y0 + H6 + 20
 
-# ================= ⑦ 3D + 世界模型 =================
+
+# ================= ⑧ 3D + 世界模型 =================
+NS = 16
+zb = np.linspace(0, 6, NS + 1)
+zm = (zb[:-1] + zb[1:]) / 2
+dl = 6 / NS
+
+
+def sigma(z):
+    return 0.9 * np.exp(-0.5 * ((z - 2) / 0.3) ** 2) + 12 * np.exp(-0.5 * ((z - 4) / 0.25) ** 2)
+
+
+sg = sigma(zm)
+al_n = 1 - np.exp(-sg * dl)
+T_n = np.concatenate([[1], np.cumprod(1 - al_n)[:-1]])
+w_n = T_n * al_n
+col_z = np.where(zm < 3, 0.2, 0.9)
+C_n = float((w_n * col_z).sum())
+GS = [(2.0, 0.45, 0.3, 0.5, 0.2), (4.0, 0.95, 0.1, 0.4, 0.9)]  # 深度、不透明度 o、光线离中心 d、尺度 s、颜色
+al_g = np.array([o * math.exp(-0.5 * d_ ** 2 / s_ ** 2) for _, o, d_, s_, _ in GS])
+T_g = np.concatenate([[1], np.cumprod(1 - al_g)[:-1]])
+w_g = T_g * al_g
+C_g = float((w_g * np.array([g[4] for g in GS])).sum())
+H8 = 590
 y0 = y
-H7 = 400
-y = f.section(y0, H7, "⑦ 3D：NeRF 沿光线把颜色按透过率加权求和，3DGS 换成显式高斯直接光栅化；世界模型按“画面 + 动作”预测下一帧",
+c = f.section(y, H8, f"⑧ 3D：NeRF 与 3DGS 用同一个合成公式 w = T·α，差在 α 从哪来——查 MLP {NS} 次 vs 光栅化 2 个高斯",
               "MM.10.2 · MM.10.3 · MM.10.4")
-sig = np.array([0.0, 0.2, 3.0, 1.0])
-col = np.array([0.1, 0.2, 0.9, 0.4])
-d = 0.5
-alpha = 1 - np.exp(-sig * d)
-Tt = np.concatenate([[1], np.cumprod(1 - alpha)[:-1]])
-wgt = Tt * alpha
-C = float((wgt * col).sum())
-f.text(60, y + 8, "一条光线 4 个采样点（δ = 0.5，示意数）", 11.5, "start", "bold")
-f.dot(76, y + 60, 9, "#fff", INK, 1.4)
-f.text(76, y + 88, "相机", 10, "middle", color=MUTED)
-f.arrow(88, y + 60, 520, y + 60, "#9AA3B2", 1.2)
-for i in range(4):
-    xi = 160 + i * 90
-    f.dot(xi, y + 60, 4 + 6 * min(1, sig[i] / 3), ORANGE if sig[i] > 0.5 else "#fff", ORANGE, 1.2)
-    f.text(xi, y + 40, f"σ = {sig[i]:g}", 10, "middle", "bold")
-    f.text(xi, y + 88, f"T = {Tt[i]:.2f}", 10, "middle", color=BLUE)
-    f.text(xi, y + 104, f"w = {wgt[i]:.2f}", 10, "middle", "bold", RED if i == 2 else INK)
-    f.text(xi, y + 120, f"c = {col[i]:g}", 10, "middle", color=MUTED)
-f.text(540, y + 64, f"C = Σ w·c = {C:.2f}", 12, "start", "bold", RED)
-f.text(60, y + 146, "w = T·(1 − e^{−σδ})：第 3 个点挡住 70% 的光，后面几乎看不见；整条可微 → 多视角光度误差反传 MLP", 10.5, color=MUTED)
-f.text(60, y + 164, "位置要先做高频 Fourier 编码；Mip-NeRF 360 用锥体积分抗锯齿", 10.5, color=MUTED)
-GX = 780
-f.text(GX, y + 8, "训练 / 渲染耗时", 11.5, "start", "bold")
-for k, (nm, lab, v, c) in enumerate([("NeRF 训练", "1–2 天", 5.0, RED), ("Instant-NGP", "秒到分钟", 2.0, GREEN),
-                                     ("3DGS 渲染 1080p", "≥ 30 fps 实时", 1.0, GREEN)]):
-    yy = y + 22 + k * 26
-    f.text(GX + 110, yy + 13, nm, 10.5, "end", "bold")
-    f.rect(GX + 118, yy + 2, v * 30, 16, c, "none", 0, 2, op=0.8)
-    f.text(GX + 124 + v * 30, yy + 14, lab, 10.5, "start", "bold", c)
-for k in range(9):
-    cx, cy = GX + 30 + (k % 3) * 40, y + 120 + (k // 3) * 16
-    f.ellipse(cx, cy, 14 - k % 2 * 5, 6 + k % 3 * 2, f"rgba(224,137,58,{0.3 + 0.07 * k:.2f})", ORANGE, 0.6)
-f.text(GX + 150, y + 140, "各向异性高斯集合", 10.5, "start", "bold", ORANGE)
-f.text(GX + 150, y + 156, "可微光栅化", 10, "start", color=MUTED)
+H(60, c + 8, "a. 同一条光线：前面一层半透明的「玻璃」（颜色 0.2），后面是柴犬的毛（颜色 0.9）；示意场景，权重现算")
+ZX0, ZX1 = 150, 650
+zx = lambda z: ZX0 + z / 6 * (ZX1 - ZX0)  # noqa: E731
+# NeRF 行
+ny = c + 40
+H(60, ny + 16, "NeRF", RED, 12)
+N(60, ny + 32, f"MLP 查 {NS} 次", MUTED, 10)
+N(60, ny + 46, "（原文 64 + 128）", MUTED, 10)
+zz = np.linspace(0, 6, 200)
+sgz = sigma(zz)
+poly([(zx(a), ny + 60 - math.sqrt(b / 12) * 56) for a, b in zip(zz, sgz)], ORANGE, 1.4)
+N(ZX0 + 4, ny + 10, "σ(z) 密度（√ 刻度）", ORANGE, 10, weight="bold")
+N(zx(4) + 28, ny + 16, "薄表面：16 个点只踩中 2 个 → 原文再加 128 个细采样", RED, 9.5, weight="bold")
+f.line(ZX0, ny + 60, ZX1, ny + 60, GRAY)
+for i in range(NS):
+    f.dot(zx(zm[i]), ny + 60, 2.8, "#FFFFFF", RED, 1.2)
+for i in range(NS):
+    hb = w_n[i] * 60
+    f.rect(zx(zm[i]) - 9, ny + 130 - hb, 18, max(hb, 0.5), RED, "none", 0, 1, op=0.8)
+    if w_n[i] > 0.02:
+        N(zx(zm[i]), ny + 126 - hb, f"{w_n[i]:.2f}", RED, 9, "middle", "bold")
+f.line(ZX0, ny + 130, ZX1, ny + 130, GRAY)
+N(ZX0 - 6, ny + 128, "w_{i}", RED, 10, "end", "bold")
+N(ZX1 + 8, ny + 112, f"C = Σ w·c = {C_n:.2f}", RED, 11.5, weight="bold")
+# 3DGS 行
+gy_ = c + 190
+H(60, gy_ + 16, "3DGS", GREEN, 12)
+N(60, gy_ + 32, "2 个高斯", MUTED, 10)
+N(60, gy_ + 46, "按深度排好序", MUTED, 10)
+f.line(ZX0, gy_ + 40, ZX1, gy_ + 40, GRAY)
+for k, (z_, o, d_, s_, cc) in enumerate(GS):
+    f.ellipse(zx(z_), gy_ + 40 - d_ * 50, s_ * 50, s_ * 60, f"rgba(62,154,92,{o * 0.35:.2f})", GREEN, 1)
+    N(zx(z_) + s_ * 50 + 6, gy_ + 18, f"o = {o}，偏 {d_}", GREEN, 9.5)
+    N(zx(z_) + s_ * 50 + 6, gy_ + 32, f"α = o·e^{{−d²/2s²}} = {al_g[k]:.2f}", GREEN, 9.5, weight="bold")
+for k, (z_, *_rest) in enumerate(GS):
+    hb = w_g[k] * 60
+    f.rect(zx(z_) - 14, gy_ + 130 - hb, 28, hb, GREEN, "none", 0, 1, op=0.8)
+    N(zx(z_), gy_ + 126 - hb, f"{w_g[k]:.2f}", GREEN, 9.5, "middle", "bold")
+f.line(ZX0, gy_ + 130, ZX1, gy_ + 130, GRAY)
+N(ZX0 - 6, gy_ + 128, "w_{k}", GREEN, 10, "end", "bold")
+N(ZX1 + 8, gy_ + 112, f"C = {C_g:.2f}", GREEN, 11.5, weight="bold")
+N(60, c + 342, "同一公式 w = T·α（T = 前面各层透过的比例），整条可微 → 多视角光度误差回传", INK, 10.5)
+N(60, c + 358, "NeRF：α 靠沿光线密集采样、每点过一遍 MLP；3DGS：每个高斯投到屏幕算一次 α，排序混合", INK, 10.5)
+# 右：耗时 + 改进
+RX = 790
+vsep(RX - 20, c + 26, c + 330)
+H(RX, c + 30, "b. 每一步改进对着前者的弱点", INK, 11.5)
+for k, (nm, what, lab, v, col_) in enumerate([("NeRF 2020", "单场景 MLP", "训练 1–2 天", 5.0, RED),
+                                             ("Instant-NGP 2022", "多分辨率哈希网格", "秒到分钟", 2.0, GREEN),
+                                             ("Mip-NeRF 360 2022", "锥体积分抗锯齿", "360° 无界场景", 3.0, ORANGE),
+                                             ("3DGS 2023", "显式高斯光栅化", "1080p ≥ 30 fps", 1.0, GREEN)]):
+    yy = c + 46 + k * 48
+    H(RX, yy + 12, nm, col_, 11)
+    N(RX, yy + 30, what, MUTED, 10)
+    f.rect(RX + 140, yy + 2, v * 28, 16, col_, "none", 0, 2, op=0.8)
+    N(RX + 146 + v * 28, yy + 14, lab, col_, 10.5, weight="bold")
+N(RX, c + 252, "3DGS 质量达 Mip-NeRF 360 水平，", GREEN, 10.5, weight="bold")
+N(RX, c + 268, "逐步取代 NeRF", GREEN, 10.5, weight="bold")
+N(RX, c + 292, "条长 = 相对耗时（示意，越短越快）", MUTED, 10)
 # 3D 生成 + 世界模型
-gy = y + 184
-f.line(48, gy - 6, 1152, gy - 6, "#D5DAE1", 1, dash=True)
-f.text(60, gy + 14, "文生 3D：没有 3D 数据，借 2D 扩散", 12, "start", "bold")
+gy = c + 380
+sep(gy - 6)
+H(60, gy + 14, "c. 文生 3D：没有 3D 数据，借 2D 扩散")
 f.chain(60, gy + 26, ["渲染一张视图", "加噪给 2D 扩散", "(ε_{φ} − ε) 当梯度回传 3D"], RED, size=10.5, gap=16)
-f.text(60, gy + 66, "DreamFusion SDS：慢，还会长出多张脸（Janus 问题）", 10.5, "start", "bold", RED)
+N(60, gy + 66, "DreamFusion SDS：零 3D 数据，但慢，还会长出多张脸（Janus）", RED, 10.5, weight="bold")
 f.chain(60, gy + 80, ["多视角扩散 Zero123 / MVDream", "LRM 单图 5 秒出 3D"], GREEN, size=10.5, gap=16)
-f.text(60, gy + 120, "前馈大重建（LRM / TRELLIS）把分钟级优化变成一次前向", 10.5, color=GREEN)
+N(60, gy + 120, "多视角一致缓解 Janus；前馈大重建（LRM / TRELLIS）把分钟级优化变成一次前向", GREEN, 10.5)
 WX = 640
-f.line(WX - 20, gy, WX - 20, gy + 140, "#D5DAE1", 1, dash=True)
-f.text(WX, gy + 14, "世界模型：s_{t+1} ~ p_{θ}(s_{t+1} | s_{≤t}, a_{t})", 12, "start", "bold")
+vsep(WX - 20, gy, gy + 140)
+H(WX, gy + 14, "d. 世界模型：s_{t+1} ~ p_{θ}(s_{t+1} | s_{≤t}, a_{t})")
 for k in range(3):
     xk = WX + k * 140
     f.rect(xk, gy + 28, 70, 50, "#F6F7F9", "#8A94A6", 1, 3)
     dog(xk + 2 + k * 10, gy + 30, 46)
-    f.text(xk + 35, gy + 92, ["s_{t-1}", "s_{t}", "s_{t+1}（预测）"][k], 10.5, "middle", "bold", GREEN if k == 2 else INK)
+    N(xk + 35, gy + 92, ["s_{t-1}", "s_{t}", "s_{t+1}（预测）"][k], GREEN if k == 2 else INK, 10.5, "middle", "bold")
     if k < 2:
-        f.arrow(xk + 74, gy + 53, xk + 136, gy + 53, PURPLE, 1.3, "→ 右" if k == 1 else "")
-f.text(WX, gy + 112, "Genie：无标注游戏视频学 8 个离散隐动作，11B", 10.5, "start", "bold", PURPLE)
-f.text(WX, gy + 130, "GameNGen：扩散实时模拟 DOOM 约 20 fps；Dreamer 在潜空间想象训练，V-JEPA 2 在表征空间预测", 10, color=MUTED)
-y = y0 + H7 + 20
+        f.arrow(xk + 74, gy + 53, xk + 136, gy + 53, PURPLE, 1.3, "按 → 右" if k == 1 else "")
+N(WX, gy + 112, "Dreamer 潜空间想象训练 → Genie 无标注视频学 8 个隐动作（11B）", PURPLE, 10.5, weight="bold")
+N(WX, gy + 130, "→ GameNGen 实时模拟 DOOM 约 20 fps → V-JEPA 2 / Cosmos 走向机器人规划", PURPLE, 10.5, weight="bold")
+y = y0 + H8 + 20
 
-y = lineage_panel(f, y, "MM3", "⑧")
-finish(f, y, "MM3", f"账本：512² → 64×64×4（÷48）· t = 500 时 √ā = {a5:.2f} · DDIM 50 · LCM 4 · Turbo 1 · DiT-XL/2 FID 2.27 · VAR 1.73 · "
-       f"CFG w 5–7.5 · IP-Adapter 22M · 视频 {T_lat * per:,} token · 3DGS ≥30 fps · Genie 11B · GameNGen 20 fps · "
-       "示意：去噪格子、流路径、ε 0.2 / 0.5、光线 σ 与颜色")
+y = lineage_panel(f, y, "MM3", "⑨")
+finish(f, y, "MM3", f"账本：512² → 64×64×4（÷48）· t = 500 时 √ā = {a5:.2f} · DDIM 50 · DPM-Solver 10–20 · LCM 4 · Turbo 1 · DiT-XL/2 FID 2.27 · "
+       f"VAR 1.73 · MaskGIT 8 步 · CFG w 5–7.5 · 丢条件约 10% · IP-Adapter 约 22M 参数 · 5 秒 720p 视频 {T_lat * per:,} token · 3DGS ≥30 fps · Genie 11B · GameNGen 20 fps · "
+       f"算得：4 步误差 DDIM {ERR_D[i4]:.2f} / RF {ERR_R[i4]:.2f}，CFG w=7.5 均值 {ST[7.5][1]:.2f}、散度 {ST[7.5][2]:.2f}，NeRF C={C_n:.2f} / 3DGS C={C_g:.2f}；"
+       "示意：去噪格子、ε 0.2 / 0.5、光线场景")

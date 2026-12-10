@@ -1,5 +1,6 @@
 """MM1 视觉表征：图像怎么变 token，图文怎么对齐。
-数字照抄 map.json（MM.1 / MM.2）；4×4 相似度矩阵、属性互换相似度、t = 50 / b = −13 的训练后取值为示意，图上标出。"""
+数字照抄 map.json（MM.1 / MM.2）；4×4 相似度矩阵、属性互换相似度、t = 50 / b = −13 的训练后取值为示意，图上标出；
+VQ / FSQ / LFQ 码字利用率在 20,000 个 6 维玩具 latent 上用 numpy 现算，梯度矩阵由同一 4×4 相似度矩阵解析算出。"""
 import math
 import sys
 from pathlib import Path
@@ -8,12 +9,37 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mapfig import *  # noqa: F401,F403
-from mapfig import MUTED, INK, finish, lineage_panel, start, system_panel
+from mapfig import MUTED, INK, finish, lineage_panel, start
+from mapgraph import graph_panel
 from figkit import BLUE, DARK, GREEN, KIND, ORANGE, PURPLE, RED, text_width
 
 GRAYL = "#C3C9D3"
 f, y = start("MM1", "贯穿例子：一张 1920×1080 的照片「穿红衣的人拿着蓝包」，和它所在 batch 的 4 对图文")
-y = system_panel(f, y, "MM1")
+y = graph_panel(
+    f, y, "MM1", "① 图谱：图切块成连续 token 或量化成离散 id；视觉塔靠图文对比预训练，数据与盲区定上限",
+    lanes=[("离散视觉 token", 0, 1), ("图 → 连续 token", 1, 2), ("图文对齐预训练", 2, 3), ("评测 · 盲区 · 数据 · 自监督", 3, 4)],
+    pos={"MM.1.5": (0, 0), "MM.1.6": (0, 1),
+         "MM.1.1": (1, 0), "MM.1.2": (1, 1), "MM.1.3": (1, 2), "MM.1.4": (1, 3),
+         "MM.2.3": (2, 0), "MM.2.1": (2, 1), "MM.2.2": (2, 2), "MM.2.6": (2, 3),
+         "MM.2.7": (3, 0), "MM.2.5": (3, 1), "MM.2.4": (3, 2)},
+    edges=[("MM.1.1", "MM.1.2", "去掉绝对位置表", "evo"), ("MM.1.3", "MM.1.2", "任意分辨率逼出", "cause"),
+           ("MM.1.3", "MM.1.4", "varlen 打包", "use"), ("MM.1.5", "MM.1.6", "离散 vs 连续", "pair"),
+           ("MM.1.6", "MM.1.1", "理解走连续", "use"), ("MM.2.3", "MM.2.1", "对比部分即 InfoNCE", "use"),
+           ("MM.2.3", "MM.1.1", "预训练视觉塔", "use"),
+           ("MM.2.1", "MM.2.2", "sigmoid 替 softmax", "solve"), ("MM.2.2", "MM.1.3", "NaFlex 动态分辨率", "use"),
+           ("MM.2.7", "MM.2.1", "无文字 · 互补", "pair"), ("MM.2.2", "MM.2.4", "零样本评测", "use"),
+           ("MM.2.1", "MM.2.5", "近似词袋", "cause"), ("MM.2.4", "MM.2.5", "高分≠会组合", "pair"),
+           ("MM.2.6", "MM.2.2", "数据决定效果", "use")],
+    cols=4, rows=4, row_gap=60, ids="MM.1–MM.2 · 13 个知识点")
+
+
+def imp_rows(x, yy, rows, w=1080):
+    for k, (nm, what, eff, col) in enumerate(rows):
+        by = yy + k * 28
+        f.rect(x, by, 176, 21, col, "none", 0, 10, op=0.14)
+        f.text(x + 10, by + 15, nm, 10.5, "start", "bold", col)
+        f.text(x + 188, by + 15, what, 10.5, "start", "normal", INK)
+        f.text(x + w, by + 15, "→ " + eff, 10.5, "end", "bold", GREEN)
 
 
 def scene(x, y_, w, h, pad=None, frame=True):
@@ -255,10 +281,10 @@ y = y0 + H4 + 20
 
 # ================= ⑤ 离散 token =================
 y0 = y
-H5 = 370
+H5 = 720
 y = f.section(y0, H5, "⑤ 离散 token：每个 latent 取最近码字、只存整数 id，梯度直通回编码器；理解任务仍走连续特征",
               "MM.1.5 · MM.1.6")
-f.text(60, y + 8, "VQGAN：256² 图 → 16× 下采样 → 16×16 = 256 个位置", 12, "start", "bold")
+f.text(60, y + 8, "a. VQGAN：256² 图 → 16× 下采样 → 16×16 = 256 个位置", 12, "start", "bold")
 scene(60, y + 30, 80, 80)
 f.trap(150, y + 70, 50, 80, 40, "ffn", "E")
 f.grid(210, y + 46, 48, 48, "ffn", 4, 4)
@@ -302,8 +328,8 @@ f.text(360, y + 284, "LFQ 取符号 → 2^{18} 大词表（MAGVIT-v2）", 10.5, 
 f.text(360, y + 304, "RQ-VAE：多级码本逐级量化残差，同 token 数更保真", 10.5, color=MUTED)
 # 右：连续 vs 离散 + 路线
 RX = 750
-f.line(RX - 20, y + 4, RX - 20, y + H5 - 70, "#D5DAE1", 1, dash=True)
-f.text(RX, y + 8, "同一张 256² 图存多少（计算）", 12, "start", "bold")
+f.line(RX - 20, y + 4, RX - 20, y + 300, "#D5DAE1", 1, dash=True)
+f.text(RX, y + 8, "b. 同一张 256² 图存多少（计算）", 12, "start", "bold")
 cont = 256 * 768 * 2
 disc = 256 * 14 / 8
 for k, (nm, v, c, labt) in enumerate([("连续 256×768 BF16", cont, BLUE, f"{cont / 1024:.0f} KB"),
@@ -323,11 +349,70 @@ for k, (items, col, verdict_) in enumerate([
     yy = y + 132 + k * 32
     xe = f.chain(RX, yy, items, col, size=10.5)
     f.text(xe - 10, yy + 15, verdict_, 10.5, "start", "bold", col)
+rq = np.random.default_rng(3)
+QD, QK, QN = 6, 64, 20000
+cent_ = rq.normal(size=(24, QD)) * 0.8
+ZL = (cent_[rq.integers(0, 24, QN)] + 0.35 * rq.normal(size=(QN, QD))) * 0.5 + 0.3
+
+
+def q_assign(C):
+    d = ((ZL[:, None, :] - C[None]) ** 2).sum(-1)
+    return d.argmin(1)
+
+
+def q_stats(idx):
+    cnt = np.bincount(idx, minlength=QK)
+    p = cnt[cnt > 0] / cnt.sum()
+    return float((cnt > 0).mean()), float(np.exp(-(p * np.log(p)).sum()))
+
+
+def q_vq(reset):
+    C = rq.normal(size=(QK, QD)) * 1.5
+    for _ in range(30):
+        a = q_assign(C)
+        cnt = np.bincount(a, minlength=QK)
+        for k in range(QK):
+            if cnt[k]:
+                C[k] = 0.7 * C[k] + 0.3 * ZL[a == k].mean(0)
+            elif reset:
+                C[k] = ZL[rq.integers(QN)]
+    return q_stats(q_assign(C))
+
+
+ZC = ZL - ZL.mean(0)
+HQ = ZC @ np.linalg.svd(ZC, full_matrices=False)[2][:3].T
+HQ = HQ / HQ.std(0)
+FQ = np.clip(np.round((np.tanh(HQ) + 1) / 2 * 3), 0, 3).astype(int)
+QRES = [("VQ（码本随机初始化）", q_vq(False), RED, "只更新被选中的码字 → 远处的码字永远选不上"),
+        ("VQ + EMA + 死码重置", q_vq(True), ORANGE, "没被选中的码字重置到随机 latent"),
+        ("FSQ（3 维 × 4 档）", q_stats(FQ[:, 0] * 16 + FQ[:, 1] * 4 + FQ[:, 2]), PURPLE, "tanh 压到 [−1, 1] 再四舍五入，无码本可学"),
+        ("LFQ（6 维取符号）", q_stats(((ZC > 0) * (2 ** np.arange(QD))).sum(1)), BLUE, "每维 ±1，id = 二进制拼接，零维度查表")]
+cy = y + 330
+f.line(48, cy - 14, 1152, cy - 14, "#D5DAE1", 1, dash=True)
+f.text(60, cy + 8, f"c. 同一批 {QN:,} 个 6 维 latent、同样 64 个 id，四种量化：码字用上了多少（numpy 现算，玩具分布）", 12, "start", "bold")
+f.text(470, cy + 32, "码字利用率", 10, "middle", "bold", MUTED)
+f.text(760, cy + 32, "困惑度（越接近 64 越均匀）", 10, "middle", "bold", MUTED)
+for k, (nm, (use, ppl), col, why) in enumerate(QRES):
+    yy = cy + 42 + k * 30
+    f.text(250, yy + 14, nm, 10.5, "end", "bold", col)
+    f.rect(260, yy + 2, 360, 16, "#F3F4F6", "none", 0, 2)
+    f.rect(260, yy + 2, 360 * use, 16, col, "none", 0, 2, op=0.85)
+    f.text(266 + 360 * use if use < 0.8 else 254 + 360 * use, yy + 15, f"{use:.0%}", 10.5, "start" if use < 0.8 else "end", "bold", col if use < 0.8 else "#fff", halo=use < 0.8)
+    f.rect(650, yy + 2, 220 * ppl / QK, 16, col, "none", 0, 2, op=0.5)
+    f.text(656 + 220 * ppl / QK, yy + 15, f"{ppl:.1f}", 10.5, "start", "bold", col)
+    f.text(920, yy + 15, why, 9.5, "start", "normal", MUTED)
+f.text(60, cy + 168, "坍塌不是码本太大，而是“没被选中的码字拿不到梯度”；FSQ / LFQ 没有可学码本，天生不会坍塌，代价是每维只有几档", 10.5, "start", "bold", INK)
+f.text(60, cy + 196, "e. 之后的改进（各治一个弱点）", 12, "start", "bold")
+imp_rows(60, cy + 208, [
+    ("VQGAN 2021", "治 VQ-VAE 重建糊：加感知损失 + 对抗损失", "16× 下采样仍清晰", ORANGE),
+    ("RQ-VAE 2022", "治单码本保真不够：多级码本逐级量化残差", "同 token 数更保真", DARK),
+    ("FSQ 2023", "治码本坍塌：逐维取整到固定档位，去掉码本与辅助损失", "本例利用率 100%", PURPLE),
+    ("LFQ / MAGVIT-v2 2023", "治大码本查表贵：取符号即 id，词表 2^{18}", "视频生成超过扩散基线", BLUE)])
 y = y0 + H5 + 20
 
 # ================= ⑥ InfoNCE vs SigLIP =================
 y0 = y
-H6 = 420
+H6 = 795
 y = f.section(y0, H6, "⑥ 对比学习：4 对图文的相似度矩阵，InfoNCE 每行做 4 选 1，SigLIP 每格独立判“是不是一对”",
               "MM.2.1 · MM.2.2 · MM.2.4")
 S = np.array([[.35, .20, .22, .18], [.21, .32, .19, .24], [.17, .23, .30, .20], [.19, .18, .25, .33]])
@@ -337,7 +422,7 @@ P /= P.sum(1, keepdims=True)
 SG = 1 / (1 + np.exp(-(50 * S - 13)))
 texts = ["红衣人拿蓝包", "猫趴在键盘上", "雪山下的湖", "一碗拉面"]
 icol = ["#E5484D", "#E0893A", "#3F86CC", "#C9A227"]
-f.text(60, y + 8, "余弦 S_{ij}（示意）", 12, "start", "bold")
+f.text(60, y + 8, "a. 余弦 S_{ij}（示意）", 12, "start", "bold")
 GX, GY, gc = 150, y + 34, 40
 for j, t in enumerate(texts):
     f.text(GX + j * gc + gc / 2, GY - 6, f"T{j + 1}", 10.5, "middle", "bold")
@@ -353,7 +438,7 @@ for j in range(2):
 f.text(60, GY + 4 * gc + 54, "红框 = 正对；其余 12 格是负对", 10.5, "start", "bold", RED)
 # InfoNCE
 IX = 380
-f.text(IX, y + 8, "InfoNCE（CLIP）：除以 τ 再按行 softmax", 12, "start", "bold", BLUE)
+f.text(IX, y + 8, "b. InfoNCE（CLIP）：除以 τ 再按行 softmax", 12, "start", "bold", BLUE)
 f.text(IX, y + 26, "τ = 0.02 即 ×50：0.35 → 17.5，0.20 → 10.0", 10.5, color=MUTED)
 for i in range(4):
     for j in range(4):
@@ -365,7 +450,7 @@ f.text(IX, GY + 160, "相对概率：只说“这一行里谁最像”", 10.5, "
 f.text(IX, GY + 178, "负样本 = batch − 1 → 依赖 32k 大 batch + 全局 all-gather", 10.5, color=RED)
 # SigLIP
 SX2 = 690
-f.text(SX2, y + 8, "SigLIP：σ(t·S + b)，对角 z = +1，其余 −1", 12, "start", "bold", GREEN)
+f.text(SX2, y + 8, "b. SigLIP：σ(t·S + b)，对角 z = +1，其余 −1", 12, "start", "bold", GREEN)
 f.text(SX2, y + 26, "t = 50、b = −13 时（示意训练后）", 10.5, color=MUTED)
 for i in range(4):
     for j in range(4):
@@ -391,6 +476,39 @@ for k, (c, v) in enumerate([("a photo of a cat", 0.29), ("a photo of a dog", 0.2
     f.rect(ZX + 126, yy + 2, v * 600, 13, GREEN if k == 0 else GRAYL, "none", 0, 2)
     f.text(ZX + 132 + v * 600, yy + 13, f"{v:.2f}" + ("  ← argmax" if k == 0 else ""), 10, "start", "bold", GREEN if k == 0 else MUTED)
 f.text(ZX, by + 84, "CLIP ViT-L/14@336：ImageNet 零样本 76.2%；多模板集成约 +5%", 10.5, "start", "bold", DARK)
+PC = np.exp(L - L.max(0, keepdims=True))
+PC /= PC.sum(0, keepdims=True)
+EYE = np.eye(4)
+G_nce = (P + PC - 2 * EYE) / 8
+G_sig = (SG - EYE) / 4
+gy0 = y + 380
+f.line(48, gy0 - 14, 1152, gy0 - 14, "#D5DAE1", 1, dash=True)
+f.text(60, gy0 + 8, "c. 同一个 4×4 矩阵，两种损失对每格 logit 的梯度 ∂L/∂l_{ij}（红 = 往上拉，蓝 = 往下压）", 12, "start", "bold")
+gmax = float(np.abs(np.concatenate([G_nce.ravel(), G_sig.ravel()])).max())
+for k, (nm, G, col, fm) in enumerate([("InfoNCE：(P^{行} + P^{列} − 2δ) / 2N", G_nce, BLUE, "每行每列梯度和 = 0：拉正对多少，就从负对压多少"),
+                                      ("SigLIP：(σ(l) − z) / N", G_sig, GREEN, "每格独立：已判对的负对梯度 ≈ 0，不跟别的格分账")]):
+    x0 = 60 + k * 560
+    f.text(x0, gy0 + 34, nm, 11, "start", "bold", col)
+    for i in range(4):
+        for j in range(4):
+            g = G[i, j]
+            a = min(1.0, abs(g) / gmax)
+            f.rect(x0 + j * 58, gy0 + 46 + i * 28, 56, 26, f"rgba({'217,45,32' if g < 0 else '63,134,204'},{max(0.06, a * 0.85):.2f})",
+                   RED if i == j else "#C3C9D3", 1.6 if i == j else 0.5, 3)
+            f.text(x0 + j * 58 + 28, gy0 + 64 + i * 28, f"{g:+.4f}", 9.5, "middle", "bold", "#fff" if a > 0.55 else INK, halo=False)
+    neg = float(np.abs(G[~EYE.astype(bool)]).sum())
+    pos = float(np.abs(np.diag(G)).sum())
+    f.text(x0 + 246, gy0 + 66, f"正对 |∂| 合计 {pos:.3f}", 10.5, "start", "bold", RED)
+    f.text(x0 + 246, gy0 + 86, f"负对 |∂| 合计 {neg:.3f}", 10.5, "start", "bold", BLUE)
+    f.text(x0 + 246, gy0 + 106, f"最大负对格 {float(np.abs(G[~EYE.astype(bool)]).max()):.3f}", 10.5, "start", "normal", INK)
+    f.text(x0, gy0 + 176, fm, 10.5, "start", "bold", col)
+f.text(60, gy0 + 200, "InfoNCE 负对梯度由同行正对“出钱”，要大 batch 才有难负例；SigLIP 每格自己算账", 10.5, "start", "normal", MUTED)
+f.text(60, gy0 + 226, "e. 之后的改进（各治一个弱点）", 12, "start", "bold")
+imp_rows(60, gy0 + 238, [
+    ("OpenCLIP / DataComp", "治 CLIP 数据不公开：开源数据与训练，固定模型只比数据", "数据过滤成为主要变量", ORANGE),
+    ("SigLIP 2023", "治 softmax 需全局归一化：每格 sigmoid 二分类，chunked 通信", "小 batch 退化更少", GREEN),
+    ("CoCa 2022", "治对比只学全局：同一塔再加描述解码器", "兼得对齐与细粒度", PURPLE),
+    ("SigLIP 2 2025", "治单语言与固定分辨率：多语言 + 描述 / 自蒸馏损失 + NaFlex", "原生长宽比 · 多语言", BLUE)])
 y = y0 + H6 + 20
 
 # ================= ⑦ 视觉塔的四种训练目标 + M4 迁移 =================
@@ -506,6 +624,8 @@ f.text(60, y + 196, "M4：图像启发式过滤 + 去重 + 图文相关性 + 模
 y = y0 + H8 + 20
 
 y = lineage_panel(f, y, "MM1", "⑨")
-finish(f, y, "MM1", f"账本：1920×1080 → β {beta:.2f} → {Wr}×{Hr} → {npatch:,} patch → {nlm:,} token · ViT {total / 1e6:.1f}M · 80 = 26×3 + 2 · "
+LEDGER = (f"账本：1920×1080 → β {beta:.2f} → {Wr}×{Hr} · {npatch:,} patch → {nlm:,} token · ViT {total / 1e6:.1f}M · 80 = 26×3 + 2 · "
        "F_max = 4 · 补边 43.75% · τ = 0.02 · b 初值 −10 · CLIP 4 亿对 / 76.2% · LAION 58.5 亿 · MAE 75% · 漂移 0.011 vs 0.137 · "
-       "示意：相似度矩阵、t = 50 / b = −13、红蓝互换 0.31 / 0.30；存储按 768 维 BF16 与 14 bit id 计算")
+       "示意：相似度矩阵、t = 50 / b = −13、红蓝互换 0.31 / 0.30；存储按 768 维 BF16 与 14 bit id 计算 · "
+          f"现算：VQ 码字利用率 {QRES[0][1][0]:.0%}，死码重置 / FSQ / LFQ {QRES[1][1][0]:.0%} / {QRES[2][1][0]:.0%} / {QRES[3][1][0]:.0%}").split(" · ")
+finish(f, y, "MM1", [" · ".join(LEDGER[i:i + 3]) for i in range(0, len(LEDGER), 3)])

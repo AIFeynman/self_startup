@@ -1,15 +1,46 @@
-"""F2 Scaling Law 与数值格式。数字照抄 map.json（F.3 / F.4）；曲线形状、玩具权重块等标“示意”，量化结果用代码算。"""
+"""F2 Scaling Law 与数值格式（F.3 / F.4）。数字照抄 map.json；IsoFLOP / 推理最优 / 数据受限曲线用公开拟合式现算
+（Chinchilla 法 3 的 Besiroglu 2024 复核参数、Muennighoff 2023 的 R*≈15.4），量化误差用 numpy + ml_dtypes 现算；µP 曲线、涌现曲线标“示意”。"""
 import math
 import sys
 from pathlib import Path
 
+import ml_dtypes as md
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mapfig import *  # noqa: F403
+from mapfig import *  # noqa: F401,F403,E402
+from mapfig import INK, MUTED, finish, lineage_panel, start  # noqa: E402
+from mapgraph import graph_panel  # noqa: E402
 from figkit import BLUE, DARK, GREEN, KIND, ORANGE, PURPLE, RED  # noqa: E402
 
 GRAY = "#8A94A6"
-f, y = start("F2", "贯穿例子：约 6×10²³ FLOPs 造多大模型、训多少 token；再把一个权重块（最大 2.4、含 30× 离群值）存成 INT4 / FP8 / FP4")
-y = system_panel(f, y, "F2")
+f, y = start("F2", "贯穿例子：约 6×10²³ FLOPs 造多大模型、训多少 token；再把同一块权重（含 30× 离群值）存成 8 种低比特格式")
+y = graph_panel(
+    f, y, "F2", "① 图谱：先用幂律定 N 和 D，再把超参从小模型搬上去；落到硬件时，权重怎么存又是一层按块缩放的取舍",
+    lanes=[("预测：算力 → loss → 能力", 0, 1), ("搬家：小模型超参上大模型", 1, 2), ("新维度：专家与后训练", 2, 3),
+           ("落地：低比特怎么存", 3, 4)],
+    pos={"F.3.7": (0, 0), "F.3.1": (0, 1), "F.3.2": (0, 2), "F.3.5": (0, 3),
+         "F.3.3": (1, 1), "F.3.4": (1, 2),
+         "F.3.8": (2, 0), "F.3.6": (2, 2),
+         "F.4.1": (3, 1), "F.4.2": (3, 2), "F.4.3": (3, 3)},
+    edges=[("F.3.7", "F.3.1", "两步预测的第一步", "use"), ("F.3.7", "F.3.8", "测试时算力改能力曲线", "evo"),
+           ("F.3.1", "F.3.2", "算上推理 → 小模型", "evo"), ("F.3.2", "F.3.5", "过训练撞数据墙", "cause"),
+           ("F.3.1", "F.3.3", "小模型实验要能外推", "use"), ("F.3.3", "F.3.4", "LR、batch 规模律", "evo"),
+           ("F.3.4", "F.3.6", "多一个专家维度", "evo"), ("F.3.3", "F.4.1", "u-µP 利于低精度", "use"),
+           ("F.4.1", "F.4.2", "整数 → 浮点", "evo"), ("F.4.2", "F.4.3", "块 scale 用 E4M3", "use")],
+    cols=4, rows=4, row_gap=60, ids="F.3–F.4 · 11 个知识点")
+
+
+def H(x, yy, s, col=INK, size=12, anchor="start"):
+    f.text(x, yy, s, size, anchor, "bold", col)
+
+
+def N(x, yy, s, col=MUTED, size=10.5, anchor="start", weight="normal"):
+    f.text(x, yy, s, size, anchor, weight, col)
+
+
+def poly(pts, col, sw=1.8, dash=False):
+    f.path("M" + " L".join(f"{a:.1f} {b:.1f}" for a, b in pts), col, sw, dash=dash)
 
 
 def cell(x, yy, w, h, s, fill, st, size=10.5, col=INK, sw=1.0):
@@ -23,78 +54,175 @@ def polyline(pts, col, sw=2, dash=False):
     f.out.append(f'<polyline points="{" ".join(f"{a:.1f},{b:.1f}" for a, b in pts)}" fill="none" stroke="{col}" stroke-width="{sw}"{d}/>')
 
 
-# ================= ② N–D 平面 =================
-H2 = 490
-y0 = y
-y = f.section(y, H2, "② 同为 ~6×10²³ FLOPs：Chinchilla 选 70B × 1.4T，Llama 3 选 8B × 15T，推理便宜 9 倍", "F.3.1 · F.3.2 · F.3.5")
-PX0, PY0, PW, PH = 110, y + 20, 520, 330
-nlo, nhi, dlo, dhi = 9, 12, 11, 13.5
+def vsep(x, y0_, y1_):
+    f.line(x, y0_, x, y1_, "#D5DAE1", 1, dash=True)
 
 
-def nx(n):
-    return PX0 + PW * (math.log10(n) - nlo) / (nhi - nlo)
+def hsep(yy, x0=48, x1=1152):
+    f.line(x0, yy, x1, yy, "#D5DAE1", 1, dash=True)
 
 
-def dy_(d):
-    return PY0 + PH - PH * (math.log10(d) - dlo) / (dhi - dlo)
+def frame(x0, y0_, w, h, xlo, xhi, ylo, yhi, logx=True, logy=True):
+    tx = (lambda v: math.log10(v)) if logx else (lambda v: v)
+    ty = (lambda v: math.log10(v)) if logy else (lambda v: v)
+    fx = lambda v: x0 + w * (tx(v) - xlo) / (xhi - xlo)  # noqa: E731
+    fy = lambda v: y0_ + h - h * (ty(v) - ylo) / (yhi - ylo)  # noqa: E731
+    f.rect(x0, y0_, w, h, "#FFFFFF", "#C3C9D3", 1)
+    return fx, fy
 
 
-f.rect(PX0, PY0, PW, PH, "#FFFFFF", "#C3C9D3", 1)
-for e in (9, 10, 11, 12):
-    f.text(nx(10 ** e), PY0 + PH + 15, ["1B", "10B", "100B", "1T"][e - 9], 10, "middle", "normal", MUTED)
-for e in (11, 12, 13):
-    f.text(PX0 - 6, dy_(10 ** e) + 4, ["100B", "1T", "10T"][e - 11], 10, "end", "normal", MUTED)
-f.text(PX0 + PW / 2, PY0 + PH + 32, "参数 N（对数）", 10.5, "middle", "bold", MUTED)
-f.text(PX0 - 44, PY0 + PH / 2, "训练 token D（对数）", 10.5, "middle", "bold", MUTED, rotate=-90)
-for ratio, col, lab in [(20, GREEN, "D = 20N（Chinchilla 最优）"), (1875, PURPLE, "1,875 token/参数")]:
-    pts = [(nx(n), dy_(ratio * n)) for n in [10 ** (nlo + i * 0.05) for i in range(61)] if 10 ** dlo <= ratio * n <= 10 ** dhi]
-    polyline(pts, col, 1.4, dash=True)
-    lx_, ly_ = pts[-1] if ratio == 20 else pts[0]
-    f.text(lx_ - 6 if ratio == 20 else lx_ + 8, ly_ + (14 if ratio == 20 else 4), lab, 10, "end" if ratio == 20 else "start", "bold", col)
+# ================= ② Scaling 曲线族 =================
+E_, A_, B_, al, be = 1.8172, 482.01, 2085.43, 0.3478, 0.3658
+Lf = lambda n, d: E_ + A_ / n ** al + B_ / d ** be  # noqa: E731
 C0 = 5.88e23
-iso = [(nx(n), dy_(C0 / 6 / n)) for n in [10 ** (nlo + i * 0.05) for i in range(61)] if 10 ** dlo <= C0 / 6 / n <= 10 ** dhi]
-polyline(iso, ORANGE, 1.6)
-f.text(iso[-1][0] - 4, iso[-1][1] - 8, "等算力线 6ND = 5.9×10²³", 10, "end", "bold", ORANGE)
-pts_ = [("Chinchilla 70B / 1.4T", 70e9, 1.4e12, GREEN, 10, -8, "start"),
-        ("Gopher 280B", 280e9, C0 / 6 / 280e9, RED, 10, -8, "start"),
-        ("Llama 3 8B / 15T", 8e9, 15e12, PURPLE, 10, 4, "start"),
-        ("LLaMA-7B / 1T（143 token/参数）", 7e9, 1e12, BLUE, 10, 4, "start")]
-for nm, n, d, c, dx, ddy, anc in pts_:
-    f.dot(nx(n), dy_(d), 6, c, c)
-    f.text(nx(n) + dx, dy_(d) + ddy, nm, 10.5, anc, "bold", c)
-bx, by_ = nx(1.3e9), dy_(1.4e11)
-f.arrow(bx, by_, bx + PW / 3 * 0.73, by_ - PH / 2.5 * 0.27, RED, 1.6)
-f.arrow(bx, by_, bx + PW / 3 * 0.5, by_ - PH / 2.5 * 0.5, GREEN, 1.6)
-f.dot(bx, by_, 3.5, INK, INK)
-f.text(bx + PW / 3 * 0.73 + 4, by_ - PH / 2.5 * 0.27 + 12, "Kaplan：算力 ×10 → N ×5.4、D ×1.9", 10, "start", "bold", RED)
-f.text(bx + PW / 3 * 0.5 + 4, by_ - PH / 2.5 * 0.5 - 4, "Chinchilla：N、D 各 ×3.2", 10, "start", "bold", GREEN)
+H2 = 1050
+y0 = y
+c = f.section(y, H2, "② Scaling 曲线族：同一条 IsoFLOP 曲线上 Chinchilla 在谷底，Gopher 太大，8B 太小但推理便宜",
+              "F.3.1 · F.3.2 · F.3.5")
+H(60, c + 8, "a. 原理：固定算力 C = 6ND，扫 N，loss 是一条 U 形曲线；谷底连起来就是 N_{opt}(C)（拟合式现算）")
+N(60, c + 26, "L(N, D) = E + A/N^{α} + B/D^{β}（Besiroglu 2024 复核 Chinchilla 法 3）", MUTED, 10)
+N(440, c + 26, "E = 1.82、A = 482、B = 2,085、α = 0.348、β = 0.366", MUTED, 10)
+PX0, PY0, PW, PH = 110, c + 44, 520, 300
+fx, fy = frame(PX0, PY0, PW, PH, 8.5, 12.5, 1.86, 2.6, True, False)
+for e in (9, 10, 11, 12):
+    N(fx(10 ** e), PY0 + PH + 15, ["1B", "10B", "100B", "1T"][e - 9], MUTED, 10, "middle")
+for v in (2.0, 2.2, 2.4, 2.6):
+    f.line(PX0, fy(v), PX0 + PW, fy(v), "#EEF0F3", 0.8)
+    N(PX0 - 6, fy(v) + 4, f"{v:.1f}", MUTED, 10, "end")
+N(PX0 + PW / 2, PY0 + PH + 32, "参数 N（对数）", MUTED, 10.5, "middle", "bold")
+N(PX0 - 40, PY0 + PH / 2, "loss", MUTED, 10.5, "middle", "bold")
+Cs = [(1e21, "10^{21}"), (1e22, "10^{22}"), (1e23, "10^{23}"), (C0, "5.9×10^{23}"), (1e25, "10^{25}")]
+Ns = np.logspace(8.5, 12.5, 300)
+opts = []
+for k, (C, lab) in enumerate(Cs):
+    Ls = Lf(Ns, C / 6 / Ns)
+    ok = (Ls < 2.6)
+    col = ORANGE if C == C0 else "#9DB4CF"
+    poly([(fx(n), fy(v)) for n, v in zip(Ns[ok], Ls[ok])], col, 2.4 if C == C0 else 1.4)
+    i = int(Ls.argmin())
+    opts.append((Ns[i], Ls[i]))
+    f.dot(fx(Ns[i]), fy(Ls[i]), 3.5, col, col)
+    if C != C0:
+        N(fx(Ns[i]), fy(Ls[i]) - 9, f"C={lab}", "#5B7FA8", 9.5, "middle", "bold")
+    else:
+        N(fx(Ns[i]) + 60, fy(Ls[i]) - 34, f"C={lab}", ORANGE, 10, "middle", "bold")
+poly([(fx(n), fy(v)) for n, v in opts], GREEN, 1.4, dash=True)
+iN = opts[3][0]
+for nm, n, col, dx, dy_, anc in [("Chinchilla 70B", 70e9, GREEN, -40, 26, "middle"), ("Gopher 280B", 280e9, RED, 6, -8, "start"),
+                                 ("8B × 12T（Llama 式）", 8e9, PURPLE, -6, -8, "end")]:
+    v = Lf(n, C0 / 6 / n)
+    f.dot(fx(n), fy(v), 6, col, col)
+    H(fx(n) + dx, fy(v) + dy_, f"{nm} → {v:.3f}", col, 10, anc)
+gx = 660
+vsep(gx - 18, c + 40, c + 380)
+H(gx, c + 52, f"同为 5.9×10^{{23}} FLOPs（谷底 N = {iN / 1e9:.0f}B）", INK, 11.5)
+for k, (nm, n, col) in enumerate([("Gopher 280B", 280e9, RED), ("Chinchilla 70B", 70e9, GREEN), ("8B 过训练", 8e9, PURPLE)]):
+    d_ = C0 / 6 / n
+    v = Lf(n, d_)
+    yy = c + 68 + k * 52
+    H(gx, yy + 12, f"{nm}：D = {d_ / 1e12:.2f}T（{(f'{d_ / n:.1f}' if d_ / n < 10 else f'{d_ / n:,.0f}')} token/参数）", col, 10.5)
+    f.rect(gx, yy + 20, 2 * n / 1e9 * 0.5, 12, col, "none", 0, 2, op=0.8)
+    N(gx + 2 * n / 1e9 * 0.5 + 6, yy + 31, f"推理 {2 * n / 1e9:.0f} GFLOP/token · loss {v:.3f}", col, 10, weight="bold")
+f.verdict(gx, c + 238, True, "Chinchilla 70B/1.4T 超过 280B 的 Gopher：约 20 token/参数", 10.5)
+f.verdict(gx, c + 260, False, "Kaplan 偏向 N：没按 token 数调 LR 衰减长度、没计嵌入", 10.5)
+f.verdict(gx, c + 282, True, "LLaMA-7B 训 1T（≈143/参数），Llama 3 8B 训 15T（≈1,875）", 10.5)
+N(gx, c + 304, "scaling 实验要固定 tokenizer、配比和超参协议，否则斜率不可比", MUTED, 10)
+N(gx, c + 322, "WSD：从同一稳定段分叉退火，一次跑出多个 D 的终点 loss", MUTED, 10)
 
-RX = 680
-f.line(RX - 14, y - 4, RX - 14, y0 + H2 - 14, "#D5DAE1", 1, dash=True)
-f.text(RX, y + 6, "同算力的两种选法，推理每 token 2N", 12, "start", "bold")
-for k, (nm, n, d, c) in enumerate([("Chinchilla 70B", 70e9, 1.4e12, GREEN), ("Llama 3 8B", 8e9, 15e12, PURPLE)]):
-    yy = y + 24 + k * 50
-    f.text(RX, yy + 12, f"{nm}：训练 {6 * n * d:.1e} FLOPs".replace("e+23", "×10²³"), 10.5, "start", "bold", c)
-    f.rect(RX, yy + 20, 2 * n / 1e9 * 2.2, 16, c, "none", 0, 3)
-    f.text(RX + 2 * n / 1e9 * 2.2 + 6, yy + 33, f"推理 {2 * n / 1e9:.0f} GFLOP/token", 10.5, "start", "bold", c)
-f.text(RX, y + 132, "推理请求 ≳10^{9} 次时，最优点明显往小模型、多 token 移", 10.5, "start", "normal", MUTED)
-f.text(RX, y + 150, "过训练区仍可外推：Llama 3 8B 训到 15T loss 还在降", 10.5, "start", "normal", MUTED)
+# b. N_opt vs C 三条律
+by = c + 404
+hsep(by - 12)
+H(60, by + 4, "b. 同一起点（10^{21} 时 N_{opt}）出发的两条律：Kaplan 指数 0.73 一路长到 Gopher 的尺寸")
+QX0, QY0, QW, QH = 110, by + 22, 440, 250
+qx, qy = frame(QX0, QY0, QW, QH, 21, 25, 9, 12.3)
+for e in (21, 22, 23, 24, 25):
+    N(qx(10 ** e), QY0 + QH + 15, f"10^{{{e}}}", MUTED, 9.5, "middle")
+for e, lab in [(9, "1B"), (10, "10B"), (11, "100B"), (12, "1T")]:
+    f.line(QX0, qy(10 ** e), QX0 + QW, qy(10 ** e), "#EEF0F3", 0.8)
+    N(QX0 - 6, qy(10 ** e) + 4, lab, MUTED, 9.5, "end")
+N(QX0 + QW / 2, QY0 + QH + 30, "训练算力 C（FLOPs，对数）", MUTED, 10, "middle", "bold")
+Cg = np.logspace(21, 25, 40)
+laws = [("Kaplan：N ∝ C^{0.73}", 0.73, RED, True), ("Chinchilla：N ∝ C^{0.5}", 0.5, GREEN, False)]
+Gk = (al * A_ / (be * B_)) ** (1 / (al + be))
+nfit = lambda cc: Gk * (cc / 6) ** (be / (al + be))  # noqa: E731
+N1 = nfit(1e21)
+lawf = [lambda cc: N1 * (cc / 1e21) ** 0.73, nfit]
+laws[1] = (f"Chinchilla（a 的谷底拟合）：N ∝ C^{{{be / (al + be):.2f}}}", 0.51, GREEN, False)
+for (nm, ex, col, dash), fn in zip(laws, lawf):
+    poly([(qx(cc), qy(fn(cc))) for cc in Cg if 1e9 <= fn(cc) <= 2e12], col, 2, dash)
+f.dot(qx(1e21), qy(N1), 4.5, INK, INK)
+H(qx(1e21) + 6, qy(N1) + 16, f"起点 {N1 / 1e9:.1f}B", INK, 9.5)
+kN = lawf[0](C0)
+f.dot(qx(C0), qy(kN), 4, RED, RED)
+H(qx(C0) + 8, qy(kN) + 4, f"Kaplan 律 → {kN / 1e9:.0f}B", RED, 9.5)
+f.dot(qx(C0), qy(70e9), 5.5, GREEN, GREEN)
+H(qx(C0) + 8, qy(70e9) + 16, "Chinchilla 70B", GREEN, 10)
+f.dot(qx(C0), qy(280e9), 5.5, "#fff", RED, 2)
+H(qx(C0) - 8, qy(280e9) - 8, "Gopher 280B", RED, 10, "end")
+H(QX0 + 10, QY0 + 18, laws[0][0], RED, 10)
+H(QX0 + 10, QY0 + 36, laws[1][0], GREEN, 10)
+N(QX0, QY0 + QH + 50, "算力 ×10：Kaplan N ×5.4、D ×1.9；Chinchilla N、D 各 ×3.2", INK, 10.5, weight="bold")
 
-dy0 = y + 182
-f.line(RX - 6, dy0 - 10, 1152, dy0 - 10, "#D5DAE1", 1, dash=True)
-f.text(RX, dy0 + 6, "数据不够时重复训：第 k 遍数据还值几成新数据（示意）", 12, "start", "bold")
-ep = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32]
-val = [1, 1, 0.98, 0.95, 0.75, 0.55, 0.3, 0.12, 0.04, 0.02]
-for i, (e, v) in enumerate(zip(ep, val)):
-    bx2 = RX + 6 + i * 44
-    col = GREEN if e <= 4 else (ORANGE if e <= 12 else RED)
-    f.rect(bx2, dy0 + 120 - v * 90, 30, v * 90, col, "none", 0, 2, op=0.85)
-    f.text(bx2 + 15, dy0 + 136, f"{e}", 10, "middle", "normal", MUTED)
-f.text(RX + 6, dy0 + 152, "第 k 遍（epoch）", 10, "start", "normal", MUTED)
-f.text(RX + 6, dy0 + 172, "≤4 遍 ≈ 新数据", 11, "start", "bold", GREEN)
-f.text(RX + 130, dy0 + 172, "≥16 遍价值趋零", 11, "start", "bold", RED)
-f.text(RX + 6, dy0 + 192, "破墙：合成数据、混代码、放宽过滤阈值；D 换成有效量 D′", 10.5, "start", "normal", MUTED)
-f.text(60, y0 + H2 - 16, "L(N,D) = E + A/N^{α} + B/D^{β}；Kaplan 偏向 N，因为没按 token 数调 LR 衰减长度", 10.5, "start", "normal", MUTED)
+# c. 推理最优
+RX = 640
+vsep(RX - 20, by + 14, by + 330)
+Lstar = Lf(70e9, 1.4e12)
+H(RX, by + 30, f"c. 推理最优：同一目标 loss {Lstar:.3f}，总成本 = 训练 6ND + 推理 2N·D_{{inf}}", INK, 11)
+RW, RHh = 430, 200
+RY0 = by + 44
+Nn = np.logspace(9.5, 12, 300)
+den = Lstar - E_ - A_ / Nn ** al
+okm = den > 0
+Dd = (B_ / den[okm]) ** (1 / be)
+Nn = Nn[okm]
+rx, ry = frame(RX + 40, RY0, RW, RHh, 9.5, 12, 23.5, 25.5)
+for e, lab in [(10, "10B"), (11, "100B"), (12, "1T")]:
+    N(rx(10 ** e), RY0 + RHh + 15, lab, MUTED, 9.5, "middle")
+for e in (24, 25):
+    f.line(RX + 40, ry(10 ** e), RX + 40 + RW, ry(10 ** e), "#EEF0F3", 0.8)
+    N(RX + 34, ry(10 ** e) + 4, f"10^{{{e}}}", MUTED, 9.5, "end")
+N(RX + 40 + RW / 2, RY0 + RHh + 30, "参数 N（沿等 loss 曲线走，N 小就得多训 D）", MUTED, 10, "middle")
+mins = []
+for k, (Dinf, lab, col) in enumerate([(0, "只算训练", GREEN), (2e12, "推理 2T token", ORANGE), (2e13, "推理 20T token", RED)]):
+    tot = 6 * Nn * Dd + 2 * Nn * Dinf
+    m = tot < 10 ** 25.5
+    poly([(rx(n), ry(t)) for n, t in zip(Nn[m], tot[m])], col, 2)
+    i = int(tot.argmin())
+    mins.append((Nn[i], Dd[i], tot[i]))
+    f.dot(rx(Nn[i]), ry(tot[i]), 5, col, col)
+    f.line(RX + 190, RY0 + 14 + k * 16, RX + 210, RY0 + 14 + k * 16, col, 2)
+    H(RX + 216, RY0 + 18 + k * 16, f"{lab}：最优 {Nn[i] / 1e9:.0f}B × {Dd[i] / 1e12:.1f}T", col, 9.5)
+N(RX, by + 300, f"推理量越大，最优点越往小模型、多 token 移（{mins[0][0] / 1e9:.0f}B → {mins[2][0] / 1e9:.0f}B；算得）", RED, 10.5, weight="bold")
+N(RX, by + 318, "Sardana 2023：请求 ≳10^{9} 次时显著小于 Chinchilla 点；过训练区仍可外推（Gadre 2024）", MUTED, 10)
+
+# d. 数据受限
+dy = by + 350
+hsep(dy - 8)
+H(60, dy + 10, "d. 数据不够时重复：有效数据 D′ = U + U·R*·(1 − e^{−R/R*})")
+N(560, dy + 10, "R = 遍数 − 1，R* ≈ 15.4（Muennighoff 2023 拟合）", MUTED, 10)
+DX0, DY0, DW, DH = 110, dy + 26, 440, 170
+dx_, dy2 = frame(DX0, DY0, DW, DH, 0, 40, 0, 40, False, False)
+ep = np.linspace(1, 40, 80)
+Dp = 1 + 15.4 * (1 - np.exp(-(ep - 1) / 15.4))
+poly([(dx_(e), dy2(e)) for e in ep], GRAY, 1.4, True)
+poly([(dx_(e), dy2(v)) for e, v in zip(ep, Dp)], BLUE, 2.2)
+for e in (4, 16, 40):
+    v = 1 + 15.4 * (1 - math.exp(-(e - 1) / 15.4))
+    f.dot(dx_(e), dy2(v), 4.5, BLUE, BLUE)
+    H(dx_(e) + (10 if e < 40 else -6), dy2(v) + 16, f"{e} 遍 → {v:.1f}（{v / e * 100:.0f}%）", GREEN if e == 4 else (ORANGE if e == 16 else RED), 9.5, "start" if e < 40 else "end")
+for e in (0, 10, 20, 30, 40):
+    N(dx_(e), DY0 + DH + 14, f"{e}", MUTED, 9.5, "middle")
+    N(DX0 - 6, dy2(e) + 4, f"{e}", MUTED, 9.5, "end")
+N(dx_(22), dy2(26), "全新数据：D′ = 遍数", GRAY, 10, weight="bold")
+N(DX0 + DW, DY0 + DH + 28, "训练遍数（epoch）", MUTED, 9.5, "end")
+N(DX0 - 40, DY0 + DH / 2, "D′/U", MUTED, 10, "middle", "bold")
+SX = 640
+vsep(SX - 20, dy + 20, dy + 220)
+f.verdict(SX, dy + 40, True, "≤ 4 遍：几乎等于新数据", 11)
+f.verdict(SX, dy + 64, False, "≳ 16 遍：每多一遍的价值迅速趋零", 11)
+H(SX, dy + 100, "破墙的三条路", INK, 11)
+f.chain(SX, dy + 112, ["教科书式合成（Phi-1）", "网页改写扩量", "混代码 / 放宽过滤"], BLUE, 20, 10)
+N(SX, dy + 160, "推理最优把 D 推得更大 → 更早撞上数据墙（F.3.2 → F.3.5）", RED, 10.5, weight="bold")
 y = y0 + H2 + 20
 
 # ================= ③ 超参迁移 =================
@@ -221,11 +349,11 @@ f.text(TX, y + 248, "准确率对数线性上升（R1）", 10.5, "start", "norma
 y = y0 + H4 + 20
 
 # ================= ⑤ 低比特怎么存 =================
-H5 = 590
+H5 = 1090
 y0 = y
-y = f.section(y, H5, "⑤ 低比特怎么存：q = round(x/s)；scale 粒度越细越准，FP4 只有 8 个非负码，必须小块配 scale", "F.4.1 · F.4.2 · F.4.3")
+y = f.section(y, H5, "⑤ 低比特格式族：同一块权重存成 8 种格式，误差差 30 倍；整数靠细粒度 scale，浮点靠对数码点", "F.4.1 · F.4.2 · F.4.3")
 row = [0.08, -0.12, 0.05, 0.10, -0.07, 3.0, 0.11, -0.09]
-f.text(60, y + 6, "INT4 对称量化（玩具 8 个权重，第 6 个是 30× 离群值）", 12, "start", "bold")
+f.text(60, y + 6, "a. 原理：q = round(x/s)，s = max|x|/7；玩具 8 个权重，第 6 个是 30× 离群值", 12, "start", "bold")
 QX = 200
 
 
@@ -248,9 +376,107 @@ f.text(QX + 410, y + 92, f"组 1：s={s1:.4f}，4 个值保住", 10.5, "start", 
 f.text(QX + 410, y + 108, "组 2 仍被离群值拖累", 10, "start", "normal", RED)
 f.text(60, y + 132, "s = max|x| / (2^{b−1}−1)，还原 x ≈ s·q；实际 g = 128，每组 1 个 FP16 scale → 4.125 bit", 10.5, "start", "normal", MUTED)
 
-fy = y + 164
-f.line(48, fy - 12, 1152, fy - 12, "#D5DAE1", 1, dash=True)
-f.text(60, fy + 6, "FP8 两种编码：[1, 2) 里的格点间距", 12, "start", "bold")
+gy = y + 156
+hsep(gy - 12)
+H(60, gy + 6, "b. 码点长什么样：都缩放到最大值 = 1 后，在同一根 [0, 1] 轴上的非负码点")
+GX0, GW = 150, 420
+grids = [("INT4", np.arange(8) / 7, BLUE, "均匀"), ("NF4", np.array([0, 0.0796, 0.1609, 0.2461, 0.3379, 0.4407, 0.5626, 0.7230, 1.0]), PURPLE,
+                                                   "正态分位：0 附近密"),
+         ("FP4 E2M1", np.array([0, 0.5, 1, 1.5, 2, 3, 4, 6]) / 6, ORANGE, "对数：越大越稀"),
+         ("FP8 E4M3", np.unique(np.abs(np.arange(256, dtype=np.uint8).view(md.float8_e4m3fn).astype(float)))[:-1] / 448, GREEN, "127 个码，挤在小值端")]
+wx = np.abs(np.random.default_rng(5).normal(0, 1, 4000))
+wx = wx[wx < 3] / 3
+hist, edg = np.histogram(wx, bins=30, range=(0, 1))
+for hv, e0 in zip(hist, edg[:-1]):
+    hh = hv / hist.max() * 26
+    f.rect(GX0 + e0 * GW, gy + 46 - hh, GW / 30 - 1, hh, "#D5DAE1", "none", 0, 0)
+N(GX0 + GW + 8, gy + 40, "灰 = 正态权重的 |w| 分布", MUTED, 9.5)
+for k, (nm, g_, col, note) in enumerate(grids):
+    yy = gy + 66 + k * 34
+    H(GX0 - 10, yy + 4, nm, col, 10.5, "end")
+    f.line(GX0, yy, GX0 + GW, yy, "#C3C9D3")
+    for v in g_[np.isfinite(g_)]:
+        f.dot(GX0 + v * GW, yy, 2.2 if len(g_) > 20 else 3.6, col, col, 0.6)
+    N(GX0 + GW + 8, yy + 4, note, col, 9.5, weight="bold")
+for t in (0, 0.25, 0.5, 0.75, 1):
+    N(GX0 + t * GW, gy + 210, f"{t:g}", MUTED, 9, "middle")
+N(GX0, gy + 228, "NF4（QLoRA）按正态分位放 16 个码；FP 格式把码集中到小值端，天然扛离群值", MUTED, 10)
+
+# c. 同一块权重，8 种存法
+rng = np.random.default_rng(1)
+Rr, Cc = 16, 256
+Wq = rng.normal(0, 1, (Rr, Cc)) * np.exp(rng.normal(0, 0.6, Rr))[:, None] * 0.02
+outl = [(3, 17), (9, 200)]
+for r_, c_ in outl:
+    Wq[r_, c_] = 30 * np.abs(Wq[r_]).max()
+msk = np.ones_like(Wq, bool)
+for r_, c_ in outl:
+    msk[r_, c_] = False
+E2 = np.array([0, 0.5, 1, 1.5, 2, 3, 4, 6])
+NF4 = np.array([-1, -0.6962, -0.5251, -0.3949, -0.2844, -0.1848, -0.0911, 0, 0.0796, 0.1609, 0.2461, 0.3379, 0.4407, 0.5626, 0.7230, 1.0])
+
+
+def iq(x, b, s):
+    return np.clip(np.round(x / s), -(2 ** (b - 1) - 1), 2 ** (b - 1) - 1) * s
+
+
+def by_group(x, g, fn):
+    return np.vstack([fn(r) for r in x.reshape(-1, g)]).reshape(x.shape)
+
+
+def e2m1(v):
+    a = np.abs(v)
+    return np.sign(v) * E2[np.abs(a[..., None] - E2).argmin(-1)]
+
+
+def mxq(r):
+    s = 2.0 ** (np.floor(np.log2(np.abs(r).max())) - 2)
+    return e2m1(np.clip(r / s, -6, 6)) * s
+
+
+gt = np.abs(Wq).max() / (6 * 448)
+
+
+def nvq(r):
+    s = float(np.array(np.abs(r).max() / (6 * gt)).astype(md.float8_e4m3fn)) * gt
+    return e2m1(np.clip(r / s, -6, 6)) * s
+
+
+def rel(Q):
+    return float(np.sqrt(((Q - Wq)[msk] ** 2).mean()) / np.sqrt((Wq[msk] ** 2).mean()))
+
+
+amax = np.abs(Wq).max()
+schemes = [("INT8 整张量", 8, rel(iq(Wq, 8, amax / 127)), "1 个 scale"),
+           ("FP8 E4M3 整张量", 8, rel((Wq / (amax / 448)).astype(md.float8_e4m3fn).astype(float) * (amax / 448)), "1 个 scale"),
+           ("INT4 整张量", 4, rel(iq(Wq, 4, amax / 7)), "1 个 scale"),
+           ("INT4 每通道", 4.06, rel(np.vstack([iq(r, 4, np.abs(r).max() / 7) for r in Wq])), "每行 1 个"),
+           ("INT4 g = 128", 4.125, rel(by_group(Wq, 128, lambda r: iq(r, 4, np.abs(r).max() / 7))), "每 128 个 FP16"),
+           ("NF4 g = 64", 4.25, rel(by_group(Wq, 64, lambda r: NF4[np.abs(r[:, None] / np.abs(r).max() - NF4).argmin(1)] * np.abs(r).max())), "每 64 个"),
+           ("MXFP4", 4.25, rel(by_group(Wq, 32, mxq)), "每 32 个 E8M0"),
+           ("NVFP4", 4.5, rel(by_group(Wq, 16, nvq)), "每 16 个 E4M3")]
+CX = 680
+vsep(CX - 30, gy, gy + 240)
+H(CX, gy + 6, "c. 同一块 16×256 权重（行尺度不一、2 个 30× 离群值），8 种存法的误差（算得）")
+N(CX, gy + 24, "相对 RMSE 只算正常值；条长对数；右侧 = 每元素比特 · scale 粒度", MUTED, 9.5)
+BX0, BW = CX + 108, 170
+bl = lambda v: BX0 + BW * (math.log10(v * 100) - 0) / 2  # noqa: E731
+for v in (1, 10, 100):
+    f.line(bl(v / 100), gy + 34, bl(v / 100), gy + 40 + 8 * 24, "#EEF0F3", 0.8)
+    N(bl(v / 100), gy + 52 + 8 * 24, f"{v}%", MUTED, 9, "middle")
+for k, (nm, bits, err, gran) in enumerate(schemes):
+    yy = gy + 40 + k * 24
+    col = RED if err > 0.5 else (ORANGE if err > 0.2 else (GREEN if err < 0.13 else BLUE))
+    N(BX0 - 8, yy + 13, nm, INK, 10, "end", "bold")
+    f.rect(BX0, yy + 2, max(bl(err) - BX0, 2), 15, col, "none", 0, 2, op=0.85)
+    H(bl(err) + 4, yy + 14, f"{err * 100:.1f}%", col, 9.5)
+    N(BX0 + BW + 46, yy + 14, f"{bits:g} bit · {gran}", MUTED, 9.5)
+f.verdict(CX, gy + 260, False, "INT4 整张量：离群值把 s 撑大，正常值全舍成 0", 10)
+f.verdict(CX, gy + 278, True, f"FP8 整张量就 {schemes[1][2] * 100:.1f}%：浮点码天生对数分布（map：RMS=1 随机阵约 2.6%）", 10)
+
+fy = gy + 300
+hsep(fy - 12)
+f.text(60, fy + 6, "d. FP8 两种编码：[1, 2) 里的格点间距", 12, "start", "bold")
 f.numberline(80, fy + 56, 460, 1.0, 2.0, 0.125, [(1.34, 1.375)], "E4M3：间距 0.125，最大相对误差 6.25%，最大值 448 → 前向权重 / 激活", BLUE, tick_labels=False)
 f.numberline(80, fy + 118, 460, 1.0, 2.0, 0.25, [(1.34, 1.25)], "E5M2：间距 0.25，最大相对误差 12.5%，最大值 57,344 → 反向梯度", PURPLE, tick_labels=True)
 f.text(600, fy + 6, "动态范围（log₂ 轴）", 12, "start", "bold")
@@ -272,7 +498,7 @@ f.text(600, fy + 146, "FP8 tensor core 峰值是 BF16 的 2 倍", 10.5, "start",
 
 py = fy + 186
 f.line(48, py - 12, 1152, py - 12, "#D5DAE1", 1, dash=True)
-f.text(60, py + 6, "FP4 E2M1 的 8 个非负码（另有对应负码）：块内先除 scale，再落到最近的码", 12, "start", "bold")
+f.text(60, py + 6, "e. FP4 E2M1 的 8 个非负码：块内先除 scale，再落到最近的码", 12, "start", "bold")
 codes = [0, 0.5, 1, 1.5, 2, 3, 4, 6]
 cx0, cw = 80, 70
 f.line(cx0, py + 46, cx0 + 6 * cw, py + 46, GRAY, 1.2)
@@ -311,93 +537,26 @@ f.text(BX, py + 160, f"NVFP4：每 16 个 1 个 E4M3（0.4 → {s_nv:g}）+ FP32
 f.text(BX, py + 176, f"块相对误差 {err(q_nv) * 100:.1f}%（玩具块，代码算）", 10, "start", "normal", GREEN)
 f.text(60, py + 116, "每权重比特：INT4 g128 = 4.125 · MXFP4 = 4 + 8/32 = 4.25 · NVFP4 = 4 + 8/16 = 4.5", 10.5, "start", "bold", DARK)
 f.text(60, py + 136, "M4：routed 专家用一维块 FP4、不加 Hadamard；部署时 lm_head、router、首尾层留高精度", 10.5, "start", "normal", MUTED)
+iy = py + 206
+hsep(iy - 12)
+H(60, iy + 6, "f. 每一步对准前者一个弱点")
+imp = [("per-channel 2018", "单 scale 被离群通道拉爆 → 每输出通道一个 scale", "INT8 权重成标配", BLUE),
+       ("group-wise 2022", "INT4 每通道还不够 → 每 64/128 个一组（GPTQ / AWQ）", "约 4.125 bit/权重", BLUE),
+       ("NF4 2023", "权重近似正态 → 按分位数放码 + 双重量化 scale", "QLoRA 4-bit 底座微调几乎无损", PURPLE),
+       ("块缩放 FP8 2024", "per-tensor 长 CoT 掉点、延迟缩放滞后 → 激活 1×128、权重 128×128", "几乎无损、吞吐近 2×", GREEN),
+       ("NVFP4 2025", "MXFP4 的 2 的幂 scale 浪费近 50% 范围 → E4M3 scale + 块长 16", "4-bit 精度最好的硬件格式", GREEN),
+       ("M4 1D 块 2026", "2D 16×16 混入不同输出通道 → 反向 BF16 取反量化操作数，用 1D 块", "去掉 Hadamard", ORANGE)]
+for k, (nm, what, eff, col_) in enumerate(imp):
+    yy = iy + 18 + k * 26
+    f.rect(60, yy, 150, 21, col_, "none", 0, 10, op=0.14)
+    N(70, yy + 15, nm, col_, 10, weight="bold")
+    N(222, yy + 15, what, INK, 10)
+    N(1140, yy + 15, "→ " + eff, GREEN, 10, "end", "bold")
 y = y0 + H5 + 20
 
-# ================= ⑥ 对比 =================
-H6 = 420
-y0 = y
-y = f.section(y, H6, "⑥ 经典 vs 新做法：同一个输入，一个数字", "F.3.1 · F.3.3 · F.4.1 · F.4.2 · F.4.3")
-L, R_ = 250, 700
-f.text(L, y + 4, "经典做法", 12, "start", "bold", RED)
-f.text(R_, y + 4, "新做法", 12, "start", "bold", GREEN)
 
-
-def crow(yy, label, ids, draw_l, draw_r, lt, rt):
-    f.text(60, yy + 16, label, 12, "start", "bold")
-    f.text(60, yy + 34, ids, 9.5, "start", "normal", MUTED)
-    draw_l(L, yy)
-    draw_r(R_, yy)
-    f.verdict(L, yy + 50, False, lt, 10.5)
-    f.verdict(R_, yy + 50, True, rt, 10.5)
-
-
-def modelbar(n, d, c):
-    def g(x, yy):
-        f.rect(x, yy + 8, n / 280e9 * 200, 12, c, "none", 0, 2)
-        f.text(x + n / 280e9 * 200 + 6, yy + 18, f"N {n / 1e9:.0f}B", 10, "start", "bold", c)
-        f.rect(x, yy + 22, d / 1.4e12 * 200, 12, c, "none", 0, 2, op=0.45)
-        f.text(x + d / 1.4e12 * 200 + 6, yy + 32, f"D {d / 1e12:.2f}T" if d < 1e12 else f"D {d / 1e12:.1f}T", 10, "start", "bold", c)
-    return g
-
-
-crow(y + 16, "同算力造多大", "F.3.1", modelbar(280e9, C0 / 6 / 280e9, RED), modelbar(70e9, 1.4e12, GREEN),
-     "Kaplan 偏 N：Gopher 280B 欠训练（D 按同算力推算）", "Chinchilla 70B：每参数 20 token，反超 Gopher")
-
-
-def sp(x, yy):
-    f.chain(x, yy + 6, ["每个规模重搜 LR"], RED, size=10.5)
-
-
-def mup(x, yy):
-    f.chain(x, yy + 6, ["40M 上搜一次", "6.7B 直接用"], GREEN, size=10.5)
-
-
-crow(y + 86, "大模型调参", "F.3.3", sp, mup, "SP：最优 LR 随宽度漂，大模型调不起", "µTransfer：只花 7% 算力，还优于原超参")
-
-
-def tens(ok):
-    def g(x, yy):
-        vals = [0, 0, 0, 0, 0, 7, 0, 0] if not ok else [5, -7, 3, 6, 0, 7, 0, 0]
-        for i, v in enumerate(vals):
-            cell(x + i * 34, yy + 6, 30, 22, f"{v}", KIND["idx"][0] if ok and i < 4 else "#F6F7F9", GREEN if ok and i < 4 else (RED if v == 0 else GRAY), 9.5)
-    return g
-
-
-crow(y + 156, "INT4 遇 30× 离群值", "F.4.1", tens(False), tens(True), "整张量 1 个 scale：7 个正常值全变 0", "分组 scale：离群值只拖累自己那一组")
-
-
-def fp8(ok):
-    def g(x, yy):
-        if ok:
-            for i in range(8):
-                f.rect(x + i * 30, yy + 8, 26, 20, KIND["ffn"][0], BLUE, 1, 2)
-            f.text(x + 250, yy + 22, "激活 1×128、权重 128×128 各一个 scale", 10, "start", "bold", BLUE)
-        else:
-            f.rect(x, yy + 8, 236, 20, "#F6F7F9", GRAY, 1, 2)
-            f.rect(x + 150, yy + 8, 12, 20, RED, "none", 0, 0, op=0.7)
-            f.text(x + 250, yy + 22, "1 列大 8× → 所有 token 少 3 位尾数", 10, "start", "bold", RED)
-    return g
-
-
-crow(y + 226, "FP8 训练", "F.4.2", fp8(False), fp8(True), "per-tensor + E5M2 梯度：长 CoT 模型掉点", "DeepSeek-V3 块缩放，梯度也用 E4M3：近乎无损、吞吐近 2×")
-
-
-def blk4(ok):
-    def g(x, yy):
-        v = 2.4375 if ok else 2.0
-        f.line(x, yy + 18, x + 300, yy + 18, GRAY, 1)
-        for t in (2.0, 2.5, 3.0):
-            f.text(x + (t - 1.8) / 1.4 * 300, yy + 34, f"{t:g}", 9, "middle", "normal", MUTED)
-        f.dot(x + (2.4 - 1.8) / 1.4 * 300, yy + 18, 4.5, "#fff", INK)
-        f.dot(x + (v - 1.8) / 1.4 * 300, yy + 18, 5, GREEN if ok else RED, GREEN if ok else RED)
-        f.text(x + 310, yy + 22, f"2.4 → {v:.5g}" if ok else "2.4 → 2.0", 10.5, "start", "bold", GREEN if ok else RED)
-    return g
-
-
-crow(y + 296, "FP4 存块最大 2.4", "F.4.3", blk4(False), blk4(True), "MXFP4：2 的幂 scale，−17%", "NVFP4：E4M3 scale + 块长 16，+1.6%")
-y = y0 + H6 + 20
-
-y = lineage_panel(f, y, "F2", "⑦")
-finish(f, y, "F2", "账本：Chinchilla 70B×1.4T=5.9×10^23 FLOPs ≈ Llama 3 8B×15T=7.2×10^23，推理 140 vs 16 GFLOP/token · Kaplan N∝C^0.73 vs Chinchilla C^0.5 · ≤4 epoch≈新数据、≥16 趋零 · "
-       "µTransfer 40M→6.7B 花 7% · η=0.3118C^−0.125、B=0.2920C^0.3271 · 137 个涌现能力、p^10 阶跃为示意 · M4 激活 2.4% · 测试时省 4×、等价 14× · "
-       "INT4 g128=4.125 bit · E4M3 6.25% / E5M2 12.5%，448 / 57,344 · FP4 块最大 2.4：MXFP4 2.0 vs NVFP4 2.4375（玩具块为示意，量化结果代码算）")
+y = lineage_panel(f, y, "F2", "⑥")
+finish(f, y, "F2", f"账本：同算力谷底 {iN / 1e9:.0f}B，Chinchilla 每参数约 20 token · Kaplan 律从同一起点长到 {kN / 1e9:.0f}B · "
+       f"推理 20T token 时最优降到 {mins[2][0] / 1e9:.0f}B · 重复 4 遍约等于新数据，16 遍起价值趋零 · µTransfer 只花 7% 算力 · "
+       "涌现的 p^10 阶跃为示意 · M4 激活 2.4% · 测试时省 4 倍 · INT4 g128 为 4.125 bit · E4M3 误差 6.25%，E5M2 12.5% · "
+       f"同一块权重：INT4 整张量 {schemes[2][2] * 100:.0f}%，NVFP4 {schemes[7][2] * 100:.1f}% · 块最大 2.4：MXFP4 存成 2.0，NVFP4 存成 2.4375；曲线与误差均为代码算得")
