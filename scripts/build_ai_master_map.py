@@ -6,6 +6,7 @@
   python scripts/build_ai_master_map.py match "标题 摘要…" [--top 8]
 """
 import glob
+import html
 import importlib.util
 import json
 import re
@@ -174,6 +175,14 @@ def stats(pillars):
     }
 
 
+def fig_panels(file):
+    svg = FIGS / file.replace(".png", ".svg")
+    if not svg.is_file():
+        return []
+    return [[html.unescape(re.sub(r"<[^>]+>", "", t)).strip(), round(float(y))]
+            for y, t in re.findall(r'<text x="48\.0" y="([\d.]+)"[^>]*font-size="17"[^>]*>(.*?)</text>', svg.read_text(encoding="utf-8"), re.S)]
+
+
 def build():
     doc = json.loads(MAP.read_text(encoding="utf-8"))
     pillars = doc["pillars"]
@@ -192,7 +201,8 @@ def build():
         "pillars": pillars, "rules": doc.get("rules", []), "stats": st, "lessons": les, "tax": tax,
         "m4": {k: {"sec": v["sec"], "title": v["title"]} for k, v in m4.items()},
         "coverage": {k: [totals[k] - len(v), totals[k]] for k, v in missing.items()},
-        "figs": [{**g, "exists": (FIGS / g["file"]).is_file()} for g in json.loads((FIGS / "plan.json").read_text(encoding="utf-8"))],
+        "figs": [{**g, "exists": (FIGS / g["file"]).is_file(), "panels": fig_panels(g["file"])}
+                 for g in json.loads((FIGS / "plan.json").read_text(encoding="utf-8"))],
     }
     blob = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
     HTML.write_text(TEMPLATE.read_text(encoding="utf-8").replace("/*__DATA__*/null", blob), encoding="utf-8")

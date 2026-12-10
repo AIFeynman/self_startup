@@ -3,12 +3,15 @@
 doc 是材料的稳定标识：research:<id>:synth / research:<id>:r<结果id> / research_doc:<id> / learn:item:<id> /
 learn:plan:<id> / learn:step:<id> / kb:<相对路径> /
 intel:event:<id> / intel:company:<slug> / intel:growth:<id> / review:<日期>:improve|check|reflection /
-practice:<课程>:<课>:<步骤序号|intro>（实践课的一步，source 带讲解 + 代码 + 最新输出）。一条批注 = 一段划线（quote 为空表示针对全文）+ 一串讨论；
+practice:<课程>:<课>:<步骤序号|intro>（实践课的一步，source 带讲解 + 代码 + 最新输出） /
+techfig:<图号>（技术地图图解的一张图，quote = 针对的面板标题；source 由后端从图的 SVG 抽出全部文字）。一条批注 = 一段划线（quote 为空表示针对全文）+ 一串讨论；
 每份材料可以打 1–5 星（doc_ratings，按 doc 一条），深读条目的星级同步回 learn_items.rating。
 问 Claude 时在后台线程里跑 claude -p，第一问带上全文和划线，追问续接同一个会话。讨论同步进知识库 annotations/。
 """
 from __future__ import annotations
 
+import html
+import json
 import logging
 import re
 import threading
@@ -88,6 +91,12 @@ PRACTICE_RULE = """
 - 展示一律用 ss 库（ss.kv / table / bars / line / heat / compare / code / note），内核里没有 matplotlib、ipywidgets，页面也显示不了 ipywidgets 控件。
 - 想要「拖动参数、看曲线跟着变」用 ss.sweep(fn, values, param="β", x="Δ", y="损失")：fn(值) 返回 {曲线名: [(x, y), ...]}，可以返回 (曲线, "读数说明")。
 - 前面课程格子里的变量可能还在，但别依赖；需要的 import 和数据自己准备，1 分钟内跑完。"""
+TECHFIG_RULE = """
+这是技术地图图解里的一张代码生成长图（SVG 渲染），材料是图上全部文字按绘制顺序抽出来的；用户的备注和讨论用来记录问题、后面修改。
+- 讨论图对不对、讲没讲清：数字和 map.json / 论文对不上、算法本质差异没画出来、面板之间重复或缺环节，都直接指出。
+- 给修改建议时写成能照着改的：哪个面板、改成什么、数字依据，必要时给图元草图（同一坐标画哪几条线）。
+- 画图脚本和图片在 docs/designs/ai-master-map/figures/（draw_<图号小写>.py、fig-<图号小写>.png），需要时可以读；你不能改文件。"""
+TECHFIG_DIR = db.ROOT / "docs/designs/ai-master-map/figures"
 DEFAULT_QUESTION = "解释这段：在说什么、为什么重要、有什么容易误解或需要注意的地方。"
 MAX_SOURCE = 60000
 
@@ -103,6 +112,32 @@ def _thread(aid: int) -> dict:
 @router.get("")
 def list_annotations(doc: str):
     return [_thread(a["id"]) for a in db.rows("SELECT id FROM annotations WHERE doc=? ORDER BY id", [doc])]
+
+
+@router.get("/counts")
+def counts(prefix: str):
+    """按 doc 前缀统计讨论串：{doc: {open, total}}，给列表页打角标。"""
+    rows = db.rows("SELECT doc, sum(status='open') AS open, count(*) AS total FROM annotations WHERE doc LIKE ? GROUP BY doc",
+                   [prefix.replace("%", "") + "%"])
+    return {r["doc"]: {"open": r["open"], "total": r["total"]} for r in rows}
+
+
+def techfig_source(fid: str) -> str:
+    """技术地图图解：图号 → 给 Claude 的材料（标题、脚本位置、图上全部文字）。"""
+    plan = {g["id"]: g for g in json.loads((TECHFIG_DIR / "plan.json").read_text("utf-8"))} if (TECHFIG_DIR / "plan.json").is_file() else {}
+    g = plan.get(fid, {})
+    head = [f"# 技术地图图解 {fid}：{g.get('title', '')}",
+            f"负责的子方向：{'、'.join(g.get('subs', [])) or '（总图）'}",
+            f"画图脚本：docs/designs/ai-master-map/figures/draw_{fid.lower()}.py；图片：fig-{fid.lower()}.png", ""]
+    svg = TECHFIG_DIR / f"fig-{fid.lower()}.svg"
+    if not svg.is_file():
+        return "\n".join(head + ["（图还没生成）"])
+    lines = []
+    for m in re.finditer(r'<text[^>]*font-size="([\d.]+)"[^>]*>(.*?)</text>', svg.read_text("utf-8")):
+        t = html.unescape(re.sub(r"<[^>]+>", "", m[2])).strip()
+        if t:
+            lines.append(("\n## " + t) if float(m[1]) >= 17 else t)
+    return "\n".join(head + ["## 图上全部文字（按绘制顺序）"] + lines)
 
 
 @router.get("/recent")
@@ -278,7 +313,8 @@ def _prompt(a: dict, question: str, source: str) -> str:
     return ASK_PROMPT.format(title=a["title"] or a["doc"], link=f"（平台链接 {a['link']}）" if a["link"] else "",
                              quote_part=quote_part, cut="，太长已截断" if cut else "",
                              source=(source[:MAX_SOURCE] if source else "（没有提供全文，只根据划线和你能查到的资料回答）"),
-                             question=question) + (PRACTICE_RULE if a["doc"].startswith("practice:") else "")
+                             question=question) + (PRACTICE_RULE if a["doc"].startswith("practice:") else "") + \
+        (TECHFIG_RULE if a["doc"].startswith("techfig:") else "")
 
 
 def _enter(mid: int) -> None:
@@ -315,8 +351,12 @@ def _answer(aid: int, mid: int, question: str, source: str) -> None:
     try:
         a = db.row("SELECT * FROM annotations WHERE id=?", [aid])
         engine = settings.get("engines.default", "claude")
+        dirs = [str(kb.KB_DIR)]
+        if a["doc"].startswith("techfig:"):
+            source = source or techfig_source(a["doc"].split(":", 1)[1])
+            dirs.append(str(TECHFIG_DIR))
         for ev in agent.run_stream(_prompt(a, question, source), engine=engine, system=SYSTEM,
-                                   session=a["engine_session"], add_dirs=[str(kb.KB_DIR)], readonly=True, mcp=image_gen_mcp.server()):
+                                   session=a["engine_session"], add_dirs=dirs, readonly=True, mcp=image_gen_mcp.server()):
             if ev["type"] == "session":
                 session = ev["id"]
             elif ev["type"] == "text":  # 边写边存，页面轮询时能看到进度

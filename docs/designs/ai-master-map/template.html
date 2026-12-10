@@ -88,7 +88,7 @@ details.sd>summary::-webkit-details-marker{display:none}
 .fcard.miss{opacity:.45;cursor:default}
 .figpil{margin:14px 0 2px;font-size:15px;color:var(--pc)}
 .figchip{display:inline-block;margin:6px 6px 0 0;padding:3px 10px;border-radius:999px;border:1px solid var(--pc,var(--acc));color:var(--pc,var(--acc));font-size:12.5px;cursor:pointer;background:var(--card)}
-.lb{position:fixed;inset:0;background:#000c;z-index:80;display:none;flex-direction:column}
+.lb{position:fixed;inset:0;background:#1b1f27;z-index:80;display:none;flex-direction:column}
 .lb.on{display:flex}
 .lb .bar2{display:flex;gap:8px;align-items:center;padding:8px 12px;color:#fff;font-size:14px}
 .lb .bar2 .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -96,6 +96,33 @@ details.sd>summary::-webkit-details-marker{display:none}
 .lb .sc{flex:1;overflow:auto;text-align:center;background:#fff}
 .lb .sc img{width:min(1200px,100%);display:block;margin:0 auto}
 .lb .sc.zoom img{width:1800px;max-width:none}
+.lb .body{flex:1;display:flex;min-height:0}
+.lb .body .sc{min-width:0}
+.lb .disc{display:none;width:400px;flex:none;background:var(--card,#fff);color:var(--ink,#1f2937);border-left:1px solid #d0d5dd;overflow:auto;padding:12px 14px;font-size:13.5px;line-height:1.55}
+.lb.dis .disc{display:block}
+.disc h4{margin:0 0 8px;font-size:14.5px}
+.disc select,.disc textarea{width:100%;box-sizing:border-box;font:inherit;font-size:13px;border:1px solid #d0d5dd;border-radius:6px;padding:5px 7px;background:#fff;color:inherit}
+.disc textarea{min-height:64px;resize:vertical;margin-top:6px}
+.disc .row{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
+.disc button{border:1px solid #c7cdd6;background:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12.5px;color:inherit}
+.disc button.pri{background:var(--acc,#3b5bdb);border-color:var(--acc,#3b5bdb);color:#fff}
+.disc button:disabled{opacity:.5;cursor:default}
+.disc .flt{margin-left:auto;font-size:12px;color:var(--mut,#667085);cursor:pointer;user-select:none}
+.disc .th1{border:1px solid #e3e7ed;border-radius:8px;padding:8px 10px;margin-top:10px;background:#fff}
+.disc .th1.res{opacity:.6}
+.disc .q{display:inline-block;font-size:11.5px;color:var(--acc,#3b5bdb);border:1px solid currentColor;border-radius:999px;padding:0 8px;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.disc .m{margin-top:6px;white-space:normal;word-break:break-word}
+.disc .m .who{font-size:11px;color:var(--mut,#667085);margin-right:6px}
+.disc .m.ai{background:#f5f7fb;border-radius:6px;padding:6px 8px}
+.disc .m.ai.failed{background:#fff1f0}
+.disc .m code{background:#eef1f5;padding:0 3px;border-radius:3px;font-size:12px}
+.disc .ops{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.disc .ops textarea{min-height:40px;margin-top:0}
+.disc .empty{color:var(--mut,#667085);margin-top:12px;font-size:12.5px}
+.fcard{position:relative}
+.fcard .nb{position:absolute;top:6px;right:6px;background:#D92D20;color:#fff;border-radius:999px;font-size:11px;padding:1px 7px;font-weight:bold}
+.fcard .nb.done{background:#667085}
+@media (max-width:720px){.lb .body{flex-direction:column}.lb .disc{width:auto;height:58%;border-left:0;border-top:1px solid #d0d5dd}}
 @media (max-width:720px){.figs-top{grid-template-columns:1fr}.figs-grid{grid-template-columns:1fr 1fr}.fcard .th{height:110px}}
 /* drawer */
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);background:var(--card);border-left:1px solid var(--line);box-shadow:-8px 0 30px #0002;z-index:50;transform:translateX(105%);transition:transform .18s;overflow:auto;padding:18px 20px 40px}
@@ -239,7 +266,7 @@ html.embed header{display:none}
  </section>
 </main>
 <aside class="drawer" id="drawer"></aside>
-<div class="lb" id="lb"><div class="bar2"><button data-k="prev">‹</button><span class="t"></span><button data-k="zoom">放大</button><button data-k="next">›</button><button data-k="close">✕</button></div><div class="sc"><img alt=""></div></div>
+<div class="lb" id="lb"><div class="bar2"><button data-k="prev">‹</button><span class="t"></span><button data-k="zoom">放大</button><button data-k="disc" hidden>💬 讨论</button><button data-k="next">›</button><button data-k="close">✕</button></div><div class="body"><div class="sc"><img alt=""></div><div class="disc"></div></div></div>
 <script>
 const D=/*__DATA__*/null;
 const $=s=>document.querySelector(s);
@@ -407,7 +434,7 @@ const FIGS=D.figs||[],FIG={},FIG_OF_SUB={};
 const FIGBASE=location.protocol==='file:'?'ai-master-map/figures/':'techmap-figures/';
 FIGS.forEach(g=>{FIG[g.id]=g;(g.subs||[]).forEach(s=>FIG_OF_SUB[s]=g.id)});
 function figColor(g){return g.subs&&g.subs.length?PIL[g.subs[0].split('.')[0]].color:'var(--acc)'}
-function figCard(g){const ok=g.exists;return `<div class="fcard${ok?'':' miss'}" data-fig="${ok?g.id:''}" style="--pc:${figColor(g)}"><div class="th">${ok?`<img loading="lazy" src="${FIGBASE}${g.file}" alt="${esc(g.title)}">`:''}</div>
+function figCard(g){const ok=g.exists;return `<div class="fcard${ok?'':' miss'}" data-fig="${ok?g.id:''}" style="--pc:${figColor(g)}">${figBadge(g.id)}<div class="th">${ok?`<img loading="lazy" src="${FIGBASE}${g.file}" alt="${esc(g.title)}">`:''}</div>
  <div class="ft"><b>${g.id}</b>${esc(g.title)}<div class="fs">${(g.subs||[]).length?g.subs.join(' · '):'全图'}${ok?'':' · 未生成'}</div></div></div>`}
 function figChip(sid){const g=FIG[FIG_OF_SUB[sid]];return g&&g.exists?`<span class="figchip" data-fig="${g.id}">看图解 ${g.id}</span>`:''}
 function drawFigs(){
@@ -418,18 +445,69 @@ function drawFigs(){
   return `<h3 class="figpil" style="--pc:${p.color}">${p.id} ${esc(p.name)}</h3><div class="figs-grid">${gs.map(figCard).join('')}</div>`}).join('')}
 let lbIdx=0;const LBL=()=>FIGS.filter(g=>g.exists);
 function openFig(id){const L=LBL();lbIdx=Math.max(0,L.findIndex(g=>g.id===id));showLb()}
-function showLb(){const L=LBL();const g=L[(lbIdx+L.length)%L.length];if(!g)return;const lb=$('#lb');
+function curFig(){const L=LBL();return L[(lbIdx+L.length)%L.length]}
+function showLb(){const L=LBL();const g=curFig();if(!g)return;const lb=$('#lb');
  lb.querySelector('.t').textContent=`${g.id} · ${g.title}（${(lbIdx+L.length)%L.length+1}/${L.length}）`;
- lb.querySelector('img').src=FIGBASE+g.file;lb.querySelector('.sc').scrollTop=0;lb.classList.add('on')}
-$('#lb').addEventListener('click',e=>{const k=e.target.closest('button')?.dataset.k;if(!k)return;
- if(k==='close')$('#lb').classList.remove('on');else if(k==='zoom')$('#lb .sc').classList.toggle('zoom');else{lbIdx+=k==='next'?1:-1;showLb()}});
-document.addEventListener('keydown',e=>{if(!$('#lb').classList.contains('on'))return;if(e.key==='Escape')$('#lb').classList.remove('on');
+ lb.querySelector('img').src=FIGBASE+g.file;lb.querySelector('.sc').scrollTop=0;lb.classList.add('on');discBtn();if(lb.classList.contains('dis'))loadDisc()}
+function closeLb(){$('#lb').classList.remove('on');if(location.hash.startsWith('#fig='))history.replaceState(null,'',location.pathname+location.search)}
+$('#lb').addEventListener('click',e=>{const k=e.target.closest('.bar2 button')?.dataset.k;if(!k)return;
+ if(k==='close')closeLb();else if(k==='zoom')$('#lb .sc').classList.toggle('zoom');
+ else if(k==='disc'){$('#lb').classList.toggle('dis');if($('#lb').classList.contains('dis'))loadDisc()}
+ else{lbIdx+=k==='next'?1:-1;showLb()}});
+document.addEventListener('keydown',e=>{if(!$('#lb').classList.contains('on'))return;if(e.target.closest('textarea,input,select'))return;if(e.key==='Escape')closeLb();
  if(e.key==='ArrowRight'){lbIdx++;showLb()}if(e.key==='ArrowLeft'){lbIdx--;showLb()}});
+// ---------- 图解讨论与备注（存平台批注库，doc = techfig:<图号>） ----------
+const ANN=location.protocol!=='file:',ANN_API='/api/annotations';let FIGN={},discAll=false,discTimer=null;
+const fdoc=id=>'techfig:'+id;
+function figBadge(id){const n=FIGN[fdoc(id)];return n?`<span class="nb${n.open?'':' done'}" title="未解决 ${n.open} / 共 ${n.total} 条讨论">💬 ${n.open||n.total}</span>`:''}
+async function loadCounts(){if(!ANN)return;try{FIGN=await (await fetch(ANN_API+'/counts?prefix=techfig:')).json()}catch(e){return}drawFigs();discBtn()}
+function discBtn(){const b=$('#lb .bar2 [data-k=disc]');if(!ANN)return;b.hidden=false;const g=curFig(),n=g&&FIGN[fdoc(g.id)];b.textContent='💬 讨论'+(n&&n.open?` (${n.open})`:'')}
+function md(t){return esc(t).replace(/```([\s\S]*?)```/g,(_,c)=>`<pre style="white-space:pre-wrap;background:#eef1f5;padding:6px;border-radius:6px;font-size:12px">${c}</pre>`)
+ .replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>').replace(/^#{1,4} (.+)$/gm,'<b>$1</b>').replace(/\$([^$\n]+)\$/g,(m,c)=>{if(!window.katex)return m;try{return katex.renderToString(c.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&'),{throwOnError:false})}catch(e){return m}}).replace(/\n/g,'<br>')}
+const shortPanel=t=>t.split('：')[0];
+function panelSel(g){return `<select class="pn"><option value="">针对：整张图</option>${(g.panels||[]).map(([t])=>`<option value="${esc(t)}">${esc(t.length>46?t.slice(0,46)+'…':t)}</option>`).join('')}</select>`}
+function jumpPanel(q){const g=curFig();const p=(g.panels||[]).find(([t])=>t===q);if(!p)return;const sc=$('#lb .sc'),img=sc.querySelector('img');sc.scrollTop=Math.max(0,(p[1]-30)*img.clientWidth/1200)}
+function msgHtml(m){if(m.role==='user')return `<div class="m"><span class="who">我</span>${md(m.content||'')}</div>`;
+ if(m.status==='pending')return `<div class="m ai"><span class="who">Claude</span>思考中…（读图上文字和画图脚本，一般 1–3 分钟）</div>`;
+ return `<div class="m ai ${m.status}"><span class="who">Claude${m.status==='failed'?' · 失败':''}</span>${md(m.content||'')}</div>`}
+function threadHtml(a){const res=a.status==='resolved';
+ return `<div class="th1${res?' res':''}" data-aid="${a.id}">${a.quote?`<span class="q" data-q="${esc(a.quote)}" title="${esc(a.quote)}">${esc(shortPanel(a.quote))}</span>`:'<span class="q" style="cursor:default">整张图</span>'}
+  <span style="font-size:11px;color:var(--mut,#667085);margin-left:6px">${esc((a.created_at||'').slice(5,16))}</span>
+  ${a.msgs.map(msgHtml).join('')}
+  <div class="ops"><textarea placeholder="追问或补充备注…"></textarea></div>
+  <div class="ops"><button data-op="note">记一笔</button><button data-op="ask" class="pri">问 Claude</button><button data-op="${res?'open':'resolve'}" style="margin-left:auto">${res?'重新打开':'✓ 标记已解决'}</button></div></div>`}
+async function loadDisc(){const g=curFig(),box=$('#lb .disc');if(!g||!ANN)return;clearTimeout(discTimer);
+ const keep=box.dataset.cur===g.id?{t:box.querySelector('.new textarea')?.value||'',p:box.querySelector('.new .pn')?.value||''}:{t:'',p:''};
+ let ts=[];try{ts=await (await fetch(ANN_API+'?doc='+encodeURIComponent(fdoc(g.id)))).json()}catch(e){box.innerHTML='<div class="empty">讨论服务连不上</div>';return}
+ if(curFig()!==g)return;
+ const open=ts.filter(a=>a.status!=='resolved'),shown=(discAll?ts:open).slice().reverse();
+ box.dataset.cur=g.id;
+ box.innerHTML=`<h4>讨论与备注 · ${g.id}</h4>
+  <div class="new">${panelSel(g)}<textarea placeholder="记下这张图的问题或修改想法；问 Claude 时它会读图上全部文字和画图脚本">${esc(keep.t)}</textarea>
+  <div class="row"><button data-op="new-note">记备注</button><button data-op="new-ask" class="pri">问 Claude</button>
+  <span class="flt" data-op="flt">${discAll?'只看未解决':'显示全部'}（未解决 ${open.length} / 共 ${ts.length}）</span></div></div>
+  ${shown.map(threadHtml).join('')||`<div class="empty">${ts.length?'没有未解决的讨论':'还没有讨论。选个面板，记下问题，或者直接问 Claude。'}</div>`}`;
+ box.querySelector('.new .pn').value=keep.p;
+ if(ts.some(a=>a.msgs.some(m=>m.status==='pending')))discTimer=setTimeout(()=>{if($('#lb').classList.contains('dis')&&$('#lb').classList.contains('on'))loadDisc()},3000)}
+async function annPost(url,body,method='POST'){const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||r.status);return r.json()}
+$('#lb .disc').addEventListener('click',async e=>{const q=e.target.closest('.q[data-q]');if(q){jumpPanel(q.dataset.q);return}
+ const b=e.target.closest('[data-op]');if(!b)return;const op=b.dataset.op,g=curFig();if(!g)return;
+ if(op==='flt'){discAll=!discAll;loadDisc();return}
+ const th=b.closest('.th1'),wrapEl=th||b.closest('.new'),ta=wrapEl.querySelector('textarea'),text=(ta?.value||'').trim();
+ try{b.disabled=true;
+  if(op==='new-note'||op==='new-ask'){if(op==='new-note'&&!text){ta.focus();return}
+   await annPost(ANN_API,{doc:fdoc(g.id),title:`技术地图图解 ${g.id}：${g.title}`,link:'/api/kb/techmap#fig='+g.id,quote:wrapEl.querySelector('.pn').value,text,ask:op==='new-ask'});ta.value=''}
+  else if(op==='note'||op==='ask'){if(op==='note'&&!text){ta.focus();return}await annPost(`${ANN_API}/${th.dataset.aid}/msgs`,{text,ask:op==='ask'})}
+  else if(op==='resolve'||op==='open')await annPost(`${ANN_API}/${th.dataset.aid}`,{status:op==='open'?'open':'resolved'},'PATCH');
+  await loadDisc();loadCounts()}catch(err){alert('没存上：'+err.message)}finally{b.disabled=false}});
+$('#lb .disc').addEventListener('change',e=>{if(e.target.matches('.new .pn')&&e.target.value)jumpPanel(e.target.value)});
 document.addEventListener('click',e=>{const c=e.target.closest('[data-fig]');if(c&&c.dataset.fig){e.stopPropagation();openFig(c.dataset.fig)}},true);
-drawFigs();
+drawFigs();loadCounts();
 $('#tabs').onclick=e=>{const b=e.target.closest('.tab');if(!b)return;document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+b.dataset.v))};
 render();drawIndex();
-function openHash(){const id=decodeURIComponent(location.hash.slice(1));if(PT[id])(window.katex?showPoint(id):addEventListener('load',()=>showPoint(id),{once:true}))}
+function openHash(){const id=decodeURIComponent(location.hash.slice(1));
+ if(id.startsWith('fig=')&&FIG[id.slice(4)]){document.querySelector('.tab[data-v=figs]')?.click();if(ANN)$('#lb').classList.add('dis');openFig(id.slice(4));return}
+ if(PT[id])(window.katex?showPoint(id):addEventListener('load',()=>showPoint(id),{once:true}))}
 openHash();addEventListener('hashchange',openHash);
 </script>
 </body>

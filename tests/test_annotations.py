@@ -147,3 +147,33 @@ def test_practice_discussion_knows_the_kernel_and_sliders():
     p = annotations._prompt(a, "写一段能拖动参数看曲线的代码", "讲解")
     assert "ss.sweep" in p and "matplotlib" in p and "ipywidgets" in p
     assert "ss.sweep" not in annotations._prompt({**a, "doc": "research:9:synth"}, "问", "材料")
+
+
+def test_techfig_discussion_reads_figure_text_and_counts(client, monkeypatch, tmp_path):
+    (tmp_path / "plan.json").write_text('[{"id": "PT2", "title": "预训练工程", "subs": ["PT.4"], "file": "fig-pt2.png"}]', "utf-8")
+    (tmp_path / "fig-pt2.svg").write_text(
+        '<svg><text x="48.0" y="10" font-size="17" text-anchor="start">⑥ YaRN 原理：按圈数分三段</text>'
+        '<text x="1" y="2" font-size="10" text-anchor="start">PI：全部 &lt;× 1/s&gt;</text></svg>', "utf-8")
+    monkeypatch.setattr(annotations, "TECHFIG_DIR", tmp_path)
+    calls = []
+
+    def fake_stream(prompt, **kw):
+        calls.append((prompt, kw))
+        yield {"type": "done", "text": "温度那格数字对。", "engine": "claude"}
+
+    monkeypatch.setattr(agent, "run_stream", fake_stream)
+    doc = {"doc": "techfig:PT2", "title": "技术地图图解 PT2", "link": "/api/kb/techmap#fig=PT2"}
+    note = client.post("/api/annotations", json={**doc, "quote": "⑥ YaRN 原理：按圈数分三段", "text": "LongRoPE 补一条曲线"}).json()
+    asked = client.post("/api/annotations", json={**doc, "quote": "⑥ YaRN 原理：按圈数分三段", "text": "温度数字对吗？", "ask": True}).json()
+    end = time.time() + 5
+    while any(m["status"] == "pending" for m in client.get("/api/annotations", params={"doc": "techfig:PT2"}).json()[-1]["msgs"]):
+        assert time.time() < end
+        time.sleep(0.05)
+    prompt, kw = calls[0]
+    assert "## ⑥ YaRN 原理：按圈数分三段" in prompt and "PI：全部 <× 1/s>" in prompt and "draw_pt2.py" in prompt
+    assert "能照着改" in prompt and str(tmp_path) in kw["add_dirs"] and kw["readonly"] is True
+    assert "能照着改" not in annotations._prompt({**asked, "doc": "research:1:synth", "engine_session": ""}, "问", "材料")
+
+    client.patch(f"/api/annotations/{note['id']}", json={"status": "resolved"})
+    assert client.get("/api/annotations/counts", params={"prefix": "techfig:"}).json() == {"techfig:PT2": {"open": 1, "total": 2}}
+    assert client.get("/api/annotations/counts", params={"prefix": "techfig:A"}).json() == {}
