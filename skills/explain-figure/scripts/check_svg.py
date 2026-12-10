@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import html
 import re
 import sys
 import unicodedata
@@ -18,6 +19,7 @@ MAX_CHARS = 60
 
 
 def _w(s: str, size: float) -> float:
+    s = html.unescape(re.sub(r"<[^>]+>", "", s))
     return sum(size if unicodedata.east_asian_width(ch) in "WF" else size * 0.55 for ch in s)
 
 
