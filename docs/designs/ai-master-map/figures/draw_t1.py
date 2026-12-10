@@ -115,7 +115,7 @@ for k in POINT.values():
         lab = "≤2012" if int(yv) <= 2012 else yv
         cnt.setdefault(lab, Counter())[t["rel"]] += 1
 H2 = 56 + 260
-f.section(y, H2, "② 加速：2,494 个演进节点里 2023–2026 占 74%，改进（绿）始终最多，2024 扩展（蓝）最密，2026 多是案例（粉）", "timeline 按年 × 关系")
+f.section(y, H2, "② 加速：2023–2026 占全部演进节点的 74%；改进（绿）始终最多，2026 多是案例（粉）", "timeline 按年 × 关系")
 labs = [lab for lab, _ in SEG]
 vmax = max(sum(c.values()) for c in cnt.values())
 bx, by, bw = 120, y + 76, 54
@@ -144,7 +144,7 @@ y += H2 + 20
 # ---------- ③ 经典文献 ----------
 top_refs = [(r, n) for r, n in cite.most_common(80) if "MiniMax-M4" not in r and "earendil" not in r][:36]
 H3 = 56 + 18 * 22 + 40
-f.section(y, H3, "③ 经典：被最多知识点引用的 36 篇文献——Transformer、InstructGPT、GRPO、FlashAttention 是全图的枢纽", "papers ∪ timeline refs 计数")
+f.section(y, H3, "③ 经典：被引最多的 36 篇——Transformer、InstructGPT、GRPO、FlashAttention 是枢纽", "papers ∪ timeline refs 计数")
 nmax = top_refs[0][1]
 for i, (r, n) in enumerate(top_refs):
     col, row = divmod(i, 18)
@@ -158,4 +158,4 @@ for i, (r, n) in enumerate(top_refs):
 f.text(60, y + H3 - 14, "MiniMax-M4 技术报告被 123 个知识点引用（作为案例挂在机制上），未列入", 10.5, "start", "normal", MUTED)
 y += H3 + 20
 
-finish(f, y, "T1", f"账本：演进节点 {allc:,} 个，2023–2026 共 {recent:,} 个（{recent / allc:.0%}）· 被引最多：DeepSeek-V3 22、DeepSeek-R1 15、DeepSeekMath 11、Attention Is All You Need 9 · 泳道节点按「引用次数 + 替代加 2」每年最多 1–2 个")
+finish(f, y, "T1", [f"账本：演进节点 {allc:,} 个，2023–2026 共 {recent:,} 个（{recent / allc:.0%}）", "被引最多：DeepSeek-V3 22、DeepSeek-R1 15、DeepSeekMath 11", "Attention Is All You Need 9 · 泳道节点按「引用次数 + 替代加 2」每年最多 1–2 个"])

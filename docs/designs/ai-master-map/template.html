@@ -412,7 +412,7 @@ function figCard(g){const ok=g.exists;return `<div class="fcard${ok?'':' miss'}"
 function figChip(sid){const g=FIG[FIG_OF_SUB[sid]];return g&&g.exists?`<span class="figchip" data-fig="${g.id}">看图解 ${g.id}</span>`:''}
 function drawFigs(){
  const top=FIGS.filter(g=>!(g.subs||[]).length);
- $('#v-figs').innerHTML=`<p class="note">${FIGS.filter(g=>g.exists).length} 张代码生成的原理长图：先看总图和总脉络，再按支柱进子图。每张子图 = ① 体系（全部知识点）+ 原理 / 对比面板 + 脉络（全部演进节点与文献）。点图看大图，← → 翻页。</p>
+ $('#v-figs').innerHTML=`<p class="note">${FIGS.filter(g=>g.exists).length} 张代码生成的原理长图：先看总图和总脉络，再按支柱进子图。每张子图 = ① 图谱（全部知识点和它们的关系）+ 核心算法原理与多算法对比 + 脉络（每步做了什么、效果，全部文献）。点图看大图，← → 翻页。</p>
  <div class="figs-top">${top.map(figCard).join('')}</div>`+
  P.map(p=>{const gs=FIGS.filter(g=>(g.subs||[]).length&&g.subs[0].split('.')[0]===p.id);if(!gs.length)return '';
   return `<h3 class="figpil" style="--pc:${p.color}">${p.id} ${esc(p.name)}</h3><div class="figs-grid">${gs.map(figCard).join('')}</div>`}).join('')}
